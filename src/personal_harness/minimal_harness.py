@@ -11,8 +11,9 @@ from openai import AsyncOpenAI
 from .trajectory import add_step, record_usage, write_trajectory
 
 
-MAX_TURNS = 12
-TIME_BUDGET_SECONDS = 480
+MAX_TURNS = 16
+TIME_BUDGET_SECONDS = 600
+TIMEOUT_CLEANUP_SECONDS = 5
 SYSTEM_PROMPT = (
     "Thực hiện yêu cầu trong container bằng run_shell. Làm theo đường dẫn và định dạng "
     "đề bài yêu cầu. Chỉ dùng dữ liệu và dịch vụ của nhiệm vụ. "
@@ -68,6 +69,12 @@ class MinimalAgent(BaseAgent):
     MODEL_CONNECTION = Terminus2.MODEL_CONNECTION
     capabilities = AgentCapabilities(base_url=True)
 
+    def __init__(self, *args, max_turns: int | None = None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.max_turns = MAX_TURNS if max_turns is None else max_turns
+        if type(self.max_turns) is not int or self.max_turns < 1:
+            raise ValueError("max_turns phải là số nguyên dương.")
+
     @staticmethod
     def name():
         return "vnpt-personal-minimal"
@@ -102,14 +109,16 @@ class MinimalAgent(BaseAgent):
         add_step(trajectory, "user", instruction)
         write_trajectory(path, trajectory, context, api_key)
 
+        # Give the client time to close before Harbor's 600-second agent timeout.
+        timeout = asyncio.timeout(TIME_BUDGET_SECONDS - TIMEOUT_CLEANUP_SECONDS)
         try:
             async with (
+                timeout,
                 AsyncOpenAI(
                     api_key=api_key, base_url=connection.resolved_base_url, timeout=60, max_retries=0,
                 ) as client,
-                asyncio.timeout(TIME_BUDGET_SECONDS),
             ):
-                for _ in range(MAX_TURNS):
+                for _ in range(self.max_turns):
                     response = await client.chat.completions.create(
                         model=model, messages=messages, tools=[SHELL_TOOL], stream=False,
                         parallel_tool_calls=False, temperature=0, max_tokens=4096,
@@ -148,4 +157,6 @@ class MinimalAgent(BaseAgent):
                         write_trajectory(path, trajectory, context, api_key)
                         messages.append({"role": "tool", "tool_call_id": call.id, "content": output})
         except TimeoutError:
+            if not timeout.expired():
+                raise
             context.metadata["stop_reason"] = "time_budget"

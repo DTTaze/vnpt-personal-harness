@@ -32,3 +32,21 @@ Chạy từ thư mục `kit/` với cấu hình gateway của đội.
 track2 run -p tasks/examples --agent-import-path personal_harness.minimal_harness:MinimalAgent -n 2
 track2 run -p tasks/examples/d4.tong-tien-hoa-don.s0008 --agent-import-path personal_harness.minimal_harness:MinimalAgent -n 1
 ```
+
+## Thử tăng giới hạn lượt gọi model
+
+Thử theo bước 4 lượt trên cùng 6 example và model `vnptai-hackathon-2026/v-swift`. Dừng ở ngưỡng đầu tiên có điểm `reward` trung bình không cao hơn ngưỡng trước. Các job mới chạy từng task một để giảm lỗi giới hạn tốc độ của gateway.
+
+Harbor giới hạn pha agent ở 600 giây mỗi task. Harness dừng vòng gọi model và công cụ sau 595 giây để dành thời gian đóng kết nối. Pha dựng container và chạy verifier được Harbor tính riêng. Các lượt hợp lệ của mốc 12 hoàn tất pha agent trong tối đa 51,5 giây, nên có thể dùng mốc cũ để so sánh dù cấu hình cũ đặt 480 giây.
+
+| Giới hạn lượt | Điểm trung bình | Lượt gọi model | Token | Pha agent dài nhất | Trial dài nhất |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 12 | 0,186117 | 66 | 448.481 | 51,5 giây | 83,6 giây |
+| 16 | 0,205550 | 86 | 656.697 | 86,5 giây | 119,5 giây |
+| 20 | 0,205550 | 106 | 1.177.922 | 199,6 giây | 235,3 giây |
+
+Ở ngưỡng 16, D6 tăng từ 0,1167 lên 0,2333, còn năm task kia giữ nguyên điểm. Harbor tự thử lại D1 sau lỗi giới hạn tốc độ. [Kết quả ngưỡng 16](kit/jobs/minimal-turns-16/result.json)
+
+Ở ngưỡng 20, cả sáu task giữ nguyên điểm của ngưỡng 16. Bảng dùng bốn lượt hợp lệ từ job chính và hai lượt chạy lại của D1 và D5 sau lỗi 429 và lỗi timeout từ gateway. Lần chạy lại chờ ít nhất 60 giây sau lỗi 429 và 5 giây sau timeout trước khi gửi lại cùng yêu cầu. Bảng tính token và thời lượng của sáu lượt hợp lệ ở mỗi ngưỡng. [Job chính ngưỡng 20](kit/jobs/minimal-turns-20/result.json), [job chạy lại D1 và D5](kit/jobs/minimal-turns-20-retry/result.json)
+
+Dừng ở ngưỡng 20 và đặt mặc định `MAX_TURNS = 16`. Mốc 16 đạt cùng điểm với mốc 20 và dùng ít hơn 521.225 token trên sáu example.

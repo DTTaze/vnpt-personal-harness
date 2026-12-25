@@ -1,3 +1,4 @@
+# Python environments and builds
 __pycache__/
 *.py[cod]
 *.egg-info/
@@ -5,15 +6,26 @@ __pycache__/
 venv/
 build/
 dist/
+
+# Tests and coverage
 .coverage
+.coverage.*
+htmlcov/
 .pytest_cache/
 .ruff_cache/
 
+# Local starter kit and editor settings
+/kit/
+/.vscode/
+
+# Local credentials
 .env
 .env.*
 !.env.example
 *.pem
 *.key
+
+# Harness data, runs, and submissions
 data/
 models/
 jobs/

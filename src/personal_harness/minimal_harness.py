@@ -1,0 +1,151 @@
+"""Minimal Harbor agent for establishing a Track 2 baseline."""
+
+import asyncio
+import json
+import os
+
+from harbor.agents.base import AgentCapabilities, BaseAgent
+from harbor.agents.terminus_2.terminus_2 import Terminus2
+from openai import AsyncOpenAI
+
+from .trajectory import add_step, record_usage, write_trajectory
+
+
+MAX_TURNS = 12
+TIME_BUDGET_SECONDS = 480
+SYSTEM_PROMPT = (
+    "Thực hiện yêu cầu trong container bằng run_shell. Làm theo đường dẫn và định dạng "
+    "đề bài yêu cầu. Chỉ dùng dữ liệu và dịch vụ của nhiệm vụ. "
+    "Không truy cập bộ chấm hoặc lời giải mẫu."
+)
+SHELL_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "run_shell",
+        "description": "Chạy lệnh shell trong container. Đầu ra dài sẽ bị cắt.",
+        "parameters": {
+            "type": "object",
+            "properties": {"command": {"type": "string"}},
+            "required": ["command"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+
+def preview(stream, limit):
+    stream = stream or ""
+    if len(stream) > limit:
+        return stream[:limit] + "\n[Đầu ra bị cắt. Hãy lọc kết quả rồi chạy lại lệnh đọc.]"
+    return stream
+
+
+async def run_shell(environment, function):
+    if function.name != "run_shell":
+        return {}, "Chỉ có công cụ run_shell."
+    try:
+        arguments = json.loads(function.arguments)
+    except ValueError:
+        return {}, "Tham số phải là JSON hợp lệ."
+    if not isinstance(arguments, dict):
+        return {}, "Tham số phải là một đối tượng JSON."
+
+    command = arguments.get("command")
+    if not isinstance(command, str) or not command.strip() or "\x00" in command:
+        return arguments, "command phải là chuỗi lệnh hợp lệ."
+    try:
+        result = await environment.exec(command, timeout_sec=60)
+    except TimeoutError:
+        return arguments, "Lệnh hết thời gian chờ. Kiểm tra trạng thái trước khi thực hiện lại."
+    return arguments, (
+        f"exit={result.return_code}\n"
+        f"stdout:\n{preview(result.stdout, 12000)}\n"
+        f"stderr:\n{preview(result.stderr, 2000)}"
+    )
+
+
+class MinimalAgent(BaseAgent):
+    MODEL_CONNECTION = Terminus2.MODEL_CONNECTION
+    capabilities = AgentCapabilities(base_url=True)
+
+    @staticmethod
+    def name():
+        return "vnpt-personal-minimal"
+
+    def version(self):
+        return "0.1.0"
+
+    async def setup(self, environment):
+        self.logs_dir.mkdir(parents=True, exist_ok=True)
+
+    async def run(self, instruction, environment, context):
+        connection = self.model_connection
+        api_key = connection.api_key
+        model = connection.model_id
+        models = {name.strip() for name in os.environ.get("VNPTAI_MODELS", "").split(",") if name.strip()}
+        if model not in models or not api_key or not connection.resolved_base_url:
+            raise ValueError("Track 2 chưa cung cấp cấu hình gateway và model hợp lệ.")
+
+        messages = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": instruction},
+        ]
+        context.model_usage = {}
+        context.metadata = {"responses_missing_usage": 0, "stop_reason": "turn_limit"}
+        path = self.logs_dir / "trajectory.json"
+        trajectory = {
+            "schema_version": "ATIF-v1.8",
+            "session_id": self.session_id,
+            "agent": {"name": self.name(), "version": self.version(), "model_name": model},
+            "steps": [],
+        }
+        add_step(trajectory, "user", instruction)
+        write_trajectory(path, trajectory, context, api_key)
+
+        try:
+            async with (
+                AsyncOpenAI(
+                    api_key=api_key, base_url=connection.resolved_base_url, timeout=60, max_retries=0,
+                ) as client,
+                asyncio.timeout(TIME_BUDGET_SECONDS),
+            ):
+                for _ in range(MAX_TURNS):
+                    response = await client.chat.completions.create(
+                        model=model, messages=messages, tools=[SHELL_TOOL], stream=False,
+                        parallel_tool_calls=False, temperature=0, max_tokens=4096,
+                    )
+                    choice = response.choices[0] if response.choices else None
+                    content = (choice.message.content or "") if choice else ""
+                    finish_reason = choice.finish_reason if choice else None
+                    step = add_step(
+                        trajectory, "agent", content, model_name=model, llm_call_count=1,
+                        metrics=record_usage(context, model, response.usage),
+                        extra={"response_id": response.id, "finish_reason": finish_reason},
+                    )
+                    write_trajectory(path, trajectory, context, api_key)
+
+                    if choice is None or finish_reason == "length":
+                        context.metadata["stop_reason"] = "incomplete_response"
+                        break
+                    calls = [call for call in choice.message.tool_calls or [] if call.type == "function"]
+                    if not calls:
+                        context.metadata["stop_reason"] = "model_finished"
+                        break
+
+                    messages.append({
+                        "role": "assistant",
+                        "content": content,
+                        "tool_calls": [call.model_dump(include={"id", "type", "function"}) for call in calls],
+                    })
+                    step["tool_calls"] = []
+                    step["observation"] = {"results": []}
+                    for call in calls:
+                        arguments, output = await run_shell(environment, call.function)
+                        step["tool_calls"].append({
+                            "tool_call_id": call.id, "function_name": call.function.name, "arguments": arguments,
+                        })
+                        step["observation"]["results"].append({"source_call_id": call.id, "content": output})
+                        write_trajectory(path, trajectory, context, api_key)
+                        messages.append({"role": "tool", "tool_call_id": call.id, "content": output})
+        except TimeoutError:
+            context.metadata["stop_reason"] = "time_budget"

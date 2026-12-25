@@ -8,6 +8,7 @@ from harbor.agents.base import AgentCapabilities, BaseAgent
 from harbor.agents.terminus_2.terminus_2 import Terminus2
 from openai import AsyncOpenAI
 
+from .file_tools import FILE_TOOL_PROPERTIES, FILE_TOOLS, run_file_tool
 from .trajectory import add_step, record_usage, write_trajectory
 
 
@@ -15,9 +16,10 @@ MAX_TURNS = 16
 TIME_BUDGET_SECONDS = 600
 TIMEOUT_CLEANUP_SECONDS = 5
 SYSTEM_PROMPT = (
-    "Thực hiện yêu cầu trong container bằng run_shell. Làm theo đường dẫn và định dạng "
-    "đề bài yêu cầu. Chỉ dùng dữ liệu và dịch vụ của nhiệm vụ. "
-    "Không truy cập bộ chấm hoặc lời giải mẫu."
+    "Thực hiện yêu cầu trong container. Ưu tiên tool đọc phù hợp cho văn bản, bảng tính, PDF/DOCX "
+    "và ảnh chứa chữ. Dùng run_shell để tính toán, ghi tệp hoặc thao tác với dịch vụ. "
+    "Chỉ dùng dữ liệu và dịch vụ của nhiệm vụ. Không truy cập bộ chấm hoặc lời giải mẫu. "
+    "Ghi và kiểm tra kết quả theo đường dẫn, định dạng hoặc thao tác lưu mà đề bài yêu cầu trước khi kết thúc."
 )
 SHELL_TOOL = {
     "type": "function",
@@ -32,6 +34,7 @@ SHELL_TOOL = {
         },
     },
 }
+TOOLS = [SHELL_TOOL, *FILE_TOOLS]
 
 
 def preview(stream, limit):
@@ -41,28 +44,33 @@ def preview(stream, limit):
     return stream
 
 
-async def run_shell(environment, function):
-    if function.name != "run_shell":
-        return {}, "Chỉ có công cụ run_shell."
+async def run_shell(environment, arguments):
+    command = arguments.get("command")
+    if not isinstance(command, str) or not command.strip() or "\x00" in command:
+        return "command phải là chuỗi lệnh hợp lệ."
+    try:
+        result = await environment.exec(command, timeout_sec=60)
+    except TimeoutError:
+        return "Lệnh hết thời gian chờ. Kiểm tra trạng thái trước khi thực hiện lại."
+    return (
+        f"exit={result.return_code}\n"
+        f"stdout:\n{preview(result.stdout, 12000)}\n"
+        f"stderr:\n{preview(result.stderr, 2000)}"
+    )
+
+
+async def run_tool(environment, function):
     try:
         arguments = json.loads(function.arguments)
     except ValueError:
         return {}, "Tham số phải là JSON hợp lệ."
     if not isinstance(arguments, dict):
         return {}, "Tham số phải là một đối tượng JSON."
-
-    command = arguments.get("command")
-    if not isinstance(command, str) or not command.strip() or "\x00" in command:
-        return arguments, "command phải là chuỗi lệnh hợp lệ."
-    try:
-        result = await environment.exec(command, timeout_sec=60)
-    except TimeoutError:
-        return arguments, "Lệnh hết thời gian chờ. Kiểm tra trạng thái trước khi thực hiện lại."
-    return arguments, (
-        f"exit={result.return_code}\n"
-        f"stdout:\n{preview(result.stdout, 12000)}\n"
-        f"stderr:\n{preview(result.stderr, 2000)}"
-    )
+    if function.name == "run_shell":
+        return arguments, await run_shell(environment, arguments)
+    if function.name in FILE_TOOL_PROPERTIES:
+        return arguments, await run_file_tool(environment, function.name, arguments)
+    return arguments, "Công cụ không được hỗ trợ."
 
 
 class MinimalAgent(BaseAgent):
@@ -118,9 +126,15 @@ class MinimalAgent(BaseAgent):
                     api_key=api_key, base_url=connection.resolved_base_url, timeout=60, max_retries=0,
                 ) as client,
             ):
-                for _ in range(self.max_turns):
+                for turn in range(self.max_turns):
+                    remaining = self.max_turns - turn
+                    if remaining <= 2:
+                        messages[0]["content"] = (
+                            f"{SYSTEM_PROMPT} Còn {remaining} lượt gọi model, kể cả lượt này. "
+                            "Ưu tiên lưu kết quả đã xác minh và kiểm tra đầu ra theo đề."
+                        )
                     response = await client.chat.completions.create(
-                        model=model, messages=messages, tools=[SHELL_TOOL], stream=False,
+                        model=model, messages=messages, tools=TOOLS, stream=False,
                         parallel_tool_calls=False, temperature=0, max_tokens=4096,
                     )
                     choice = response.choices[0] if response.choices else None
@@ -149,7 +163,7 @@ class MinimalAgent(BaseAgent):
                     step["tool_calls"] = []
                     step["observation"] = {"results": []}
                     for call in calls:
-                        arguments, output = await run_shell(environment, call.function)
+                        arguments, output = await run_tool(environment, call.function)
                         step["tool_calls"].append({
                             "tool_call_id": call.id, "function_name": call.function.name, "arguments": arguments,
                         })

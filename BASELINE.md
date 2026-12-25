@@ -50,3 +50,21 @@ Harbor giới hạn pha agent ở 600 giây mỗi task. Harness dừng vòng g�
 Ở ngưỡng 20, cả sáu task giữ nguyên điểm của ngưỡng 16. Bảng dùng bốn lượt hợp lệ từ job chính và hai lượt chạy lại của D1 và D5 sau lỗi 429 và lỗi timeout từ gateway. Lần chạy lại chờ ít nhất 60 giây sau lỗi 429 và 5 giây sau timeout trước khi gửi lại cùng yêu cầu. Bảng tính token và thời lượng của sáu lượt hợp lệ ở mỗi ngưỡng. [Job chính ngưỡng 20](kit/jobs/minimal-turns-20/result.json), [job chạy lại D1 và D5](kit/jobs/minimal-turns-20-retry/result.json)
 
 Dừng ở ngưỡng 20 và đặt mặc định `MAX_TURNS = 16`. Mốc 16 đạt cùng điểm với mốc 20 và dùng ít hơn 521.225 token trên sáu example.
+
+## So sánh harness có công cụ đọc tệp ở 16 lượt
+
+Hai cấu hình dùng model `vnptai-hackathon-2026/v-swift`, tối đa 16 lượt gọi model, giới hạn pha agent 600 giây và chạy từng task một. Mỗi cặp dùng cùng checksum task và cùng nội dung đề. Pha agent gồm thời gian gọi model và chạy công cụ. Thời gian trial gồm cả dựng container và chạy verifier.
+
+| Example | Điểm cũ → mới | Pha agent cũ → mới (giây) | Cả trial cũ → mới (giây) |
+| --- | ---: | ---: | ---: |
+| `d1.tra-cuu-doanh-so.s0001` | 0,0000 → 0,0000 | 54,1 → 60,1 | 91,7 → 89,2 |
+| `d2.tra-nhieu-ma.s0004` | 1,0000 → 1,0000 | 26,6 → 15,2 | 55,1 → 39,9 |
+| `d3.chuyen-du-lieu-cu.s0004` | 0,0000 → 0,0000 | 32,3 → 44,5 | 64,2 → 81,5 |
+| `d4.tong-tien-hoa-don.s0008` | 0,0000 → 0,0000 | 86,5 → 75,5 | 119,5 → 104,5 |
+| `d5.xep-lich-phong-van.s0001` | 0,0000 → 0,0000 | 54,7 → 64,0 | 90,4 → 91,9 |
+| `d6.huy-doi-don.s0002` | 0,2333 → 0,2333 | 75,5 → 57,3 | 109,7 → 84,4 |
+| **Trung bình** | **0,205550 → 0,205550** | **55,0 → 52,8** | **88,4 → 81,9** |
+
+Bảng dùng một lượt chấm hợp lệ cho mỗi task và cấu hình. D1 của harness mới lấy từ job chạy riêng sau khi job chính gặp timeout gateway. Trong các lượt hợp lệ mới, pha agent dài nhất là 75,5 giây và trial dài nhất là 104,5 giây. Tổng token đầu vào và đầu ra tăng từ 656.697 lên 772.311, khoảng 17,6%.
+
+Tính cả các lượt thử lại, job cũ mất 10 phút 26 giây. Job mới cùng job chạy lại D1 mất tổng cộng 12 phút 51 giây. [Job cũ](kit/jobs/minimal-turns-16/result.json), [job mới](kit/jobs/file-tools-turns-16/result.json), [job chạy lại D1](kit/jobs/file-tools-turns-16-retry-d1/result.json)

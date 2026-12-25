@@ -5,6 +5,7 @@ import re
 import shlex
 from pathlib import PurePosixPath
 
+from .container_reader import EXCEL_DEPENDENCIES
 from .file_tools import FILE_TOOL_PROPERTIES, FILE_TOOLS, run_file_tool
 from .web_reader import WEB_READER_PROGRAM
 
@@ -35,16 +36,16 @@ WEB_TOOL = {
     "function": {
         "name": "read_web",
         "description": (
-            "GET tối đa 4 trang web của nhiệm vụ trong một lượt, trả link, tiêu đề bảng, số hàng và mẫu. "
-            "Có thể truyền tệp cookie từ đề. Toàn bộ bảng được parse và lưu vào data_path trong container: "
-            "JSON có tables, mỗi bảng có headers, rows và row_links thẳng hàng. "
-            "Dùng dữ liệu này hoặc hàm task_web.fetch_page để xử lý hàng loạt trong run_shell."
+            "GET tối đa 8 URL của nhiệm vụ; trả văn bản, link, form (URL, phương thức, tên trường) và mẫu bảng. "
+            "Truyền cookie_file của đề. Dùng download=true cho URL tệp đính kèm rồi đọc file_path bằng công cụ tệp. "
+            "Toàn bộ trang đã parse lưu tại data_path; mỗi bảng có headers, rows và row_links thẳng hàng."
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "urls": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 4},
+                "urls": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 8},
                 "cookie_file": {"type": "string", "description": "Đường dẫn tệp chứa Cookie nếu đề cung cấp."},
+                "download": {"type": "boolean", "description": "Lưu tệp đính kèm vào /tmp và trả file_path."},
             },
             "required": ["urls"],
             "additionalProperties": False,
@@ -86,7 +87,9 @@ helper = directory / 'task_web.py'
 helper.write_text(sys.argv[1], encoding='utf-8')
 arguments = json.loads(sys.argv[2])
 try:
-    result = runpy.run_path(str(helper))['read_pages'](arguments['urls'], arguments.get('cookie_file'), directory)
+    result = runpy.run_path(str(helper))['read_pages'](
+        arguments['urls'], arguments.get('cookie_file'), directory, arguments.get('download', False),
+    )
 except ValueError as error:
     result = {'ok': False, 'error': 'invalid_arguments', 'message': str(error)}
 print(json.dumps(result, ensure_ascii=False))
@@ -104,14 +107,17 @@ if not path.resolve().is_relative_to(Path('/app/output').resolve()):
 namespace = {'__name__': '__main__'}
 if sys.argv[2]:
     sys.path.insert(0, sys.argv[2])
-    from task_web import fetch_page, origin
+    from task_web import fetch_page as _fetch_page, origin
     sources = json.loads(sys.argv[4])
     cookies = {origin(url): source['cookie_file'] for url, source in sources.items() if source['cookie_file']}
+
+    def fetch_page(url, cookie_file=None):
+        return _fetch_page(url, cookie_file=cookie_file if cookie_file is not None else cookies.get(origin(url)))
 
     def load_page(url):
         if url in sources:
             return json.loads(Path(sources[url]['data_path']).read_text(encoding='utf-8'))
-        return fetch_page(url, cookie_file=cookies.get(origin(url)))
+        return fetch_page(url)
 
     namespace['fetch_page'] = fetch_page
     namespace['load_page'] = load_page
@@ -162,7 +168,8 @@ for name in sys.argv[2:]:
                 status = 'unexpected_keys'
         else:
             with path.open('rb') as stream:
-                stream.read(1)
+                if not stream.read(1):
+                    status = 'empty_file'
     except ValueError:
         status = 'invalid_json'
     except OSError:
@@ -193,6 +200,12 @@ async def run_shell(environment, arguments):
         return {"ok": False, "error": "invalid_arguments", "message": "command phải là script Bash hợp lệ."}
     if type(timeout_sec) is not int or not 1 <= timeout_sec <= 120:
         return {"ok": False, "error": "invalid_arguments", "message": "timeout_sec phải từ 1 đến 120."}
+    # Reuse the copy installed by read_table in the same container.
+    command = (
+        f'if [ -d {shlex.quote(EXCEL_DEPENDENCIES)} ]; then\n'
+        f'  export PYTHONPATH="{EXCEL_DEPENDENCIES}${{PYTHONPATH:+:$PYTHONPATH}}"\n'
+        f'fi\n{command}'
+    )
     try:
         result = await environment.exec(command, timeout_sec=timeout_sec)
     except TimeoutError:
@@ -221,12 +234,13 @@ async def read_web(environment, arguments):
     urls = arguments.get("urls")
     cookie_file = arguments.get("cookie_file", "")
     if (
-        set(arguments) - {"urls", "cookie_file"}
-        or not isinstance(urls, list) or not 1 <= len(urls) <= 4
+        set(arguments) - {"urls", "cookie_file", "download"}
+        or not isinstance(urls, list) or not 1 <= len(urls) <= 8
+        or type(arguments.get("download", False)) is not bool
         or any(not isinstance(url, str) or len(url) > 2000 or "\x00" in url for url in urls)
         or not isinstance(cookie_file, str) or len(cookie_file) > 1024 or "\x00" in cookie_file
     ):
-        return {"ok": False, "error": "invalid_arguments", "message": "Cần 1–4 URL HTTP(S) và cookie_file tùy chọn."}
+        return {"ok": False, "error": "invalid_arguments", "message": "Cần 1–8 URL HTTP(S) và cookie_file tùy chọn."}
     command = shlex.join(["python3", "-X", "utf8", "-c", WEB_ENTRYPOINT, WEB_READER_PROGRAM, json.dumps(arguments)])
     try:
         result = await environment.exec(command, timeout_sec=60)
@@ -254,6 +268,21 @@ def json_tool_for(outputs, requirements=None):
     }}
 
 
+def output_writer_tool_for(outputs):
+    return {
+        "type": "function",
+        "function": {
+            **SHELL_TOOL["function"],
+            "name": "write_outputs",
+            "description": (
+                f"Chạy Bash hoặc Python để ghi các tệp đích {list(outputs)} từ dữ liệu đã kiểm tra. "
+                "Triển khai quy tắc còn lại, lưu kết quả thực, sau đó mở lại kiểm tra định dạng và số bản ghi. "
+                "Công cụ trả lỗi nếu tệp bắt buộc còn thiếu sau khi script chạy."
+            ),
+        },
+    }
+
+
 def rules_tool_for(keys):
     return {
         "type": "function",
@@ -275,7 +304,8 @@ def rules_tool_for(keys):
     }
 
 
-async def run_tool(environment, function, *, json_outputs=(), json_requirements=None, web_helper="", web_sources=None):
+async def run_tool(environment, function, *, expected_outputs=(), json_outputs=(), json_requirements=None,
+                   web_helper="", web_sources=None):
     try:
         arguments = json.loads(function.arguments)
     except (TypeError, ValueError):
@@ -284,6 +314,15 @@ async def run_tool(environment, function, *, json_outputs=(), json_requirements=
         return {}, {"ok": False, "error": "invalid_arguments", "message": "Tham số phải là đối tượng JSON hợp lệ."}
     if function.name == "run_shell":
         return arguments, await run_shell(environment, arguments)
+    if function.name == "write_outputs" and expected_outputs:
+        result = await run_shell(environment, arguments)
+        if result["ok"]:
+            output_checks = await check_outputs(environment, expected_outputs, json_requirements)
+            result["output_checks"] = output_checks
+            if any(entry["status"] != "ok" for entry in output_checks):
+                result.update(ok=False, error="output_incomplete",
+                              message="Script phải ghi các tệp đích. Đọc trạng thái từng tệp và sửa nguyên nhân.")
+        return arguments, result
     if function.name == "record_rules" and len(json_outputs) == 1:
         keys = (json_requirements or {}).get(json_outputs[0], ())
         normalized = {key: [rules] if isinstance(rules, str) else rules for key, rules in arguments.items()}
@@ -309,7 +348,7 @@ async def run_tool(environment, function, *, json_outputs=(), json_requirements=
         return arguments, await run_shell(environment, {"command": command, "timeout_sec": 90})
     if function.name == "read_web":
         result = await read_web(environment, arguments)
-        if result.get("ok"):
+        if result.get("ok") and not arguments.get("download"):
             result["python_usage"] = (
                 f"import sys; sys.path.insert(0, {result['helper_dir']!r}); from task_web import fetch_page\n"
                 f"page = fetch_page(url, cookie_file={arguments.get('cookie_file')!r})\n"
@@ -319,9 +358,14 @@ async def run_tool(environment, function, *, json_outputs=(), json_requirements=
     if function.name in FILE_TOOL_PROPERTIES:
         result = await run_file_tool(environment, function.name, arguments)
         try:
-            return arguments, json.loads(result)
+            observation = json.loads(result)
         except ValueError:
             return arguments, {"ok": False, "error": "read_failed", "message": "Công cụ đọc trả dữ liệu JSON không hợp lệ."}
+        if function.name == "read_table" and observation.get("sheets"):
+            observation["python_usage"] = (
+                "Khi đọc sheet thành công, có thể dùng openpyxl ngay với python3 trong run_shell hoặc build_json."
+            )
+        return arguments, observation
     return arguments, {"ok": False, "error": "unknown_tool", "message": "Công cụ không được hỗ trợ."}
 
 

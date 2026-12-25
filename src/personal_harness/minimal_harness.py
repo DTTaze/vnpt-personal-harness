@@ -9,11 +9,12 @@ from email.utils import parsedate_to_datetime
 from harbor.agents.base import AgentCapabilities, BaseAgent
 from harbor.agents.options import AgentOptions
 from harbor.agents.terminus_2.terminus_2 import Terminus2
-from openai import APIConnectionError, AsyncOpenAI, InternalServerError, RateLimitError
+from openai import APIConnectionError, APITimeoutError, AsyncOpenAI, InternalServerError, RateLimitError
 from pydantic import Field
 
 from .tool_runtime import (
-    TOOLS, check_outputs, excerpt, json_output_requirements, json_tool_for, output_paths, rules_tool_for, run_tool,
+    TOOLS, check_outputs, excerpt, json_output_requirements, json_tool_for, output_paths,
+    output_writer_tool_for, rules_tool_for, run_tool,
 )
 from .trajectory import add_step, record_usage, write_trajectory
 
@@ -24,31 +25,48 @@ TIMEOUT_CLEANUP_SECONDS = 5
 TOOL_CONTEXT_CHARS = 24_000
 GATEWAY_RETRIES = 2
 THINKING_MODELS = {"v-flash", "v-swift"}
+VNPT_MODELS = {f"vnptai-hackathon-2026/{family}" for family in (*THINKING_MODELS, "v-pro")}
 SYSTEM_PROMPT = (
     "Thực hiện đề trong container bằng dữ liệu và dịch vụ nhiệm vụ cấp. Không đọc bộ chấm hoặc lời giải mẫu. "
-    "Đọc đủ tài liệu quy ước; với PDF có chữ có thể dùng read_document cùng max_pages=4. "
-    "Với website, ưu tiên read_web để khám phá link và lấy các bảng liên quan theo nhóm. "
-    "Truyền đường dẫn cookie_file trong đề ngay vào read_web. Toàn bộ bảng được lưu vào data_path, "
-    "nên dùng JSON đã parse và hàm fetch_page được cung cấp để lấy trang chi tiết. "
-    "Khi đã có lược đồ và vài mẫu, chạy một script Python hoàn chỉnh, có đủ import: "
-    "đọc dữ liệu đã tải, lọc trước khi lấy chi tiết, tính tất cả kết quả, ghi tệp đích và đọc lại kiểm tra. "
-    "Nếu có build_json, dùng tool này và gán biến result bằng toàn bộ nội dung JSON. "
-    "Script có thể gọi load_page(url) để dùng bảng đã tải hoặc lấy trang liên quan. "
-    "Gộp các phép đếm, thống kê và đối soát vào script đó để dành lượt sau cho sửa lỗi hoặc xác minh. "
+    "Xác định tất cả tệp đích, định dạng, thao tác trên dịch vụ và tiêu chí kiểm tra. "
+    "Khảo sát ngắn: gọi các công cụ đọc nguồn độc lập cùng lượt, kiểm tra tên tệp, sheet, cột, link và form. "
+    "Đọc đủ tài liệu quy ước; PDF có chữ dùng read_document với max_pages=4. Khi đề cho bảng mã, "
+    "dùng read_text với encodings để so mẫu ngay cho mọi tệp nguồn, rồi kiểm bảng mã đã chọn trên toàn tệp; "
+    "nếu phải dùng bảng ánh xạ riêng, trích bằng pdftotext -layout. Nhiều tệp có thể dùng chung một bảng mã. "
+    "khớp chuỗi byte dài trước và giữ số dòng gốc. Khi đã có bảng ánh xạ và quy tắc, chạy script "
+    "chuyển đổi end-to-end trên toàn bộ tệp, ghi đầu ra và đối chiếu tổng số dòng đầu vào, hợp lệ và bị loại. "
+    "Dùng view_image ngay với ảnh có bảng, chữ mờ hoặc dấu chọn. Dùng OCR để đối chiếu, chọn vùng theo "
+    "kích thước ảnh khi cần. Nếu chữ nhỏ hoặc mờ, lấy một nhóm vùng gồm tiêu đề, dòng cần đọc và tổng; "
+    "đối chiếu cột số bằng phép tính từ các cột liên quan khi có. Nếu tăng tương phản chưa đủ, thử lọc nền cục bộ. "
+    "Dùng read_web lấy các trang liên quan theo nhóm, truyền cookie_file trong đề. "
+    "Tải link đính kèm bằng read_web(download=true) và đọc file_path. Đọc form và các trường bắt buộc "
+    "trước khi cập nhật; chỉ gửi thao tác được yêu cầu. Với curl, truyền nội dung file cookie một dòng bằng "
+    "header Cookie, không in cookie. Sau khi gửi, GET lại trạng thái thật và kiểm số bản ghi đã cập nhật. "
+    "Nếu lần ghi lỗi hoặc hết giờ, đọc trạng thái trước khi thử lại để tránh gửi trùng. "
+    "Khi có lược đồ và vài mẫu, chạy script đầy đủ ngay, có import, ghi các tệp đích và mở lại để đối soát. "
+    "Với bài nhiều bước, lưu script có thể chạy lại trong /tmp, triển khai và ghi sớm phần đã xác minh. "
+    "Khi có bài toán xếp lịch hoặc phân bổ nhỏ, liệt kê phương án hợp lệ theo từng mục, thử các tổ hợp "
+    "bằng script, rồi kiểm tra ràng buộc và tiêu chí tối ưu trước khi cập nhật dịch vụ. "
+    "Dùng build_json khi đã sẵn sàng ghi JSON và gán biến result; dùng run_shell cho thăm dò hoặc tệp khác. "
+    "Trong build_json dùng load_page(url) cho bảng đã tải, dùng fetch_page(url) để kiểm tra trạng thái mới; "
+    "các hàm dùng cookie theo origin của bảng đã biết. Ưu tiên thư viện chuẩn hoặc phụ thuộc đã có trong container. "
     "Với giao dịch và các bản ghi liên quan, nối đủ dữ liệu bằng khóa gốc rồi áp dụng điều kiện của từng kết quả. "
     "Phân kỳ từng sự kiện theo quy ước trước khi lọc kỳ báo cáo. Một sự kiện thuộc kỳ báo cáo có thể tham chiếu "
     "bản ghi gốc từ kỳ khác; khi tính tổng theo kỳ, giữ bảng tra cứu gốc đủ phạm vi và đối soát các nhóm này. "
     "Dùng ngày hoặc thời điểm đúng theo ranh giới quy định. Lưu dữ liệu thô ở /tmp, chỉ in số dòng, mẫu ngắn "
-    "hoặc số liệu kiểm tra. "
-    "Kiểm tra trạng thái sau thao tác ghi khi đề cho phép cập nhật dịch vụ. Hoàn tất đầu ra trước khi trả lời."
+    "hoặc số liệu kiểm tra. Đọc lỗi và sửa nguyên nhân trước lần gọi mới. "
+    "Chỉ kết thúc sau khi kiểm tra đủ mọi tệp và trạng thái dịch vụ theo đề."
 )
 OUTPUT_REVIEW = (
     "Đối soát tệp đầu ra với quy ước và đặc tả đã ghi. Kiểm tra từng nhánh được nêu trong tài liệu, "
     "kể cả các trường hợp biên và bản ghi liên quan ngoài phạm vi lọc chính. "
+    "Đối chiếu các trường mã hoặc enum với giá trị nguyên văn trong nguồn, kể cả hoa thường. "
     "Nếu cần sửa, chạy script hoàn chỉnh và ghi lại tệp ngay trong cùng lần gọi. "
-    "Chỉ kết thúc khi tệp chứa kết quả đã đối soát."
+    "Đối chiếu tất cả thao tác dịch vụ đề yêu cầu bằng trạng thái đọc lại. Chỉ kết thúc khi đã kiểm đủ."
 )
-SOLVE_CONTEXT_TOOLS = {"read_document", "read_web", "read_text", "read_table", "ocr_image", "record_rules", "build_json"}
+SOLVE_CONTEXT_TOOLS = {
+    "read_document", "read_web", "read_text", "read_table", "ocr_image", "view_image", "record_rules", "build_json",
+}
 
 
 def bounded_messages(messages):
@@ -56,8 +74,35 @@ def bounded_messages(messages):
     indices = [index for index, message in enumerate(messages) if message["role"] == "tool"]
     size = sum(len(messages[index]["content"]) for index in indices)
     compacted = list(messages)
+    images_left = 4
+    for index in range(len(messages) - 1, 1, -1):
+        message = messages[index]
+        if message["role"] != "user" or not isinstance(message["content"], list):
+            continue
+        content = []
+        for part in message["content"]:
+            if part["type"] == "text":
+                content.append(part)
+            elif images_left:
+                content.append(part)
+                images_left -= 1
+        compacted[index] = {**message, "content": content}
+        if len(content) == 1:
+            compacted[index]["content"] = content[0]["text"]
     count = 0
-    for index in indices[:-3]:
+    tool_names = {
+        call["id"]: call.get("function", {}).get("name")
+        for message in messages
+        for call in message.get("tool_calls", ())
+    }
+    # Keep short sources intact before compacting the larger diagnostic results.
+    def is_reference(index):
+        message = messages[index]
+        return tool_names.get(message["tool_call_id"]) in {"read_document", "read_text", "record_rules"} and (
+            len(message["content"]) <= 4000
+        )
+
+    for index in sorted(indices[:-3], key=is_reference):
         if size <= TOOL_CONTEXT_CHARS:
             break
         content = messages[index]["content"]
@@ -74,6 +119,9 @@ def solving_messages(messages):
     selected = list(messages[:2])
     call_ids = set()
     for message in messages[2:]:
+        if message["role"] == "user":
+            selected.append(message)
+            continue
         calls = message.get("tool_calls", ())
         if any(call["function"]["name"] in SOLVE_CONTEXT_TOOLS for call in calls):
             selected.append(message)
@@ -134,7 +182,7 @@ class MinimalAgent(BaseAgent):
         return "vnpt-personal-minimal"
 
     def version(self):
-        return "0.11.0"
+        return "0.16.0"
 
     async def setup(self, environment):
         self.logs_dir.mkdir(parents=True, exist_ok=True)
@@ -143,7 +191,7 @@ class MinimalAgent(BaseAgent):
         connection = self.model_connection
         api_key = connection.api_key
         model = connection.model_id
-        models = {name.strip() for name in os.environ.get("VNPTAI_MODELS", "").split(",") if name.strip()}
+        models = VNPT_MODELS.intersection(name.strip() for name in os.environ.get("VNPTAI_MODELS", "").split(","))
         if model not in models or not api_key or not connection.resolved_base_url:
             raise ValueError("Track 2 chưa cung cấp cấu hình gateway và model hợp lệ.")
         specialist = self.options.specialist_model
@@ -167,6 +215,8 @@ class MinimalAgent(BaseAgent):
         }
         path = self.logs_dir / "trajectory.json"
         expected_outputs = output_paths(instruction)
+        task_text = instruction.casefold()
+        uses_reason_codes = "reason_code" in task_text or "mã lý do" in task_text
         json_outputs = tuple(output for output in expected_outputs if output.lower().endswith(".json"))
         json_requirements = json_output_requirements(instruction, json_outputs)
         available_tools = [*TOOLS, json_tool_for(json_outputs, json_requirements)] if json_outputs else TOOLS
@@ -187,11 +237,14 @@ class MinimalAgent(BaseAgent):
         deadline = clock() + TIME_BUDGET_SECONDS - TIMEOUT_CLEANUP_SECONDS
         timeout = asyncio.timeout_at(deadline)
         truncation_streak = 0
-        response_recovery_used = False
+        recovering_length = False
+        recovering_timeout = False
+        local_execution_without_reasoning = False
         output_repair_used = False
         output_check_current = False
         output_issues = []
         output_review_used = False
+        outputs_changed = False
         pending_reminder = ""
         web_helper = ""
         web_tables = set()
@@ -199,6 +252,9 @@ class MinimalAgent(BaseAgent):
         json_builder_succeeded = False
         rules_recorded = False
         specialist_active = False
+        image_observed = False
+        last_shell_arguments = None
+        repeat_blocked = False
         try:
             async with (
                 timeout,
@@ -208,14 +264,19 @@ class MinimalAgent(BaseAgent):
             ):
                 for turn in range(1, self.max_turns + 1):
                     remaining = self.max_turns - turn
-                    if (remaining <= 4 or json_builder_succeeded) and expected_outputs and not output_check_current:
+                    if (remaining <= 4 or outputs_changed or turn == 10) and expected_outputs and not output_check_current:
                         output_issues = await inspect_outputs(environment, expected_outputs, json_requirements, context, trajectory)
                         output_check_current = True
+                        outputs_changed = False
+                        write_trajectory(path, trajectory, context, api_key)
                     verified_outputs = output_check_current and all(
                         entry["status"] == "ok" for entry in context.metadata["output_checks"]
                     )
                     review_now = verified_outputs and not output_review_used
                     seconds_left = max(0, int(deadline - clock()))
+                    if seconds_left <= 15 and verified_outputs:
+                        context.metadata["stop_reason"] = "time_budget"
+                        break
                     reminders = []
                     ready_to_build = (
                         len(expected_outputs) == len(json_outputs) == 1 and len(web_tables) >= 2
@@ -224,25 +285,48 @@ class MinimalAgent(BaseAgent):
                     )
                     plan_now = ready_to_build and bool(planned_keys) and not rules_recorded and remaining >= 3
                     build_now = ready_to_build and not plan_now
-                    if specialist and (plan_now or build_now or review_now):
+                    # Preserve the structured build handoff for multi-table reports. Other workflows
+                    # can use the specialist before a file exists, once source gathering is underway.
+                    needs_specialist = image_observed or (
+                        turn >= 4 and bool(expected_outputs) and not verified_outputs and len(web_tables) < 2
+                    )
+                    if specialist and (plan_now or build_now or review_now or needs_specialist):
                         specialist_active = True
                     phase = "plan" if plan_now else "build" if build_now else "review" if review_now else (
                         "finish" if specialist_active else "work"
                     )
                     request_model = specialist if specialist_active else model
                     family = request_model.rsplit("/", 1)[-1]
-                    thinking = self.options.enable_thinking and family in THINKING_MODELS
-                    reasoning_effort = "medium" if self.options.enable_thinking and family == "v-pro" else None
+                    local_build = bool(expected_outputs) and not verified_outputs and not web_sources and not image_observed
+                    write_due = local_build and bool(output_issues) and (repeat_blocked or turn >= 10)
+                    if write_due:
+                        phase = "write"
+                    execution_mode = local_build and local_execution_without_reasoning
+                    recovering_response = recovering_length or recovering_timeout
+                    thinking_allowed = self.options.enable_thinking and not (recovering_response or execution_mode)
+                    thinking = thinking_allowed and family in THINKING_MODELS
+                    reasoning_effort = None
+                    if thinking_allowed and family == "v-pro":
+                        reasoning_effort = "low" if local_build or seconds_left <= 100 else "medium"
                     request_history = solving_messages(messages) if build_now and rules_recorded else messages
                     request_messages, compacted, tool_chars = bounded_messages(request_history)
+                    request_tools = available_tools
                     if pending_reminder:
                         reminders.append(pending_reminder)
+                    if uses_reason_codes and turn > 1:
+                        reminders.append(
+                            "Khi ghi mã lý do, dùng nguyên văn mã của trường hợp tương ứng trong quy định. "
+                            "Đọc lại quy định nếu chỉ còn tên hoặc số điều khoản trong ngữ cảnh."
+                        )
                     if review_now:
                         reminders.append(OUTPUT_REVIEW)
-                    if expected_outputs and turn == max(2, self.max_turns // 2):
+                    if expected_outputs and not verified_outputs and (
+                        turn in {4, max(2, self.max_turns // 2)} or local_build and turn >= 6
+                    ):
                         reminders.append(
-                            "Đã tới giữa ngân sách lượt. Khi đã biết cấu trúc dữ liệu, ưu tiên viết và chạy "
-                            "script hoàn chỉnh để lưu tệp theo đề; dùng lượt sau để sửa nếu script báo lỗi."
+                            "Tệp đích cần tạo: " + ", ".join(expected_outputs) + ". "
+                            "Nếu đã có dữ liệu và quy tắc, chuyển sang script thực thi ngay. Script phải ghi tệp, "
+                            "mở lại để kiểm tra và in số liệu đối soát. Với nguồn còn thiếu, lấy các nguồn còn lại cùng lượt."
                         )
                     if remaining <= 2 or seconds_left <= 75:
                         reminders.append(
@@ -276,26 +360,30 @@ class MinimalAgent(BaseAgent):
                         )
                     if reminders:
                         request_messages[0] = {"role": "system", "content": " ".join([SYSTEM_PROMPT, *reminders])}
-                    completion_options = {}
+                    completion_options = {"timeout": min(100 if reasoning_effort else 60, max(1, seconds_left - 15))}
                     if thinking:
                         completion_options["extra_body"] = {"chat_template_kwargs": {"enable_thinking": True}}
                     if reasoning_effort:
                         completion_options["reasoning_effort"] = reasoning_effort
-                        completion_options["timeout"] = 100
                     if plan_now:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "record_rules"}}
                     elif build_now:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "build_json"}}
+                    elif write_due:
+                        request_tools = [*available_tools, output_writer_tool_for(expected_outputs)]
+                        completion_options["tool_choice"] = {"type": "function", "function": {"name": "write_outputs"}}
                     elif remaining == 0 and output_issues:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "run_shell"}}
+                    started = clock()
                     context.metadata["model_requests"] += 1
                     requests_by_model = context.metadata["requests_by_model"]
                     requests_by_model[request_model] = requests_by_model.get(request_model, 0) + 1
                     try:
                         response = await client.chat.completions.create(
-                            model=request_model, messages=request_messages, tools=available_tools, stream=False,
+                            model=request_model, messages=request_messages, tools=request_tools, stream=False,
                             parallel_tool_calls=True, temperature=0.7 if thinking else 0,
-                            max_tokens=8192 if thinking or reasoning_effort else 4096, **completion_options,
+                            max_tokens=8192 if thinking or reasoning_effort or recovering_response or execution_mode else 4096,
+                            **completion_options,
                         )
                     except (APIConnectionError, InternalServerError, RateLimitError) as error:
                         delay = retry_delay(error)
@@ -306,10 +394,20 @@ class MinimalAgent(BaseAgent):
                         add_step(trajectory, "system", "Lỗi gọi model.", extra={
                             "request": turn, "model": request_model, "phase": phase, "error_type": type(error).__name__,
                             "retry_in_sec": delay if retry else None,
+                            "model_duration_ms": round((clock() - started) * 1000),
                         })
                         if not retry:
                             context.metadata["stop_reason"] = "gateway_error"
+                            if verified_outputs:
+                                break  # Let Harbor grade outputs already stored in the container.
                             raise  # Let Harbor handle gateway failures after local retries are exhausted.
+                        if isinstance(error, APITimeoutError):
+                            recovering_timeout = True
+                            local_execution_without_reasoning |= local_build
+                            pending_reminder = (
+                                "Lời gọi model trước hết thời gian chờ. Dùng bước thực thi ngắn để tạo và kiểm tra "
+                                "đầu ra ngay với các dữ liệu đã đọc."
+                            )
                         context.metadata["gateway_retries"] += 1
                         write_trajectory(path, trajectory, context, api_key)
                         await asyncio.sleep(delay)
@@ -329,25 +427,33 @@ class MinimalAgent(BaseAgent):
                             "request": turn, "compacted_tool_results": compacted, "tool_context_chars": tool_chars,
                             "excluded_messages": len(messages) - len(request_history),
                             "output_review": review_now, "phase": phase,
+                            "model_duration_ms": round((clock() - started) * 1000),
+                            "reasoning_effort": reasoning_effort, "length_recovery": recovering_length,
+                            "timeout_recovery": recovering_timeout, "execution_without_reasoning": execution_mode,
                         },
                     )
                     write_trajectory(path, trajectory, context, api_key)
 
                     if choice is None or finish_reason in {"length", "content_filter"}:
-                        if finish_reason == "length" and remaining and not response_recovery_used:
-                            response_recovery_used = True
+                        if finish_reason == "length" and remaining and not recovering_length:
+                            recovering_length = True
+                            local_execution_without_reasoning |= local_build
                             pending_reminder = (
                                 "Phản hồi vừa rồi bị cắt và các lệnh trong đó chưa chạy. "
-                                "Hãy gửi lời gọi ngắn hơn hoặc chia script thành các bước có thể kiểm tra."
+                                "Dùng lượt này để thực thi: gọi công cụ với một script ngắn, ghi ngay đầu ra đã tính "
+                                "và in kết quả kiểm tra. Tách script lớn thành các phần có thể chạy và xác minh."
                             )
                             continue
                         context.metadata["stop_reason"] = "incomplete_response"
                         break
+                    recovering_length = False
+                    recovering_timeout = False
                     calls = [call for call in choice.message.tool_calls or [] if call.type == "function"]
                     if not calls:
                         if expected_outputs and not output_check_current:
                             output_issues = await inspect_outputs(environment, expected_outputs, json_requirements, context, trajectory)
                             output_check_current = True
+                            write_trajectory(path, trajectory, context, api_key)
                         if output_issues and remaining and not output_repair_used:
                             output_repair_used = True
                             messages.append({"role": "assistant", "content": content})
@@ -372,14 +478,37 @@ class MinimalAgent(BaseAgent):
                     })
                     step["tool_calls"] = []
                     step["observation"] = {"results": []}
+                    images = []
                     for call in calls:
                         started = clock()
-                        output_check_current = False
-                        arguments, result = await run_tool(
-                            environment, call.function, json_outputs=json_outputs, web_helper=web_helper,
-                            json_requirements=json_requirements, web_sources=web_sources,
-                        )
+                        if call.function.name in {"build_json", "run_shell", "write_outputs"}:
+                            output_check_current = False
+                            outputs_changed = True
+                        shell_call = call.function.name == "run_shell"
+                        if (
+                            local_build and shell_call and last_shell_arguments is not None
+                            and call.function.arguments == last_shell_arguments
+                        ):
+                            repeat_blocked = True
+                            arguments = json.loads(last_shell_arguments)
+                            result = {
+                                "ok": False, "error": "repeated_command",
+                                "message": "Lệnh này đã chạy thành công. Dùng kết quả đã có để tiến tới ghi và kiểm tra đầu ra.",
+                            }
+                        else:
+                            arguments, result = await run_tool(
+                                environment, call.function, expected_outputs=expected_outputs, json_outputs=json_outputs,
+                                web_helper=web_helper, json_requirements=json_requirements, web_sources=web_sources,
+                            )
+                            last_shell_arguments = call.function.arguments if shell_call and result.get("ok") else None
                         result["duration_ms"] = round((clock() - started) * 1000)
+                        if call.function.name == "view_image" and (encoded := result.pop("image_base64", None)):
+                            image_observed = True
+                            images.extend([
+                                {"type": "text", "text": f"Ảnh từ view_image {call.id}: {result['path']}, "
+                                 f"vùng {result['region'] or 'toàn ảnh'}."},
+                                {"type": "image_url", "image_url": {"url": f"data:{result['media_type']};base64,{encoded}"}},
+                            ])
                         if call.function.name == "run_shell":
                             truncation_streak = truncation_streak + 1 if result.get("truncated") else 0
                         if call.function.name == "read_web" and result.get("ok"):
@@ -404,6 +533,8 @@ class MinimalAgent(BaseAgent):
                         })
                         write_trajectory(path, trajectory, context, api_key)
                         messages.append({"role": "tool", "tool_call_id": call.id, "content": output})
+                    if images:
+                        messages.append({"role": "user", "content": images})
                 if expected_outputs and not output_check_current and deadline - clock() > 8:
                     await inspect_outputs(environment, expected_outputs, json_requirements, context, trajectory)
         except TimeoutError:

@@ -1,7 +1,9 @@
 """Self-contained reader sent to Harbor's Linux container through environment.exec."""
 
+EXCEL_DEPENDENCIES = "/tmp/vnpt-file-tools"
 
 READER_PROGRAM = r'''
+import base64
 import codecs
 import csv
 import importlib.util
@@ -27,7 +29,7 @@ LEGACY_ENCODINGS = {'tcvn3': 'TCVN', 'viscii': 'VISCII'}
 IMAGE_FORMATS = {'.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.tif': 'tiff',
                  '.tiff': 'tiff', '.bmp': 'bmp', '.webp': 'webp'}
 WORD_NAMESPACE = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
-DEPENDENCIES = Path('/tmp/vnpt-file-tools')
+DEPENDENCIES = Path('__EXCEL_DEPENDENCIES__')
 
 
 class ReadError(Exception):
@@ -106,7 +108,17 @@ def text_result(lines, start_line, max_lines, start_column=1):
             'next_column': end + 1 if truncated else None}
 
 
-def read_text(path, *, start_line=1, start_column=1, max_lines=50, encoding='utf-8-sig'):
+def read_text(path, *, start_line=1, start_column=1, max_lines=50, encoding='utf-8-sig', encodings=None):
+    if encodings:
+        candidates = []
+        for candidate in dict.fromkeys(encodings):
+            try:
+                sample = read_text(path, start_line=start_line, start_column=start_column,
+                                   max_lines=min(max_lines, 4), encoding=candidate)
+                candidates.append({'encoding': candidate, 'lines': [line[:250] for line in sample['lines']]})
+            except ReadError as error:
+                candidates.append({'encoding': candidate, 'error': error.code, 'message': str(error)})
+        return {'start_line': start_line, 'start_column': start_column, 'candidates': candidates}
     if encoding.casefold() == 'hex':
         lines = [line.hex(' ') for line in path.read_bytes().split(b'\n')]
     else:
@@ -222,26 +234,84 @@ def ensure_ocr(language):
     execute([*apt, 'install', '-y', '--no-install-recommends', *packages], timeout=34, purpose='dependency_unavailable')
 
 
-def image_text(path, language, psm, region=None):
+def image_text(path, language, psm, region=None, *, adaptive=False, characters=None):
     image_format = IMAGE_FORMATS.get(path.suffix.lower())
     if image_format is None:
         raise ReadError('unsupported_format', 'ocr_image hỗ trợ PNG, JPEG, TIFF, BMP và WebP.')
     ensure_ocr(language)
     command = ['tesseract', str(path), 'stdout', '-l', language, '--psm', str(psm)]
-    if region is None:
+    if characters:
+        command.extend(['-c', f'tessedit_char_whitelist={characters}'])
+    if region is None and not adaptive:
         return execute(command, timeout=25)
-    x, y, width, height = region
     with tempfile.TemporaryDirectory(prefix='vnpt-ocr-', dir='/tmp') as temporary:
         crop = Path(temporary) / 'crop.png'
-        execute(['convert', f'{image_format}:-[0]', '-crop', f'{width}x{height}+{x}+{y}', '+repage', str(crop)],
-                timeout=10, stdin=path.read_bytes())
+        render = ['convert', f'{image_format}:-[0]']
+        if region:
+            x, y, width, height = region
+            render.extend(['-crop', f'{width}x{height}+{x}+{y}', '+repage',
+                           '-resize', display_geometry(width, height, zoom=3)])
+        if adaptive:
+            render.extend(['-colorspace', 'Gray', '-lat', '31x31+3%'])
+        execute([*render, str(crop)], timeout=10, stdin=path.read_bytes())
         command[1] = str(crop)
         return execute(command, timeout=25)
 
 
-def ocr_image(path, *, language='vie+eng', psm=3, region=None, start_line=1, max_lines=50):
-    text = image_text(path, language, psm, region)
+def ocr_image(path, *, language='vie+eng', psm=3, region=None, adaptive=False, characters=None,
+              start_line=1, max_lines=50):
+    text = image_text(path, language, psm, region, adaptive=adaptive, characters=characters)
     return {'language': language, **text_result(text.splitlines(), start_line, max_lines)}
+
+
+def display_geometry(width, height, *, zoom):
+    scale = min(zoom, 2000 / max(width, height))
+    return f'{max(1, round(width * scale))}x{max(1, round(height * scale))}'
+
+
+def view_image(path, *, region=None, enhance=False, adaptive=False):
+    image_format = IMAGE_FORMATS.get(path.suffix.lower())
+    if image_format is None:
+        raise ReadError('unsupported_format', 'view_image hỗ trợ PNG, JPEG, TIFF, BMP và WebP.')
+    converter = shutil.which('magick') or shutil.which('convert')
+    if converter is None:
+        raise ReadError('dependency_unavailable', 'Cần ImageMagick để chuẩn bị ảnh.')
+    source = path.read_bytes()
+    command = [converter, '-limit', 'memory', '128MiB', '-limit', 'disk', '256MiB',
+               f'{image_format}:-[0]', '-auto-orient']
+    dimensions = execute([*command, '-format', '%w %h', 'info:'], stdin=source)
+    width, height = map(int, dimensions.split())
+    if region:
+        x, y, crop_width, crop_height = region
+        if x + crop_width > width or y + crop_height > height:
+            raise ReadError('region_out_of_range', f'Vùng phải nằm trong ảnh {width} x {height}.')
+        command.extend(['-crop', f'{crop_width}x{crop_height}+{x}+{y}', '+repage'])
+    else:
+        crop_width, crop_height = width, height
+    command.extend(['-resize', display_geometry(crop_width, crop_height, zoom=3 if region else 1),
+                    '-background', 'white', '-alpha', 'remove'])
+    if enhance:
+        command.extend(['-colorspace', 'Gray', '-contrast-stretch', '0.5%x0.5%'])
+    if adaptive:
+        command.extend(['-colorspace', 'Gray', '-lat', '31x31+3%'])
+
+    result = subprocess.run(
+        [*command, 'png:-'],
+        input=source, capture_output=True, timeout=20, check=False,
+    )
+    media_type = 'image/png'
+    if not result.returncode and len(result.stdout) > 2_000_000:
+        result = subprocess.run(
+            [*command, '-sampling-factor', '4:4:4', '-quality', '95', 'jpeg:-'],
+            input=source, capture_output=True, timeout=20, check=False,
+        )
+        media_type = 'image/jpeg'
+    if result.returncode or not result.stdout:
+        raise ReadError('read_failed', result.stderr.decode('utf-8', 'replace')[-400:] or 'Không chuyển được ảnh.')
+    if len(result.stdout) > 2_000_000:
+        raise ReadError('image_too_large', 'Ảnh vượt 2 MB. Chọn một vùng nhỏ hơn.')
+    return {'size': [width, height], 'region': region, 'enhanced': enhance, 'adaptive': adaptive, 'media_type': media_type,
+            'image_base64': base64.b64encode(result.stdout).decode('ascii')}
 
 
 def read_document(path, *, page=1, max_pages=1, start_line=1, max_lines=50, ocr=False, language='vie+eng'):
@@ -274,7 +344,7 @@ def read_document(path, *, page=1, max_pages=1, start_line=1, max_lines=50, ocr=
 
 
 READERS = {'read_text': read_text, 'read_table': read_table,
-           'read_document': read_document, 'ocr_image': ocr_image}
+           'read_document': read_document, 'ocr_image': ocr_image, 'view_image': view_image}
 
 
 def main(tool, arguments):
@@ -294,4 +364,4 @@ def main(tool, arguments):
 
 if __name__ == '__main__':
     main(sys.argv[1], json.loads(sys.argv[2]))
-'''
+'''.replace('__EXCEL_DEPENDENCIES__', EXCEL_DEPENDENCIES)

@@ -15,6 +15,9 @@ LINES = {
 ENCODING = {"type": "string", "minLength": 1, "maxLength": 40,
             "description": "Mặc định UTF-8. Có thể chọn cp1258, tcvn3, viscii hoặc encoding văn bản khác."}
 LANGUAGE = {"type": "string", "enum": ["vie+eng", "vie", "eng"], "description": "Mặc định vie+eng."}
+REGION = {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 20_000},
+          "minItems": 4, "maxItems": 4, "description": "Vùng [x, y, chiều rộng, chiều cao] tính bằng pixel."}
+ADAPTIVE = {"type": "boolean", "description": "Lọc nền cục bộ khi chữ mờ hoặc nền có độ sáng không đều."}
 
 
 def file_tool(name, description, properties):
@@ -35,8 +38,10 @@ def file_tool(name, description, properties):
 
 FILE_TOOLS = [
     file_tool("read_text", "Đọc văn bản như TXT, JSON, JSONL, Markdown hoặc log theo số dòng. "
-              "Tiếp tục bằng next_line hoặc next_column nếu dòng dài. encoding=hex trả byte theo từng dòng.", {
+              "Tiếp tục bằng next_line hoặc next_column nếu dòng dài. encoding=hex trả byte theo từng dòng. "
+              "Dùng encodings để so mẫu theo nhiều bảng mã trong cùng một lượt.", {
                   **LINES, "encoding": ENCODING,
+                  "encodings": {"type": "array", "items": ENCODING, "minItems": 2, "maxItems": 6},
                   "start_column": {"type": "integer", "minimum": 1, "maximum": 32_000_000},
               }),
     file_tool("read_table", "Đọc CSV, TSV, XLSX hoặc XLSM theo hàng và cột, bắt đầu từ 1. "
@@ -61,10 +66,18 @@ FILE_TOOLS = [
               }),
     file_tool("ocr_image", "Nhận dạng chữ từ PNG, JPEG, TIFF, BMP hoặc WebP. Có thể cắt vùng ảnh trước khi đọc.", {
         **LINES, "language": LANGUAGE,
-        "psm": {"type": "integer", "enum": [3, 6, 11],
-                "description": "Bố cục tự động (3, mặc định), một khối chữ (6) hoặc chữ rải rác (11)."},
-        "region": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 20_000},
-                   "minItems": 4, "maxItems": 4, "description": "Vùng [x, y, chiều rộng, chiều cao] tính bằng pixel."},
+        "psm": {"type": "integer", "enum": [3, 6, 7, 8, 11, 13],
+                "description": "Tự động (3), một khối (6), một dòng (7 hoặc 13), một từ (8), chữ rải rác (11)."},
+        "region": REGION,
+        "adaptive": ADAPTIVE,
+        "characters": {"type": "string", "minLength": 1, "maxLength": 80,
+                       "description": 'Chỉ OCR các ký tự này, ví dụ "0123456789/.-" cho vùng chứa một ngày.'},
+    }),
+    file_tool("view_image", "Xem trực tiếp ảnh gốc hoặc vùng cần đọc. Ưu tiên công cụ này cho bảng ảnh, "
+              "chữ mờ, số nhỏ, cột số lượng và dấu ✓/✗. Vùng cắt được phóng to, tọa độ theo ảnh gốc.", {
+        "region": REGION,
+        "enhance": {"type": "boolean", "description": "Tăng tương phản khi ảnh mờ. Mặc định false."},
+        "adaptive": ADAPTIVE,
     }),
 ]
 FILE_TOOL_PROPERTIES = {tool["function"]["name"]: tool["function"]["parameters"]["properties"] for tool in FILE_TOOLS}
@@ -98,6 +111,8 @@ async def run_file_tool(environment, name, arguments):
             return tool_error("invalid_arguments", f"Giá trị không hợp lệ cho {key}.")
     if "region" in arguments and min(arguments["region"][2:]) == 0:
         return tool_error("invalid_arguments", "Chiều rộng và chiều cao của vùng OCR phải lớn hơn 0.")
+    if "encoding" in arguments and "encodings" in arguments:
+        return tool_error("invalid_arguments", "Chọn encoding để đọc hoặc encodings để so mẫu.")
 
     command = shlex.join(["python3", "-X", "utf8", "-c", READER_PROGRAM, name, json.dumps(arguments)])
     try:

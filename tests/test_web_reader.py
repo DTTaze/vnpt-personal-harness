@@ -1,6 +1,10 @@
 import unittest
+from email.message import Message
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.error import URLError
 from urllib.request import Request
+from unittest.mock import patch
 
 from personal_harness.web_reader import WEB_READER_PROGRAM
 
@@ -38,3 +42,38 @@ class WebReaderTests(unittest.TestCase):
             handler.redirect_request(request, None, 302, '', {}, 'https://different.test/target')
         redirected = handler.redirect_request(request, None, 302, '', {}, 'https://example.test/target')
         self.assertEqual(redirected.get_header('Cookie'), 'session=test-value')
+
+    def test_parse_form_exposes_submission_schema_without_logging_field_values(self):
+        html = (
+            "<form method='post' action='send'><input name='target' required>"
+            "<input type='hidden' name='nonce' value='test-token'>"
+            "<textarea name='body'></textarea><input disabled name='unused'></form>"
+        )
+        parsed = self.reader['parse_page'](html, 'https://example.test/mail/')
+
+        self.assertEqual(parsed['forms'], [{
+            'url': 'https://example.test/mail/send', 'method': 'POST',
+            'fields': [
+                {'name': 'target', 'type': 'input', 'required': True},
+                {'name': 'nonce', 'type': 'hidden'},
+                {'name': 'body', 'type': 'textarea'},
+            ],
+        }])
+
+    def test_download_keeps_pdf_suffix_and_rejects_html_login_page(self):
+        url = 'https://example.test/attachment'
+        headers = Message()
+        headers['Content-Type'] = 'application/pdf'
+        with TemporaryDirectory() as directory:
+            path = Path(directory)
+            with patch.dict(self.reader, {'get': lambda *args: (b'%PDF-1.4', url, headers)}):
+                result = self.reader['read_pages']([url], None, path, download=True)
+            downloaded = Path(result['pages'][0]['file_path'])
+            self.assertEqual(downloaded.suffix, '.pdf')
+            self.assertEqual(downloaded.read_bytes(), b'%PDF-1.4')
+
+            headers.replace_header('Content-Type', 'text/html')
+            with patch.dict(self.reader, {'get': lambda *args: (b'<form>login</form>', url, headers)}):
+                result = self.reader['read_pages']([url], None, path, download=True)
+            self.assertFalse(result['ok'])
+            self.assertNotIn('file_path', result['pages'][0])

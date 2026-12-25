@@ -26,6 +26,7 @@ htmlcov/
 *.key
 
 # Harness data, runs, and submissions
+/.harness-runs/
 data/
 models/
 jobs/

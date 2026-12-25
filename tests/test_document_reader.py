@@ -5,6 +5,19 @@ from unittest.mock import Mock
 from personal_harness.container_reader import READER_PROGRAM
 
 
+class TextReaderTests(unittest.TestCase):
+    def test_encoding_comparison_keeps_samples_when_one_candidate_fails(self):
+        reader = {"__name__": "test_reader"}
+        exec(READER_PROGRAM, reader)
+        path = Mock()
+        path.read_bytes.return_value = "Cà phê".encode("cp1258")
+
+        result = reader["read_text"](path, encodings=["utf-8", "cp1258"])
+
+        self.assertEqual(result["candidates"][0]["error"], "decode_failed")
+        self.assertEqual(result["candidates"][1], {"encoding": "cp1258", "lines": ["Cà phê"]})
+
+
 class DocumentReaderTests(unittest.TestCase):
     def test_pdf_page_range_stops_at_end_and_reports_next_page(self):
         reader = {"__name__": "test_reader"}

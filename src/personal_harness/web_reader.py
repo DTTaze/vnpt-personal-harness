@@ -4,6 +4,7 @@
 WEB_READER_PROGRAM = r'''
 import json
 from html.parser import HTMLParser
+from mimetypes import guess_extension
 from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import urljoin, urlsplit
@@ -40,12 +41,26 @@ class PageParser(HTMLParser):
         self.text = []
         self.anchor = None
         self.ignored = None
+        self.forms = []
+        self.form = None
 
     def handle_starttag(self, tag, attrs):
         if tag in ('script', 'style', 'template'):
             self.ignored = tag
         if self.ignored:
             return
+        if tag == 'form':
+            attributes = dict(attrs)
+            self.form = {'url': urljoin(self.url, attributes.get('action') or self.url),
+                         'method': (attributes.get('method') or 'GET').upper(), 'fields': []}
+            self.forms.append(self.form)
+        elif self.form is not None and tag in ('input', 'select', 'textarea', 'button'):
+            attributes = dict(attrs)
+            if attributes.get('name') and 'disabled' not in attributes:
+                field = {'name': attributes['name'], 'type': attributes.get('type') or tag}
+                if 'required' in attributes:
+                    field['required'] = True
+                self.form['fields'].append(field)
         if tag == 'table':
             table = {'headers': [], 'rows': [], 'row_links': []}
             self.tables.append(table)
@@ -87,6 +102,8 @@ class PageParser(HTMLParser):
             link = {'url': href, 'text': clean(parts)}
             (current['links'] if current is not None and current['row'] is not None else self.links).append(link)
             self.anchor = None
+        if tag == 'form':
+            self.form = None
         if not self.stack:
             return
         current = self.stack[-1]
@@ -111,11 +128,11 @@ def parse_page(html, url):
     parser.close()
     for table in parser.tables:
         table['row_count'] = len(table['rows'])
-    return {'url': url, 'text': clean(parser.text), 'links': parser.links, 'tables': parser.tables}
+    return {'url': url, 'text': clean(parser.text), 'links': parser.links, 'tables': parser.tables,
+            'forms': parser.forms}
 
 
-def fetch_page(url, cookie_file=None):
-    """Fetch a task URL with GET and return text, links and complete parsed tables."""
+def get(url, cookie_file=None):
     origin(url)
     headers = {}
     if cookie_file:
@@ -132,35 +149,68 @@ def fetch_page(url, cookie_file=None):
         body = response.read(MAX_BODY_BYTES + 1)
         if len(body) > MAX_BODY_BYTES:
             raise ValueError('HTTP response vượt 8 MiB.')
-        html = body.decode(response.headers.get_content_charset() or 'utf-8', errors='replace')
-        return parse_page(html, response.url)
+        return body, response.url, response.headers
+
+
+def fetch_page(url, cookie_file=None):
+    """Fetch a task URL with GET and return text, links, forms and complete parsed tables."""
+    body, final_url, headers = get(url, cookie_file)
+    if not headers.get_content_type() in ('text/html', 'application/xhtml+xml', 'text/plain'):
+        raise ValueError('Phản hồi là tệp. Dùng read_web với download=true để lưu tệp.')
+    html = body.decode(headers.get_content_charset() or 'utf-8', errors='replace')
+    return parse_page(html, final_url)
+
+
+def download_file(url, cookie_file, directory, index):
+    body, final_url, headers = get(url, cookie_file)
+    mime = headers.get_content_type()
+    if mime in ('text/html', 'application/xhtml+xml') or not body:
+        raise ValueError('URL trả HTML hoặc dữ liệu rỗng. Kiểm tra link và cookie phiên.')
+    suffix = Path(urlsplit(final_url).path).suffix.lower()
+    if not (1 < len(suffix) <= 10 and suffix[1:].isalnum()):
+        suffix = guess_extension(mime) or '.bin'
+    if (suffix == '.pdf' or mime == 'application/pdf') and not body.startswith(b'%PDF-'):
+        raise ValueError('Tệp tải về không có tiêu đề PDF hợp lệ.')
+    if mime == 'application/pdf':
+        suffix = '.pdf'
+    path = directory / f'attachment-{index}{suffix}'
+    path.write_bytes(body)
+    return {'url': final_url, 'file_path': str(path), 'content_type': mime, 'bytes': len(body)}
 
 
 def summarize(page, path):
+    def summarize_table(index, table):
+        rows = table['rows']
+        shown = 8 if len(rows) <= 8 and len(table['headers']) <= 10 else 2
+        return {'index': index, 'headers': [value[:120] for value in table['headers'][:16]],
+                'row_count': table['row_count'],
+                'sample_rows': [[value[:110] for value in row[:16]] for row in rows[:shown]],
+                'first_row_links': table['row_links'][0][:3] if rows else [],
+                'sample_row_links': [links[:3] for links in table['row_links'][:shown]]}
+
     return {
-        'url': page['url'], 'data_path': str(path), 'text': page['text'][:450],
+        'url': page['url'], 'data_path': str(path), 'text': page['text'][:1000],
         'links': [{'url': link['url'][:250], 'text': link['text'][:100]} for link in page['links'][:12]],
-        'tables': [
-            {'index': index, 'headers': [value[:120] for value in table['headers'][:16]],
-             'row_count': table['row_count'],
-             'sample_rows': [[value[:110] for value in row[:16]] for row in table['rows'][:2]],
-             'first_row_links': table['row_links'][0][:3] if table['row_links'] else []}
-            for index, table in enumerate(page['tables'][:6])
-        ],
+        'forms': [{**form, 'fields': form['fields'][:16]} for form in page['forms'][:6]],
+        'tables': [summarize_table(index, table) for index, table in enumerate(page['tables'][:6])],
     }
 
 
-def read_pages(urls, cookie_file, directory):
+def read_pages(urls, cookie_file, directory, download=False):
     if cookie_file and len({origin(url) for url in urls}) != 1:
         raise ValueError('Nhóm URL có cookie_file phải cùng origin.')
     pages = []
     for index, url in enumerate(urls, 1):
         try:
-            page = fetch_page(url, cookie_file)
-            path = directory / f'page-{index}.json'
-            path.write_text(json.dumps(page, ensure_ascii=False), encoding='utf-8')
-            pages.append(summarize(page, path))
+            if download:
+                pages.append(download_file(url, cookie_file, directory, index))
+            else:
+                page = fetch_page(url, cookie_file)
+                path = directory / f'page-{index}.json'
+                path.write_text(json.dumps(page, ensure_ascii=False), encoding='utf-8')
+                pages.append(summarize(page, path))
         except (OSError, ValueError, LookupError) as error:
             pages.append({'url': url, 'error': type(error).__name__, 'message': str(error)[:500]})
-    return {'ok': any('data_path' in page for page in pages), 'pages': pages, 'helper_dir': str(directory)}
+    return {'ok': any('data_path' in page or 'file_path' in page for page in pages),
+            'pages': pages, 'helper_dir': str(directory)}
 '''

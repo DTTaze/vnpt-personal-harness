@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 from harbor.models.agent.context import AgentContext
-from openai import RateLimitError
+from openai import APITimeoutError, RateLimitError
 
 from personal_harness.minimal_harness import MinimalAgent, bounded_messages, solving_messages
 from personal_harness.tool_runtime import json_output_requirements, json_tool_for, output_paths, run_shell, run_tool
@@ -72,6 +72,22 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(compacted[2]["tool_call_id"], "0")
         self.assertEqual(len(messages[2]["content"]), 5000)
 
+    def test_context_keeps_short_policy_document_before_large_shell_output(self):
+        messages = [{"role": "system", "content": "instructions"}]
+        for number, name in enumerate(("read_document", *("run_shell",) * 5)):
+            call_id = str(number)
+            messages.extend([
+                {"role": "assistant", "tool_calls": [{"id": call_id, "function": {"name": name}}]},
+                {"role": "tool", "tool_call_id": call_id, "content": "policy" if number == 0 else "x" * 5000},
+            ])
+        messages[2]["content"] = "policy" * 600
+
+        compacted, _, size = bounded_messages(messages)
+
+        self.assertEqual(compacted[2], messages[2])
+        self.assertLess(len(compacted[4]["content"]), len(messages[4]["content"]))
+        self.assertLessEqual(size, 24_000)
+
     def test_solving_context_keeps_source_and_rule_observations(self):
         messages = [{"role": "system", "content": "instructions"}, {"role": "user", "content": "task"}]
         for name in ("read_document", "run_shell", "record_rules", "build_json"):
@@ -92,6 +108,21 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         call = SimpleNamespace(name="record_rules", arguments=json.dumps(rules))
         _, result = await run_tool(None, call, json_outputs=(path,), json_requirements={path: ("total",)})
         self.assertEqual(result, {"ok": True, "rules": rules})
+
+    async def test_output_writer_checks_files_even_when_a_script_exits_successfully(self):
+        path = "/app/output/report.csv"
+        results = [{"path": path, "status": "missing_file"}]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout="diagnostics only", stderr=""),
+            SimpleNamespace(return_code=0, stdout=json.dumps(results)),
+        ]))
+        call = SimpleNamespace(name="write_outputs", arguments='{"command":"echo diagnostics only"}')
+
+        _, result = await run_tool(environment, call, expected_outputs=[path])
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "output_incomplete")
+        self.assertEqual(result["output_checks"], results)
 
     def test_logging_masks_credentials(self):
         value = "session=app-cookie, Authorization: Bearer shared-token, key=team-secret"
@@ -123,7 +154,8 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
             finish_reason=finish_reason, message=SimpleNamespace(content=content, tool_calls=tool_calls),
         )])
 
-    async def run_agent(self, responses, environment, *, turns, instruction, model="test/model", specialist=None):
+    async def run_agent(self, responses, environment, *, turns, instruction,
+                        model="vnptai-hackathon-2026/v-flash", specialist=None):
         client = MagicMock()
         client.__aenter__.return_value = client
         client.chat.completions.create = AsyncMock(side_effect=responses)
@@ -151,21 +183,49 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
         )))
         requests, trace = await self.run_agent(
             [self.response(), self.response()], environment, turns=8,
-            instruction=f"Ghi `{path}`.", specialist="team/v-pro",
+            instruction=f"Ghi `{path}`.", specialist="vnptai-hackathon-2026/v-pro",
         )
 
-        self.assertEqual([request.kwargs["model"] for request in requests.await_args_list], ["test/model", "team/v-pro"])
+        self.assertEqual([request.kwargs["model"] for request in requests.await_args_list],
+                         ["vnptai-hackathon-2026/v-flash", "vnptai-hackathon-2026/v-pro"])
         self.assertEqual(requests.await_args.kwargs["reasoning_effort"], "medium")
-        self.assertEqual(trace["extra"]["run_metadata"]["requests_by_model"], {"test/model": 1, "team/v-pro": 1})
+        self.assertEqual(trace["extra"]["run_metadata"]["requests_by_model"],
+                         {"vnptai-hackathon-2026/v-flash": 1, "vnptai-hackathon-2026/v-pro": 1})
 
     async def test_swift_requests_use_the_gateway_thinking_option(self):
         requests, trace = await self.run_agent(
-            [self.response()], SimpleNamespace(), turns=1, instruction="Đọc dữ liệu.", model="team/v-swift",
+            [self.response()], SimpleNamespace(), turns=1, instruction="Đọc dữ liệu.", model="vnptai-hackathon-2026/v-swift",
         )
 
         self.assertEqual(requests.await_args.kwargs["extra_body"], {"chat_template_kwargs": {"enable_thinking": True}})
         self.assertEqual(requests.await_args.kwargs["max_tokens"], 8192)
         self.assertTrue(trace["extra"]["run_metadata"]["enable_thinking"])
+
+    async def test_image_reaches_specialist_without_being_written_to_trajectory(self):
+        call = MagicMock(id="image-call", type="function")
+        call.function.name = "view_image"
+        call.function.arguments = '{"path":"/app/input/image.png"}'
+        call.model_dump.return_value = {"id": call.id, "type": "function", "function": {
+            "name": call.function.name, "arguments": call.function.arguments,
+        }}
+        image = "base64-test-image"
+        result = SimpleNamespace(return_code=0, stdout=json.dumps({
+            "ok": True, "path": "/app/input/image.png", "region": None,
+            "media_type": "image/png", "image_base64": image,
+        }))
+        environment = SimpleNamespace(exec=AsyncMock(return_value=result))
+        requests, trace = await self.run_agent(
+            [self.response(tool_calls=[call]), self.response()], environment,
+            turns=2, instruction="Đọc ảnh.", specialist="vnptai-hackathon-2026/v-pro",
+        )
+
+        request = requests.await_args.kwargs
+        self.assertEqual(request["model"], "vnptai-hackathon-2026/v-pro")
+        self.assertEqual([message["role"] for message in request["messages"]],
+                         ["system", "user", "assistant", "tool", "user"])
+        self.assertEqual(request["messages"][-1]["content"][-1]["image_url"]["url"],
+                         f"data:image/png;base64,{image}")
+        self.assertNotIn(image, json.dumps(trace))
 
     async def test_agent_gets_one_chance_to_repair_missing_output(self):
         path = "/app/output/report.json"
@@ -207,7 +267,74 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(trace["extra"]["run_metadata"]["gateway_retries"], 1)
         self.assertEqual(trace["extra"]["run_metadata"]["model_requests"], 3)
         self.assertIn("chưa chạy", requests.await_args_list[-1].kwargs["messages"][0]["content"])
+        self.assertNotIn("extra_body", requests.await_args.kwargs)
+        self.assertEqual(requests.await_args.kwargs["max_tokens"], 8192)
         self.assertEqual(sum(message["role"] == "system" for message in requests.await_args.kwargs["messages"]), 1)
+
+    async def test_local_work_disables_reasoning_after_a_gateway_timeout(self):
+        path = "/app/output/report.json"
+        error = APITimeoutError(request=httpx.Request("POST", "https://example.invalid"))
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout=json.dumps([{"path": path, "status": "missing_file"}]),
+        )))
+        with patch("personal_harness.minimal_harness.retry_delay", return_value=0):
+            requests, trace = await self.run_agent(
+                [error, self.response(), self.response()], environment, turns=3,
+                instruction=f"Ghi `{path}`.", model="vnptai-hackathon-2026/v-pro",
+            )
+
+        self.assertEqual(requests.await_args_list[0].kwargs["reasoning_effort"], "low")
+        for request in requests.await_args_list[1:]:
+            self.assertNotIn("reasoning_effort", request.kwargs)
+            self.assertEqual(request.kwargs["max_tokens"], 8192)
+        self.assertEqual(trace["extra"]["run_metadata"]["gateway_retries"], 1)
+
+    async def test_gateway_error_after_outputs_exist_allows_harbor_to_grade(self):
+        path = "/app/output/report.json"
+        response = httpx.Response(429, request=httpx.Request("POST", "https://example.invalid"))
+        error = RateLimitError("temporarily unavailable", response=response, body=None)
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout=json.dumps([{"path": path, "status": "ok"}]),
+        )))
+        with patch("personal_harness.minimal_harness.retry_delay", return_value=1000):
+            _, trace = await self.run_agent(
+                [self.response(), error], environment, turns=6, instruction=f"Ghi `{path}`.",
+            )
+
+        self.assertEqual(trace["extra"]["run_metadata"]["stop_reason"], "gateway_error")
+        self.assertEqual(trace["extra"]["run_metadata"]["output_checks"], [{"path": path, "status": "ok"}])
+
+    async def test_repeated_local_probe_moves_to_output_writer(self):
+        path = "/app/output/report.csv"
+
+        def function_call(call_id, name, command):
+            call = MagicMock(id=call_id, type="function")
+            call.function.name = name
+            call.function.arguments = json.dumps({"command": command})
+            call.model_dump.return_value = {"id": call_id, "type": "function", "function": {
+                "name": name, "arguments": call.function.arguments,
+            }}
+            return call
+
+        def check(status):
+            return SimpleNamespace(return_code=0, stdout=json.dumps([{"path": path, "status": status}]))
+
+        successful_shell = SimpleNamespace(return_code=0, stdout="", stderr="")
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            check("missing_file"), successful_shell, check("missing_file"), check("missing_file"),
+            successful_shell, check("ok"), check("ok"),
+        ]))
+        requests, trace = await self.run_agent([
+            self.response(tool_calls=[function_call("probe", "run_shell", "probe input")]),
+            self.response(tool_calls=[function_call("repeat", "run_shell", "probe input")]),
+            self.response(tool_calls=[function_call("write", "write_outputs", "write output")]),
+            self.response(),
+        ], environment, turns=5, instruction=f"Ghi `{path}`.")
+
+        commands = [call.args[0] for call in environment.exec.await_args_list]
+        self.assertEqual(sum("probe input" in command for command in commands), 1)
+        self.assertEqual(requests.await_args_list[2].kwargs["tool_choice"]["function"]["name"], "write_outputs")
+        self.assertEqual(trace["extra"]["run_metadata"]["output_checks"], [{"path": path, "status": "ok"}])
 
     async def test_last_request_checks_for_missing_output_before_asking_the_model(self):
         path = "/app/output/report.json"

@@ -4,16 +4,18 @@ Harness cá nhân cho VNPT AI Hackathon 2026 Track 2. `MinimalAgent` đọc dữ
 
 | Công cụ | Vai trò |
 | --- | --- |
-| `read_text` | Văn bản, JSON, Markdown và log theo dòng. Hỗ trợ đọc tiếp dòng dài và xem byte dạng hex. |
+| `read_text` | Văn bản, JSON, Markdown và log theo dòng. Hỗ trợ dòng dài, byte dạng hex và so mẫu theo nhiều bảng mã. |
 | `read_table` | CSV, TSV, XLSX và XLSM theo hàng, cột và sheet. Hỗ trợ chọn encoding và dấu phân cách cho CSV/TSV. |
 | `read_document` | PDF theo trang và DOCX theo dòng. `max_pages` đọc theo nhóm trang PDF có lớp chữ. OCR đọc từng trang. |
-| `ocr_image` | Chữ tiếng Việt và tiếng Anh trong PNG, JPEG, TIFF, BMP và WebP. Có thể chỉ định vùng ảnh. |
-| `read_web` | Gửi GET tới trang của task, trả liên kết và mẫu bảng. Bảng đầy đủ được lưu trong `/tmp` để script xử lý. |
+| `ocr_image` | Đọc chữ tiếng Việt và tiếng Anh trong ảnh. Có thể chọn vùng, lọc nền và giới hạn ký tự cần nhận dạng. |
+| `view_image` | Gửi ảnh hoặc vùng ảnh đã phóng to đến model VNPT, với tùy chọn tăng tương phản và lọc nền. Trajectory ghi đường dẫn và vùng đã xem. |
+| `read_web` | Gửi GET theo nhóm tới dịch vụ task để lấy văn bản, liên kết, form và mẫu bảng. `download=true` tải tệp đính kèm. Bảng đầy đủ và tệp tải về nằm trong `/tmp`. |
 | `record_rules` | Ghi quy tắc tính cho từng khóa JSON khi đề liệt kê rõ các khóa. |
 | `build_json` | Chạy script Python do model viết và lưu biến `result` vào tệp JSON theo đề. Kiểm tra các khóa được khai báo rõ trước khi ghi. |
+| `write_outputs` | Chạy script ghi các tệp đích và kiểm tra ngay trong container khi bài xử lý tệp cần chuyển từ khảo sát sang ghi kết quả. |
 | `run_shell` | Chạy lệnh và script trong container. Kết quả trả mã thoát, thời lượng và mẫu đầu ra có giới hạn kích thước. |
 
-Các công cụ đọc tệp trong `/app` hoặc `/tmp` của container. PDF dùng Poppler có sẵn trong image nền. Khi thiếu `openpyxl` hoặc Tesseract, công cụ tương ứng thử cài trong container nếu môi trường cho phép. Nếu cài thất bại, công cụ trả lỗi phụ thuộc để agent có thể đổi cách xử lý.
+Các công cụ đọc tệp trong `/app` hoặc `/tmp` của container. PDF dùng Poppler và `view_image` dùng ImageMagick. Khi thiếu `openpyxl` hoặc Tesseract, công cụ tương ứng thử cài trong container nếu môi trường cho phép. `run_shell` và `build_json` dùng lại bản `openpyxl` do `read_table` đã cài.
 
 ## Cài đặt
 
@@ -25,14 +27,16 @@ python -m pip install -e .
 
 ## Chạy toàn bộ example
 
-Từ thư mục gốc của starter kit, cấu hình gateway theo hướng dẫn của ban tổ chức rồi chạy toàn bộ `tasks/examples`.
+Từ thư mục gốc của starter kit, cấu hình gateway theo hướng dẫn của ban tổ chức, đặt V Swift đứng đầu `VNPTAI_MODELS` và thêm V Pro vào danh sách. Chạy toàn bộ `tasks/examples` tuần tự với cấu hình xác minh.
 
 ```bash
-track2 run -p tasks/examples --agent-import-path personal_harness.minimal_harness:MinimalAgent
+LITELLM_LOCAL_MODEL_COST_MAP=True track2 run -p tasks/examples \
+  --agent-import-path personal_harness.minimal_harness:MinimalAgent -n 1 \
+  --ak max_turns=24 --ak specialist_model=vnptai-hackathon-2026/v-pro
 ```
 
-Có thể đổi số lượt gọi model cho một job bằng `--ak max_turns=20`. Harbor dựng container và chạy verifier ở các pha riêng. [Kết quả thử các ngưỡng](BASELINE.md#thử-tăng-giới-hạn-lượt-gọi-model)
+Agent mặc định có 16 lượt gọi nếu bỏ `--ak max_turns`. Harbor dựng container và chạy verifier ở các pha riêng. [Kết quả các lần thử](EXPERIMENT.md)
 
 Agent dùng cấu hình gateway do Harbor cung cấp và danh sách model trong `VNPTAI_MODELS`. Harbor lưu điểm trong `jobs/<tên job>/result.json` và ghi `agent/trajectory.json` trong thư mục của mỗi lượt chạy.
 
-Có thể đặt `--ak specialist_model=vnptai-hackathon-2026/v-pro` để dùng V Pro từ khi lượt chạy chuyển sang lập quy tắc, viết script JSON hoặc đối soát đầu ra. Model chính phụ trách các lượt trước khi chuyển giao. Model bổ sung phải có trong `VNPTAI_MODELS`. Ngân sách lượt gọi áp dụng chung, kể cả các lần thử lại, và trajectory ghi model cùng lượng token của từng lượt.
+Có thể đặt `--ak specialist_model=vnptai-hackathon-2026/v-pro` để chuyển sang V Pro sau khi xem ảnh, khi cần triển khai với dữ liệu đã khảo sát hoặc khi đối soát. Model bổ sung phải có trong `VNPTAI_MODELS`. Ngân sách lượt gọi tính cả các lần thử lại. Trajectory ghi model, thời gian và số token của từng phản hồi, cùng kết quả kiểm tra tệp trong container.

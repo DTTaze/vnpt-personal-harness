@@ -244,7 +244,7 @@ def ocr_image(path, *, language='vie+eng', psm=3, region=None, start_line=1, max
     return {'language': language, **text_result(text.splitlines(), start_line, max_lines)}
 
 
-def read_document(path, *, page=1, start_line=1, max_lines=50, ocr=False, language='vie+eng'):
+def read_document(path, *, page=1, max_pages=1, start_line=1, max_lines=50, ocr=False, language='vie+eng'):
     if path.suffix.lower() == '.docx':
         return {'format': 'docx', **text_result(read_docx(path), start_line, max_lines)}
     if path.suffix.lower() != '.pdf':
@@ -256,7 +256,8 @@ def read_document(path, *, page=1, start_line=1, max_lines=50, ocr=False, langua
     pages = int(match.group(1))
     if page > pages:
         raise ReadError('page_out_of_range', f'PDF có {pages} trang.')
-    range_args = ['-f', str(page), '-l', str(page)]
+    end_page = page if ocr else min(pages, page + max_pages - 1)
+    range_args = ['-f', str(page), '-l', str(end_page)]
     if ocr:
         with tempfile.TemporaryDirectory(prefix='vnpt-pdf-', dir='/tmp') as temporary:
             prefix = Path(temporary) / 'page'
@@ -264,8 +265,8 @@ def read_document(path, *, page=1, start_line=1, max_lines=50, ocr=False, langua
             text = image_text(prefix.with_suffix('.png'), language, 3)
     else:
         text = execute(['pdftotext', *range_args, '-layout', '-enc', 'UTF-8', str(path), '-'])
-    result = {'format': 'pdf', 'page': page, 'page_count': pages, 'ocr': ocr,
-              'next_page': page + 1 if page < pages else None,
+    result = {'format': 'pdf', 'page': page, 'end_page': end_page, 'page_count': pages, 'ocr': ocr,
+              'next_page': end_page + 1 if end_page < pages else None,
               **text_result(text.splitlines(), start_line, max_lines)}
     if not ocr and not text.strip():
         result['hint'] = 'Trang không có lớp chữ đọc được. Thử ocr=true cho trang này.'

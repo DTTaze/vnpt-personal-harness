@@ -1,9 +1,15 @@
 """Record model usage and persist the Harbor trajectory with secrets redacted."""
 
 import json
+import re
 from datetime import datetime, timezone
 
 from harbor.models.agent.context import ModelUsage
+
+
+SESSION_SECRET = re.compile(r"(?i)(\b(?:session|sessionid)\s*=\s*(?:\\?['\"])?)([A-Za-z0-9._~+/%=-]+)")
+SESSION_MAPPING = re.compile(r"(?i)(\b(?:session|sessionid)\\?['\"]\s*:\s*\\?['\"])([A-Za-z0-9._~+/%=-]+)")
+BEARER_SECRET = re.compile(r"(?i)(\bBearer[ \t]+)([A-Za-z0-9._~+/%=-]+)")
 
 
 def add_step(trajectory, source, message, **fields):
@@ -24,19 +30,18 @@ def add_step(trajectory, source, message, **fields):
     return step
 
 
-def redact_key(value, api_key):
-    """Che API key trong nội dung chuỗi và khóa dict, kể cả dữ liệu lồng nhau.
-
-    Nhận `value` là giá trị cần xử lý. `api_key` là chuỗi cần che.
-    Trả về giá trị đã thay mọi lần xuất hiện của khóa bằng `[redacted]`.
-    Hàm tạo dict và list mới khi duyệt các cấu trúc này.
-    """
+def redact_secrets(value, api_key):
+    """Mask the gateway key, literal session cookies and bearer tokens in the log."""
     if isinstance(value, dict):
-        return {key.replace(api_key, "[redacted]"): redact_key(item, api_key) for key, item in value.items()}
+        return {redact_secrets(key, api_key): redact_secrets(item, api_key) for key, item in value.items()}
     if isinstance(value, list):
-        return [redact_key(item, api_key) for item in value]
+        return [redact_secrets(item, api_key) for item in value]
     if isinstance(value, str):
-        return value.replace(api_key, "[redacted]")
+        if api_key:
+            value = value.replace(api_key, "[redacted]")
+        value = SESSION_SECRET.sub(r"\1[redacted]", value)
+        value = SESSION_MAPPING.sub(r"\1[redacted]", value)
+        return BEARER_SECRET.sub(r"\1[redacted]", value)
     return value
 
 
@@ -54,8 +59,9 @@ def write_trajectory(path, trajectory, context, api_key):
         "total_cached_tokens": context.n_cache_tokens,
         "total_steps": len(trajectory["steps"]),
     }
+    trajectory["extra"] = {"run_metadata": context.metadata}
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(redact_key(trajectory, api_key), ensure_ascii=False), encoding="utf-8")
+    temporary.write_text(json.dumps(redact_secrets(trajectory, api_key), ensure_ascii=False), encoding="utf-8")
     temporary.replace(path)
 
 
@@ -78,9 +84,9 @@ def record_usage(context, model, usage):
     total.n_input_tokens += usage.prompt_tokens
     total.n_output_tokens += usage.completion_tokens
     total.n_cache_tokens += cached_tokens
-    context.n_input_tokens = total.n_input_tokens
-    context.n_output_tokens = total.n_output_tokens
-    context.n_cache_tokens = total.n_cache_tokens
+    context.n_input_tokens = sum(record.n_input_tokens for record in context.model_usage.values())
+    context.n_output_tokens = sum(record.n_output_tokens for record in context.model_usage.values())
+    context.n_cache_tokens = sum(record.n_cache_tokens for record in context.model_usage.values())
     return {
         "prompt_tokens": usage.prompt_tokens,
         "completion_tokens": usage.completion_tokens,

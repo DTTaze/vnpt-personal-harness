@@ -51,9 +51,11 @@ FILE_TOOLS = [
                   "formulas": {"type": "boolean", "description": "Trả công thức Excel thay cho giá trị đã lưu."},
               }),
     file_tool("read_document", "Trích văn bản PDF theo trang hoặc DOCX theo dòng. "
-              "Dùng next_line hoặc next_page để đọc tiếp. Bật ocr cho PDF scan.", {
+              "Dùng max_pages để đọc một nhóm trang PDF có chữ; dùng next_line hoặc next_page để đọc tiếp. "
+              "Bật ocr để đọc từng trang PDF scan.", {
                   **LINES,
                   "page": {"type": "integer", "minimum": 1, "maximum": 100_000},
+                  "max_pages": {"type": "integer", "minimum": 1, "maximum": 8},
                   "ocr": {"type": "boolean", "description": "Nhận dạng trang PDF scan bằng OCR."},
                   "language": LANGUAGE,
               }),

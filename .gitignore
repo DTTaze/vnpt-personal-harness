@@ -27,6 +27,7 @@ htmlcov/
 
 # Harness data, runs, and submissions
 /.harness-runs/
+/ground-truth/
 data/
 models/
 jobs/

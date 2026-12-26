@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Extend the starter kit's track2 CLI locally, outside the submission package."""
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from uuid import uuid4
+
+from inventory import GROUP, TASKS
+from scoring import SCORE_LABEL, score_jobs
+
+
+REPO = Path(__file__).resolve().parent.parent
+RUNS = REPO / '.harness-runs' / 'local'
+AGENT = 'personal_harness.minimal_harness:MinimalAgent'
+DEFAULT_OPTIONS = ('max_turns=24', 'specialist_model=vnptai-hackathon-2026/v-pro')
+UPSTREAM = [sys.executable, '-m', 'track2']
+MODEL_PREFIX = 'vnptai-hackathon-2026/'
+
+
+def positive_int(value):
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError('Số task đồng thời phải từ 1 trở lên.')
+    return number
+
+
+def configure():
+    parser = argparse.ArgumentParser(prog='track2 local', description=SCORE_LABEL)
+    commands = parser.add_subparsers(dest='command', required=True)
+    run = commands.add_parser('run', help='chạy task và chấm artifact trên máy host')
+    score = commands.add_parser('score', help='chấm artifact của job Harbor đã có')
+    for command in (run, score):
+        select = command.add_mutually_exclusive_group()
+        select.add_argument('--task', choices=TASKS, metavar='TASK_ID', action='append',
+                            help='chọn một task trong nhóm inventory, có thể lặp')
+        select.add_argument('--group', choices=[GROUP], help='mặc định là inventory, gồm 16 task')
+        command.add_argument('--ground-truth', type=Path, default=REPO / 'ground-truth/public')
+        command.add_argument('--name', help='tên duy nhất của lần chạy local hoặc báo cáo')
+    run.add_argument('--kit', type=Path, default=REPO / 'kit')
+    run.add_argument('--env-file', type=Path, help='mặc định dùng .env.team trong kit')
+    run.add_argument('-n', '--n-concurrent', type=positive_int, default=2,
+                     help='số task chạy đồng thời, mặc định 2; dùng 1 để chạy tuần tự')
+    run.add_argument('--model', choices=('v-flash', 'v-swift', 'v-pro'),
+                     help='chỉ dùng model này để thử nghiệm đối chứng')
+    run.add_argument('--ak', action='append', metavar='K=V', help='thay toàn bộ mặc định max_turns=24 và V Pro bổ trợ')
+    score.add_argument('--job', type=Path, action='append', required=True,
+                       help='thư mục job, có thể lặp cho các tập task bổ sung nhau')
+    score.add_argument('--latest-completed', action='store_true',
+                       help='chọn trial hoàn tất ở job sau nếu chạy lại cùng mã agent và cấu hình')
+    return parser
+
+
+def new_run(name):
+    if name is None:
+        name = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S') + '-' + uuid4().hex[:8]
+    if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,59}', name):
+        raise ValueError('Tên lượt local chỉ gồm chữ ASCII, số, dấu gạch ngang và gạch dưới.')
+    # Never write scoring files into the official kit, a submitted job, or ground truth.
+    if RUNS.resolve() != RUNS or RUNS.parent.resolve() != RUNS.parent:
+        raise ValueError('Thư mục local không được là liên kết đến thư mục khác.')
+    directory = RUNS / name
+    directory.mkdir(parents=True, exist_ok=False)
+    return directory
+
+
+def stage_run(directory, args, tasks):
+    official = args.kit.resolve()
+    stage = directory / 'runner'
+    stage.mkdir()
+    for name in ('track2.json', 'CHECKSUMS.json', 'RELEASE'):
+        shutil.copy2(official / name, stage / name)
+    for task in tasks:
+        relative = Path('tasks/public') / task
+        source = official / relative
+        if (source / 'tests').exists() or not (source / 'task.toml').is_file():
+            raise ValueError(f'{task} không phải task public trong kit.')
+        shutil.copytree(source, stage / relative)
+
+    snapshot = directory / 'agent-src'
+    shutil.copytree(REPO / 'src/personal_harness', snapshot / 'personal_harness',
+                    ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+    digest = hashlib.sha256()
+    for path in sorted(snapshot.rglob('*.py')):
+        name = path.relative_to(snapshot).as_posix().encode()
+        digest.update(name + b'\0' + path.read_bytes() + b'\0')
+    (directory / 'agent-source.sha256').write_text(digest.hexdigest() + '\n', encoding='ascii')
+    return stage, snapshot
+
+
+def collect(directory, args, tasks):
+    kit, snapshot = stage_run(directory, args, tasks)
+    jobs = directory / 'jobs'
+    env_file = args.env_file.resolve() if args.env_file else args.kit.resolve() / '.env.team'
+    task_path = kit / 'tasks/public'
+    if len(tasks) == 1:
+        task_path /= tasks[0]
+    concurrency = min(args.n_concurrent, len(tasks))
+    command = [*UPSTREAM, 'run', '-p', str(task_path), '--agent-import-path', AGENT,
+               '-n', str(concurrency), '--env-file', str(env_file), '-o', str(jobs), '--job-name', 'public']
+    options = list(args.ak or DEFAULT_OPTIONS)
+    if args.model:
+        pinned = {'initial_model', 'specialist_model', 'allow_model_fallback'}
+        if any(option.split('=', 1)[0] in pinned for option in args.ak or []):
+            raise ValueError('--model chọn một model duy nhất. Bỏ các --ak về chọn model để chạy đối chứng.')
+        options = [option for option in options if option.split('=', 1)[0] not in pinned]
+        options.extend((f'initial_model={MODEL_PREFIX}{args.model}', 'allow_model_fallback=false'))
+    for option in options:
+        command.extend(('--ak', option))
+    env = {**os.environ, 'PYTHONPATH': str(snapshot), 'LITELLM_LOCAL_MODEL_COST_MAP': 'True',
+           'PYTHONDONTWRITEBYTECODE': '1'}
+    job = jobs / 'public'
+    ground_truth = args.ground_truth.resolve()
+    last_results = set()
+    with subprocess.Popen(command, cwd=kit, env=env) as runner:
+        while True:
+            try:
+                return job, runner.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                results = {(path, path.stat().st_mtime_ns) for path in job.glob('*/result.json') if path.is_file()}
+                if results == last_results:
+                    continue
+                last_results = results
+                report = score_jobs([job], ground_truth, tasks)
+                report['runner_exit_code'] = None
+                write_report(directory / 'score-progress.json', report)
+
+
+def write_report(path, report):
+    temporary = path.with_suffix('.tmp')
+    with temporary.open('w', encoding='utf-8') as stream:
+        json.dump(report, stream, ensure_ascii=False, indent=2)
+        stream.write('\n')
+    temporary.replace(path)
+
+
+def require_matching_run_options(jobs):
+    fingerprints = set()
+    for job in jobs:
+        digest = (job.parent.parent / 'agent-source.sha256').read_text(encoding='ascii').strip()
+        config = json.loads((job / 'config.json').read_text(encoding='utf-8'))
+        agents = [{key: agent.get(key) for key in ('name', 'import_path', 'model_name', 'kwargs')}
+                  for agent in config['agents']]
+        fingerprints.add((digest, json.dumps(agents, sort_keys=True)))
+    if len(fingerprints) != 1:
+        raise ValueError('Các job chạy lại phải có cùng mã agent, model và tùy chọn agent.')
+
+
+def main(argv):
+    if not argv or argv[0] != 'local':
+        code = subprocess.call([*UPSTREAM, *argv])
+        if argv in (['-h'], ['--help']):
+            print('\nChấm public trên máy host: track2 local --help')
+        return code
+    parser = configure()
+    args = parser.parse_args(argv[1:])
+    tasks = tuple(dict.fromkeys(args.task)) if args.task else tuple(TASKS)
+    try:
+        directory = new_run(args.name)
+        exit_code = 0
+        if args.command == 'run':
+            job, exit_code = collect(directory, args, tasks)
+            jobs = [job]
+        else:
+            jobs = [job.resolve() for job in args.job]
+        latest = getattr(args, 'latest_completed', False)
+        if latest:
+            require_matching_run_options(jobs)
+        report = score_jobs(jobs, args.ground_truth.resolve(), tasks, latest_completed=latest)
+        report['runner_exit_code'] = exit_code if args.command == 'run' else None
+        report_path = directory / 'score.json'
+        write_report(report_path, report)
+    except (OSError, ValueError) as error:
+        parser.exit(2, f'track2 local: {error}\n')
+
+    print(SCORE_LABEL)
+    for task in report['tasks']:
+        points = task['score'] if task['score'] is not None else '—'
+        print(f"{task['task']:<34}  {points}  {task['status']}")
+    print(f"{report['passed']}/{report['total']} task đạt 1 · {report['scored']}/{report['total']} có điểm")
+    print(report_path)
+    return exit_code or (0 if report['passed'] == report['total'] else 1)
+
+
+if __name__ == '__main__':
+    if os.name == 'nt':
+        sys.stdout.reconfigure(encoding='utf-8')
+        sys.stderr.reconfigure(encoding='utf-8')
+    sys.exit(main(sys.argv[1:]))

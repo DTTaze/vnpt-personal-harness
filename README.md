@@ -9,7 +9,9 @@ Harness cá nhân cho VNPT AI Hackathon 2026 Track 2. `MinimalAgent` đọc dữ
 | `read_document` | PDF theo trang và DOCX theo dòng. `max_pages` đọc theo nhóm trang PDF có lớp chữ. OCR đọc từng trang. |
 | `ocr_image` | Đọc chữ tiếng Việt và tiếng Anh trong ảnh. Có thể chọn vùng, lọc nền và giới hạn ký tự cần nhận dạng. |
 | `view_image` | Gửi ảnh hoặc vùng ảnh đã phóng to đến model VNPT, với tùy chọn tăng tương phản và lọc nền. Trajectory ghi đường dẫn và vùng đã xem. |
-| `read_web` | Gửi GET theo nhóm tới dịch vụ task để lấy văn bản, liên kết, form và mẫu bảng. `download=true` tải tệp đính kèm. Bảng đầy đủ và tệp tải về nằm trong `/tmp`. |
+| `view_screen` | Chụp màn hình X11 trong container khi đề yêu cầu thao tác bằng màn hình ảo. |
+| `record_image_text` | Ghi bản chép từ ảnh vào tệp JSON tạm trong container để dùng lại khi đối chiếu và tính toán. |
+| `read_web` | Gửi GET theo nhóm tới dịch vụ task để đọc các trang, biểu mẫu và dữ liệu JSON. `download=true` tải tệp đính kèm. Bảng, JSON đầy đủ và tệp tải về nằm trong `/tmp`. |
 | `record_rules` | Ghi quy tắc tính cho từng khóa JSON khi đề liệt kê rõ các khóa. |
 | `build_json` | Chạy script Python do model viết và lưu biến `result` vào tệp JSON theo đề. Kiểm tra các khóa được khai báo rõ trước khi ghi. |
 | `write_outputs` | Chạy script ghi các tệp đích và kiểm tra ngay trong container khi bài xử lý tệp cần chuyển từ khảo sát sang ghi kết quả. |
@@ -39,4 +41,10 @@ Agent mặc định có 16 lượt gọi nếu bỏ `--ak max_turns`. Harbor d�
 
 Agent dùng cấu hình gateway do Harbor cung cấp và danh sách model trong `VNPTAI_MODELS`. Harbor lưu điểm trong `jobs/<tên job>/result.json` và ghi `agent/trajectory.json` trong thư mục của mỗi lượt chạy.
 
-Có thể đặt `--ak specialist_model=vnptai-hackathon-2026/v-pro` để chuyển sang V Pro sau khi xem ảnh, khi cần triển khai với dữ liệu đã khảo sát hoặc khi đối soát. Model bổ sung phải có trong `VNPTAI_MODELS`. Ngân sách lượt gọi tính cả các lần thử lại. Trajectory ghi model, thời gian và số token của từng phản hồi, cùng kết quả kiểm tra tệp trong container.
+Khi có trong `VNPTAI_MODELS`, V Pro được ưu tiên cho tác vụ X11, còn V Swift xử lý tác vụ cập nhật dịch vụ web. Với tác vụ web, agent có thể dùng V Pro để đọc ảnh, tính toán hoặc đối soát ở những bước cần thiết. Tác vụ khác bắt đầu bằng model do Harbor cung cấp. Dùng `--ak initial_model=…` hoặc `--ak specialist_model=…` để chọn rõ model.
+
+Trong cùng tiến trình Harbor, các agent dùng chung bộ điều phối số lượt và token. Agent có thể chọn một model hợp lệ khác còn hạn mức, cập nhật ước tính bằng usage của gateway và chờ theo `Retry-After` khi gặp 429. Ngân sách lượt gọi tính cả các lần thử lại. Trajectory ghi model, lý do chọn model, thời gian chờ hạn mức, token và kết quả kiểm tra tệp trong container.
+
+## Chấm local nhóm Hàng hóa và kho
+
+Dùng phần mở rộng `track2 local` để chạy song song, chạy tuần tự với `-n 1` hoặc chấm lại artifact của job public đã có. [Cách chạy và đọc điểm local theo ground truth](local_eval/README.md)

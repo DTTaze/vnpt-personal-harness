@@ -2,6 +2,17 @@
 
 EXCEL_DEPENDENCIES = "/tmp/vnpt-file-tools"
 
+
+async def exec_in_container(environment, command, timeout_sec):
+    try:
+        return await environment.exec(command, timeout_sec=timeout_sec)
+    except RuntimeError as error:
+        message = str(error)
+        if message.startswith("Command timed out after ") and message.endswith(" seconds"):
+            raise TimeoutError(message) from error
+        raise
+
+
 READER_PROGRAM = r'''
 import base64
 import codecs
@@ -314,7 +325,84 @@ def view_image(path, *, region=None, enhance=False, adaptive=False):
             'image_base64': base64.b64encode(result.stdout).decode('ascii')}
 
 
-def read_document(path, *, page=1, max_pages=1, start_line=1, max_lines=50, ocr=False, language='vie+eng'):
+def add_screen_rulers(path, destination, width, height):
+    padding = 36
+    ticks = []
+    for x in range(0, width, 100):
+        label_x = x + padding
+        for y in (16, height + padding + 18):
+            ticks.append(f'text {label_x - 5},{y} "{x}"')
+        ticks.extend((f'line {label_x},27 {label_x},{padding - 1}',
+                      f'line {label_x},{height + padding} {label_x},{height + padding + 8}'))
+    for y in range(0, height, 50):
+        label_y = y + padding
+        ticks.extend((f'text 2,{label_y + 5} "{y}"',
+                      f'line 29,{label_y} {padding - 1},{label_y}',
+                      f'line {width + padding},{label_y} {width + padding + 8},{label_y}'))
+    converter = shutil.which('magick') or shutil.which('convert')
+    execute([converter, str(path), '-bordercolor', '#222222', '-border', str(padding),
+             '-font', 'DejaVu-Sans', '-pointsize', '12', '-fill', 'white', '-stroke', 'white',
+             '-strokewidth', '0.4', '-draw', ' '.join(ticks), str(destination)], timeout=10)
+
+
+def screen_label_positions(tsv):
+    lines = {}
+    for row in csv.DictReader(tsv.splitlines(), delimiter='\t'):
+        word = row.get('text')
+        if not word or float(row['conf']) < 25:
+            continue
+        key = (row['block_num'], row['par_num'], row['line_num'])
+        x, y, width, height = (int(row[field]) for field in ('left', 'top', 'width', 'height'))
+        lines.setdefault(key, []).append((word.strip(), x, y, x + width, y + height))
+    labels = []
+    for words in lines.values():
+        x0 = min(word[1] for word in words)
+        y0 = min(word[2] for word in words)
+        x1 = max(word[3] for word in words)
+        y1 = max(word[4] for word in words)
+        labels.append({'text': ' '.join(word[0] for word in words)[:140],
+                       'center': [(x0 + x1) // 2, (y0 + y1) // 2]})
+    if len(labels) > 48:
+        labels.sort(key=lambda label: label['center'][1])
+        return labels[:32] + labels[-16:]
+    return labels
+
+
+def view_screen(display, *, region=None, coordinates=True, labels=True, prepare_ocr=False):
+    if not re.fullmatch(r':[0-9]{1,4}(?:\.[0-9]{1,2})?', display):
+        raise ReadError('invalid_arguments', 'Display X11 phải dùng cú pháp cục bộ, ví dụ :99.')
+    label_error = None
+    if labels and prepare_ocr:
+        try:
+            ensure_ocr('eng')
+        except (ReadError, OSError, subprocess.TimeoutExpired) as error:
+            label_error = str(error)
+    with tempfile.TemporaryDirectory(prefix='vnpt-screen-', dir='/tmp') as temporary:
+        path = Path(temporary) / 'screen.png'
+        execute(['import', '-display', display, '-window', 'root', str(path)], timeout=10)
+        image = view_image(path, region=region)
+        if labels and region is None and shutil.which('tesseract'):
+            try:
+                tsv = execute(['tesseract', str(path), 'stdout', '-l', 'eng', '--psm', '11', 'tsv'], timeout=10)
+                image['labels'] = screen_label_positions(tsv)
+            except (ReadError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+                label_error = str(error)
+        if label_error:
+            image['label_error'] = label_error
+        if coordinates and region is None:
+            ruler_path = path.with_name('coordinate-guide.png')
+            try:
+                add_screen_rulers(path, ruler_path, *image['size'])
+                guide = view_image(ruler_path)
+            except (ReadError, OSError, ValueError, subprocess.TimeoutExpired):
+                pass
+            else:
+                image.update({key: guide[key] for key in ('image_base64', 'media_type')})
+                image['coordinates'] = True
+        return {'display': display, **image}
+
+
+def read_document(path, *, page=1, max_pages=1, start_line=1, max_lines=100, ocr=False, language='vie+eng'):
     if path.suffix.lower() == '.docx':
         return {'format': 'docx', **text_result(read_docx(path), start_line, max_lines)}
     if path.suffix.lower() != '.pdf':
@@ -338,6 +426,12 @@ def read_document(path, *, page=1, max_pages=1, start_line=1, max_lines=50, ocr=
     result = {'format': 'pdf', 'page': page, 'end_page': end_page, 'page_count': pages, 'ocr': ocr,
               'next_page': end_page + 1 if end_page < pages else None,
               **text_result(text.splitlines(), start_line, max_lines)}
+    if result['next_line'] is not None:
+        result['next_args'] = {'page': page, 'max_pages': max_pages, 'start_line': result['next_line'],
+                               'max_lines': max_lines, 'ocr': ocr, 'language': language}
+    elif result['next_page'] is not None:
+        result['next_args'] = {'page': result['next_page'], 'max_pages': max_pages,
+                               'max_lines': max_lines, 'ocr': ocr, 'language': language}
     if not ocr and not text.strip():
         result['hint'] = 'Trang không có lớp chữ đọc được. Thử ocr=true cho trang này.'
     return result
@@ -349,8 +443,11 @@ READERS = {'read_text': read_text, 'read_table': read_table,
 
 def main(tool, arguments):
     try:
-        path = safe_path(arguments.pop('path'))
-        result = {'ok': True, 'path': str(path), **READERS[tool](path, **arguments)}
+        if tool == 'view_screen':
+            result = {'ok': True, 'path': 'màn hình ' + arguments['display'], **view_screen(**arguments)}
+        else:
+            path = safe_path(arguments.pop('path'))
+            result = {'ok': True, 'path': str(path), **READERS[tool](path, **arguments)}
     except ReadError as error:
         result = {'ok': False, 'error': error.code, 'message': str(error)}
     except FileNotFoundError:

@@ -3,7 +3,7 @@
 import json
 import shlex
 
-from .container_reader import READER_PROGRAM
+from .container_reader import READER_PROGRAM, exec_in_container
 
 
 PATH = {"type": "string", "minLength": 1, "maxLength": 1024,
@@ -56,8 +56,8 @@ FILE_TOOLS = [
                   "formulas": {"type": "boolean", "description": "Trả công thức Excel thay cho giá trị đã lưu."},
               }),
     file_tool("read_document", "Trích văn bản PDF theo trang hoặc DOCX theo dòng. "
-              "Dùng max_pages để đọc một nhóm trang PDF có chữ; dùng next_line hoặc next_page để đọc tiếp. "
-              "Bật ocr để đọc từng trang PDF scan.", {
+              "Bắt đầu với OCR tắt để đọc lớp chữ của một nhóm trang. Để đọc tiếp, giữ path và truyền từng "
+              "trường bên trong next_args như tham số riêng. Chỉ bật ocr khi cần đọc từng trang PDF scan.", {
                   **LINES,
                   "page": {"type": "integer", "minimum": 1, "maximum": 100_000},
                   "max_pages": {"type": "integer", "minimum": 1, "maximum": 8},
@@ -80,7 +80,29 @@ FILE_TOOLS = [
         "adaptive": ADAPTIVE,
     }),
 ]
-FILE_TOOL_PROPERTIES = {tool["function"]["name"]: tool["function"]["parameters"]["properties"] for tool in FILE_TOOLS}
+SCREEN_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "view_screen",
+        "description": "Chụp màn hình X11 của nhiệm vụ và gửi ảnh để quan sát. Có thể phóng to một vùng.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "display": {"type": "string", "minLength": 2, "maxLength": 8,
+                            "description": "Giá trị DISPLAY cục bộ trong đề, ví dụ :99."},
+                "region": REGION,
+                "coordinates": {"type": "boolean", "default": True,
+                                "description": "Hiển thị thước tọa độ gốc quanh ảnh toàn màn hình."},
+                "labels": {"type": "boolean", "default": True, "description": "Trả nhãn OCR và tọa độ gốc nếu có."},
+                "prepare_ocr": {"type": "boolean", "description": "Chuẩn bị OCR nếu chưa có và cần định vị chữ."},
+            },
+            "required": ["display"],
+            "additionalProperties": False,
+        },
+    },
+}
+FILE_TOOL_PARAMETERS = {tool["function"]["name"]: tool["function"]["parameters"]
+                        for tool in [*FILE_TOOLS, SCREEN_TOOL]}
 
 
 def valid_field(value, schema):
@@ -100,9 +122,11 @@ def tool_error(code, message):
 
 
 async def run_file_tool(environment, name, arguments):
-    properties = FILE_TOOL_PROPERTIES[name]
-    if "path" not in arguments:
-        return tool_error("invalid_arguments", "Thiếu tham số path.")
+    parameters = FILE_TOOL_PARAMETERS[name]
+    properties = parameters["properties"]
+    for required in parameters["required"]:
+        if required not in arguments:
+            return tool_error("invalid_arguments", f"Thiếu tham số {required}.")
     for key, value in arguments.items():
         if key not in properties:
             return tool_error("invalid_arguments", f"Tham số không hỗ trợ: {key}.")
@@ -116,7 +140,7 @@ async def run_file_tool(environment, name, arguments):
 
     command = shlex.join(["python3", "-X", "utf8", "-c", READER_PROGRAM, name, json.dumps(arguments)])
     try:
-        result = await environment.exec(command, timeout_sec=120)
+        result = await exec_in_container(environment, command, 120)
     except TimeoutError:
         return tool_error("timeout", "Công cụ đọc tệp vượt thời gian chờ trong container.")
     if result.return_code == 0 and result.stdout:

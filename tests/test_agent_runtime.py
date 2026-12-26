@@ -1,4 +1,5 @@
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,11 +11,26 @@ from harbor.models.agent.context import AgentContext
 from openai import APITimeoutError, RateLimitError
 
 from personal_harness.minimal_harness import MinimalAgent, bounded_messages, solving_messages
-from personal_harness.tool_runtime import json_output_requirements, json_tool_for, output_paths, run_shell, run_tool
+from personal_harness.tool_runtime import BUILD_JSON, json_output_requirements, json_tool_for, output_paths, run_shell, run_tool
 from personal_harness.trajectory import record_usage, redact_secrets
 
 
 class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_script_preserves_prior_web_write_responses(self):
+        script_result = SimpleNamespace(return_code=1, stdout='',
+                                        stderr='HARNESS_WEB_WRITE=POST /records HTTP 201\nNameError: bad name\n')
+        environment = SimpleNamespace(exec=AsyncMock(return_value=script_result))
+        result = await run_shell(environment, {'command': 'update rows'})
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['http_write_responses'], {'total': 1, 'sample': ['POST /records HTTP 201']})
+        self.assertEqual(result['stderr'], 'NameError: bad name\n')
+
+    async def test_harbor_docker_timeout_is_available_as_a_tool_result(self):
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=RuntimeError('Command timed out after 60 seconds')))
+        result = await run_shell(environment, {'command': 'probe'})
+        self.assertEqual(result['error'], 'timeout')
+        self.assertIn('kiểm tra trạng thái', result['message'])
+
     async def test_large_shell_result_preserves_samples_and_error(self):
         stdout = "head" + "x" * 10_000 + "tail"
         result = SimpleNamespace(stdout=stdout, stderr="request failed", return_code=3)
@@ -44,6 +60,25 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("result = {}", environment.exec.await_args.args[0])
         self.assertEqual(json_tool_for((path,))["function"]["parameters"]["required"], ["script"])
 
+    def test_json_builder_preserves_the_saved_data_and_can_read_live_state(self):
+        url = 'https://example.test/rows'
+        fetch = MagicMock(return_value={'amount': 6})
+        helper = SimpleNamespace(fetch_json=fetch, fetch_json_pages=MagicMock(), fetch_page=MagicMock(), submit_form=MagicMock(),
+                                 origin=lambda url: 'example.test')
+        with tempfile.TemporaryDirectory() as directory:
+            output_root = Path(directory)
+            source = output_root / 'source.json'
+            output = output_root / 'report.json'
+            source.write_text('{"amount": 4}', encoding='utf-8')
+            sources = {url: {'json_path': str(source), 'cookie_file': '/app/.session'}}
+            script = f'result = {{"before": load_json({url!r})["amount"], "after": fetch_json({url!r})["amount"]}}'
+            args = ['build_json', str(output), directory, script, json.dumps(sources), '["before", "after"]']
+            program = BUILD_JSON.replace("Path('/app/output')", f"Path({directory!r})")
+            with patch.dict(sys.modules, {'task_web': helper}), patch.object(sys, 'argv', args), patch.object(sys, 'path', sys.path.copy()):
+                exec(program, {})
+            self.assertEqual(json.loads(output.read_bytes()), {'before': 4, 'after': 6})
+        fetch.assert_called_once_with(url, cookie_file='/app/.session', method='GET', body=None, allow_repeat=False)
+
     def test_paths_are_taken_from_the_instruction(self):
         instruction = (
             "Lưu `/app/output/báo cáo.json` và /app/output/table.csv. "
@@ -56,6 +91,14 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         prompt = f"Ghi `{path}`, dùng các khóa (`item`, `total`).\n\nDữ liệu nguồn có các khóa (`raw`, `id`)."
         self.assertEqual(json_output_requirements(prompt, [path]), {path: ("item", "total")})
         self.assertEqual(json_output_requirements("Chỉ đọc các khóa (`raw`, `id`).", [path]), {})
+
+    def test_json_contract_uses_top_level_keys_in_fenced_template(self):
+        path = '/app/output/result.json'
+        prompt = (
+            f'Ghi vào `{path}` theo cấu trúc sau.\n\n'
+            '```json\n{"items": [{"id": "<mã>", "value": <số>}], "total": <số nguyên>}\n```\n'
+        )
+        self.assertEqual(json_output_requirements(prompt, [path]), {path: ('items', 'total')})
 
     def test_context_preserves_call_ids_and_recent_messages(self):
         messages = [{"role": "system", "content": "instructions"}]
@@ -80,13 +123,27 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 {"role": "assistant", "tool_calls": [{"id": call_id, "function": {"name": name}}]},
                 {"role": "tool", "tool_call_id": call_id, "content": "policy" if number == 0 else "x" * 5000},
             ])
-        messages[2]["content"] = "policy" * 600
+        messages[2]["content"] = "policy" * 740
 
         compacted, _, size = bounded_messages(messages)
 
         self.assertEqual(compacted[2], messages[2])
         self.assertLess(len(compacted[4]["content"]), len(messages[4]["content"]))
         self.assertLessEqual(size, 24_000)
+
+    def test_timeout_context_keeps_recent_images_and_earlier_image_labels(self):
+        messages = [{'role': 'system', 'content': 'instructions'}, {'role': 'user', 'content': 'task'}]
+        for number in range(3):
+            messages.append({'role': 'user', 'content': [
+                {'type': 'text', 'text': f'Image {number}'},
+                {'type': 'image_url', 'image_url': {'url': f'old-data-{number}'}},
+            ]})
+
+        compacted, _, _ = bounded_messages(messages, image_limit=2)
+
+        self.assertEqual(compacted[2]['content'], 'Image 0')
+        self.assertEqual(compacted[3:], messages[3:])
+        self.assertEqual(messages[2]['content'][1]['image_url']['url'], 'old-data-0')
 
     def test_solving_context_keeps_source_and_rule_observations(self):
         messages = [{"role": "system", "content": "instructions"}, {"role": "user", "content": "task"}]
@@ -124,6 +181,20 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["error"], "output_incomplete")
         self.assertEqual(result["output_checks"], results)
 
+    async def test_output_writer_returns_a_reusable_script_after_failure(self):
+        path = '/tmp/harness-write-Ab12Cd34.sh'
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=1, stdout=f'HARNESS_SCRIPT={path}\ncalculating\n', stderr='NameError: missing value',
+        )))
+        call = SimpleNamespace(name='write_outputs', arguments=json.dumps({'command': "python3 -c 'print(missing)'"}))
+
+        _, result = await run_tool(environment, call, expected_outputs=['/app/output/report.csv'])
+
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['script_path'], path)
+        self.assertEqual(result['stdout'], 'calculating\n')
+        self.assertIn('bash "$script"', environment.exec.await_args.args[0])
+
     def test_logging_masks_credentials(self):
         value = "session=app-cookie, Authorization: Bearer shared-token, key=team-secret"
         self.assertEqual(redact_secrets(value, "team-secret"),
@@ -155,7 +226,7 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
         )])
 
     async def run_agent(self, responses, environment, *, turns, instruction,
-                        model="vnptai-hackathon-2026/v-flash", specialist=None):
+                        model="vnptai-hackathon-2026/v-flash", specialist=None, additional_models=()):
         client = MagicMock()
         client.__aenter__.return_value = client
         client.chat.completions.create = AsyncMock(side_effect=responses)
@@ -168,7 +239,7 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
                     model_id=model, api_key="secret", resolved_base_url="https://example.invalid",
                 ),
             )
-            models = ",".join(filter(None, (model, specialist)))
+            models = ",".join(filter(None, (model, specialist, *additional_models)))
             with patch.dict("os.environ", {"VNPTAI_MODELS": models}), patch(
                 "personal_harness.minimal_harness.AsyncOpenAI", return_value=client,
             ):
@@ -201,6 +272,119 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(requests.await_args.kwargs["max_tokens"], 8192)
         self.assertTrue(trace["extra"]["run_metadata"]["enable_thinking"])
 
+    async def test_desktop_routes_the_initial_screen_to_pro(self):
+        image = "test-encoded-screen"
+        screenshot = SimpleNamespace(return_code=0, stdout=json.dumps({
+            "ok": True, "path": "màn hình :42", "size": [640, 480], "media_type": "image/png",
+            "coordinates": True, "image_base64": image,
+        }))
+        environment = SimpleNamespace(exec=AsyncMock(return_value=screenshot))
+        requests, trace = await self.run_agent(
+            [self.response()], environment, turns=1, instruction="Thao tác trên `DISPLAY=:42`.",
+            additional_models=("vnptai-hackathon-2026/v-pro",),
+        )
+
+        request = requests.await_args.kwargs
+        self.assertEqual(request["model"], "vnptai-hackathon-2026/v-pro")
+        self.assertEqual(request["messages"][-1]["content"][-1]["image_url"]["url"], f"data:image/png;base64,{image}")
+        self.assertEqual(trace["extra"]["run_metadata"]["initial_model_reason"], "desktop_visual_workflow")
+        self.assertTrue(trace["steps"][1]["extra"]["initial_read"]["arguments"]["coordinates"])
+        self.assertNotIn(image, json.dumps(trace))
+
+    async def test_web_update_keeps_service_actions_available_after_reading_multiple_tables(self):
+        call = MagicMock(id='read-pages', type='function')
+        call.function.name = 'read_web'
+        call.function.arguments = '{"urls":["https://example.test/a","https://example.test/b"]}'
+        call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': {
+            'name': 'read_web', 'arguments': call.function.arguments,
+        }}
+        pages = [{'url': f'https://example.test/{name}', 'tables': [{}]} for name in ('a', 'b')]
+        web_result = SimpleNamespace(return_code=0, stdout=json.dumps({'ok': True, 'helper_dir': '/tmp/web',
+                                                                      'pages': pages}))
+        path = '/app/output/result.json'
+        file_check = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': path, 'status': 'missing_file'}]))
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[*([web_result] * 3), file_check, *([web_result] * 3)]))
+        requests, _ = await self.run_agent(
+            [*([self.response(tool_calls=[call])] * 6), self.response(), self.response()], environment, turns=8,
+            instruction=f'Cập nhật bản ghi trên https://example.test/a. Sau đó ghi `{path}`.',
+        )
+        self.assertNotIn('tool_choice', requests.await_args_list[4].kwargs)
+        self.assertIn('Ghi báo cáo trong cùng lượt', requests.await_args_list[4].kwargs['messages'][0]['content'])
+        end = requests.await_args_list[5].kwargs
+        self.assertEqual(end['tool_choice']['function']['name'], 'write_outputs')
+        self.assertIn('Không gửi lại thao tác đã thành công', end['messages'][0]['content'])
+
+    async def test_web_report_is_requested_when_remaining_time_reaches_the_write_reserve(self):
+        path = '/app/output/result.json'
+        missing = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': path, 'status': 'missing_file'}]))
+        ok = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': path, 'status': 'ok'}]))
+        call = MagicMock(id='write', type='function')
+        call.function.name = 'write_outputs'
+        call.function.arguments = '{"command":"write report"}'
+        call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': {
+            'name': call.function.name, 'arguments': call.function.arguments,
+        }}
+        shell = SimpleNamespace(return_code=0, stdout='', stderr='')
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[missing, shell, ok, ok]))
+        with patch('personal_harness.minimal_harness.TIME_BUDGET_SECONDS', 125):
+            requests, _ = await self.run_agent(
+                [self.response(tool_calls=[call]), self.response()], environment, turns=5,
+                instruction=f'Cập nhật bản ghi trên https://example.test/a. Sau đó ghi `{path}`.',
+            )
+        self.assertEqual(requests.await_args_list[0].kwargs['tool_choice']['function']['name'], 'write_outputs')
+
+    async def test_partial_service_write_prompts_state_verification_before_retry(self):
+        path = '/app/output/result.json'
+        mutation = MagicMock(id='save', type='function')
+        mutation.function.name = 'run_shell'
+        mutation.function.arguments = json.dumps({'command': "fetch_json(url, method='POST', body=payload)"})
+        mutation.model_dump.return_value = {'id': mutation.id, 'type': 'function', 'function': {
+            'name': 'run_shell', 'arguments': mutation.function.arguments,
+        }}
+        shell = SimpleNamespace(return_code=1, stdout='', stderr='HARNESS_WEB_WRITE=POST /records HTTP 201\nNameError\n')
+        missing = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': path, 'status': 'missing_file'}]))
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[shell, missing]))
+
+        requests, _ = await self.run_agent(
+            [self.response(tool_calls=[mutation]), self.response(), self.response()], environment, turns=10,
+            instruction=f'Cập nhật bản ghi trên https://example.test. Sau đó ghi `{path}`.',
+        )
+
+        next_request = requests.await_args_list[1].kwargs
+        self.assertIn('Đọc lại trạng thái đích theo từng bản ghi trước khi gửi thêm', next_request['messages'][0]['content'])
+        self.assertNotIn('tool_choice', next_request)
+
+    async def test_successful_service_write_in_document_batch_requests_early_report(self):
+        paths = ['/app/files/source/a.png', '/app/files/source/b.png']
+        output = '/app/output/result.json'
+
+        def call(call_id, name, arguments):
+            function = {'name': name, 'arguments': json.dumps(arguments)}
+            tool = MagicMock(id=call_id, type='function', function=SimpleNamespace(**function))
+            tool.model_dump.return_value = {'id': call_id, 'type': 'function', 'function': function}
+            return tool
+
+        def result(content, stderr=''):
+            return SimpleNamespace(return_code=0, stdout=content, stderr=stderr)
+
+        images = [result(json.dumps({'ok': True, 'path': path, 'region': None,
+                                    'media_type': 'image/png', 'image_base64': 'image-data'})) for path in paths]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            result(json.dumps(paths)), *images, result('{"path":"/tmp/source.json"}'),
+            result('', 'HARNESS_WEB_WRITE=POST /records HTTP 201\n'),
+            result(json.dumps([{'path': output, 'status': 'missing_file'}])),
+        ]))
+        notes = call('notes', 'record_image_text', {'sources': [{'path': path, 'text': 'Input row'} for path in paths]})
+        submit = call('submit', 'run_shell', {'command': 'apply selected records'})
+        responses = [self.response(tool_calls=[notes]), self.response(tool_calls=[submit]), self.response(), self.response()]
+        requests, trace = await self.run_agent(
+            responses, environment, turns=10,
+            instruction=f'Cập nhật https://example.local từ ảnh trong `/app/files/source/`. Ghi `{output}`.',
+        )
+
+        self.assertEqual(requests.await_args_list[2].kwargs['tool_choice']['function']['name'], 'write_outputs')
+        self.assertTrue(trace['extra']['run_metadata']['report_requested_after_batch_write'])
+
     async def test_image_reaches_specialist_without_being_written_to_trajectory(self):
         call = MagicMock(id="image-call", type="function")
         call.function.name = "view_image"
@@ -226,6 +410,40 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request["messages"][-1]["content"][-1]["image_url"]["url"],
                          f"data:image/png;base64,{image}")
         self.assertNotIn(image, json.dumps(trace))
+
+    async def test_agent_captures_image_data_before_continuing_a_file_workflow(self):
+        def tool_call(call_id, name, arguments):
+            call = MagicMock(id=call_id, type='function')
+            call.function.name = name
+            call.function.arguments = json.dumps(arguments)
+            call.model_dump.return_value = {'id': call_id, 'type': 'function', 'function': {
+                'name': name, 'arguments': call.function.arguments,
+            }}
+            return call
+
+        source = '/app/files/source.png'
+        target = '/app/output/report.json'
+        view = tool_call('view', 'view_image', {'path': source})
+        notes = tool_call('transcribe', 'record_image_text', {'sources': [{'path': source, 'text': 'ID | Qty\nA | 4'}]})
+        probe = tool_call('probe', 'read_text', {'path': '/tmp/image-text-test.json'})
+        image = SimpleNamespace(return_code=0, stdout=json.dumps({
+            'ok': True, 'path': source, 'region': None, 'media_type': 'image/png', 'image_base64': 'test-image',
+        }))
+        saved = SimpleNamespace(return_code=0, stdout='{"ok":true,"path":"/tmp/image-text-test.json"}', stderr='')
+        check = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': target, 'status': 'ok'}]))
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[image, saved, saved, saved, check, saved]))
+        requests, trace = await self.run_agent(
+            [self.response(tool_calls=[view]), self.response(tool_calls=[notes]),
+             *([self.response(tool_calls=[probe])] * 3), self.response()],
+            environment, turns=9, instruction=f'Đọc bảng trong ảnh và ghi số liệu vào `{target}`.',
+        )
+        self.assertEqual(requests.await_args_list[1].kwargs['tool_choice']['function']['name'], 'record_image_text')
+        self.assertNotIn('extra_body', requests.await_args_list[1].kwargs)
+        self.assertNotIn('tool_choice', requests.await_args_list[2].kwargs)
+        self.assertTrue(trace['extra']['run_metadata']['image_transcription_saved'])
+        self.assertIn('data:image/png;base64,test-image', json.dumps(requests.await_args_list[3].kwargs['messages']))
+        self.assertIn('/tmp/image-text-test.json', requests.await_args_list[3].kwargs['messages'][0]['content'])
+        self.assertNotIn('data:image/png;base64,test-image', json.dumps(requests.await_args_list[4].kwargs['messages']))
 
     async def test_agent_gets_one_chance_to_repair_missing_output(self):
         path = "/app/output/report.json"
@@ -288,6 +506,24 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("reasoning_effort", request.kwargs)
             self.assertEqual(request.kwargs["max_tokens"], 8192)
         self.assertEqual(trace["extra"]["run_metadata"]["gateway_retries"], 1)
+
+    async def test_timeout_recovery_uses_the_other_configured_model(self):
+        error = APITimeoutError(request=httpx.Request("POST", "https://example.invalid"))
+        with patch("personal_harness.minimal_harness.retry_delay", return_value=0):
+            requests, trace = await self.run_agent(
+                [error, error, self.response()], SimpleNamespace(), turns=3, instruction="Đọc dữ liệu.",
+                model="vnptai-hackathon-2026/v-swift", specialist="vnptai-hackathon-2026/v-pro",
+                additional_models=("vnptai-hackathon-2026/v-flash",),
+            )
+        self.assertEqual([request.kwargs['model'] for request in requests.await_args_list], [
+            'vnptai-hackathon-2026/v-swift', 'vnptai-hackathon-2026/v-pro', 'vnptai-hackathon-2026/v-flash',
+        ])
+        for request in requests.await_args_list[1:]:
+            self.assertNotIn('reasoning_effort', request.kwargs)
+            self.assertNotIn('extra_body', request.kwargs)
+            self.assertEqual(request.kwargs['timeout'], 40)
+        self.assertEqual([step['extra']['image_limit'] for step in trace['steps'] if 'image_limit' in step.get('extra', {})],
+                         [4, 2, 0])
 
     async def test_gateway_error_after_outputs_exist_allows_harbor_to_grade(self):
         path = "/app/output/report.json"

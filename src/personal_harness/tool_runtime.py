@@ -5,8 +5,8 @@ import re
 import shlex
 from pathlib import PurePosixPath
 
-from .container_reader import EXCEL_DEPENDENCIES
-from .file_tools import FILE_TOOL_PROPERTIES, FILE_TOOLS, run_file_tool
+from .container_reader import EXCEL_DEPENDENCIES, exec_in_container
+from .file_tools import FILE_TOOL_PARAMETERS, FILE_TOOLS, run_file_tool
 from .web_reader import WEB_READER_PROGRAM
 
 
@@ -37,8 +37,14 @@ WEB_TOOL = {
         "name": "read_web",
         "description": (
             "GET tối đa 8 URL của nhiệm vụ; trả văn bản, link, form (URL, phương thức, tên trường) và mẫu bảng. "
+            "Nếu URL trả JSON, đọc mẫu và dùng json_path để xử lý toàn bộ dữ liệu trong container. "
             "Truyền cookie_file của đề. Dùng download=true cho URL tệp đính kèm rồi đọc file_path bằng công cụ tệp. "
-            "Toàn bộ trang đã parse lưu tại data_path; mỗi bảng có headers, rows và row_links thẳng hàng."
+            "Toàn bộ trang đã parse lưu tại data_path; mỗi bảng có headers, rows và row_links thẳng hàng. "
+            "Nếu trang chia bảng theo tiêu đề, heading giữ tiêu đề đứng trước bảng để lọc đúng phạm vi. "
+            "HTML gốc để đọc action và giá trị form nằm tại html_path trong container. "
+            "Cột bảng có ô nhập liệu trả giá trị đang hiển thị. Nếu ứng dụng tải dữ liệu qua JavaScript, "
+            "scripts liệt kê tài nguyên cùng origin được trang sử dụng. inspect_scripts=true đọc tối đa hai script "
+            "trong trang động, trả đường dẫn tệp và dòng chứa đường dẫn yêu cầu."
         ),
         "parameters": {
             "type": "object",
@@ -46,6 +52,7 @@ WEB_TOOL = {
                 "urls": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 8},
                 "cookie_file": {"type": "string", "description": "Đường dẫn tệp chứa Cookie nếu đề cung cấp."},
                 "download": {"type": "boolean", "description": "Lưu tệp đính kèm vào /tmp và trả file_path."},
+                "inspect_scripts": {"type": "boolean", "description": "Tóm tắt các đường dẫn trong JavaScript cùng origin của trang động."},
             },
             "required": ["urls"],
             "additionalProperties": False,
@@ -59,7 +66,8 @@ JSON_TOOL = {
         "description": (
             "Nộp tệp JSON theo đề. Chạy script Python và ghi biến result do script gán vào tệp đích. "
             "Sau read_web, có thể gọi load_page(url) để dùng bảng đã tải hoặc lấy trang chi tiết với cookie "
-            "cùng origin. Kết quả có tables, mỗi bảng có headers, rows và row_links. "
+            "cùng origin. Kết quả có tables, mỗi bảng có headers, rows và row_links. Với API JSON dùng "
+            "load_json(url) cho dữ liệu đã tải và fetch_json(url) cho trạng thái hiện tại. "
             "Dùng một script cho toàn bộ kết quả, gồm lọc, nối và kiểm tra số liệu."
         ),
         "parameters": {
@@ -70,6 +78,28 @@ JSON_TOOL = {
             },
             "required": ["script", "path"],
             "additionalProperties": False,
+        },
+    },
+}
+IMAGE_TEXT_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "record_image_text",
+        "description": (
+            "Lưu dữ liệu vừa đọc từ ảnh thành tệp JSON tạm trong container. Ghi riêng mỗi ảnh, các cột và các dòng "
+            "theo thứ tự, kể cả ô rỗng và ghi chú cần kiểm tra. Đánh dấu chỗ chưa đọc rõ."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {"sources": {"type": "array", "minItems": 1, "maxItems": 4, "items": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "minLength": 1, "maxLength": 1024},
+                    "text": {"type": "string", "minLength": 1, "maxLength": 6000},
+                },
+                "required": ["path", "text"], "additionalProperties": False,
+            }}},
+            "required": ["sources"], "additionalProperties": False,
         },
     },
 }
@@ -89,6 +119,7 @@ arguments = json.loads(sys.argv[2])
 try:
     result = runpy.run_path(str(helper))['read_pages'](
         arguments['urls'], arguments.get('cookie_file'), directory, arguments.get('download', False),
+        arguments.get('inspect_scripts', False),
     )
 except ValueError as error:
     result = {'ok': False, 'error': 'invalid_arguments', 'message': str(error)}
@@ -107,20 +138,41 @@ if not path.resolve().is_relative_to(Path('/app/output').resolve()):
 namespace = {'__name__': '__main__'}
 if sys.argv[2]:
     sys.path.insert(0, sys.argv[2])
-    from task_web import fetch_page as _fetch_page, origin
+    from task_web import fetch_json as _fetch_json, fetch_json_pages as _fetch_json_pages, fetch_page as _fetch_page, origin
+    from task_web import submit_form as _submit_form
     sources = json.loads(sys.argv[4])
     cookies = {origin(url): source['cookie_file'] for url, source in sources.items() if source['cookie_file']}
 
-    def fetch_page(url, cookie_file=None):
-        return _fetch_page(url, cookie_file=cookie_file if cookie_file is not None else cookies.get(origin(url)))
+    def fetch_page(url, cookie_file=None, *, method='GET', data=None, allow_repeat=False):
+        return _fetch_page(url, cookie_file=cookie_file if cookie_file is not None else cookies.get(origin(url)),
+                           method=method, data=data, allow_repeat=allow_repeat)
 
     def load_page(url):
-        if url in sources:
-            return json.loads(Path(sources[url]['data_path']).read_text(encoding='utf-8'))
-        return fetch_page(url)
+        saved = sources.get(url, {}).get('data_path')
+        return json.loads(Path(saved).read_text(encoding='utf-8')) if saved else fetch_page(url)
+
+    def fetch_json(url, cookie_file=None, *, method='GET', body=None, allow_repeat=False):
+        return _fetch_json(url, cookie_file=cookie_file if cookie_file is not None else cookies.get(origin(url)),
+                           method=method, body=body, allow_repeat=allow_repeat)
+
+    def load_json(url):
+        saved = sources.get(url, {}).get('json_path')
+        return json.loads(Path(saved).read_text(encoding='utf-8')) if saved else fetch_json(url)
+
+    def fetch_json_pages(url, cookie_file=None, **kwargs):
+        return _fetch_json_pages(url, cookie_file=cookie_file if cookie_file is not None else cookies.get(origin(url)), **kwargs)
+
+    def submit_form(page_url, fields, *, form_url=None, cookie_file=None, allow_repeat=False):
+        return _submit_form(page_url, fields, form_url=form_url,
+                            cookie_file=cookie_file if cookie_file is not None else cookies.get(origin(page_url)),
+                            allow_repeat=allow_repeat)
 
     namespace['fetch_page'] = fetch_page
     namespace['load_page'] = load_page
+    namespace['fetch_json'] = fetch_json
+    namespace['fetch_json_pages'] = fetch_json_pages
+    namespace['load_json'] = load_json
+    namespace['submit_form'] = submit_form
 exec(compile(sys.argv[3], '<build_json>', 'exec'), namespace)
 if 'result' not in namespace:
     raise ValueError('Script phải gán toàn bộ kết quả vào biến result.')
@@ -140,9 +192,22 @@ with tempfile.TemporaryDirectory(dir=path.parent) as directory:
 print(f'Đã ghi {path}: {content[:2000]}')
 """
 
+SAVE_IMAGE_TEXT = """
+import json
+import sys
+import tempfile
+
+with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir='/tmp', prefix='image-text-',
+                                 suffix='.json', delete=False) as stream:
+    stream.write(sys.argv[1])
+print(json.dumps({'ok': True, 'path': stream.name}))
+"""
+
 # Only concrete file paths in the task's output directory are checked automatically.
 OUTPUT_PATH = re.compile(r"`(/app/output/[^`\r\n]+)`|(/app/output/[^\s`'\"<>|,;()]+)")
 KEY_LIST = re.compile(r"(?:\bkhóa|\bkeys?)\s*\(\s*(`[^`\r\n]+`(?:\s*,\s*`[^`\r\n]+`)+)\s*\)", re.IGNORECASE)
+JSON_FENCE = re.compile(r"^[ \t]*```json[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*\r?$", re.IGNORECASE | re.MULTILINE | re.DOTALL)
+JSON_TEMPLATE_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|<[^<>\r\n]+>')
 CHECK_OUTPUTS = """
 import json
 import sys
@@ -192,7 +257,7 @@ def excerpt(value, limit):
     return f"{value[:head]}\n[… đã lược {len(value) - limit} ký tự …]\n{value[-tail:]}"
 
 
-async def run_shell(environment, arguments):
+async def run_shell(environment, arguments, *, save_script=False):
     command = arguments.get("command")
     timeout_sec = arguments.get("timeout_sec", 60)
     if (not isinstance(command, str) or not command.strip() or "\x00" in command
@@ -200,6 +265,13 @@ async def run_shell(environment, arguments):
         return {"ok": False, "error": "invalid_arguments", "message": "command phải là script Bash hợp lệ."}
     if type(timeout_sec) is not int or not 1 <= timeout_sec <= 120:
         return {"ok": False, "error": "invalid_arguments", "message": "timeout_sec phải từ 1 đến 120."}
+    if save_script:
+        command = (
+            'script=$(mktemp /tmp/harness-write-XXXXXXXX.sh) || exit 1\n'
+            f"printf '%s\\n' {shlex.quote(command)} > \"$script\" || exit 1\n"
+            'printf "HARNESS_SCRIPT=%s\\n" "$script"\n'
+            'bash "$script"'
+        )
     # Reuse the copy installed by read_table in the same container.
     command = (
         f'if [ -d {shlex.quote(EXCEL_DEPENDENCIES)} ]; then\n'
@@ -207,7 +279,7 @@ async def run_shell(environment, arguments):
         f'fi\n{command}'
     )
     try:
-        result = await environment.exec(command, timeout_sec=timeout_sec)
+        result = await exec_in_container(environment, command, timeout_sec)
     except TimeoutError:
         return {
             "ok": False,
@@ -220,6 +292,22 @@ async def run_shell(environment, arguments):
     truncated = []
     for field, limit in (("stdout", 4000), ("stderr", 1600)):
         value = getattr(result, field) or ""
+        if field == "stderr" and "HARNESS_WEB_WRITE=" in value:
+            writes = []
+            remaining = []
+            for line in value.splitlines(keepends=True):
+                if line.startswith("HARNESS_WEB_WRITE="):
+                    writes.append(line.removeprefix("HARNESS_WEB_WRITE=").strip()[:300])
+                else:
+                    remaining.append(line)
+            if writes:
+                output["http_write_responses"] = {"total": len(writes), "sample": writes[:8]}
+                value = "".join(remaining)
+        if save_script and field == "stdout":
+            marker, separator, rest = value.partition("\n")
+            if separator and re.fullmatch(r"HARNESS_SCRIPT=/tmp/harness-write-[a-zA-Z0-9]+\.sh", marker):
+                output["script_path"] = marker.split("=", 1)[1]
+                value = rest
         output[field] = excerpt(value, limit)
         output[f"{field}_chars"] = len(value)
         if len(value) > limit:
@@ -234,16 +322,17 @@ async def read_web(environment, arguments):
     urls = arguments.get("urls")
     cookie_file = arguments.get("cookie_file", "")
     if (
-        set(arguments) - {"urls", "cookie_file", "download"}
+        set(arguments) - {"urls", "cookie_file", "download", "inspect_scripts"}
         or not isinstance(urls, list) or not 1 <= len(urls) <= 8
         or type(arguments.get("download", False)) is not bool
+        or type(arguments.get("inspect_scripts", False)) is not bool
         or any(not isinstance(url, str) or len(url) > 2000 or "\x00" in url for url in urls)
         or not isinstance(cookie_file, str) or len(cookie_file) > 1024 or "\x00" in cookie_file
     ):
         return {"ok": False, "error": "invalid_arguments", "message": "Cần 1–8 URL HTTP(S) và cookie_file tùy chọn."}
     command = shlex.join(["python3", "-X", "utf8", "-c", WEB_ENTRYPOINT, WEB_READER_PROGRAM, json.dumps(arguments)])
     try:
-        result = await environment.exec(command, timeout_sec=60)
+        result = await exec_in_container(environment, command, 60)
     except TimeoutError:
         return {"ok": False, "error": "timeout", "message": "GET hết giờ. Thử ít trang hơn mỗi lượt."}
     if result.return_code == 0 and result.stdout:
@@ -277,7 +366,8 @@ def output_writer_tool_for(outputs):
             "description": (
                 f"Chạy Bash hoặc Python để ghi các tệp đích {list(outputs)} từ dữ liệu đã kiểm tra. "
                 "Triển khai quy tắc còn lại, lưu kết quả thực, sau đó mở lại kiểm tra định dạng và số bản ghi. "
-                "Công cụ trả lỗi nếu tệp bắt buộc còn thiếu sau khi script chạy."
+                "Công cụ trả lỗi nếu tệp bắt buộc còn thiếu. Nếu script lỗi, sửa và chạy lại script_path "
+                "sau khi xác nhận thao tác nào đã thành công."
             ),
         },
     }
@@ -314,8 +404,24 @@ async def run_tool(environment, function, *, expected_outputs=(), json_outputs=(
         return {}, {"ok": False, "error": "invalid_arguments", "message": "Tham số phải là đối tượng JSON hợp lệ."}
     if function.name == "run_shell":
         return arguments, await run_shell(environment, arguments)
+    if function.name == "record_image_text":
+        sources = arguments.get("sources")
+        if (set(arguments) != {"sources"} or not isinstance(sources, list) or not 1 <= len(sources) <= 4
+                or any(not isinstance(source, dict) or set(source) != {"path", "text"}
+                       or not isinstance(source["path"], str) or not 1 <= len(source["path"]) <= 1024
+                       or not isinstance(source["text"], str) or len(source["text"]) > 6000 or not source["text"].strip()
+                       for source in sources)):
+            return arguments, {"ok": False, "error": "invalid_arguments", "message": "Cần 1–4 ảnh có đường dẫn và nội dung."}
+        command = shlex.join(["python3", "-X", "utf8", "-c", SAVE_IMAGE_TEXT, json.dumps(sources)])
+        result = await run_shell(environment, {"command": command, "timeout_sec": 20})
+        if result["ok"]:
+            try:
+                result["path"] = json.loads(result["stdout"])["path"]
+            except (ValueError, TypeError, KeyError):
+                result.update(ok=False, error="write_failed", message="Không xác nhận được tệp ghi nhận ảnh.")
+        return arguments, result
     if function.name == "write_outputs" and expected_outputs:
-        result = await run_shell(environment, arguments)
+        result = await run_shell(environment, arguments, save_script=True)
         if result["ok"]:
             output_checks = await check_outputs(environment, expected_outputs, json_requirements)
             result["output_checks"] = output_checks
@@ -350,12 +456,20 @@ async def run_tool(environment, function, *, expected_outputs=(), json_outputs=(
         result = await read_web(environment, arguments)
         if result.get("ok") and not arguments.get("download"):
             result["python_usage"] = (
-                f"import sys; sys.path.insert(0, {result['helper_dir']!r}); from task_web import fetch_page\n"
+                f"import sys; sys.path.insert(0, {result['helper_dir']!r}); from task_web import fetch_page, fetch_json, fetch_json_pages, submit_form\n"
                 f"page = fetch_page(url, cookie_file={arguments.get('cookie_file')!r})\n"
-                "# cookie_file là đường dẫn chuỗi; page có cùng cấu trúc với JSON ở data_path"
+                "# page là dict giống JSON tại data_path. Dùng page['text'], page['forms'] hoặc page['tables'].\n"
+                f"page = fetch_page(form_url, cookie_file={arguments.get('cookie_file')!r}, method='POST', data=fields)\n"
+                "# fields là dict hoặc danh sách cặp (tên trường, giá trị). Đọc lại trạng thái với GET trước khi gửi lại.\n"
+                "# submit_form(page_url, fields, form_url=form_url, cookie_file=...) giữ trường ẩn của form POST đã chọn.\n"
+                "# POST giống hệt có phản hồi trước được dùng lại. Chỉ đặt allow_repeat=True khi đã kiểm tra "
+                "trạng thái và quy trình cần gửi thao tác đó thêm một lần.\n"
+                f"data = fetch_json(api_url, cookie_file={arguments.get('cookie_file')!r})\n"
+                "# fetch_json_pages(api_url, cookie_file=..., rows_key='items', next_key='nextOffset', cursor_key='offset') đọc hết các trang.\n"
+                "# Gửi JSON theo giao diện đã kiểm tra với fetch_json(api_url, cookie_file=..., method='POST', body=payload)."
             )
         return arguments, result
-    if function.name in FILE_TOOL_PROPERTIES:
+    if function.name in FILE_TOOL_PARAMETERS:
         result = await run_file_tool(environment, function.name, arguments)
         try:
             observation = json.loads(result)
@@ -383,20 +497,34 @@ def output_paths(instruction):
 
 
 def json_output_requirements(instruction, outputs):
-    """Recognize an explicit list of keys next to a JSON output path in the task."""
+    """Recognize an explicit key list or an adjacent fenced JSON template."""
     requirements = {}
     for paragraph in re.split(r"\r?\n\s*\r?\n", instruction):
         paths = [path for path in outputs if path in paragraph]
         matches = KEY_LIST.findall(paragraph)
         if len(paths) == len(matches) == 1:
             requirements[paths[0]] = tuple(re.findall(r"`([^`]+)`", matches[0]))
+    for match in JSON_FENCE.finditer(instruction):
+        preceding = re.split(r"\r?\n[ \t]*\r?\n", instruction[:match.start()].rstrip())[-1]
+        paths = [path for path in outputs if path in preceding]
+        if len(paths) != 1 or paths[0] in requirements:
+            continue
+        template = JSON_TEMPLATE_TOKEN.sub(
+            lambda token: "null" if token[0].startswith("<") else token[0], match[1],
+        )
+        try:
+            schema = json.loads(template)
+        except ValueError:
+            continue
+        if isinstance(schema, dict) and schema:
+            requirements[paths[0]] = tuple(schema)
     return requirements
 
 
 async def check_outputs(environment, paths, requirements=None):
     try:
         command = shlex.join(["python3", "-X", "utf8", "-c", CHECK_OUTPUTS, json.dumps(requirements or {}), *paths])
-        result = await environment.exec(command, timeout_sec=8)
+        result = await exec_in_container(environment, command, 8)
         if result.return_code == 0:
             return json.loads(result.stdout)
     except (TimeoutError, ValueError):

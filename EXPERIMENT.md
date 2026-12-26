@@ -1,5 +1,132 @@
 # Thử nghiệm harness
 
+## 2026-12-25 · Baseline public nhóm Hàng hóa và kho
+
+MinimalAgent 0.16.0 đạt **1 điểm local ở 3/16 task**. Có 12 task sai hoặc thiếu đầu ra. Task nhập kho `s0105` gặp `APITimeoutError` ở cả hai lượt và chưa có điểm. Baseline dùng lại chín lượt đã lưu có cùng phiên bản agent, checksum task, cấu hình V Swift và V Pro bổ trợ, tối đa 24 yêu cầu model và một task mỗi lần. Bảy task còn lại chạy bằng snapshot mã 0.16.0. [Điểm local theo ground truth](.harness-runs/local/inventory-baseline-v016-parallel-eval/score.json)
+
+- Các lượt cập nhật web thường bị buộc gọi công cụ ghi JSON khi mới đọc nguồn. `d1.cap-nhat-gia-hang-loat.s0103` gọi `build_json` 20 lần và kết thúc khi cả trạng thái ứng dụng lẫn báo cáo còn thiếu.
+- Ở `d1.nhap-kho-theo-giao-hang.s0105`, hai lượt OCR tài liệu có lớp chữ mất khoảng 57 giây. Lượt chạy lại ghi nhận ba timeout gateway và dừng sau 594,6 giây. Trong các lần thử baseline đã đọc trajectory, không ghi nhận lỗi 429.
+- `d4.doi-chieu-nhap-kho.s0100` đạt 1 điểm với số tiền có dấu chấm ngăn nghìn. Ở `s0102`, agent thao tác lưu vào lượt cuối và snapshot ứng dụng chưa có trường nào được ghi.
+
+### Kết quả nhóm với 0.17.0
+
+0.17.0 đạt **1 điểm local ở 9/16 task**. Hai phần job có cùng checksum mã agent và cấu hình chạy tuần tự. Job đầu bị ngắt sau trial đầu tiên. Phần tiếp theo chạy 15 task còn lại. Cả hai báo cáo dùng cùng checksum ground truth và bộ quy tắc. [Điểm local 0.17.0](.harness-runs/local/inventory-v017-all/score.json)
+
+| Task | 0.16.0 | 0.17.0 | 0.18.0 |
+| --- | ---: | ---: | ---: |
+| `d1.cap-nhat-gia-hang-loat.s0100` | 0 | 1 | 1 |
+| `d1.cap-nhat-gia-hang-loat.s0101` | 0 | 1 | 1 |
+| `d1.cap-nhat-gia-hang-loat.s0103` | 0 | 1 | 1 |
+| `d1.cap-nhat-gia-hang-loat.s0117` | 1 | 1 | 1 |
+| `d1.nhap-kho-theo-giao-hang.s0105` | Lỗi timeout | 0 | Lỗi timeout |
+| `d1.nhap-kho-theo-giao-hang.s0106` | 0 | 1 | Lỗi timeout |
+| `d1.nhap-kho-theo-giao-hang.s0111` | 0 | 1 | Lỗi timeout |
+| `d1.nhap-kho-theo-giao-hang.s0112` | 0 | Lỗi timeout | Lỗi timeout |
+| `d1.nhap-kho-theo-giao-hang.s0125` | 1 | 1 | 0 |
+| `d1.dieu-chinh-ton-kho.s0100` | 0 | 0 | 1 |
+| `d1.dieu-chinh-ton-kho.s0101` | 0 | 0 | Lỗi timeout |
+| `d1.dieu-chinh-ton-kho.s0103` | 0 | 0 | Lỗi timeout |
+| `d1.dieu-chinh-ton-kho.s0105` | 0 | 0 | 1 |
+| `d1.dieu-chinh-ton-kho.s0106` | 0 | 0 | 1 |
+| `d4.doi-chieu-nhap-kho.s0100` | 1 | 1 | Lỗi timeout |
+| `d4.doi-chieu-nhap-kho.s0102` | 0 | 1 | 1 |
+
+- Cả bốn task cập nhật giá đạt 1. Ở `s0100`, thời gian pha agent giảm từ 340,6 xuống 140,6 giây. Ở `s0101`, lượt V Pro thứ 17 hết thời gian chờ sau 60 giây. Lượt V Swift kế tiếp tạo script tính giá. Agent cập nhật và đọc lại trạng thái trước khi ghi JSON, hoàn tất trong 440,5 giây. [Trajectory s0101](.harness-runs/local/inventory-v017-cont/jobs/public/d1.cap-nhat-gia-hang-loat.s0101__FMBYFNJ/agent/trajectory.json)
+- Cả năm lượt kiểm kê dừng ở 24 yêu cầu và thiếu JSON. `s0100` và `s0106` đã ghi đúng trạng thái. `s0101` đọc lại quy chế nhiều lần sau khi kết quả đọc đầu bị rút gọn. `s0103` có bảng số liệu đọc đúng từ ảnh nhưng script gửi thay đổi dùng danh sách điều chỉnh nhập lại. [Trajectory s0103](.harness-runs/local/inventory-v017-cont/jobs/public/d1.dieu-chinh-ton-kho.s0103__c5bH7a9/agent/trajectory.json)
+- `s0125` giữ 1 sau khi hủy phiếu nhập sai và lập phiếu thay thế, theo quy trình của task. Hai task X11 đều có ba trường đã lưu đúng. `s0100` giảm từ 226,6 xuống 177,3 giây. [Trajectory X11 s0102](.harness-runs/local/inventory-v017-cont/jobs/public/d4.doi-chieu-nhap-kho.s0102__n8HSD7o/agent/trajectory.json)
+- 0.17.0 ghi 21 `APITimeoutError` và một `InternalServerError` qua 16 task. Không ghi nhận lỗi `RateLimitError`. Từ mốc bắt đầu yêu cầu trong trajectory, cửa sổ trượt 60 giây có tối đa 11 yêu cầu và 136.999 token được gateway báo lại, gồm token cache. Pha agent dài nhất là 574,7 giây, ở task nhập kho `s0112` bị lỗi.
+
+### Kết quả nhóm với 0.18.0
+
+0.18.0 đạt **1 điểm local ở 8/16 task** trong cùng một job tuần tự, tối đa 32 yêu cầu mỗi task. Ba task kiểm kê tăng lên 1. Bảy task gặp `APITimeoutError` khiến trial dừng, gồm bốn task nhập kho. Nhập kho `s0125` cập nhật đúng ứng dụng nhưng đọc nhầm số hỏng và bỏ sót một mục giao thừa trong báo cáo. [Điểm local 0.18.0](.harness-runs/local/inventory-v018/score.json)
+
+- Kiểm kê `s0100` lưu kế hoạch tính trong container. Agent dùng nó để ghi phiếu và lập JSON trong 23 yêu cầu, sau 324,4 giây. [Trajectory kiểm kê s0100](.harness-runs/local/inventory-v018/jobs/public/d1.dieu-chinh-ton-kho.s0100__VKvf3kv/agent/trajectory.json)
+- Nhập kho `s0105` chuyển từ đọc ảnh sang khảo sát web rồi phải quay lại ảnh nhiều lần. Kiểm kê `s0101` tính xong kế hoạch nhưng hai lần gọi cuối bị timeout trước khi ghi. [Trajectory nhập kho s0105](.harness-runs/local/inventory-v018/jobs/public/d1.nhap-kho-theo-giao-hang.s0105__y4sYuUT/agent/trajectory.json) · [Trajectory kiểm kê s0101](.harness-runs/local/inventory-v018/jobs/public/d1.dieu-chinh-ton-kho.s0101__4BWAy2y/agent/trajectory.json)
+- Trajectory ghi 26 `APITimeoutError` và 0 `RateLimitError`. Cửa sổ trượt 60 giây tính từ mốc bắt đầu yêu cầu có tối đa 8 yêu cầu và 121.083 token được gateway báo lại, gồm token cache. Pha agent dài nhất là 578,7 giây.
+
+### Thử nghiệm trên tập con với 0.19.0
+
+0.19.0 đạt **1 điểm local ở 2/7 task**. Năm task dừng với `APITimeoutError`. Trajectory ghi tổng cộng 19 timeout yêu cầu, một lỗi `InternalServerError` và không có 429. Pha agent dài nhất là 566,5 giây. Một số lượt đã trích được bảng từ ảnh nhưng vẫn quay lại ảnh khi nối với dữ liệu ứng dụng. Những lượt khác mới phát hiện thiếu thư viện hoặc lỗi trong script ở giai đoạn ghi kết quả. [Điểm local 0.19.0](.harness-runs/local/inventory-v019-trial/score.json)
+
+### Đối chứng ba model với 0.21.0
+
+Mỗi đối chứng dùng cùng mã agent, tối đa 32 yêu cầu mỗi task, hai task đồng thời và một model xuyên suốt. Ba task gồm kiểm kê từ PDF, nhập kho từ ảnh và điền form X11. Ô ghi thời gian pha agent tính bằng giây.
+
+| Model | Kiểm kê `s0100` | Nhập kho `s0105` | X11 `s0100` | Yêu cầu / token trong cửa sổ 60 giây cao nhất | Timeout yêu cầu |
+| --- | --- | --- | --- | ---: | ---: |
+| V Flash | 0 · 556,0 | Lỗi · 556,4 | 0 · 321,6 | 10 / 78.802 | 2 |
+| V Swift | 0 · 556,5 | 0 · 556,5 | 0 · 488,5 | 9 / 70.561 | 2 |
+| V Pro | 0 · 554,9 | Lỗi · 554,9 | Lỗi · 554,5 | 7 / 50.221 | 6 |
+
+Hai task web chờ hạn mức từ 251,1 đến 374,5 giây mỗi task. Không ghi nhận 429 trong ba lượt. Các cửa sổ token dùng usage gateway báo lại, gồm token cache. [V Flash](.harness-runs/local/inventory-v021-matrix-v-flash/score.json), [V Swift](.harness-runs/local/inventory-v021-matrix-v-swift/score.json), [V Pro](.harness-runs/local/inventory-v021-matrix-v-pro/score.json)
+
+Trong lượt V Swift, task nhập kho đọc cùng tệp JavaScript tám lần trước khi thử ghi đầu ra. 0.22.0 đọc sớm các nguồn ghi rõ trong đề và trả số dòng chứa đường dẫn gọi web để agent mở đúng đoạn. 0.22.0 cũng thêm thước tọa độ cho ảnh X11 sau khi hai lượt đối chứng mất nhiều bước thử vị trí nút. [Trajectory nhập kho V Swift](.harness-runs/local/inventory-v021-matrix-v-swift/jobs/public/d1.nhap-kho-theo-giao-hang.s0105__7wRHiTx/agent/trajectory.json)
+
+0.22.0 ưu tiên V Swift cho cập nhật web, V Pro cho X11 và các bước phân tích ảnh, triển khai hoặc đối soát khi phù hợp. V Flash có thể tiếp quản khi model ưu tiên hết hạn mức hoặc hết thời gian chờ. Lựa chọn ban đầu dựa thêm trên các lượt hỗn hợp 0.17.0–0.19.0. V Pro thực hiện phần lớn thao tác X11 trong các lượt đạt điểm. V Swift thực hiện các lượt ghi thành công ở nhiều task cập nhật giá trong 0.18.0. Ba đối chứng dùng một model đều chưa đạt điểm.
+
+### Kết quả nhóm với 0.22.0
+
+Lượt đủ 16 task chạy hai trial đồng thời và có **9/16 task đạt 1 điểm local**. Cả bốn task cập nhật giá đạt 1. Nhập kho `s0112` đạt 1 sau 274,5 giây. Hai lượt X11 chưa đạt điểm. [Điểm local 0.22.0](.harness-runs/local/inventory-v022-full/score.json)
+
+Chạy lại riêng từng task với cùng checksum agent và tùy chọn cho kết quả **11/16 task đạt 1**. Kiểm kê `s0100` hoàn thành trong 244,3 giây. Nhập kho `s0105` hoàn thành trong 449,0 giây sau một timeout ở gateway và không phải chờ cấp hạn mức. Trong lượt tuần tự, mức cao nhất theo từng phút đồng hồ là 6 yêu cầu và 122.329 token. Lượt song song cao nhất là 11 yêu cầu và 152.092 token theo cùng cách đo. Không có 429 ở hai lượt. [Lượt tuần tự](.harness-runs/local/inventory-v022-isolated/score.json), [Điểm gộp cùng phiên bản](.harness-runs/local/inventory-v022-combined/score.json)
+
+- Nhập kho `s0106` lập phiếu cho cả hai chứng từ hợp lệ nhưng thiếu các dòng giao thiếu của một chứng từ trong JSON. Lý do lưu khi đóng đơn cũng thiếu điều kiện phần còn lại sẽ không được giao.
+- Nhập kho `s0111` thử đường dẫn chưa xác nhận, rồi kết luận đơn mua không hợp lệ sau khi đọc một phần danh sách. `s0125` ghi đúng trạng thái ứng dụng và thiếu một dòng chênh lệch trong JSON.
+- Ở X11 `s0100`, Harbor Docker ném `RuntimeError` khi lệnh hết thời gian chờ sau 60 giây, làm trial dừng. `s0102` hết hai lượt gọi qua timeout và snapshot chưa có trường đáp án nào được lưu.
+
+0.23.0 lập mục lục đường dẫn JavaScript xuyên suốt tệp, hỗ trợ đọc hết API phân trang và mở sớm PDF hoặc ảnh trong thư mục nguồn được nêu rõ. Khi nhận ra lệnh gửi thay đổi ứng dụng, harness ưu tiên kiểm trạng thái và ghi báo cáo ngay. Các lệnh container hết thời gian chờ được trả về như kết quả công cụ để agent có thể phục hồi. Thước tọa độ mặc định hiển thị trên ảnh toàn màn hình X11.
+
+### Chẩn đoán trong lượt đầy đủ 0.23.0
+
+Lượt chạy hai trial đồng thời kết thúc với **8/16 task đạt 1 điểm local**. Cả năm task nhập kho đạt 1. Hai task X11 vẫn chưa lưu đủ trường đã yêu cầu. [Điểm local 0.23.0](.harness-runs/local/inventory-v023-full/score.json)
+
+- Nhập kho `s0105` đạt 1 trong 267,2 giây với 17 yêu cầu model. Harness mở sẵn ba ảnh và agent lưu bản chép ở yêu cầu đầu tiên. Lượt song song 0.22.0 của task này dùng 27 yêu cầu rồi timeout trước khi ghi báo cáo. [Trajectory 0.23.0](.harness-runs/local/inventory-v023-full/jobs/public/d1.nhap-kho-theo-giao-hang.s0105__NPZyDCB/agent/trajectory.json)
+- Nhập kho `s0111` đạt 1 trong 107,6 giây với 7 yêu cầu. Lượt 0.22.0 đã kết luận nhầm đơn không hợp lệ sau khi gọi một đường dẫn phỏng đoán và đọc danh sách đơn mua chưa đủ trang.
+- Kiểm kê `s0100` đạt 1 trong 148,0 giây. Agent dùng công cụ phân trang và tính bằng script. Kiểm kê `s0101` có JSON đúng, nhưng script lỗi sau lần gửi đầu tiên. Lượt ghi tiếp theo gửi lại cùng phiếu, dẫn đến tồn cuối sai. [Trajectory s0100](.harness-runs/local/inventory-v023-full/jobs/public/d1.dieu-chinh-ton-kho.s0100__Vi92UYD/agent/trajectory.json), [Trajectory s0101](.harness-runs/local/inventory-v023-full/jobs/public/d1.dieu-chinh-ton-kho.s0101__2PWyneD/agent/trajectory.json)
+- Cập nhật giá `s0100` gửi sai cấu trúc form và thiếu JSON. Ở `s0101`, trạng thái giá cuối đúng nhưng nhật ký có một mã bị sửa ngoài phạm vi. Trong 0.24.0, hàm gửi form dùng trường ẩn của form thật. Nếu một script lỗi sau phản hồi HTTP 2xx, agent nhận thông tin về thao tác đã gửi và được nhắc đọc lại trạng thái trước khi thay đổi tiếp. Harness vẫn kiểm trạng thái ứng dụng khi đối soát đầu ra đã ghi.
+- Cả bốn phiếu kiểm kê ở `s0106` bị gửi hai lần trong lượt 0.23.0. Bản 0.24.0 lưu phản hồi POST theo URL, phiên và nội dung gửi trong container của từng trial. Công cụ dùng lại phản hồi khi script gửi trùng. Kiểm thử với một máy chủ HTTP cục bộ xác nhận gửi cùng form hai lần chỉ tạo một thay đổi. Khi chưa có phản hồi kết luận, agent phải đọc lại trạng thái trước khi quyết định gửi lần nữa.
+- Ở X11, agent mất nhiều lượt thử vị trí nút dù đã có thước. 0.24.0 bổ sung vị trí tâm được nhận dạng từ ảnh màn hình. Kiểm thử trên cùng ảnh môi trường Docker xác nhận nhận dạng được nhãn nút và trả về tọa độ pixel gốc.
+
+### Chẩn đoán trong lượt đầy đủ 0.24.0
+
+Lượt hai trial đồng thời kết thúc với **11/16 task đạt 1 điểm local**, cả hai task X11 đều đạt. Pha agent dài nhất là 541,3 giây. Trajectory ghi sáu timeout yêu cầu và không có 429. Theo mốc cấp hạn mức trên đồng hồ đơn điệu, cửa sổ 60 giây cao nhất có 11 yêu cầu và 153.118 token thực được báo lại. Hạn mức dành trước cao nhất trên cùng cửa sổ là 182.513 token. [Điểm local 0.24.0](.harness-runs/local/inventory-v024-full/score.json)
+
+- Cập nhật giá `s0100` ghi và đọc lại đúng cả bốn mặt hàng trong 110,7 giây. Ở `s0101`, trạng thái ứng dụng đạt yêu cầu. Script đối soát phát hiện mã chép sai trong JSON và agent kết thúc trước khi sửa. [Trajectory s0100](.harness-runs/local/inventory-v024-full/jobs/public/d1.cap-nhat-gia-hang-loat.s0100__Cxtz9os/agent/trajectory.json), [trajectory s0101](.harness-runs/local/inventory-v024-full/jobs/public/d1.cap-nhat-gia-hang-loat.s0101__SgA66Nk/agent/trajectory.json)
+- Kiểm kê `s0101` đọc trang đầu của bảng chứng từ qua bộ lọc ngày chưa có tác dụng. Ngày trên các dòng mẫu nằm ngoài khoảng yêu cầu. Agent sau đó lấy tồn hiện tại để tính bốn dòng cần khôi phục tồn tại mốc chốt, khiến phát sinh bốn phiếu sai. [Trajectory kiểm kê s0101](.harness-runs/local/inventory-v024-full/jobs/public/d1.dieu-chinh-ton-kho.s0101__nBo938J/agent/trajectory.json)
+- Kiểm kê `s0105` ghi được JSON. Script nhận HTTP 200 khi gửi form, rồi kiểm tra JSON và kết thúc mà chưa đọc lại bản ghi ứng dụng. Snapshot xác nhận chưa có phiếu nào được lưu. [Trajectory kiểm kê s0105](.harness-runs/local/inventory-v024-full/jobs/public/d1.dieu-chinh-ton-kho.s0105__krPMsEG/agent/trajectory.json)
+- Task X11 `s0100` đạt 1 trong 87,2 giây với 12 yêu cầu model. Lượt trước dùng 31 yêu cầu, bấm thử nhiều vị trí và thiếu cả ba trường đã lưu. Với tọa độ OCR, agent bấm đúng nút chuyển trang trong yêu cầu đầu tiên rồi lưu form. [Trajectory X11 s0100](.harness-runs/local/inventory-v024-full/jobs/public/d4.doi-chieu-nhap-kho.s0100__xPfNhFK/agent/trajectory.json)
+- Task X11 `s0102` đạt 1 trong 112,4 giây với 15 yêu cầu. Bản 0.23.0 bị lỗi ở task này sau nhiều lượt dò tọa độ.
+- Nhập kho `s0112` đạt 1 với hai timeout yêu cầu. Trajectory ghi một lần dùng lại phản hồi của POST trùng trong lượt. [Trajectory nhập kho s0112](.harness-runs/local/inventory-v024-full/jobs/public/d1.nhap-kho-theo-giao-hang.s0112__7mjkDsE/agent/trajectory.json)
+
+Lượt xác minh tuần tự cùng checksum mã nguồn khôi phục điểm cập nhật giá `s0101` trong 311,6 giây, kiểm kê `s0101` trong 326,4 giây và kiểm kê `s0105` trong 97,3 giây. Kiểm kê `s0101` đọc ngày chứng từ theo định dạng `dd.mm.yyyy` và giữ đúng phạm vi biến động sau ngày chốt. Kiểm kê `s0105` đọc lại form và gửi được các dòng điều chỉnh. [Lượt cập nhật giá](.harness-runs/local/inventory-v024-isolated-price/score.json), [lượt kiểm kê](.harness-runs/local/inventory-v024-isolated-stock/score.json)
+
+Nhập kho `s0105` đạt 1 trong 261,2 giây khi chạy riêng. `s0106` đã ghi các phiếu đúng số lượng nhận sau khi áp dụng giới hạn, nhưng báo cáo thiếu một dòng giao thừa và lý do đóng đơn thiếu xác nhận phần còn lại sẽ không giao. Điểm gộp ở mốc này là **15/16**. [Lượt nhập kho tuần tự](.harness-runs/local/inventory-v024-isolated-receiving/score.json), [Điểm gộp 0.24.0](.harness-runs/local/inventory-v024-combined/score.json)
+
+### Xác nhận 16/16 trên 0.24.0
+
+Lượt chạy lại cuối của nhập kho `s0106` đạt 1 trong 78,0 giây, với 8 yêu cầu model. Báo cáo có đủ chín dòng chênh lệch và lý do đóng đơn ghi đủ căn cứ. Lượt này khép lại kết quả **16/16 task đạt 1 điểm local theo ground truth**. Báo cáo cuối gồm 11 kết quả từ lượt chạy cả nhóm với `-n 2` và 5 kết quả từ các lượt chạy lại riêng với `-n 1`. Năm job có cùng SHA-256 mã agent `8518373ca81e302e93d44afba3b56d169cc0efd30ad4ac9b4852b0dd9575494b`, cùng model cấu hình qua gateway và cùng `max_turns=32`. Giá trị băm của ground truth và bộ quy tắc khớp baseline 0.16.0. [Lượt chạy lại cuối](.harness-runs/local/inventory-v024-isolated-receiving-retry/score.json), [báo cáo cuối 16/16](.harness-runs/local/inventory-v024-final/score.json)
+
+| Task | Baseline 0.16.0 | Bản 0.24.0 | Pha agent đạt điểm (giây) |
+| --- | ---: | ---: | ---: |
+| `d1.cap-nhat-gia-hang-loat.s0100` | 0 | 1 | 110,7 |
+| `d1.cap-nhat-gia-hang-loat.s0101` | 0 | 1 | 311,6 |
+| `d1.cap-nhat-gia-hang-loat.s0103` | 0 | 1 | 122,5 |
+| `d1.cap-nhat-gia-hang-loat.s0117` | 1 | 1 | 378,9 |
+| `d1.nhap-kho-theo-giao-hang.s0105` | Lỗi timeout | 1 | 261,2 |
+| `d1.nhap-kho-theo-giao-hang.s0106` | 0 | 1 | 78,0 |
+| `d1.nhap-kho-theo-giao-hang.s0111` | 0 | 1 | 137,1 |
+| `d1.nhap-kho-theo-giao-hang.s0112` | 0 | 1 | 427,2 |
+| `d1.nhap-kho-theo-giao-hang.s0125` | 1 | 1 | 228,5 |
+| `d1.dieu-chinh-ton-kho.s0100` | 0 | 1 | 280,2 |
+| `d1.dieu-chinh-ton-kho.s0101` | 0 | 1 | 326,4 |
+| `d1.dieu-chinh-ton-kho.s0103` | 0 | 1 | 302,7 |
+| `d1.dieu-chinh-ton-kho.s0105` | 0 | 1 | 97,3 |
+| `d1.dieu-chinh-ton-kho.s0106` | 0 | 1 | 475,0 |
+| `d4.doi-chieu-nhap-kho.s0100` | 1 | 1 | 87,2 |
+| `d4.doi-chieu-nhap-kho.s0102` | 0 | 1 | 112,4 |
+
+Trong các job tuần tự 0.24.0, cửa sổ 60 giây theo mốc cấp hạn mức có tối đa 11 yêu cầu và 146.953 token được gateway báo lại. Hạn mức dành trước cao nhất là 161.984 token. Có hai timeout ở cấp yêu cầu và cả hai trial vẫn đạt 1. Không có lỗi 429 trong các job của kết quả cuối. Pha agent thành công dài nhất là 475,0 giây trong lượt song song và 326,4 giây trong các lượt chạy riêng.
+
 ## 2026-12-25 · Xác minh 6/6 example với 0.16.0
 
 Lượt `codex-harness-v16-verify` đạt **1,0000 ở cả 6 example trong cùng một job**, so với **0,51190** trung bình và **3/6** ở thí nghiệm 0.11.0. Checksum của cả sáu task trùng với lượt 0.11.0. Harbor không ghi lỗi thực thi hay lần thử lại trial. Harness tự gọi lại gateway một lần ở D4 và một lần ở D5. Job mất 22 phút 12 giây, gồm dựng môi trường và chấm. [Kết quả job](.harness-runs/codex-harness-v16-verify/result.json)

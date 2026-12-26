@@ -1,0 +1,55 @@
+# Chấm local nhóm Hàng hóa và kho
+
+Chạy từ gốc repo bằng Python của môi trường Track 2. Trên Windows, chạy trong WSL có Docker và starter kit đã cài. Lệnh lấy cấu hình gateway từ `kit/.env.team` theo mặc định.
+
+```bash
+python local_eval/track2 local run --group inventory --name inventory-final
+python local_eval/track2 local run --task d1.cap-nhat-gia-hang-loat.s0100 --name price-check
+python local_eval/track2 local score --group inventory \
+  --job .harness-runs/local/inventory-final/jobs/public --name inventory-rescore
+```
+
+Có thể dùng `track2 local …` trực tiếp trong shell hiện tại bằng hàm sau. Các lệnh khác, gồm `run`, `batch`, `doctor` và `submit`, được chuyển nguyên tham số đến CLI của starter kit.
+
+```bash
+TRACK2_LOCAL="$PWD/local_eval/track2"
+track2() { python "$TRACK2_LOCAL" "$@"; }
+```
+
+`local run` mặc định chạy hai task đồng thời trong Harbor, tối đa 24 yêu cầu model mỗi task và có V Pro bổ trợ. Dùng `-n 1` để chạy tuần tự khi đối chiếu hạn mức gateway. Harness chọn model theo dạng nhiệm vụ từ `VNPTAI_MODELS`. Dùng `--model v-flash`, `--model v-swift` hoặc `--model v-pro` để thử nghiệm một model duy nhất. Có thể dùng `--kit`, `--env-file` và `--ak K=V`. Khi truyền `--ak`, hãy truyền cả các tùy chọn agent cần giữ cho lần chạy đó.
+
+Có thể lặp `--task` để chạy một tập con, chẳng hạn khi thử lại phần job bị ngắt. Dùng tên lượt mới và giữ cùng phiên bản mã nguồn, model và tùy chọn agent khi cần gộp điểm từ các tập bổ sung nhau.
+
+Runner sao chép task đã chọn, giữ cấu hình và checksum phát hành, rồi chạy `track2 run` trên bản sao. Harbor thu các artifact do task public công bố sau pha agent. Bộ chấm trên host đọc các artifact khi trial tương ứng kết thúc. Ground truth mặc định ở `ground-truth/public`. Báo cáo JSON, dấu vân tay mã agent và job thử nghiệm nằm trong `.harness-runs/local/<name>/`, ở ngoài `kit/`. Khi đóng gói harness, dùng package trong `src/` và các tệp cài đặt của dự án. Công cụ `local_eval/`, ground truth và các lượt thử local nằm ngoài phần đóng gói.
+
+Điểm 1 yêu cầu snapshot ứng dụng hoàn chỉnh đúng với bản tham chiếu, đủ tệp JSON theo đề và giữ nguyên các tệp nguồn ở các task có yêu cầu đó. Các danh sách JSON được so không phụ thuộc thứ tự nhưng vẫn kiểm số lần xuất hiện. Phiếu kho được nối với các dòng hàng theo nội dung nghiệp vụ để chấp nhận ID tự sinh khác nhau. Với form desktop, bộ chấm chấp nhận số có dấu chấm ngăn nghìn và hậu tố `đ` theo đề.
+
+Bộ chấm kiểm số phiếu giao và các dòng hàng của phiếu nhập. Ô ghi chú tự do có thể khác giữa các lượt. Bộ chấm chấp nhận hủy phiếu nhập sai khi dòng hủy đảo đúng phiếu được lập trong lượt và có phiếu thay thế của cùng đơn, kho và phiếu giao. Với phiếu kiểm kê, quy chế cho phép lập phiếu bù, nên đối chiếu tổng điều chỉnh theo mã hàng, kho và số biên bản.
+
+| Trạng thái | Ý nghĩa |
+| --- | --- |
+| `pass` | Đủ bằng chứng, mọi điều kiện đều đạt. Điểm 1. |
+| `wrong_output`, `missing_output` | Đầu ra sai hoặc thiếu sau khi đã thu artifact. Điểm 0. |
+| `evidence_missing`, `reference_insufficient` | Thiếu dữ liệu thu được hoặc ground truth để cho điểm. |
+| `run_error`, `run_missing`, `task_mismatch`, `ambiguous_run` | Lượt chạy lỗi, chưa hoàn thành, sai checksum hoặc có nhiều lượt hoàn tất. |
+
+`score-progress.json` cập nhật khi Harbor lưu thêm trial. Khi job kết thúc, `score.json` lưu mã băm bộ quy tắc và manifest ground truth, chi tiết từng điều kiện, các lần thử của từng task, thời gian pha agent và lỗi API ghi trong trajectory. So sánh baseline và bản cuối trên cùng bộ mã băm. Lệnh trả mã thoát 0 khi mọi task được chọn đều đạt 1, mã 1 nếu còn task sai hoặc chưa chấm được, hoặc mã lỗi của runner khi runner thất bại.
+
+Có thể lặp `--job` khi dùng các lượt baseline cùng cấu hình đã chạy trên các tập task bổ sung nhau. Báo cáo giữ đường dẫn của mỗi trial và đánh dấu mơ hồ nếu một task có nhiều lượt hoàn tất ở các job được chỉ định.
+
+Khi chạy lại một task, ghi job cũ trước và job chạy lại sau, rồi thêm `--latest-completed` để chọn trial hoàn tất ở job được liệt kê sau. Chế độ này yêu cầu mã agent, model và tham số agent giống nhau. Có thể dùng `-n 1` khi chạy lại riêng một task gặp lỗi gateway.
+
+Để chạy lại với cấu hình xác nhận 0.24.0, dùng 32 yêu cầu model và hai task đồng thời. Giữ `--ak max_turns=32` cho các lượt chạy lại riêng. [Kết quả từng task và các lần thử](../EXPERIMENT.md#xác-nhận-1616-trên-0240)
+
+```bash
+track2 local run --group inventory -n 2 --ak max_turns=32 --name inventory-verify
+track2 local run --task d1.nhap-kho-theo-giao-hang.s0106 -n 1 \
+  --ak max_turns=32 --name inventory-verify-retry
+track2 local score --group inventory --latest-completed --name inventory-verify-score \
+  --job .harness-runs/local/inventory-verify/jobs/public \
+  --job .harness-runs/local/inventory-verify-retry/jobs/public
+```
+
+```bash
+python -m unittest discover -s local_eval -v
+```

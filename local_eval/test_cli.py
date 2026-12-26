@@ -33,7 +33,8 @@ class LocalRunTests(unittest.TestCase):
     def test_groups_select_the_expected_tasks(self):
         cli = runpy.run_path(str(Path(__file__).with_name('track2')))
         parser = cli['configure']()
-        for name, count in (('inventory', 16), ('payments', 15), ('desktop', 8), ('all', 39)):
+        for name, count in (('inventory', 16), ('payments', 15), ('desktop', 8),
+                            ('spreadsheets', 10), ('all', 49)):
             args = parser.parse_args(['score', '--group', name, '--job', 'public'])
             self.assertEqual(len(cli['GROUPS'][args.group]), count)
         self.assertEqual(parser.parse_args(['run']).group, 'inventory')

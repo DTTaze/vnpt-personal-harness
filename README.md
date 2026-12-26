@@ -5,7 +5,7 @@ Harness cá nhân cho VNPT AI Hackathon 2026 Track 2. `MinimalAgent` đọc dữ
 | Công cụ | Vai trò |
 | --- | --- |
 | `read_text` | Văn bản, JSON, Markdown và log theo dòng. Hỗ trợ dòng dài, byte dạng hex và so mẫu theo nhiều bảng mã. |
-| `read_table` | CSV, TSV, XLSX và XLSM theo hàng, cột và sheet. Hỗ trợ chọn encoding và dấu phân cách cho CSV/TSV. |
+| `read_table` | CSV, TSV, XLSX và XLSM theo hàng, cột và sheet. Với Excel, `overview=true` lấy mẫu nhiều sheet và các giá trị khác nhau trong cột ghi chú hoặc trạng thái. Hỗ trợ chọn encoding và dấu phân cách cho CSV/TSV. |
 | `read_document` | PDF theo trang và DOCX theo dòng. `max_pages` đọc theo nhóm trang PDF có lớp chữ. OCR đọc từng trang. |
 | `ocr_image` | Đọc chữ tiếng Việt và tiếng Anh trong ảnh. Có thể chọn vùng, lọc nền và giới hạn ký tự cần nhận dạng. |
 | `view_image` | Gửi ảnh, vùng ảnh phóng to hoặc một trang PDF đến model VNPT. Trajectory ghi đường dẫn và vùng đã xem. |
@@ -48,4 +48,4 @@ Trong cùng tiến trình Harbor, các agent dùng chung bộ điều phối s�
 
 ## Chấm local các nhóm public
 
-Dùng `track2 local` để chấm nhóm Hàng hóa và kho (`inventory`), Duyệt chi và thanh toán (`payments`), Thao tác qua desktop ảo (`desktop`) hoặc tất cả nhóm đã hỗ trợ (`all`). Có thể chạy song song, chạy tuần tự với `-n 1` và chấm lại artifact của job public đã có. [Cách chạy và đọc điểm local theo ground truth](local_eval/README.md)
+Dùng `track2 local` để chấm nhóm Hàng hóa và kho (`inventory`), Duyệt chi và thanh toán (`payments`), Thao tác qua desktop ảo (`desktop`), Xử lý bảng tính (`spreadsheets`) hoặc tất cả nhóm đã hỗ trợ (`all`). Có thể chạy song song, chạy tuần tự với `-n 1` và chấm lại artifact của job public đã có. [Cách chạy và đọc điểm local theo ground truth](local_eval/README.md)

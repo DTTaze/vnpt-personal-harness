@@ -1,5 +1,6 @@
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 from personal_harness.container_reader import READER_PROGRAM
@@ -19,6 +20,57 @@ class TextReaderTests(unittest.TestCase):
 
 
 class DocumentReaderTests(unittest.TestCase):
+    def test_workbook_overview_keeps_wide_tail_and_other_sheets(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        wide = [None] * 74
+        wide[0], wide[50], wide[73] = 'Mã', 'Cột giữa', 'Số lần'
+        data_rows = Mock(return_value=iter([wide]))
+        info_rows = Mock(return_value=iter([('Đơn vị', 'đồng')]))
+        book = Mock(sheetnames=['Nhật ký', 'Thông tin'], worksheets=[
+            SimpleNamespace(title='Nhật ký', max_row=120, max_column=74, iter_rows=data_rows),
+            SimpleNamespace(title='Thông tin', max_row=1, max_column=2, iter_rows=info_rows),
+        ])
+        reader['open_excel'] = Mock(return_value=book)
+
+        result = reader['read_table'](Path('input.xlsx'), overview=True)
+
+        self.assertEqual(result['sheets'], ['Nhật ký', 'Thông tin'])
+        self.assertEqual(result['overview'][0]['sample'][0]['cells_by_column'], {1: 'Mã', 74: 'Số lần'})
+        self.assertEqual(result['overview'][0]['rows_total'], 120)
+        self.assertEqual(result['overview'][1]['sample'][0]['cells_by_column'][2], 'đồng')
+        self.assertFalse(result['overview_partial'])
+        self.assertEqual(data_rows.call_args_list[0].kwargs, {'max_row': 4, 'values_only': True})
+        book.close.assert_called_once()
+
+    def test_workbook_overview_infers_sample_width_without_a_dimension_record(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        legend = 'A: đã xác nhận; B: đang chờ; C: yêu cầu bổ sung; ô trống: không có dữ liệu'
+        sheet = SimpleNamespace(title='Chú giải', max_row=None, max_column=None,
+                                iter_rows=Mock(return_value=iter([('Ký hiệu', legend), ('Đơn vị',)])))
+        result = reader['workbook_overview'](SimpleNamespace(sheetnames=['Chú giải'], worksheets=[sheet]))
+        summary = result['overview'][0]
+        self.assertIsNone(summary['columns_total'])
+        self.assertEqual(summary['sample_width'], 2)
+        self.assertEqual(summary['sample'][0]['cells_by_column'][2], legend)
+        self.assertEqual(summary['sample'][1]['cells_by_column'], {1: 'Đơn vị'})
+
+    def test_workbook_profiles_notes_below_a_summary_and_keeps_negations(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        data = [('Tổng hợp',), (), ('Mã', 'Ghi chú'), ('A', 'Đã xử lý'), ('B', 'Chưa xử lý'), ('C', 'Đã xử lý')]
+
+        def rows(*, max_row, max_col, min_row=1, values_only=True):
+            return (row + (None,) * (max_col - len(row)) for row in data[min_row - 1:max_row])
+
+        sheet = SimpleNamespace(title='Dữ liệu', max_row=6, iter_rows=rows)
+        profile, = reader['workbook_text_values'](sheet)
+        self.assertEqual(profile['header_row'], 3)
+        self.assertEqual(profile['sampled_through_row'], 6)
+        self.assertEqual([(item['text'], item['row'], item['count']) for item in profile['values']],
+                         [('Đã xử lý', 4, 2), ('Chưa xử lý', 5, 1)])
+
     def test_screen_text_uses_native_pixel_coordinates(self):
         reader = {'__name__': 'test_reader'}
         exec(READER_PROGRAM, reader)

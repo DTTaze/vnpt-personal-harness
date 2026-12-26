@@ -8,6 +8,7 @@ from pathlib import Path
 
 import desktop
 import payments
+import spreadsheets
 from inventory import (
     ANSWER, COUNT, DESKTOP, PRICE, SOURCE_FILES, STATE, TASKS, SnapshotError, answer,
     app_state, load_json, validate_reference_state,
@@ -97,6 +98,8 @@ class Reference:
     changes: dict | None
     answer: dict | None
     sources: dict | None
+    workbook: dict | None = None
+    attendance_sha256: str | None = None
 
 
 def state_service(task):
@@ -137,7 +140,6 @@ def load_reference(root, checksums, task, trial):
         if checksums.get(relative) != sha256(path):
             raise ValueError(f'Checksum tham chiếu không khớp cho {path.name}.')
 
-    family = TASKS.get(task) or payments.TASKS.get(task) or desktop.TASKS[task]
     result_file = trial / 'result.json'
     verify(result_file)
     result = load_json(result_file)
@@ -149,6 +151,23 @@ def load_reference(root, checksums, task, trial):
 
     verify(artifacts_path(trial, Path('manifest.json')))
     manifest = manifest_for(trial)
+    if task in spreadsheets.TASKS:
+        output = spreadsheets.output_path(task)
+        if not collected(manifest, output.parent):
+            raise ValueError('Manifest tham chiếu không xác nhận đã thu /app/output.')
+        path = artifacts_path(trial, output)
+        verify(path)
+        attendance_sha256 = None
+        if spreadsheets.TASKS[task] == spreadsheets.PAYROLL:
+            source = spreadsheets.ATTENDANCE
+            if not collected(manifest, source):
+                raise ValueError('Manifest tham chiếu không xác nhận đã thu tệp chấm công.')
+            path_source = artifacts_path(trial, source)
+            verify(path_source)
+            attendance_sha256 = checksums[path_source.relative_to(root).as_posix()]
+        return Reference(checksum, None, None, None, spreadsheets.read_reference(path, task), attendance_sha256)
+
+    family = TASKS.get(task) or payments.TASKS.get(task) or desktop.TASKS[task]
     entries, changes = [], None
     service = state_service(task)
     if service:
@@ -272,6 +291,11 @@ def compare_actions(path):
     return {} if payments.desktop_actions(path) else {'detail': 'Nhật ký desktop thiếu thao tác thành công.'}
 
 
+def compare_attendance(trial, expected_digest):
+    source = spreadsheets.ATTENDANCE
+    return {'files': [source.name]} if sha256(artifacts_path(trial, source)) != expected_digest else {}
+
+
 def grade_check(name, available, compare):
     if not available:
         return {'check': name, 'status': 'evidence_missing', 'detail': 'Manifest không xác nhận thu artifact.'}
@@ -317,6 +341,14 @@ def grade_trial(task, reference, trial):
     if reference.sources is not None:
         checks.append(grade_check('unchanged_source_files', collected(manifest, SOURCE_FILES),
                                   lambda: compare_sources(trial, reference)))
+    if reference.workbook is not None:
+        output = spreadsheets.output_path(task)
+        checks.append(grade_check('answer_xlsx', collected(manifest, output.parent),
+                                  lambda: spreadsheets.compare(artifacts_path(trial, output), task,
+                                                               reference.workbook)))
+    if reference.attendance_sha256 is not None:
+        checks.append(grade_check('unchanged_source_workbook', collected(manifest, spreadsheets.ATTENDANCE),
+                                  lambda: compare_attendance(trial, reference.attendance_sha256)))
     if needs_desktop_actions(task):
         checks.append(grade_check('desktop_actions', collected(manifest, payments.ACTION_LOG, 'desktop'),
                                   lambda: compare_actions(artifacts_path(trial, payments.ACTION_LOG))))
@@ -374,6 +406,7 @@ def score_jobs(jobs, ground_truth, tasks, *, latest_completed=False):
         'inventory_rules_sha256': sha256(Path(__file__).with_name('inventory.py')),
         'payments_rules_sha256': sha256(Path(payments.__file__)),
         'desktop_rules_sha256': sha256(Path(desktop.__file__)),
+        'spreadsheet_rules_sha256': sha256(Path(spreadsheets.__file__)),
         'ground_truth_manifest_sha256': manifest_hash,
         'jobs': [str(job) for job in jobs],
         'job_details': [job_details(job) for job in jobs],

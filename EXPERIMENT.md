@@ -1,5 +1,106 @@
 # Thử nghiệm harness
 
+## 2026-12-26 · Xử lý bảng tính K23–K27
+
+Phạm vi gồm 10 task, hai biến thể cho mỗi họ. Điểm đối chiếu workbook theo giá trị và kiểu ô, thứ tự dòng, vùng gộp và các sheet nguồn. Bảng lương được so theo mã nhân viên, yêu cầu ô tiền là số nguyên đã lưu và kiểm SHA-256 của tệp chấm công. Đối chiếu workbook tham chiếu với đầu vào xác nhận các thay đổi nằm trong vùng cho phép ở tám task cập nhật và tệp chấm công nguyên vẹn ở hai task lương. [Kiểm tra tệp tham chiếu](.harness-runs/local/spreadsheets-reference-final-rubric/score.json)
+
+Bộ chấm chạy trên host. Kiểm thử dùng workbook đúng, sai, thiếu, công thức có giá trị đã lưu và thứ tự nhân viên tương đương. Lượt kiểm tra riêng với Docker và LibreOffice xác nhận công thức đúng được chấp nhận và công thức sai bị phát hiện ở đúng ô. Chấm lại một artifact cập nhật giá từ job đã có vẫn đạt 1. [Hồi quy bộ chấm](.harness-runs/local/spreadsheets-host-regression/score.json)
+
+Baseline 0.37.0 đạt **7/10**. Job chạy với `-n 2`, V Swift khởi đầu, V Pro bổ trợ, cho phép chuyển giữa ba model của gateway và tối đa 24 yêu cầu mỗi task. Mã agent có SHA-256 `21ccfe69a84f635e7a72deb79ff8e646df9f084ab13e7009ff31071ca76c145c`. Job mất 27 phút 19 giây. Trung vị pha agent là 245,0 giây, pha dài nhất 530,3 giây. Có 157 yêu cầu, 3.408.067 token, 5 timeout, 0 lỗi 429 và tổng 1.195,7 giây chờ hạn mức qua các trial. [Job baseline](.harness-runs/local/spreadsheets-baseline/score.json) · [Baseline chấm lại](.harness-runs/local/spreadsheets-baseline-rescore/score.json)
+
+| Task | Điểm 0.37.0 | Điểm 0.40.0 | Pha agent 0.37.0 (giây) | Pha agent 0.40.0 (giây) | Trial 0.40.0 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `d2.bang-cong-luong.s0100` | 0 | 1 | 83,3 | 154,5 | 1 |
+| `d2.bang-cong-luong.s0101` | 1 | 1 | 528,2 | 496,7 | 1 |
+| `d2.cong-theo-thang.s0100` | 0 | 1 | 528,6 | 339,0 | 2 |
+| `d2.cong-theo-thang.s0101` | 1 | 1 | 231,3 | 213,5 | 1 |
+| `d2.dien-gia-tri.s0100` | 1 | 1 | 222,4 | 144,1 | 1 |
+| `d2.dien-gia-tri.s0101` | 1 | 1 | 258,7 | 62,6 | 1 |
+| `d2.max-theo-nhom.s0100` | 1 | 1 | 530,3 | 449,1 | 2 |
+| `d2.max-theo-nhom.s0101` | 0 | 1 | 528,2 | 391,9 | 1 |
+| `d2.tach-thanh-dong.s0100` | 1 | 1 | 106,3 | 140,9 | 1 |
+| `d2.tach-thanh-dong.s0101` | 1 | 1 | 42,4 | 114,8 | 2 |
+| **Tỷ lệ đạt** | **70%** | **100%** | | | |
+
+- Lương `s0100` thiếu tiền phạt đi muộn ở 9 nhân viên. Agent đọc vùng đầu của bảng rộng 38 cột rồi gán khoản này bằng 0. Tệp chấm công gốc vẫn khớp. [Trajectory](.harness-runs/local/spreadsheets-baseline/jobs/public/d2.bang-cong-luong.s0100__Fk48LKS/agent/trajectory.json)
+- Cộng theo tháng `s0100` cộng nhầm một khoản ở C3. Agent phát hiện nhánh xử lý ghi chú sai và chạy các script thử trong `/tmp`. Workbook đã lưu vẫn chứa tổng cũ khi hết ngân sách pha agent. [Trajectory](.harness-runs/local/spreadsheets-baseline/jobs/public/d2.cong-theo-thang.s0100__yhQ6tfG/agent/trajectory.json)
+- Cực đại theo nhóm `s0101` sai bốn ô ở cột đích. Agent dành những lượt cuối để kiểm các dòng điều chỉnh và sáp nhập. Workbook vẫn chọn sai dòng cực đại cho hai nhóm khi thời gian còn lại không đủ để gateway cấp yêu cầu mới. [Trajectory](.harness-runs/local/spreadsheets-baseline/jobs/public/d2.max-theo-nhom.s0101__YmY2siN/agent/trajectory.json)
+
+0.38.0 đọc trước cấu trúc các workbook được nêu trong đề và PDF quy định ở luồng xuất XLSX. Tổng quan có tên sheet, kích thước, mẫu các dòng đầu và vị trí cột ngoài cùng. Prompt dành cho workbook yêu cầu đọc cụm ghi chú khác nhau trước khi phân loại, kiểm từng bước nối và tổng hợp, rồi chạy script qua `write_outputs` để lưu và mở lại tệp. Khi đối soát phát hiện lỗi, prompt yêu cầu sửa script chính và ghi lại workbook ngay. Ngân sách ký tự kết quả công cụ của luồng XLSX là 12.000. Kiểm thử harness qua 110 ca và kiểm thử bộ chấm qua 27 ca.
+
+0.38.0 đạt **3/4** ở job chẩn đoán, gồm lương `s0101`, cộng theo tháng `s0100` và cực đại theo nhóm `s0101`. Job mất 15 phút 31 giây với `-n 2`. Có 81 yêu cầu, 1.900.484 token, 579,3 giây chờ hạn mức, 0 lỗi 429 và 3 timeout trên V Pro. Lương `s0100` đã tính đúng khấu trừ, nhưng còn sai tiền làm thêm của ba nhân viên. Script cuối đọc đúng cột ngày và dùng nhầm giá trị trả về của `date.weekday()` khi chọn hệ số cuối tuần. Tổng quan của phiên bản này cũng cắt chú giải khi workbook thiếu thông tin kích thước gốc. [Điểm 0.38.0](.harness-runs/local/spreadsheets-v038-diagnosis/score.json) · [Trajectory lương tháng 1](.harness-runs/local/spreadsheets-v038-diagnosis/jobs/public/d2.bang-cong-luong.s0100__6RQtn5c/agent/trajectory.json)
+
+0.39.0 suy ra chiều rộng mẫu từ các dòng thực đọc khi workbook thiếu thông tin kích thước. Sheet chú giải hẹp giữ được đoạn mô tả dài hơn. Agent được nhắc lấy ngày từ tiêu đề, kiểm ngày thường và cuối tuần, dùng đúng quy tắc làm tròn và tạo workbook mới khi đầu ra chưa tồn tại. Tổng quan tự gom các giá trị văn bản khác nhau theo cột ghi chú hoặc trạng thái, kèm lần xuất hiện đầu và số dòng, để agent nhìn thấy cả các cụm phủ định trước khi viết bộ lọc. Kiểm tra trên đầu vào thật xác nhận hồ sơ văn bản chứa đủ 7–17 cụm ở sáu workbook có cột liên quan. Bộ kiểm thử đạt 112 ca harness và 27 ca bộ chấm.
+
+Job lương 0.39.0 đạt **1/2**, chạy 6 phút 6 giây với `-n 2`, 33 yêu cầu, 764.380 token, 111,3 giây chờ hạn mức, 1 timeout và 0 lỗi 429. Lượt `s0101` giảm xuống 348,8 giây. Lượt `s0100` kết thúc trong 120,8 giây sau khi kiểm cấu trúc workbook, nhưng dùng một nhãn ngày duy nhất để lọc cả ngày lễ và ngày trong tuần, khiến ngày lễ trong tuần bị loại khỏi lương theo công. Script cũng bỏ hệ số thử việc ở hai dòng. [Điểm 0.39.0](.harness-runs/local/spreadsheets-v039-payroll/score.json) · [Trajectory](.harness-runs/local/spreadsheets-v039-payroll/jobs/public/d2.bang-cong-luong.s0100__KvpqZLR/agent/trajectory.json)
+
+0.40.0 yêu cầu đối soát workbook bằng một lệnh thực thi khi đã có tệp đích. Lệnh kiểm lại một bản ghi chịu tác động của mỗi quy tắc, tách các thuộc tính có thể cùng đúng và so với giá trị đã lưu. Kiểm thử mock gateway xác nhận yêu cầu review chọn công cụ thực thi. Bộ kiểm thử harness đạt 113 ca.
+
+Lượt lương `s0100` đạt 1 trên 0.40.0 với `-n 1`. Pha agent mất 154,5 giây. Agent đã ghi workbook đúng trước khi pha review gặp một timeout và hai lỗi máy chủ gateway. Bộ chấm sau đó đối chiếu đủ các dòng của workbook và xác nhận tệp chấm công gốc nguyên vẹn. Lượt này dùng 8 yêu cầu, 54.796 token gateway báo lại, 0 lỗi 429 và 0,005 giây chờ cấp hạn mức. [Điểm lương 0.40.0](.harness-runs/local/spreadsheets-v040-payroll/score.json)
+
+Job chín task còn lại dùng đúng snapshot đó với `-n 2`. Điểm gộp lượt đầu là **7/10**, với 121 yêu cầu, 2.337.702 token, 4 timeout, 2 lỗi máy chủ gateway và 1 lỗi 429. Agent chờ lại 60 giây sau lỗi 429 ở task cộng theo tháng `s0101` và task đạt 1. Tổng thời gian chờ cấp hạn mức của 10 trial là 685,6 giây. [Điểm lượt đầu 0.40.0](.harness-runs/local/spreadsheets-v040-first-score/score.json)
+
+- Cộng theo tháng `s0100` còn sai C3. Ghi chú của khoản chi bị cộng nhầm có trong 13 cụm văn bản đã đọc, nhưng bộ lọc dựa vào cụm cố định đã bỏ sót nghĩa của nó. Lệnh review đọc lại bảng đã lưu mà không kiểm khoản này. [Trajectory](.harness-runs/local/spreadsheets-v040-remaining/jobs/public/d2.cong-theo-thang.s0100__tUc4PVD/agent/trajectory.json)
+- Cực đại theo nhóm `s0100` tính đúng tám dòng cực đại trong một lệnh đối soát muộn. Lệnh đó chỉ in giá trị. Artifact vẫn giữ sáu ô sai từ lần ghi trước. [Trajectory](.harness-runs/local/spreadsheets-v040-remaining/jobs/public/d2.max-theo-nhom.s0100__i5VZ7V7/agent/trajectory.json)
+- Tách thành dòng `s0101` ghi đủ số dòng, nhưng đưa các dòng rỗng của nhân viên xuống cuối danh sách, làm sai thứ tự. [Trajectory](.harness-runs/local/spreadsheets-v040-remaining/jobs/public/d2.tach-thanh-dong.s0101__htUwngE/agent/trajectory.json)
+
+### Xác nhận 10/10 trên 0.40.0
+
+Chạy lại riêng ba task lỗi trong một job tuần tự. Cả ba đạt 1. Lượt cộng theo tháng sửa cách nhận diện khoản ứng chưa quyết toán và lưu lại tổng. Lượt cực đại sửa thứ tự so sánh tháng qua năm và ghi lại các ô cực đại. Lượt tách dòng ghi dòng trống của nhân viên ngay tại vị trí tương ứng. Cả ba job dùng cùng SHA-256 mã agent `0f137e9742f8ce26e97d20ed5a1acadfe1e82edbd462d78749b597e33fc2db2d`, cấu hình gateway và tùy chọn agent. Báo cáo gộp dùng `--latest-completed` và giữ 13 lượt, trong đó có ba lượt sai ban đầu. [Job chạy lại](.harness-runs/local/spreadsheets-v040-retry/score.json) · [Điểm cuối 10/10](.harness-runs/local/spreadsheets-v040-final/score.json)
+
+Baseline chấm lại và báo cáo cuối dùng cùng SHA-256 manifest ground truth `69a0ad33dc15c41d64bec0cea94f45cfd93f3313d2d837a0946c6be7edb05a68`, bộ chấm `618c7979b529d89398e413068088df67b384fde1858f684c80a62174e8abb44a` và rubric XLSX `a61d4059e6f9321f47df78753665bd65971385b7ea1f8b773a345515269e930b`. Mỗi trial khớp checksum task tham chiếu và có manifest thu artifact, tệp đầu ra cùng trajectory riêng.
+
+| Phạm vi đo | Trial | Yêu cầu | Token vào và ra | Timeout | 429 | Chờ hạn mức (giây) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 10 | 157 | 3.408.067 | 5 | 0 | 1.195,7 |
+| 0.40.0 · các lượt dùng để chấm | 10 | 138 | 2.812.939 | 4 | 1 | 635,5 |
+| 0.40.0 · mọi lượt kể cả ba lượt sai | 13 | 175 | 3.558.372 | 5 | 1 | 874,1 |
+
+| Model | Yêu cầu baseline | Token baseline | Timeout baseline | Yêu cầu 0.40.0 | Token 0.40.0 | Timeout 0.40.0 | 429 ở 0.40.0 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| V Flash | 56 | 1.411.167 | 2 | 59 | 1.483.423 | 1 | 0 |
+| V Swift | 71 | 1.194.885 | 0 | 83 | 1.335.446 | 1 | 0 |
+| V Pro | 30 | 802.015 | 3 | 33 | 739.503 | 3 | 1 |
+
+Bảng theo model tính toàn bộ 13 lượt 0.40.0. Ba job lần lượt mất 3 phút 4 giây, 19 phút 13 giây và 16 phút 6 giây, với concurrency lần lượt 1, 2 và 1. Các lượt được chọn có trung vị pha agent 184,0 giây và pha dài nhất 496,7 giây. Pha dài nhất tính cả lượt sai là 530,1 giây. Ngoài timeout và 429, 0.40.0 ghi hai lỗi máy chủ và một lỗi kết nối. Bộ số liệu token lấy từ usage do gateway trả. Lịch sử một lượt ghi 429 với backoff 60 giây. Harness dùng timeout theo từng yêu cầu và kiểm thời gian còn lại trước khi thử lại trong ngân sách 600 giây.
+
+Luồng mới áp dụng khi đề nêu workbook đầu vào và các tệp đích XLSX/XLSM, ở tác vụ tệp cục bộ. Bộ kiểm thử chung kiểm còn tương thích với nhánh desktop, web và JSON, đồng thời kiểm riêng cách đọc cột cuối, sheet thiếu kích thước, mẫu ghi chú và chọn công cụ đối soát sau khi lưu. Hồi quy bộ chấm dùng artifact cập nhật giá hiện có. Mức ổn định trên dữ liệu ngoài K23–K27 và tỷ lệ đạt khi chỉ chạy một lần vẫn chưa được xác minh bằng Harbor. Các lỗi quan sát được liên quan đến cấu trúc workbook, cách áp quy tắc và thời điểm ghi tệp. Cấu hình routing giữ nguyên, vì vậy không chạy hay dùng lại đối chứng pin từng model.
+
+Tệp thay đổi gồm `src/personal_harness/container_reader.py`, `src/personal_harness/file_tools.py`, `src/personal_harness/minimal_harness.py`, `local_eval/spreadsheets.py`, `local_eval/scoring.py`, `local_eval/track2`, `local_eval/test_spreadsheets.py`, `local_eval/test_cli.py`, `tests/test_document_reader.py`, `tests/test_agent_runtime.py`, `README.md`, `local_eval/README.md` và `EXPERIMENT.md`.
+
+Chạy từ gốc repo trong WSL bằng Python của Track 2 có các thư viện chấm XLSX. Dùng cấu hình đội với V Swift đứng đầu `VNPTAI_MODELS` và cả ba model được bật. Các lệnh `local run` tạo trial mới. Lệnh `local score` bên dưới chấm lại đúng các artifact đã xác nhận.
+
+```bash
+tasks=(
+  --task d2.bang-cong-luong.s0100 --task d2.bang-cong-luong.s0101
+  --task d2.cong-theo-thang.s0100 --task d2.cong-theo-thang.s0101
+  --task d2.dien-gia-tri.s0100 --task d2.dien-gia-tri.s0101
+  --task d2.max-theo-nhom.s0100 --task d2.max-theo-nhom.s0101
+  --task d2.tach-thanh-dong.s0100 --task d2.tach-thanh-dong.s0101
+)
+python local_eval/track2 local run -n 2 --name spreadsheets-baseline-repro \
+  --agent-source .harness-runs/local/spreadsheets-baseline/agent-src/personal_harness "${tasks[@]}"
+python local_eval/track2 local score --name spreadsheets-baseline-rescore-repro \
+  --job .harness-runs/local/spreadsheets-baseline/jobs/public "${tasks[@]}"
+
+agent=.harness-runs/local/spreadsheets-v040-payroll/agent-src/personal_harness
+options=(--ak max_turns=24 --ak specialist_model=vnptai-hackathon-2026/v-pro)
+python local_eval/track2 local run -n 1 --name spreadsheets-v040-payroll-repro \
+  --agent-source "$agent" "${options[@]}" --task d2.bang-cong-luong.s0100
+python local_eval/track2 local run -n 2 --name spreadsheets-v040-remaining-repro \
+  --agent-source "$agent" "${options[@]}" "${tasks[@]:2}"
+python local_eval/track2 local run -n 1 --name spreadsheets-v040-retry-repro \
+  --agent-source "$agent" "${options[@]}" \
+  --task d2.cong-theo-thang.s0100 --task d2.max-theo-nhom.s0100 --task d2.tach-thanh-dong.s0101
+python local_eval/track2 local score --latest-completed --name spreadsheets-v040-final-repro \
+  --job .harness-runs/local/spreadsheets-v040-payroll/jobs/public \
+  --job .harness-runs/local/spreadsheets-v040-remaining/jobs/public \
+  --job .harness-runs/local/spreadsheets-v040-retry/jobs/public "${tasks[@]}"
+
+PYTHONPATH=src python -m unittest discover -s tests
+python -m unittest discover -s local_eval
+```
+
 ## 2026-12-26 · Desktop ảo K10–K13
 
 Baseline MinimalAgent 0.26.0 đạt **0/8**. Cả tám trial đã chấm từ artifact với `-n 2`, `max_turns=32`, V Swift do gateway cấp ban đầu và cho phép chuyển model theo hạn mức. Job mất 29 phút 47 giây, trung vị pha agent 350,1 giây, pha dài nhất 532,9 giây. SHA-256 mã agent là `53e861e7d9535a7e7375824d6f8febef945187638531d1a63021acf2f87b5dd8`. Báo cáo chấm lại nhận diện được cả hai tên thư mục K12 bị rút gọn. [Baseline score.json](.harness-runs/local/desktop-v026-baseline-rescore/score.json)

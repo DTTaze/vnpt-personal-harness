@@ -40,6 +40,7 @@ MODEL_REQUEST_TIMEOUT_SECONDS = 60
 RECOVERY_REQUEST_TIMEOUT_SECONDS = 40
 SERVICE_OUTPUT_RESERVE_SECONDS = 130
 TOOL_CONTEXT_CHARS = 24_000
+WORKBOOK_TOOL_CONTEXT_CHARS = 12_000
 REMOTE_TOOL_CONTEXT_CHARS = 12_000
 REMOTE_NO_CHANGE = (
     "Ảnh sau thao tác vẫn ở cùng màn hình. Kiểm tra lại địa chỉ, tiêu đề và đúng vị trí điều khiển. "
@@ -118,6 +119,38 @@ OUTPUT_REVIEW = (
     "Nếu cần sửa, chạy script hoàn chỉnh và ghi lại tệp ngay trong cùng lần gọi. "
     "Đối chiếu tất cả thao tác dịch vụ đề yêu cầu bằng trạng thái đọc lại. Chỉ kết thúc khi đã kiểm đủ."
 )
+WORKBOOK_PROMPT = (
+    "Hoàn thành workbook trong container bằng đề, dữ liệu và tài liệu quy định được cấp. "
+    "Chỉ đọc nguồn của nhiệm vụ. Dùng các mẫu sheet đã đọc để chọn đúng vùng dữ liệu; "
+    "đọc hết bằng openpyxl trong script. Lấy vị trí theo tiêu đề thực tế, kể cả cột ngoài cùng và dòng tiêu đề phụ. "
+    "Dùng phần chú giải hoặc sheet thông tin để xác định mọi mã ký hiệu. "
+    "Xác nhận số hàng, vùng gộp, ô trống, kiểu ô và khóa nối bằng dữ liệu gốc. "
+    "Khi có tài liệu, kiểm tra đã đọc đủ trang và chuyển từng điều khoản thành bước hoặc phép tính cụ thể. "
+    "Tách danh sách ngày, tỷ lệ, ngưỡng và ngoại lệ đầy đủ từ nguồn; tính ngày và làm tròn bằng script. "
+    "Khi mỗi cột là một ngày, lấy ngày từ ô tiêu đề và kiểm lại với lịch. Python date.weekday() trả 0 cho thứ Hai "
+    "và 6 cho Chủ nhật; thứ Bảy và Chủ nhật là 5 và 6. Kiểm một ngày cuối tuần cùng một ngày thường nếu cách tính khác nhau. "
+    "Nếu đề quy định làm tròn phần lẻ 0,5 lên, dùng Decimal với ROUND_HALF_UP hoặc phân số chính xác. "
+    "Với ghi chú hoặc trạng thái tự do, dùng text_profiles để xem các cụm đã xuất hiện, số lần và dòng mẫu. "
+    "Nếu mẫu chưa bao quát phạm vi đề hoặc có ghi chú nằm trong chuỗi dài, dùng một lệnh ngắn để trích các cụm còn lại. "
+    "Phân loại rõ từng cụm theo nghĩa cả câu, phạm vi phủ định và điều kiện đã hoặc chưa xảy ra. "
+    "Dùng ánh xạ từ các cụm đã quan sát hoặc quy tắc có kiểm tra cụm chưa khớp. "
+    "Chạy từng phép tính theo đúng thứ tự phụ thuộc. Với dữ liệu cập nhật theo bước, bước sau dùng giá trị mới nhất. "
+    "Với tổng hợp qua nhiều nhóm hoặc bảng, kiểm khóa và số lượng bản ghi sau mỗi bước trung gian để tránh cộng thiếu hoặc trùng. "
+    "Sau khảo sát ngắn, gọi write_outputs để chạy một script từ đầu vào gốc, ghi workbook đúng đường dẫn và mở lại file đã lưu. "
+    "Nếu đề yêu cầu tệp mới, tạo Workbook mới. Mở lại bằng load_workbook sau khi đã gọi save. "
+    "Nếu đề yêu cầu sửa có giới hạn, nạp workbook gốc ở chế độ sửa được và giữ các ô, sheet, vùng gộp ngoài phạm vi. "
+    "Kiểm kiểu số và số bản ghi, đối soát mỗi nhánh quy tắc với dữ liệu thật; chỉ in các tổng, số lượng và khác biệt. "
+    "Khi phát hiện lỗi, sửa script tính chính và ghi lại workbook trong cùng lượt công cụ. "
+    "Dùng lại đường dẫn script đã lưu khi cần. Kết thúc khi đã kiểm đủ workbook lưu trên đĩa."
+)
+WORKBOOK_REVIEW = (
+    "Dùng run_shell chạy kiểm tra độc lập, đọc nguồn và workbook đích đã lưu. "
+    "Với mỗi quy tắc thay đổi kết quả, chọn một bản ghi mà quy tắc đó tác động và so giá trị đã lưu với phép tính độc lập. "
+    "Kiểm riêng các thuộc tính có thể cùng đúng, như ngày đặc biệt và thứ trong tuần. Kiểm các nhóm hoặc mức áp dụng khác nhau, "
+    "điều kiện loại và ngoại lệ, khóa trùng và các phép tính phụ thuộc thứ tự nếu có. "
+    "Nếu phát hiện sai, áp dụng bản sửa vào script chính, ghi lại và đọc lại workbook ngay. "
+    "Một script thử trong /tmp chỉ kiểm được giả thuyết. Nếu tất cả điều kiện đã được kiểm thì kết thúc."
+)
 APP_WRITE = re.compile(r"\b(?:cập nhật|lập phiếu|đóng đơn|gửi thư|thay đổi|điền|lưu|chỉnh sửa|xóa)\b")
 APP_DECISION = re.compile(r"\b(?:duyệt|từ chối)\s+(?:hoặc|với|kèm|từng)\b")
 TASK_URL = re.compile(r"https?://[\w.-]+\.local(?![\w-]|\.[\w-])(?::[0-9]+)?(?:/[^\s`'\"<>]*)?")
@@ -127,6 +160,10 @@ SOURCE_IMAGE = re.compile(
     r"(/app/files/[^\s`<>]+\.(?:png|jpe?g|tiff?|webp|bmp))\b", re.IGNORECASE,
 )
 SOURCE_DOCUMENT_DIRECTORY = re.compile(r"`(/app/files/[^`\r\n]*/)`|(/app/files/[^\s`'\"<>]*/)(?=$|[\s`'\"<>.,;:)])")
+SOURCE_WORKBOOK = re.compile(
+    r"`(/app/(?!output/)[^`\r\n]+\.(?:xlsx|xlsm))`|"
+    r"(/app/(?!output/)[^\s`'<>]+\.(?:xlsx|xlsm))\b", re.IGNORECASE,
+)
 LOCAL_SOURCE_FILE = re.compile(
     r"`/app/(?!output/)[^`\r\n]+\.(?:pdf|docx|csv|tsv|xlsx|xlsm)`|"
     r"/app/(?!output/)[^\s`<>]+\.(?:pdf|docx|csv|tsv|xlsx|xlsm)\b|/app/files/", re.I,
@@ -333,12 +370,23 @@ def requires_web_write(instruction):
     return False
 
 
-def initial_reads(instruction):
+def initial_reads(instruction, *, spreadsheet=False):
     """Seed the model with explicitly named sources and the task's entry pages."""
     source_lines = tuple(line for line in instruction.splitlines()
                          if not re.search(r"\b(?:không|đừng)\s+(?:mở|đọc|dùng|truy cập)\b", line, re.I))
     pdf_paths = (match[1] or match[2] for line in source_lines for match in SOURCE_PDF.finditer(line))
     docs = tuple(dict.fromkeys(path for path in pdf_paths if not any(marker in path for marker in '*?[')))[:3]
+    if spreadsheet:
+        paths = (match[1] or match[2] for line in source_lines for match in SOURCE_WORKBOOK.finditer(line))
+        workbooks = tuple(dict.fromkeys(path for path in paths if not any(marker in path for marker in '*?[')))[:2]
+        if not workbooks:
+            return []
+        return [
+            *(SimpleNamespace(name="read_table", arguments=json.dumps({"path": path, "overview": True}))
+              for path in workbooks),
+            *(SimpleNamespace(name="read_document", arguments=json.dumps({"path": path, "max_pages": 4}))
+              for path in docs),
+        ]
     images = tuple(dict.fromkeys(match[1] or match[2] for line in source_lines for match in SOURCE_IMAGE.finditer(line)))[:4]
     directories = tuple(dict.fromkeys(match[1] or match[2] for line in source_lines
                                       if DOCUMENT_SOURCE_DESCRIPTION.search(line)
@@ -402,7 +450,7 @@ class MinimalAgent(BaseAgent):
         return "vnpt-personal-minimal"
 
     def version(self):
-        return "0.37.0"
+        return "0.40.0"
 
     async def setup(self, environment):
         self.logs_dir.mkdir(parents=True, exist_ok=True)
@@ -425,6 +473,11 @@ class MinimalAgent(BaseAgent):
         app_write = not remote_desktop and requires_web_write(instruction)
         expected_outputs = output_paths(instruction)
         json_outputs = tuple(output for output in expected_outputs if output.lower().endswith(".json"))
+        workbook_reads = []
+        if not desktop and not app_write and expected_outputs and all(
+            output.lower().endswith((".xlsx", ".xlsm")) for output in expected_outputs
+        ):
+            workbook_reads = initial_reads(instruction, spreadsheet=True)
         remote_only = False
         if remote_desktop:
             origin = remote_desktop["origin"]
@@ -451,7 +504,7 @@ class MinimalAgent(BaseAgent):
             alternates = (SWIFT_MODEL, FLASH_MODEL, PRO_MODEL) if desktop else (FLASH_MODEL, SWIFT_MODEL, PRO_MODEL)
             recovery_models = tuple(dict.fromkeys((model, *(name for name in alternates if name in models))))
         budget = shared_budget(connection.resolved_base_url, api_key, models)
-        system_prompt = SYSTEM_PROMPT
+        system_prompt = WORKBOOK_PROMPT if workbook_reads else SYSTEM_PROMPT
         if local_desktop:
             system_prompt = (
                 "Thực hiện đề bằng dữ liệu và dịch vụ được cấp trong container. Dùng view_screen để xem màn hình X11 "
@@ -562,6 +615,8 @@ class MinimalAgent(BaseAgent):
             if not LOCAL_SOURCE_FILE.search(instruction):
                 excluded_tools.update(('read_document', 'read_table'))
         available_tools = [tool for tool in TOOLS if tool["function"]["name"] not in excluded_tools]
+        if workbook_reads:
+            available_tools.append(output_writer_tool_for(expected_outputs))
         if json_outputs:
             available_tools.append(json_tool_for(json_outputs, json_requirements))
         if local_desktop:
@@ -629,7 +684,7 @@ class MinimalAgent(BaseAgent):
             ):
                 prepared = []
                 source_images = []
-                reads = initial_reads(instruction) if app_write else []
+                reads = initial_reads(instruction) if app_write else workbook_reads
                 source_names = {json.loads(read.arguments)["path"] for read in reads
                                 if read.name in ("read_document", "view_image")}
                 named_pdfs = sum(path.casefold().endswith('.pdf') for path in source_names)
@@ -797,11 +852,12 @@ class MinimalAgent(BaseAgent):
                     if recovering_timeout:
                         image_limit = min(image_limit, 2 if consecutive_gateway_errors == 1 else 0)
                     saved_checkpoints = desktop_checkpoint_message(desktop_checkpoints) if remote_json_workflow else None
-                    remote_tool_limit = REMOTE_TOOL_CONTEXT_CHARS - (len(saved_checkpoints["content"]) if saved_checkpoints else 0)
+                    tool_limit = WORKBOOK_TOOL_CONTEXT_CHARS if workbook_reads else TOOL_CONTEXT_CHARS
+                    if remote_desktop:
+                        tool_limit = REMOTE_TOOL_CONTEXT_CHARS - (len(saved_checkpoints["content"]) if saved_checkpoints else 0)
                     request_messages, compacted, tool_chars = bounded_messages(
                         request_history, image_limit=image_limit,
-                        tool_char_limit=remote_tool_limit if remote_desktop else TOOL_CONTEXT_CHARS,
-                        remote=remote_desktop is not None,
+                        tool_char_limit=tool_limit, remote=remote_desktop is not None,
                     )
                     if saved_checkpoints:
                         request_messages.insert(2, saved_checkpoints)
@@ -839,7 +895,7 @@ class MinimalAgent(BaseAgent):
                             "Đọc lại quy định nếu chỉ còn tên hoặc số điều khoản trong ngữ cảnh."
                         )
                     if review_now:
-                        reminders.append(OUTPUT_REVIEW)
+                        reminders.append(WORKBOOK_REVIEW if workbook_reads else OUTPUT_REVIEW)
                         if remote_desktop:
                             reminders.append(
                                 "Kiểm cả giao diện desktop. So từng thao tác đề yêu cầu với giá trị đã lưu hoặc thư đã gửi. "
@@ -944,8 +1000,11 @@ class MinimalAgent(BaseAgent):
                     elif build_now:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "build_json"}}
                     elif write_due:
-                        request_tools = [*request_tools, output_writer_tool_for(expected_outputs)]
+                        if not workbook_reads:
+                            request_tools = [*request_tools, output_writer_tool_for(expected_outputs)]
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "write_outputs"}}
+                    elif review_now and workbook_reads:
+                        completion_options["tool_choice"] = {"type": "function", "function": {"name": "run_shell"}}
                     elif remaining == 0 and output_issues:
                         output_tool = "build_json" if remote_json_workflow else "run_shell"
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": output_tool}}

@@ -272,6 +272,41 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(requests.await_args.kwargs["max_tokens"], 8192)
         self.assertTrue(trace["extra"]["run_metadata"]["enable_thinking"])
 
+    async def test_workbook_sources_and_saved_writer_are_available_before_first_model_request(self):
+        output = '/app/output/result.xlsx'
+        workbook = SimpleNamespace(return_code=0, stdout=json.dumps({
+            'ok': True, 'sheets': ['Data'], 'overview': [{'columns_total': 44}],
+        }))
+        rules = SimpleNamespace(return_code=0, stdout=json.dumps({'ok': True, 'lines': ['Policy last clause']}))
+        check = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': output, 'status': 'missing_file'}]))
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[workbook, rules, check]))
+        requests, trace = await self.run_agent(
+            [self.response()], environment, turns=1,
+            instruction=f'Dùng `/app/files/source.xlsx` và `/app/files/policy.pdf`. Lưu vào `{output}`.',
+        )
+
+        kwargs = requests.await_args.kwargs
+        self.assertIn('Policy last clause', kwargs['messages'][1]['content'])
+        self.assertIn('"columns_total": 44', kwargs['messages'][1]['content'])
+        self.assertEqual([tool['function']['name'] for tool in kwargs['tools']].count('write_outputs'), 1)
+        prefetch = [step['extra']['initial_read'] for step in trace['steps'] if 'initial_read' in step.get('extra', {})]
+        self.assertEqual(prefetch[0]['arguments'], {'path': '/app/files/source.xlsx', 'overview': True})
+        self.assertEqual(prefetch[1]['arguments'], {'path': '/app/files/policy.pdf', 'max_pages': 4})
+
+    async def test_saved_workbook_requests_an_executable_audit_before_finishing(self):
+        output = '/app/output/result.xlsx'
+        workbook = SimpleNamespace(return_code=0, stdout=json.dumps({'ok': True, 'sheets': ['Data']}))
+        check = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': output, 'status': 'ok'}]))
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[workbook, check]))
+        requests, _ = await self.run_agent(
+            [self.response()], environment, turns=1,
+            instruction=f'Tính bảng từ `/app/files/source.xlsx`. Lưu vào `{output}`.',
+        )
+
+        kwargs = requests.await_args.kwargs
+        self.assertEqual(kwargs['tool_choice']['function']['name'], 'run_shell')
+        self.assertIn('phép tính độc lập', kwargs['messages'][0]['content'])
+
     async def test_desktop_routes_the_initial_screen_to_pro(self):
         image = "test-encoded-screen"
         screenshot = SimpleNamespace(return_code=0, stdout=json.dumps({

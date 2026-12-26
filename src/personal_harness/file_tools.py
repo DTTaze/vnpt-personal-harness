@@ -45,7 +45,8 @@ FILE_TOOLS = [
                   "start_column": {"type": "integer", "minimum": 1, "maximum": 32_000_000},
               }),
     file_tool("read_table", "Đọc CSV, TSV, XLSX hoặc XLSM theo hàng và cột, bắt đầu từ 1. "
-              "Excel trả danh sách sheet. Tiếp tục bằng next_row hoặc chọn start_column.", {
+              "Excel trả danh sách sheet. overview=true lấy mẫu các sheet, cột cuối bảng rộng và giá trị văn bản theo cột. "
+              "Khi đọc một vùng, tiếp tục bằng next_row hoặc chọn start_column.", {
                   "sheet": {"type": "string", "minLength": 1, "maxLength": 100},
                   "start_row": {"type": "integer", "minimum": 1, "maximum": 1_048_576},
                   "max_rows": {"type": "integer", "minimum": 1, "maximum": 100},
@@ -54,6 +55,7 @@ FILE_TOOLS = [
                   "encoding": ENCODING,
                   "delimiter": {"type": "string", "enum": [",", "\t", ";", "|"]},
                   "formulas": {"type": "boolean", "description": "Trả công thức Excel thay cho giá trị đã lưu."},
+                  "overview": {"type": "boolean", "description": "Tóm tắt workbook Excel từ các hàng đầu và cột cuối."},
               }),
     file_tool("read_document", "Trích văn bản PDF theo trang hoặc DOCX theo dòng. "
               "Bắt đầu với OCR tắt để đọc lớp chữ của một nhóm trang. Để đọc tiếp, giữ path và truyền từng "

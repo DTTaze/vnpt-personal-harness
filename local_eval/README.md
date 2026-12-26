@@ -6,6 +6,7 @@ Chạy từ gốc repo bằng Python của môi trường Track 2. Trên Windows
 python local_eval/track2 local run --group inventory --name inventory-final
 python local_eval/track2 local run --group payments --ak max_turns=32 -n 2 --name payments-baseline
 python local_eval/track2 local run --group desktop --ak max_turns=32 -n 2 --name desktop-baseline
+python local_eval/track2 local run --group spreadsheets -n 2 --name spreadsheets-check
 python local_eval/track2 local run --group all --ak max_turns=32 -n 2 --name public-final
 python local_eval/track2 local run --task d1.cap-nhat-gia-hang-loat.s0100 --name price-check
 python local_eval/track2 local score --group inventory \
@@ -34,6 +35,14 @@ Runner sao chép task đã chọn, giữ cấu hình và checksum phát hành, r
 Nhóm `payments` đối chiếu quyết định, mã lý do, số tiền, báo cáo, nhật ký desktop và thư gửi theo artifact yêu cầu của từng họ. CSV yêu cầu đúng tiêu đề, đủ một dòng cho mỗi mã và số tiền dạng số nguyên. Thư gửi được đối chiếu theo người nhận, mã thư gốc và ba dòng nhãn. Bộ chấm giữ số lần gửi và chấp nhận thứ tự gửi, ID tự sinh và thời điểm gửi khác nhau. Với task yêu cầu giữ nguồn, bộ chấm so SHA-256 của toàn bộ cây tệp đã thu.
 
 Nhóm `desktop` kiểm tra báo cáo JSON, toàn bộ diff ứng dụng và nhật ký desktop đã thu đủ. Điểm dựa trên quyết định và mã lý do, biến động quỹ phép, yêu cầu hỗ trợ đã đóng, thư gửi đúng người nhận và mã thư gốc, tiêu đề có nội dung và các dòng nhãn tiếng Việt theo đề. Bộ chấm chấp nhận thứ tự danh sách, thứ tự gửi và các ID, thời điểm tự sinh khác nhau. Các thư trùng và thay đổi bản ghi ngoài phạm vi đều làm mất điểm.
+
+Nhóm `spreadsheets` chấm 10 task K23–K27. Cài thư viện đọc XLSX vào môi trường Python trên host.
+
+```bash
+python -m pip install openpyxl==3.1.5 defusedxml==0.7.1
+```
+
+Với workbook cập nhật, bộ chấm so các sheet, giá trị và kiểu ô, vị trí và thứ tự dòng, vùng gộp ô. Bảng lương được so theo mã nhân viên, giữ đúng thứ tự cột ở sheet đầu, kiểm đủ các khoản tiền là số nguyên đã lưu và đối chiếu SHA-256 tệp chấm công gốc. Khi đề cho phép tính lại công thức, bộ chấm dùng LibreOffice trong image môi trường Track 2 đã có trên host, chạy Docker với mạng tắt và chỉ truyền bản sao workbook qua stdin. Nếu công cụ tính lại không chạy được, điều kiện đó thiếu bằng chứng.
 
 Bộ chấm kiểm số phiếu giao và các dòng hàng của phiếu nhập. Ô ghi chú tự do có thể khác giữa các lượt. Bộ chấm chấp nhận hủy phiếu nhập sai khi dòng hủy đảo đúng phiếu được lập trong lượt và có phiếu thay thế của cùng đơn, kho và phiếu giao. Với phiếu kiểm kê, quy chế cho phép lập phiếu bù, nên đối chiếu tổng điều chỉnh theo mã hàng, kho và số biên bản.
 

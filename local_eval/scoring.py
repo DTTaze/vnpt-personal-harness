@@ -7,6 +7,7 @@ import hashlib
 from pathlib import Path
 
 import desktop
+import documents
 import payments
 import spreadsheets
 from inventory import (
@@ -100,6 +101,8 @@ class Reference:
     sources: dict | None
     workbook: dict | None = None
     attendance_sha256: str | None = None
+    document_output: dict | None = None
+    document_source_sha256: str | None = None
 
 
 def state_service(task):
@@ -151,6 +154,23 @@ def load_reference(root, checksums, task, trial):
 
     verify(artifacts_path(trial, Path('manifest.json')))
     manifest = manifest_for(trial)
+    if task in documents.TASKS:
+        output = documents.output_path(task)
+        if not collected(manifest, output.parent):
+            raise ValueError('Manifest tham chiếu không xác nhận đã thu /app/output.')
+        path = artifacts_path(trial, output)
+        verify(path)
+        source_digest = None
+        source = documents.source_path(task)
+        if source:
+            if not collected(manifest, source.parent):
+                raise ValueError('Manifest tham chiếu không xác nhận đã thu /app/files.')
+            path_source = artifacts_path(trial, source)
+            verify(path_source)
+            source_digest = checksums[path_source.relative_to(root).as_posix()]
+        return Reference(checksum, None, None, None,
+                         document_output=documents.read_output(path, task), document_source_sha256=source_digest)
+
     if task in spreadsheets.TASKS:
         output = spreadsheets.output_path(task)
         if not collected(manifest, output.parent):
@@ -291,8 +311,7 @@ def compare_actions(path):
     return {} if payments.desktop_actions(path) else {'detail': 'Nhật ký desktop thiếu thao tác thành công.'}
 
 
-def compare_attendance(trial, expected_digest):
-    source = spreadsheets.ATTENDANCE
+def compare_source_file(trial, source, expected_digest):
     return {'files': [source.name]} if sha256(artifacts_path(trial, source)) != expected_digest else {}
 
 
@@ -348,7 +367,17 @@ def grade_trial(task, reference, trial):
                                                                reference.workbook)))
     if reference.attendance_sha256 is not None:
         checks.append(grade_check('unchanged_source_workbook', collected(manifest, spreadsheets.ATTENDANCE),
-                                  lambda: compare_attendance(trial, reference.attendance_sha256)))
+                                  lambda: compare_source_file(trial, spreadsheets.ATTENDANCE,
+                                                              reference.attendance_sha256)))
+    if reference.document_output is not None:
+        output = documents.output_path(task)
+        checks.append(grade_check(f'answer_{output.suffix[1:]}', collected(manifest, output.parent),
+                                  lambda: documents.compare(artifacts_path(trial, output), task,
+                                                            reference.document_output)))
+    if reference.document_source_sha256 is not None:
+        source = documents.source_path(task)
+        checks.append(grade_check('unchanged_source_pdf', collected(manifest, source.parent),
+                                  lambda: compare_source_file(trial, source, reference.document_source_sha256)))
     if needs_desktop_actions(task):
         checks.append(grade_check('desktop_actions', collected(manifest, payments.ACTION_LOG, 'desktop'),
                                   lambda: compare_actions(artifacts_path(trial, payments.ACTION_LOG))))
@@ -407,6 +436,7 @@ def score_jobs(jobs, ground_truth, tasks, *, latest_completed=False):
         'payments_rules_sha256': sha256(Path(payments.__file__)),
         'desktop_rules_sha256': sha256(Path(desktop.__file__)),
         'spreadsheet_rules_sha256': sha256(Path(spreadsheets.__file__)),
+        'document_rules_sha256': sha256(Path(documents.__file__)),
         'ground_truth_manifest_sha256': manifest_hash,
         'jobs': [str(job) for job in jobs],
         'job_details': [job_details(job) for job in jobs],

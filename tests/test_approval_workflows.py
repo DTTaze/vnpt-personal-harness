@@ -569,5 +569,6 @@ class DocumentWorkflowTests(TestCase):
         with patch.dict(scope, render_pdf_page=render, view_image=bitmap):
             result = original(Path('/app/forms.pdf'), page=3, region=[0, 0, 20, 20])
         self.assertEqual(render.call_args.args[:2], (Path('/app/forms.pdf'), 3))
-        bitmap.assert_called_once_with(Path('/tmp/page.png'), region=[0, 0, 20, 20], enhance=False, adaptive=False)
+        bitmap.assert_called_once_with(Path('/tmp/page.png'), region=[0, 0, 20, 20], enhance=False, adaptive=False,
+                                       coordinates=False)
         self.assertEqual(result['page'], 3)

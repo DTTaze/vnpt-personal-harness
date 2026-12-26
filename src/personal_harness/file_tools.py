@@ -82,6 +82,9 @@ FILE_TOOLS = [
         "region": REGION,
         "enhance": {"type": "boolean", "description": "Tăng tương phản khi ảnh mờ. Mặc định false."},
         "adaptive": ADAPTIVE,
+        "coordinates": {"type": "boolean", "description": "Thêm thước tọa độ gốc quanh ảnh toàn cảnh."},
+        "section": {"type": "string", "enum": ["upper", "lower"],
+                    "description": "Phóng to phần trên hoặc dưới của ảnh, có vùng chồng lấn ở giữa."},
     }),
 ]
 SCREEN_TOOL = {
@@ -141,6 +144,8 @@ async def run_file_tool(environment, name, arguments):
             return tool_error("invalid_arguments", f"Giá trị không hợp lệ cho {key}.")
     if "region" in arguments and min(arguments["region"][2:]) == 0:
         return tool_error("invalid_arguments", "Chiều rộng và chiều cao của vùng OCR phải lớn hơn 0.")
+    if "region" in arguments and "section" in arguments:
+        return tool_error("invalid_arguments", "Chọn region hoặc section cho mỗi lần xem ảnh.")
     if "encoding" in arguments and "encodings" in arguments:
         return tool_error("invalid_arguments", "Chọn encoding để đọc hoặc encodings để so mẫu.")
 

@@ -20,6 +20,32 @@ class TextReaderTests(unittest.TestCase):
 
 
 class DocumentReaderTests(unittest.TestCase):
+    def test_image_rulers_keep_regions_in_original_coordinates(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        reader['execute'] = Mock(return_value='320 210')
+        reader['shutil'] = SimpleNamespace(which=Mock(return_value='convert'))
+        convert = Mock(return_value=SimpleNamespace(returncode=0, stdout=b'png'))
+        reader['subprocess'] = SimpleNamespace(run=convert)
+        path = Mock(suffix='.png')
+        path.read_bytes.return_value = b'input'
+
+        overview = reader['view_image'](path, coordinates=True)
+        self.assertEqual(overview['size'], [320, 210])
+        self.assertTrue(overview['coordinates'])
+        self.assertIn('392x282', convert.call_args.args[0])
+        self.assertIn('line 136,27 136,35', ' '.join(convert.call_args.args[0]))
+
+        crop = reader['view_image'](path, coordinates=True, region=[100, 50, 70, 25])
+        self.assertNotIn('coordinates', crop)
+        self.assertIn('70x25+100+50', convert.call_args.args[0])
+        self.assertNotIn('-border', convert.call_args.args[0])
+
+        upper = reader['view_image'](path, section='upper')
+        lower = reader['view_image'](path, section='lower')
+        self.assertEqual(upper['region'], [0, 0, 320, 140])
+        self.assertEqual(lower['region'], [0, 70, 320, 140])
+
     def test_workbook_overview_keeps_wide_tail_and_other_sheets(self):
         reader = {'__name__': 'test_reader'}
         exec(READER_PROGRAM, reader)

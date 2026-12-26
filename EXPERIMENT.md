@@ -1,5 +1,112 @@
 # Thử nghiệm harness
 
+## 2026-12-26 · Đọc ảnh và PDF từ tệp K28–K32
+
+Phạm vi gồm 8 task. Bộ chấm trên host kiểm định dạng CSV, XLSX và TXT, so nội dung với ground truth và kiểm SHA-256 PDF ở ba task yêu cầu giữ nguyên nguồn. Cả ba PDF tham chiếu có checksum khớp đầu vào trong kit. Rubric giữ số 0 đầu của mã phiếu, áp hai ngoại lệ `nguoi_nop` từ `PUBLIC_TASKS.md` và giữ nguyên hoa thường của tên cửa hàng trong XLSX. Kiểm thử gồm đầu ra đúng, sai, tương đương và bị thiếu. LibreOffice chạy trong container không có mạng đã chấp nhận công thức đúng và phát hiện công thức sai. Bộ chấm đạt 32 kiểm thử. [Kiểm tra ground truth 8/8](.harness-runs/local/documents-reference-verified/score.json)
+
+Baseline 0.40.0 đạt **6/8 (75%)**. Job chạy với `-n 2`, tối đa 24 yêu cầu mỗi task, V Swift mặc định và V Pro bổ trợ, cho phép cả ba model theo hạn mức gateway. Mã agent có SHA-256 `0f137e9742f8ce26e97d20ed5a1acadfe1e82edbd462d78749b597e33fc2db2d`. Job mất 13 phút 14 giây. Trung vị pha agent là 180,5 giây và pha dài nhất là 305,6 giây. Có 124 yêu cầu, 1.145.566 token, 7 timeout, 0 lỗi 429 và 62,7 giây chờ cấp hạn mức cộng qua các trial. [Điểm baseline](.harness-runs/local/documents-v040-baseline/score.json)
+
+- Phiếu viết tay `s0102` đọc nhầm một chữ số cuối trong số phiếu. Danh sách và số tiền của hai phiếu còn lại khớp. Agent mở từng ảnh và vùng cắt qua nhiều lượt, gặp ba timeout và dùng hết 24 yêu cầu. [Trajectory](.harness-runs/local/documents-v040-baseline/jobs/public/d4.hoa-don-viet-tay.s0102__VBQqCjh/agent/trajectory.json)
+- Phiếu viết tay `s0104` lưu sai tên người nộp ở một phiếu. Ở một phiếu khác, agent áp dụng đúng quy tắc ưu tiên số tiền bằng chữ, nhưng đọc nhầm một từ chỉ hàng trăm nghìn. Các lần phóng to sau khi ghi CSV chủ yếu tập trung vào phiếu sai số tiền, chưa đối soát lại tên sai. [Trajectory](.harness-runs/local/documents-v040-baseline/jobs/public/d4.hoa-don-viet-tay.s0104__QnmkFot/agent/trajectory.json)
+- Hai PDF công văn đều là scan năm trang. Agent tìm được tên ký ở trang cuối sau khi thử OCR ở cả năm trang hoặc xem thêm các trang giữa. PDF danh sách hàng có lớp chữ và được xử lý trong sáu yêu cầu. [Trajectory công văn s0100](.harness-runs/local/documents-v040-baseline/jobs/public/d4.trich-cong-van.s0100__ZqrYivX/agent/trajectory.json) · [Trajectory công văn s0101](.harness-runs/local/documents-v040-baseline/jobs/public/d4.trich-cong-van.s0101__8S6M7ds/agent/trajectory.json)
+
+0.41.0 mở trước nguồn tài liệu nêu trong đề khi đầu ra là tệp bảng hoặc văn bản cục bộ. Agent nhận danh sách nguồn và tối đa bốn ảnh đầu. Với một PDF được chỉ định rõ có lượt trích đầu rỗng, agent nhận ảnh trang đầu và trang cuối kèm số trang. Prompt yêu cầu đọc riêng mã, tên, số tiền bằng số và số tiền bằng chữ ở biểu mẫu viết tay. Công cụ `write_outputs` có sẵn từ lượt đầu để ghi và mở lại tệp. Kiểm thử mock gateway xác nhận nhóm ảnh được giới hạn và trang PDF có nhãn trong yêu cầu model. Trajectory ghi đường dẫn, số trang và thông tin vùng quan sát. Bộ kiểm thử harness đạt 115 ca. Chấm lại artifact bảng lương K27 đi qua hàm so tệp nguồn dùng chung vẫn đạt 1. [Hồi quy bộ chấm](.harness-runs/local/documents-host-payroll-regression/score.json)
+
+Ở 0.41.0, công văn `s0101` đạt 1 trong 17,2 giây với ba yêu cầu. Baseline cần 228,9 giây và 14 yêu cầu. Phiếu `s0104` sửa đúng số tiền bằng chữ trong 7 yêu cầu, nhưng vẫn sai tên người nộp. Agent kiểm lại tên của phiếu khác và số tiền của phiếu có tên sai. [Trajectory công văn](.harness-runs/local/documents-v041-diagnosis/jobs/public/d4.trich-cong-van.s0101__ptk5TBK/agent/trajectory.json) · [Trajectory phiếu s0104](.harness-runs/local/documents-v041-diagnosis/jobs/public/d4.hoa-don-viet-tay.s0104__EMwSMNZ/agent/trajectory.json)
+
+0.42.0 lưu bản chép ngay sau khi mở nhóm ảnh đầu, giữ đường dẫn đi kèm mã, tên và số tiền. Ảnh toàn cảnh biểu mẫu viết tay có thước pixel để chọn vùng. Harness xử lý tối đa bốn lần mở ảnh hoặc vùng cắt thành công trong một lượt đọc tệp. Prompt đối soát yêu cầu đọc riêng các mã và tên đã ghi. Kiểm thử với image Track 2 kiểm kích thước ảnh có thước, vùng cắt theo tọa độ gốc và đường kết xuất thước X11 dùng chung. Bộ kiểm thử harness đạt 118 ca.
+
+| Lượt chẩn đoán | Đạt 1 | Song song | Thời gian job (giây) | Yêu cầu | Token | Timeout | 429 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.41.0 | 1/3 | 2 | 421,6 | 34 | 473.671 | 2 | 0 |
+| 0.42.0 | 1/2 | 2 | 255,2 | 16 | 117.521 | 3 | 0 |
+
+0.41.0 còn ghi các dòng không có trong ảnh ở phiếu `s0102` sau khi chuyển qua nhiều vùng cắt mà chưa lưu bản chép. 0.42.0 đạt 1 ở phiếu `s0104` trong 63,8 giây với năm yêu cầu, sửa đúng cả tên và số tiền. Phiếu `s0102` đọc đúng cả ba mã và các giá trị tiền, còn sai tên người nộp ở một dòng. Trial này có ba timeout. [Chẩn đoán 0.41.0](.harness-runs/local/documents-v041-diagnosis/score.json) · [Chẩn đoán 0.42.0](.harness-runs/local/documents-v042-diagnosis/score.json) · [Trajectory phiếu s0102](.harness-runs/local/documents-v042-diagnosis/jobs/public/d4.hoa-don-viet-tay.s0102__29SGm3t/agent/trajectory.json)
+
+Một lần chạy riêng `s0102` với snapshot 0.42.0 và `-n 1` vẫn sai cùng tên. Pha agent mất 160,4 giây với 6 yêu cầu, 47.842 token, một timeout và 0 lỗi 429. 0.43.0 thử đọc lại vùng chữ sau khi lưu, với một yêu cầu riêng chỉ nhận ảnh phóng to. Agent chọn nhầm vùng lý do ở `s0102` và bản chép kiểm chứa dữ liệu không có trong ảnh. Hai trial 0.43.0 còn sai tên người nộp, với 16 yêu cầu, 126.802 token, một timeout và 0 lỗi 429 trong job 153,9 giây với `-n 2`. [Chạy lại 0.42.0](.harness-runs/local/documents-v042-handwriting-retry/score.json) · [Chẩn đoán 0.43.0](.harness-runs/local/documents-v043-diagnosis/score.json)
+
+0.44.0 bổ sung phần trên và dưới có chồng lấn cho `view_image`, giúp mở vùng có tên mà không cần đoán tọa độ chính xác. Lượt đọc lại riêng chỉ nhận vùng phóng to và yêu cầu chép đúng một trường nhìn thấy trên mỗi ảnh. Hai lượt đối soát có giới hạn 3.072 token đầu ra mỗi lượt. Bộ kiểm thử đạt 119 ca, bao gồm kiểm phép cắt và kiểm ngữ cảnh đọc lại qua mock gateway.
+
+Chẩn đoán 0.44.0 chạy với `-n 2`, mất 123,9 giây, dùng 11 yêu cầu và 63.732 token, ghi hai timeout và 0 lỗi 429. Phiếu `s0104` đạt 1. Phiếu `s0102` đạt 0 vì tên người nộp sai ở phiếu `0321`, trong khi ngoại lệ của biến thể này chỉ áp dụng cho `0319`. Yêu cầu chọn vùng ảnh ở lượt đối soát bị timeout, sau đó agent đọc lại CSV. Lỗi tên được ghi lại theo yêu cầu cập nhật của Goal. [Điểm chẩn đoán 0.44.0](.harness-runs/local/documents-v044-diagnosis/score.json) · [Trajectory phiếu s0102](.harness-runs/local/documents-v044-diagnosis/jobs/public/d4.hoa-don-viet-tay.s0102__CMpoREZ/agent/trajectory.json)
+
+Điểm gộp 0.44.0 là 6/8. Phiếu `s0100` vẫn đọc `0481` thành `0451` sau khi chạy lại. Bản 0.45.0 mở trước một ảnh viết tay và đưa từng ảnh mới vào lượt chép riêng. Trial `s0100` đọc đúng hai mã, lý do và tên, còn sai số tiền ở phiếu `0480`. Trajectory cho thấy agent đã ghi bản chép cho ảnh thứ hai trước khi nhìn thấy ảnh rồi xử lý như một phiếu trùng. Trial mất 127,3 giây, dùng 14 yêu cầu và 127.593 token, ghi 0 timeout và 0 lỗi 429. [Điểm gộp 0.44.0](.harness-runs/local/documents-v044-combined/score.json) · [Lượt 0.45.0](.harness-runs/local/documents-v045-receipt/score.json)
+
+0.46.0 theo dõi ảnh viết tay đã mở, từ chối bản chép dẫn ảnh chưa xem và nhắc mở nguồn còn thiếu. Một ảnh mới vẫn được chép sau khi agent đã tạo bản đầu ra. Kiểm thử bao phủ việc mỗi lượt nhận một ảnh viết tay và bản chép ảnh chưa xem không được lưu. Hai lượt `s0100` sửa được mã và số tiền nhưng còn lỗi ở lý do nộp. [Lượt chạy song song](.harness-runs/local/documents-v046-receipts/score.json) · [Lượt chạy lại riêng](.harness-runs/local/documents-v046-receipt-retry/score.json)
+
+0.47.0 yêu cầu giữ đủ từng từ ở phần lý do và đối chiếu lại nét, dấu, ngữ cảnh nghiệp vụ khi lần đọc đầu cho một cụm khó hiểu. Agent đọc lại vùng chữ, sửa CSV và mở lại tệp. Phiếu `s0100` đạt 1 trong 99,5 giây với 8 yêu cầu, 0 timeout và 0 lỗi 429. Kiểm thử chạy qua 119 ca harness và 32 ca bộ chấm. [Lượt kiểm tra 0.47.0](.harness-runs/local/documents-v047-receipt/score.json)
+
+### Xác nhận 8/8 trên 0.47.0
+
+Hai job có cùng SHA-256 mã agent `b78ebd95a179fbd9046712a56cf89f0712d3b06c1eb3dbf06000e770e8da2958`, trùng với mã trong `src/personal_harness`. Cả hai dùng V Swift mặc định, V Pro bổ trợ, cho phép chuyển giữa ba model VNPT theo hạn mức và tối đa 24 yêu cầu mỗi task. Báo cáo gộp bằng `--latest-completed` giữ đủ tám trial của 0.47.0. Baseline và báo cáo gộp có cùng checksum bộ chấm, quy tắc tài liệu và manifest ground truth. [Điểm baseline](.harness-runs/local/documents-v040-baseline/score.json) · [Điểm gộp 0.47.0](.harness-runs/local/documents-v047-combined/score.json)
+
+| Task | Baseline 0.40.0 | Final 0.47.0 | Pha agent baseline (giây) | Pha agent final (giây) |
+| --- | ---: | ---: | ---: | ---: |
+| `d4.tim-hoa-don.s0100` | 1 | 1 | 193,8 | 256,7 |
+| `d4.tong-theo-cua-hang.s0104` | 1 | 1 | 183,9 | 79,7 |
+| `d4.hoa-don-viet-tay.s0100` | 1 | 1 | 51,2 | 99,5 |
+| `d4.hoa-don-viet-tay.s0102` | 0 | 1 | 305,6 | 143,1 |
+| `d4.hoa-don-viet-tay.s0104` | 0 | 1 | 177,0 | 91,4 |
+| `d4.tra-danh-sach.s0102` | 1 | 1 | 31,5 | 40,1 |
+| `d4.trich-cong-van.s0100` | 1 | 1 | 92,6 | 97,7 |
+| `d4.trich-cong-van.s0101` | 1 | 1 | 228,9 | 114,5 |
+| **Tỷ lệ đạt** | **6/8 (75%)** | **8/8 (100%)** | | |
+
+| Model | Yêu cầu baseline | Token baseline | Timeout baseline | Yêu cầu final | Token final | Timeout final |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V Flash | 40 | 387.622 | 1 | 5 | 58.259 | 0 |
+| V Swift | 52 | 479.552 | 1 | 30 | 255.589 | 0 |
+| V Pro | 32 | 278.392 | 5 | 26 | 207.887 | 1 |
+| **Tổng** | **124** | **1.145.566** | **7** | **61** | **521.735** | **1** |
+
+Job cuối chạy riêng `s0100` với `-n 1` trong 118,8 giây và chạy bảy task còn lại với `-n 2` trong 540,6 giây. Trung vị pha agent giảm từ 180,5 xuống 98,6 giây. Pha dài nhất là 256,7 giây. Final ghi một timeout, một lỗi kết nối và 0 lỗi 429. Tổng thời gian chờ cấp hạn mức là 0,1 giây, so với 62,7 giây ở baseline. Số token lấy từ phản hồi có trường usage. [Điểm job chạy riêng](.harness-runs/local/documents-v047-receipt/score.json) · [Điểm job bảy task](.harness-runs/local/documents-v047-remaining/score.json)
+
+Kiểm thử harness bao phủ các nhánh đọc tệp cũ, đọc theo nhóm, đọc từng ảnh viết tay, timeout và luồng web/desktop. Kiểm thử trong image Track 2 xác nhận phép cắt theo tọa độ gốc, thước X11 dùng chung và phần ảnh trên/dưới có chồng lấn. Các kiểm tra tích hợp này bao phủ thay đổi dùng chung. Hồi quy ngoài Goal dùng artifact K27 cho hàm so nguồn trên host. Mức ổn định khi lặp job và hiệu quả nhận dạng trên các ảnh ngoài K28–K32 chưa được xác nhận. Các lượt chẩn đoán thay đổi cách cấp ảnh và bước đối soát, giữ cấu hình model của baseline. Kết quả đo vì vậy dùng để đánh giá luồng xử lý và chưa đủ để quy khác biệt cho model, nên Goal này giữ cấu hình routing và không dùng kết quả đối chứng model cũ.
+
+### Lỗi nhận dạng tên để xử lý riêng
+
+Theo yêu cầu cập nhật, lỗi chỉ ở trường tên được ghi lại để đối chiếu khi tối ưu nhận dạng tên. Điểm local vẫn tính theo rubric với hai ngoại lệ `nguoi_nop` ở phiếu `0319` và `0570` như mô tả trong `PUBLIC_TASKS.md`. Cả ba phiếu từng đọc sai tên trong bảng dưới có tên khớp ground truth ở lượt 0.47.0.
+
+Đối chiếu thêm hai tên được miễn chấm trong CSV cuối. Phiếu `0319` ghi `Phạm Đình Mười`, còn ground truth ghi `Phạm Đinh Mười`. Phiếu `0570` ghi `Phạm Đình Mười`, khớp ground truth. Cả sáu tên được chấm của K30 đều khớp. Nếu tính cả hai trường được miễn, CSV cuối khớp 7/8 tên. [Điểm gộp 0.47.0](.harness-runs/local/documents-v047-combined/score.json)
+
+| Task | Ảnh nguồn | Phiếu | Lỗi cần kiểm tra lại |
+| --- | --- | --- | --- |
+| `d4.hoa-don-viet-tay.s0102` | [IMG_20260210_1977.png](kit/tasks/public/d4.hoa-don-viet-tay.s0102/environment/files/phieu_thu/IMG_20260210_1977.png) | `0321` | `nguoi_nop` đọc chữ `Ngọc` thành `Nga`. Các trường còn lại của phiếu khớp ground truth trên 0.44.0. |
+| `d4.hoa-don-viet-tay.s0100` | [IMG_20260120_4794.png](kit/tasks/public/d4.hoa-don-viet-tay.s0100/environment/files/phieu_thu/IMG_20260120_4794.png) | `0480` | Bản chép đầu đọc `Minh`. Bản chép vùng phóng to và CSV ở lượt xác minh đầu ghi `Ninh`. [Trajectory](.harness-runs/local/documents-v044-remaining/jobs/public/d4.hoa-don-viet-tay.s0100__kkU6H75/agent/trajectory.json) |
+| `d4.hoa-don-viet-tay.s0104` | [IMG_20260426_8826.png](kit/tasks/public/d4.hoa-don-viet-tay.s0104/environment/files/phieu_thu/IMG_20260426_8826.png) | `0569` | Trên 0.46.0, CSV ghi `Lê Thị Ngà Anh` thay vì `Lê Thị Ngọc Anh`. Các trường khác khớp rubric. [Điểm lượt 0.46.0](.harness-runs/local/documents-v046-receipts/score.json) |
+
+### Tái lập
+
+Các lệnh chạy từ gốc repo bằng Python của Track 2 trong WSL. Cấu hình chấm điểm dùng V Swift mặc định, V Pro bổ trợ, ba model khả dụng qua gateway và tối đa 24 yêu cầu. Tham số `--agent-source` lấy đúng snapshot đã đo. Lệnh `local score` tổng hợp các trial đã chạy.
+
+```bash
+receipt=(--task d4.hoa-don-viet-tay.s0100)
+remaining=(
+  --task d4.tim-hoa-don.s0100 --task d4.tong-theo-cua-hang.s0104
+  --task d4.tra-danh-sach.s0102
+  --task d4.trich-cong-van.s0100 --task d4.trich-cong-van.s0101
+  --task d4.hoa-don-viet-tay.s0102 --task d4.hoa-don-viet-tay.s0104
+)
+tasks=("${receipt[@]}" "${remaining[@]}")
+baseline=.harness-runs/local/documents-v040-baseline/agent-src/personal_harness
+agent=.harness-runs/local/documents-v047-receipt/agent-src/personal_harness
+options=(--ak max_turns=24 --ak specialist_model=vnptai-hackathon-2026/v-pro)
+
+python local_eval/track2 local run -n 2 --name documents-baseline-repro \
+  --agent-source "$baseline" "${options[@]}" "${tasks[@]}"
+python local_eval/track2 local run -n 1 --name documents-receipt-repro \
+  --agent-source "$agent" "${options[@]}" "${receipt[@]}"
+python local_eval/track2 local run -n 2 --name documents-remaining-repro \
+  --agent-source "$agent" "${options[@]}" "${remaining[@]}"
+python local_eval/track2 local score --latest-completed --name documents-score-repro \
+  --job .harness-runs/local/documents-v047-receipt/jobs/public \
+  --job .harness-runs/local/documents-v047-remaining/jobs/public "${tasks[@]}"
+
+PYTHONPATH=src python -m unittest discover -s tests
+python -m unittest discover -s local_eval
+```
+
+Tệp harness đã đổi gồm `src/personal_harness/minimal_harness.py`, `src/personal_harness/container_reader.py`, `src/personal_harness/file_tools.py` và `src/personal_harness/tool_runtime.py`. Bộ chấm gồm `local_eval/documents.py`, `local_eval/scoring.py` và `local_eval/track2`. Kiểm thử nằm ở `local_eval/test_documents.py`, `local_eval/test_cli.py`, `tests/test_agent_runtime.py`, `tests/test_approval_workflows.py` và `tests/test_document_reader.py`. Tài liệu cập nhật gồm `README.md`, `local_eval/README.md` và `EXPERIMENT.md`.
+
 ## 2026-12-26 · Xử lý bảng tính K23–K27
 
 Phạm vi gồm 10 task, hai biến thể cho mỗi họ. Điểm đối chiếu workbook theo giá trị và kiểu ô, thứ tự dòng, vùng gộp và các sheet nguồn. Bảng lương được so theo mã nhân viên, yêu cầu ô tiền là số nguyên đã lưu và kiểm SHA-256 của tệp chấm công. Đối chiếu workbook tham chiếu với đầu vào xác nhận các thay đổi nằm trong vùng cho phép ở tám task cập nhật và tệp chấm công nguyên vẹn ở hai task lương. [Kiểm tra tệp tham chiếu](.harness-runs/local/spreadsheets-reference-final-rubric/score.json)

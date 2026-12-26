@@ -151,6 +151,37 @@ WORKBOOK_REVIEW = (
     "Nếu phát hiện sai, áp dụng bản sửa vào script chính, ghi lại và đọc lại workbook ngay. "
     "Một script thử trong /tmp chỉ kiểm được giả thuyết. Nếu tất cả điều kiện đã được kiểm thì kết thúc."
 )
+DOCUMENT_PROMPT = (
+    "Chỉ dùng tài liệu được cấp để trích dữ liệu và ghi vào đúng tệp đích trong container. Giữ nguyên nguồn. "
+    "Đối chiếu danh sách nguồn với ảnh hoặc trang đã đọc. Ghi dữ liệu kèm đường dẫn cho từng ảnh của nhóm "
+    "đã xem trước khi đổi nhóm. Dùng tối đa bốn lần view_image mỗi lượt, kể cả vùng cắt. "
+    "Với PDF có lớp chữ, đọc theo bố cục và áp bộ lọc trên toàn bộ bảng bằng script. Với PDF scan, đọc ảnh "
+    "trang chứa tiêu đề và trang chứa thông tin cần lấy. Khi tìm thông tin người ký, xem khối chức danh và tên gần "
+    "cuối nội dung, kể cả tên in. Phân biệt số hiệu ở đầu văn bản với số hiệu được nhắc trong nội dung. "
+    "Dùng ảnh toàn cảnh xác định mép giấy và vị trí trường trên ảnh gốc, rồi gọi các vùng nhỏ cần phóng to "
+    "cùng lượt. Giữ dấu tiếng Việt và nguyên văn các trường cần trích. Nếu đề quy định cách đánh dấu trường bị "
+    "làm mờ hoặc không đọc được, áp đúng quy định cả khi có thể ước tính từ dữ liệu liên quan. "
+    "Với tổng tiền, giữ một dòng nguồn cho mỗi chứng từ cùng tên in trên ảnh và giá trị thanh toán thực tế. "
+    "Chỉ gộp sau khi kiểm các tên gần giống, trường cần cộng và số lượng chứng từ. "
+    "Dùng write_outputs để tính từ dữ liệu đã kiểm và ghi tệp sớm. Chỉ ghi dữ liệu quan sát được trong nguồn. "
+    "Mở lại đúng tệp vừa lưu, kiểm định dạng, "
+    "số dòng, kiểu ô và các trường chính. Nếu đối soát phát hiện sai, sửa script và ghi lại ngay."
+)
+HANDWRITTEN_FIELDS = (
+    "Với biểu mẫu viết tay, xem từng ảnh, chép đủ các trường theo yêu cầu rồi mới chuyển ảnh. "
+    "Giữ nguyên từng chữ số của mã, kể cả số 0 đầu. Đọc lý do từ sau nhãn đến hết dòng, giữ đủ từng tiếng. "
+    "Nếu từ vừa đọc khiến cụm từ thiếu nghĩa trong nghiệp vụ của chứng từ, đọc lại nét đầu, nét cuối và dấu "
+    "của từ trong cả cụm. Chọn cách đọc được nét chữ và ngữ cảnh cùng hỗ trợ. "
+    "Với số tiền bằng chữ, chép nguyên cụm rồi quy đổi riêng theo triệu, nghìn và đồng. "
+    "Đọc lại từ chỉ hàng trăm, hàng chục hoặc hàng đơn vị nếu số viết bằng chữ khác số viết bằng số. "
+    "Sau đó chọn giá trị theo thứ tự ưu tiên trong đề."
+)
+DOCUMENT_REVIEW = (
+    "Đọc lại tệp đích đã lưu và đối chiếu các trường có rủi ro với từng ảnh hoặc trang nguồn. "
+    "Kiểm cả những dòng chưa từng được phóng to nếu chữ hoặc số có thể nhầm. Kiểm đủ ảnh và khóa duy nhất "
+    "nếu đầu ra có một dòng mỗi chứng từ. Khi đọc lại làm thay đổi một trường, chạy write_outputs để sửa "
+    "tệp đích và mở lại ngay trong lượt thực thi tiếp theo."
+)
 APP_WRITE = re.compile(r"\b(?:cập nhật|lập phiếu|đóng đơn|gửi thư|thay đổi|điền|lưu|chỉnh sửa|xóa)\b")
 APP_DECISION = re.compile(r"\b(?:duyệt|từ chối)\s+(?:hoặc|với|kèm|từng)\b")
 TASK_URL = re.compile(r"https?://[\w.-]+\.local(?![\w-]|\.[\w-])(?::[0-9]+)?(?:/[^\s`'\"<>]*)?")
@@ -370,7 +401,7 @@ def requires_web_write(instruction):
     return False
 
 
-def initial_reads(instruction, *, spreadsheet=False):
+def initial_reads(instruction, *, spreadsheet=False, local_documents=False, image_limit=4):
     """Seed the model with explicitly named sources and the task's entry pages."""
     source_lines = tuple(line for line in instruction.splitlines()
                          if not re.search(r"\b(?:không|đừng)\s+(?:mở|đọc|dùng|truy cập)\b", line, re.I))
@@ -387,19 +418,20 @@ def initial_reads(instruction, *, spreadsheet=False):
             *(SimpleNamespace(name="read_document", arguments=json.dumps({"path": path, "max_pages": 4}))
               for path in docs),
         ]
-    images = tuple(dict.fromkeys(match[1] or match[2] for line in source_lines for match in SOURCE_IMAGE.finditer(line)))[:4]
+    images = tuple(dict.fromkeys(match[1] or match[2] for line in source_lines
+                                 for match in SOURCE_IMAGE.finditer(line)))[:image_limit]
     directories = tuple(dict.fromkeys(match[1] or match[2] for line in source_lines
                                       if DOCUMENT_SOURCE_DESCRIPTION.search(line)
                                       for match in SOURCE_DOCUMENT_DIRECTORY.finditer(line)))[:3]
     urls = tuple(dict.fromkeys(match[0].rstrip('.,;)') for line in source_lines for match in TASK_URL.finditer(line)))[:3]
-    if not urls or not (docs or images or directories):
+    if (not urls and not local_documents) or not (docs or images or directories):
         return []
     reads = [("read_document", {"path": path, "max_pages": 4}) for path in docs]
     cookie = COOKIE_PATH.search(instruction)
     if cookie:
         reads.append(("read_web", {"urls": list(urls), "cookie_file": cookie[1], "inspect_scripts": True}))
     reads.extend(("view_image", {"path": path}) for path in images)
-    if directories and (len(images) < 4 or len(docs) < 3):
+    if directories and (len(images) < image_limit or len(docs) < 3):
         command = shlex.join(["python3", "-X", "utf8", "-c", LIST_SOURCE_DOCUMENTS, json.dumps(directories)])
         reads.append(("run_shell", {"command": command, "timeout_sec": 12}))
     return [SimpleNamespace(name=name, arguments=json.dumps(arguments)) for name, arguments in reads]
@@ -450,7 +482,7 @@ class MinimalAgent(BaseAgent):
         return "vnpt-personal-minimal"
 
     def version(self):
-        return "0.40.0"
+        return "0.47.0"
 
     async def setup(self, environment):
         self.logs_dir.mkdir(parents=True, exist_ok=True)
@@ -478,6 +510,16 @@ class MinimalAgent(BaseAgent):
             output.lower().endswith((".xlsx", ".xlsm")) for output in expected_outputs
         ):
             workbook_reads = initial_reads(instruction, spreadsheet=True)
+        handwritten_input = bool(re.search(r"\b(?:viết tay|chữ tay|handwritten)\b", task_text))
+        document_image_limit = 1 if handwritten_input else 4
+        document_reads = []
+        if not desktop and not workbook_reads and not re.search(r"https?://", instruction, re.I) and (
+            expected_outputs and all(output.lower().endswith((".csv", ".tsv", ".xlsx", ".xlsm", ".txt"))
+                                     for output in expected_outputs)
+        ):
+            document_reads = initial_reads(instruction, local_documents=True, image_limit=document_image_limit)
+        document_workflow = bool(document_reads)
+        handwritten = document_workflow and handwritten_input
         remote_only = False
         if remote_desktop:
             origin = remote_desktop["origin"]
@@ -505,6 +547,8 @@ class MinimalAgent(BaseAgent):
             recovery_models = tuple(dict.fromkeys((model, *(name for name in alternates if name in models))))
         budget = shared_budget(connection.resolved_base_url, api_key, models)
         system_prompt = WORKBOOK_PROMPT if workbook_reads else SYSTEM_PROMPT
+        if document_workflow:
+            system_prompt = DOCUMENT_PROMPT + (" " + HANDWRITTEN_FIELDS if handwritten else "")
         if local_desktop:
             system_prompt = (
                 "Thực hiện đề bằng dữ liệu và dịch vụ được cấp trong container. Dùng view_screen để xem màn hình X11 "
@@ -615,7 +659,7 @@ class MinimalAgent(BaseAgent):
             if not LOCAL_SOURCE_FILE.search(instruction):
                 excluded_tools.update(('read_document', 'read_table'))
         available_tools = [tool for tool in TOOLS if tool["function"]["name"] not in excluded_tools]
-        if workbook_reads:
+        if workbook_reads or document_workflow:
             available_tools.append(output_writer_tool_for(expected_outputs))
         if json_outputs:
             available_tools.append(json_tool_for(json_outputs, json_requirements))
@@ -663,6 +707,8 @@ class MinimalAgent(BaseAgent):
         last_image_turn = 0
         transcription_requested = False
         image_text_paths = []
+        opened_handwritten_images = set()
+        listed_handwritten_images = set()
         last_shell_arguments = None
         repeat_blocked = False
         batch_write_confirmed = False
@@ -684,11 +730,13 @@ class MinimalAgent(BaseAgent):
             ):
                 prepared = []
                 source_images = []
-                reads = initial_reads(instruction) if app_write else workbook_reads
+                reads = initial_reads(instruction) if app_write else workbook_reads or document_reads
+                single_pdf = document_workflow and len(reads) == 1 and reads[0].name == "read_document"
                 source_names = {json.loads(read.arguments)["path"] for read in reads
                                 if read.name in ("read_document", "view_image")}
                 named_pdfs = sum(path.casefold().endswith('.pdf') for path in source_names)
                 named_images = len(source_names) - named_pdfs
+                first_image_limit = document_image_limit if document_workflow else 4
                 for read in reads:
                     arguments, result = await run_tool(environment, read)
                     if read.name == "run_shell" and result.get("ok"):
@@ -700,15 +748,25 @@ class MinimalAgent(BaseAgent):
                         unread = [path for path in paths if path not in source_names]
                         pdfs = [path for path in unread if path.casefold().endswith('.pdf')]
                         images = [path for path in unread if not path.casefold().endswith('.pdf')]
+                        if handwritten:
+                            listed_handwritten_images.update(images)
                         for source in pdfs[:3 - named_pdfs]:
                             reads.append(SimpleNamespace(name="read_document", arguments=json.dumps({"path": source, "max_pages": 4})))
-                        for source in images[:4 - named_images]:
+                        for source in images[:first_image_limit - named_images]:
                             reads.append(SimpleNamespace(name="view_image", arguments=json.dumps({"path": source})))
                         result = {"ok": True, "source_paths": paths}
+                    if single_pdf and read.name == "read_document" and result.get("hint") and result.get("page_count"):
+                        for page in sorted({1, result["page_count"]}):
+                            reads.append(SimpleNamespace(name="view_image", arguments=json.dumps({
+                                "path": arguments["path"], "page": page,
+                            })))
                     encoded = result.pop("image_base64", None)
                     if encoded:
+                        if handwritten:
+                            opened_handwritten_images.add(result["path"])
+                        page_label = f", trang {result['page']}" if "page" in result else ""
                         source_images.extend([
-                            {"type": "text", "text": f"Ảnh nguồn được chỉ định trong đề: {result['path']}."},
+                            {"type": "text", "text": f"Ảnh nguồn được chỉ định trong đề: {result['path']}{page_label}."},
                             {"type": "image_url", "image_url": {"url": f"data:{result['media_type']};base64,{encoded}"}},
                         ])
                     step_data = {"tool": read.name, "arguments": arguments, "result": result}
@@ -768,7 +826,9 @@ class MinimalAgent(BaseAgent):
                     write_trajectory(path, trajectory, context, api_key)
                 for turn in range(1, self.max_turns + 1):
                     remaining = self.max_turns - turn
-                    write_reserve_started = app_write and deadline - clock() <= SERVICE_OUTPUT_RESERVE_SECONDS
+                    write_reserve_started = (app_write or document_workflow) and (
+                        deadline - clock() <= SERVICE_OUTPUT_RESERVE_SECONDS
+                    )
                     if (remaining <= 4 or outputs_changed or turn == 10 or write_reserve_started) and (
                         expected_outputs and not output_check_current
                     ):
@@ -800,12 +860,17 @@ class MinimalAgent(BaseAgent):
                     )
                     write_due = service_report_due or (
                         local_build and bool(output_issues) and (repeat_blocked or turn >= 10)
+                    ) or (
+                        document_workflow and bool(output_issues) and (remaining <= 2 or seconds_left <= 90)
                     )
                     transcribe_now = (
-                        image_transcription and image_observed and not transcription_requested and not write_due
-                        and not verified_outputs and remaining >= 3 and seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS
+                        image_transcription and not single_pdf and image_observed
+                        and not transcription_requested and not write_due
+                        and (not verified_outputs or handwritten)
+                        and remaining >= 3 and seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS
                         and consecutive_gateway_errors < 2
                     )
+                    unread_handwritten = sorted(listed_handwritten_images - opened_handwritten_images)
                     phase = "work"
                     if transcribe_now:
                         phase = "transcribe"
@@ -843,7 +908,9 @@ class MinimalAgent(BaseAgent):
                     thinking_allowed = self.options.enable_thinking and not execution_request
                     request_history = solving_messages(messages) if build_now and rules_recorded else messages
                     has_saved_source_text = context.metadata.get("image_transcription_saved", False)
-                    image_limit = 0 if has_saved_source_text and turn - last_image_turn > 3 else 4
+                    image_limit = 0 if has_saved_source_text and turn - last_image_turn > 3 and not handwritten else 4
+                    if handwritten and transcribe_now:
+                        image_limit = 1
                     if remote_desktop:
                         latest_content = messages[-1]["content"]
                         latest_images = (sum(part["type"] == "image_url" for part in latest_content)
@@ -852,7 +919,7 @@ class MinimalAgent(BaseAgent):
                     if recovering_timeout:
                         image_limit = min(image_limit, 2 if consecutive_gateway_errors == 1 else 0)
                     saved_checkpoints = desktop_checkpoint_message(desktop_checkpoints) if remote_json_workflow else None
-                    tool_limit = WORKBOOK_TOOL_CONTEXT_CHARS if workbook_reads else TOOL_CONTEXT_CHARS
+                    tool_limit = WORKBOOK_TOOL_CONTEXT_CHARS if workbook_reads or document_workflow else TOOL_CONTEXT_CHARS
                     if remote_desktop:
                         tool_limit = REMOTE_TOOL_CONTEXT_CHARS - (len(saved_checkpoints["content"]) if saved_checkpoints else 0)
                     request_messages, compacted, tool_chars = bounded_messages(
@@ -868,6 +935,11 @@ class MinimalAgent(BaseAgent):
                         request_tools = [*available_tools, IMAGE_TEXT_TOOL]
                     if pending_reminder:
                         reminders.append(pending_reminder)
+                    if unread_handwritten:
+                        reminders.append(
+                            "Ảnh đã liệt kê và chưa xem: " + ", ".join(unread_handwritten) + ". "
+                            "Mở mỗi ảnh trước khi xác định trùng phiếu hoặc tính kết quả từ ảnh đó."
+                        )
                     if remote_view and desktop_unchanged_clicks >= 2 and remote_view.get("link_labels"):
                         links = remote_view["link_labels"][:12]
                         reminders.append(
@@ -895,7 +967,14 @@ class MinimalAgent(BaseAgent):
                             "Đọc lại quy định nếu chỉ còn tên hoặc số điều khoản trong ngữ cảnh."
                         )
                     if review_now:
-                        reminders.append(WORKBOOK_REVIEW if workbook_reads else OUTPUT_REVIEW)
+                        reminders.append(WORKBOOK_REVIEW if workbook_reads else
+                                         DOCUMENT_REVIEW if document_workflow else OUTPUT_REVIEW)
+                        if handwritten:
+                            reminders.append(
+                                "Đối chiếu riêng dãy chữ số của mã và từng từ trong lý do đã lưu với chính ảnh nguồn. "
+                                "Mở vùng có nhãn tương ứng nếu một từ khiến lý do khó hiểu hoặc thiếu nghĩa. "
+                                "Chép đủ cả cụm theo ảnh và sửa tệp nếu lệch."
+                            )
                         if remote_desktop:
                             reminders.append(
                                 "Kiểm cả giao diện desktop. So từng thao tác đề yêu cầu với giá trị đã lưu hoặc thư đã gửi. "
@@ -952,12 +1031,25 @@ class MinimalAgent(BaseAgent):
                             "trong cùng script. Nếu các thao tác đã xong, viết tệp ngay từ kết quả đã đọc lại. "
                             "Không gửi lại thao tác đã thành công."
                         )
+                    elif document_workflow and write_due:
+                        reminders.append(
+                            "Dùng write_outputs lưu và mở lại tệp đích trong lượt này từ dữ liệu đã xác minh."
+                        )
                     if transcribe_now:
                         reminders.append(
                             "Dùng record_image_text ngay để lưu dữ liệu nguồn vừa nhìn thấy. Tách từng tài liệu. "
                             "Ghi mỗi hàng cùng mã, tiêu đề cột và số liệu; giữ ô trống, đánh dấu số còn mơ hồ. "
                             "Sau đó dùng chính tệp này khi nối với dữ liệu ứng dụng hoặc đối chiếu số liệu."
                         )
+                        if handwritten:
+                            reminders.append(
+                                "Chỉ chép các trường đầu ra cùng các giá trị nguồn cần đối chiếu, theo nhãn trên ảnh. "
+                                "Giữ nguyên mã, ngày và tên. Chép đủ từng tiếng trong lý do và kiểm nghĩa của cả cụm. "
+                                "Ghi riêng số tiền viết bằng số và nguyên văn số tiền bằng chữ, kèm chữ số hoặc "
+                                "từ còn nghi ngờ để chọn đúng vùng phóng to."
+                            )
+                            if verified_outputs:
+                                reminders.append("Ảnh mới cần được đối chiếu và cập nhật vào tệp đích đã lưu.")
                     if image_text_paths and expected_outputs and not verified_outputs and (
                         turn in (last_image_turn + 3, max(2, self.max_turns // 2)) or write_due
                     ):
@@ -995,12 +1087,14 @@ class MinimalAgent(BaseAgent):
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "view_remote_screen"}}
                     elif transcribe_now:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "record_image_text"}}
+                    elif unread_handwritten and phase == "work" and remaining >= 3 and transcription_requested:
+                        completion_options["tool_choice"] = {"type": "function", "function": {"name": "view_image"}}
                     elif plan_now:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "record_rules"}}
                     elif build_now:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "build_json"}}
                     elif write_due:
-                        if not workbook_reads:
+                        if not workbook_reads and not document_workflow:
                             request_tools = [*request_tools, output_writer_tool_for(expected_outputs)]
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "write_outputs"}}
                     elif review_now and workbook_reads:
@@ -1185,7 +1279,14 @@ class MinimalAgent(BaseAgent):
                                           and remote_action_list(arguments.get("actions")) == unchanged_remote_actions)
                             except (ValueError, TypeError):
                                 pass
-                        if (
+                        if document_workflow and call.function.name == "view_image" and len(images) >= 8:
+                            arguments = {"requested_arguments": call.function.arguments}
+                            result = {
+                                "ok": False, "error": "image_batch_limit",
+                                "message": "Lượt này đã đủ bốn ảnh hoặc vùng cắt. Ghi lại kết quả nhóm trước "
+                                           "khi mở tiếp các vùng cần đọc.",
+                            }
+                        elif (
                             local_build and shell_call and last_shell_arguments is not None
                             and call.function.arguments == last_shell_arguments
                         ):
@@ -1219,6 +1320,7 @@ class MinimalAgent(BaseAgent):
                                 environment, call.function, expected_outputs=expected_outputs, json_outputs=json_outputs,
                                 web_helper=web_helper, json_requirements=json_requirements, web_sources=web_sources,
                                 remote_desktop=screen_connection,
+                                observed_image_paths=opened_handwritten_images if handwritten else None,
                             )
                             last_shell_arguments = call.function.arguments if shell_call and result.get("ok") else None
                         if remote_call and result.get("frame_sha256"):
@@ -1269,6 +1371,10 @@ class MinimalAgent(BaseAgent):
                                     continue
                                 image_observed = True
                                 last_image_turn = turn
+                                if (handwritten and call.function.name == "view_image" and not frame["region"]
+                                        and frame["path"] not in opened_handwritten_images):
+                                    opened_handwritten_images.add(frame["path"])
+                                    transcription_requested = False
                                 description = (f"Ảnh từ {call.function.name} {call.id}: {frame['path']}, "
                                                f"vùng {frame['region'] or 'toàn ảnh'}.")
                                 if "after_action" in frame:
@@ -1304,6 +1410,12 @@ class MinimalAgent(BaseAgent):
                         if call.function.name == "record_image_text" and result.get("ok"):
                             image_text_paths.append(result["path"])
                             context.metadata["image_transcription_saved"] = True
+                            if handwritten and verified_outputs:
+                                output_review_used = False
+                                pending_reminder = (
+                                    f"Đối chiếu bản chép nguồn mới {result['path']} với tệp đã lưu. "
+                                    "Ghi lại và mở lại tệp đích nếu cần bổ sung hoặc sửa dòng."
+                                )
                         output = json.dumps(result, ensure_ascii=False)
                         step["tool_calls"].append({
                             "tool_call_id": call.id, "function_name": call.function.name, "arguments": arguments,

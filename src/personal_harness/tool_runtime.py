@@ -396,7 +396,7 @@ def rules_tool_for(keys):
 
 
 async def run_tool(environment, function, *, expected_outputs=(), json_outputs=(), json_requirements=None,
-                   web_helper="", web_sources=None, remote_desktop=None):
+                   web_helper="", web_sources=None, remote_desktop=None, observed_image_paths=None):
     try:
         arguments = json.loads(function.arguments)
     except (TypeError, ValueError):
@@ -415,6 +415,11 @@ async def run_tool(environment, function, *, expected_outputs=(), json_outputs=(
                        or not isinstance(source["text"], str) or len(source["text"]) > 6000 or not source["text"].strip()
                        for source in sources)):
             return arguments, {"ok": False, "error": "invalid_arguments", "message": "Cần 1–4 ảnh có đường dẫn và nội dung."}
+        if observed_image_paths is not None:
+            unseen = [source["path"] for source in sources if source["path"] not in observed_image_paths]
+            if unseen:
+                return arguments, {"ok": False, "error": "unobserved_source", "paths": unseen,
+                                   "message": "Dùng view_image mở nguồn này trước khi lưu bản chép."}
         command = shlex.join(["python3", "-X", "utf8", "-c", SAVE_IMAGE_TEXT, json.dumps(sources)])
         result = await run_shell(environment, {"command": command, "timeout_sec": 20})
         if result["ok"]:

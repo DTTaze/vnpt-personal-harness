@@ -346,6 +346,9 @@ def ocr_image(path, *, language='vie+eng', psm=3, region=None, adaptive=False, c
     return {'language': language, **text_result(text.splitlines(), start_line, max_lines)}
 
 
+RULER_PADDING = 36
+
+
 def display_geometry(width, height, *, zoom):
     scale = min(zoom, 2000 / max(width, height))
     return f'{max(1, round(width * scale))}x{max(1, round(height * scale))}'
@@ -360,11 +363,12 @@ def render_pdf_page(path, page, prefix):
     return result
 
 
-def view_image(path, *, region=None, enhance=False, adaptive=False, page=1):
+def view_image(path, *, region=None, enhance=False, adaptive=False, page=1, coordinates=False, section=None):
     if path.suffix.lower() == '.pdf':
         with tempfile.TemporaryDirectory(prefix='vnpt-render-', dir='/tmp') as temporary:
             image = render_pdf_page(path, page, Path(temporary) / 'page')
-            return {'page': page, **view_image(image, region=region, enhance=enhance, adaptive=adaptive)}
+            return {'page': page, **view_image(image, region=region, enhance=enhance, adaptive=adaptive,
+                                               coordinates=coordinates, **({'section': section} if section else {}))}
     if page != 1:
         raise ReadError('invalid_arguments', 'Chỉ định số trang khi xem PDF.')
     image_format = IMAGE_FORMATS.get(path.suffix.lower())
@@ -378,6 +382,9 @@ def view_image(path, *, region=None, enhance=False, adaptive=False, page=1):
                f'{image_format}:-[0]', '-auto-orient']
     dimensions = execute([*command, '-format', '%w %h', 'info:'], stdin=source)
     width, height = map(int, dimensions.split())
+    if section:
+        section_height = (2 * height + 2) // 3
+        region = [0, 0 if section == 'upper' else height - section_height, width, section_height]
     if region:
         x, y, crop_width, crop_height = region
         if x + crop_width > width or y + crop_height > height:
@@ -385,6 +392,11 @@ def view_image(path, *, region=None, enhance=False, adaptive=False, page=1):
         command.extend(['-crop', f'{crop_width}x{crop_height}+{x}+{y}', '+repage'])
     else:
         crop_width, crop_height = width, height
+    coordinates = coordinates and region is None
+    if coordinates:
+        command.extend(ruler_options(width, height))
+        crop_width += 2 * RULER_PADDING
+        crop_height += 2 * RULER_PADDING
     command.extend(['-resize', display_geometry(crop_width, crop_height, zoom=3 if region else 1),
                     '-background', 'white', '-alpha', 'remove'])
     if enhance:
@@ -408,11 +420,12 @@ def view_image(path, *, region=None, enhance=False, adaptive=False, page=1):
     if len(result.stdout) > 2_000_000:
         raise ReadError('image_too_large', 'Ảnh vượt 2 MB. Chọn một vùng nhỏ hơn.')
     return {'size': [width, height], 'region': region, 'enhanced': enhance, 'adaptive': adaptive, 'media_type': media_type,
-            'image_base64': base64.b64encode(result.stdout).decode('ascii')}
+            'image_base64': base64.b64encode(result.stdout).decode('ascii'),
+            **({'coordinates': True} if coordinates else {})}
 
 
-def add_screen_rulers(path, destination, width, height):
-    padding = 36
+def ruler_options(width, height):
+    padding = RULER_PADDING
     ticks = []
     for x in range(0, width, 100):
         label_x = x + padding
@@ -425,10 +438,13 @@ def add_screen_rulers(path, destination, width, height):
         ticks.extend((f'text 2,{label_y + 5} "{y}"',
                       f'line 29,{label_y} {padding - 1},{label_y}',
                       f'line {width + padding},{label_y} {width + padding + 8},{label_y}'))
+    return ['-bordercolor', '#222222', '-border', str(padding), '-font', 'DejaVu-Sans', '-pointsize', '12',
+            '-fill', 'white', '-stroke', 'white', '-strokewidth', '0.4', '-draw', ' '.join(ticks)]
+
+
+def add_screen_rulers(path, destination, width, height):
     converter = shutil.which('magick') or shutil.which('convert')
-    execute([converter, str(path), '-bordercolor', '#222222', '-border', str(padding),
-             '-font', 'DejaVu-Sans', '-pointsize', '12', '-fill', 'white', '-stroke', 'white',
-             '-strokewidth', '0.4', '-draw', ' '.join(ticks), str(destination)], timeout=10)
+    execute([converter, str(path), *ruler_options(width, height), str(destination)], timeout=10)
 
 
 def screen_tokens(text):

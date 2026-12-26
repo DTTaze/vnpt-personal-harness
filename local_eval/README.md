@@ -7,6 +7,7 @@ python local_eval/track2 local run --group inventory --name inventory-final
 python local_eval/track2 local run --group payments --ak max_turns=32 -n 2 --name payments-baseline
 python local_eval/track2 local run --group desktop --ak max_turns=32 -n 2 --name desktop-baseline
 python local_eval/track2 local run --group spreadsheets -n 2 --name spreadsheets-check
+python local_eval/track2 local run --group documents -n 2 --name documents-check
 python local_eval/track2 local run --group all --ak max_turns=32 -n 2 --name public-final
 python local_eval/track2 local run --task d1.cap-nhat-gia-hang-loat.s0100 --name price-check
 python local_eval/track2 local score --group inventory \
@@ -43,6 +44,8 @@ python -m pip install openpyxl==3.1.5 defusedxml==0.7.1
 ```
 
 Với workbook cập nhật, bộ chấm so các sheet, giá trị và kiểu ô, vị trí và thứ tự dòng, vùng gộp ô. Bảng lương được so theo mã nhân viên, giữ đúng thứ tự cột ở sheet đầu, kiểm đủ các khoản tiền là số nguyên đã lưu và đối chiếu SHA-256 tệp chấm công gốc. Khi đề cho phép tính lại công thức, bộ chấm dùng LibreOffice trong image môi trường Track 2 đã có trên host, chạy Docker với mạng tắt và chỉ truyền bản sao workbook qua stdin. Nếu công cụ tính lại không chạy được, điều kiện đó thiếu bằng chứng.
+
+Nhóm `documents` chấm 8 task K28–K32. Bộ chấm kiểm cột và số dòng CSV, mã phiếu có số 0 đầu, giá trị nguyên văn trong TXT và checksum của PDF gốc ở các task yêu cầu giữ tệp. CSV không có thứ tự bắt buộc được so theo nội dung và số lần xuất hiện. Hai ngoại lệ về người nộp áp dụng theo [PUBLIC_TASKS.md](../PUBLIC_TASKS.md#đọc-ảnh-và-pdf-từ-tệp-8-task). Bảng tổng theo cửa hàng phải có đúng sheet, tiêu đề và từng cặp tên với số tiền. Công thức trong bảng được tính lại bằng LibreOffice cách ly như nhóm bảng tính.
 
 Bộ chấm kiểm số phiếu giao và các dòng hàng của phiếu nhập. Ô ghi chú tự do có thể khác giữa các lượt. Bộ chấm chấp nhận hủy phiếu nhập sai khi dòng hủy đảo đúng phiếu được lập trong lượt và có phiếu thay thế của cùng đơn, kho và phiếu giao. Với phiếu kiểm kê, quy chế cho phép lập phiếu bù, nên đối chiếu tổng điều chỉnh theo mã hàng, kho và số biên bản.
 

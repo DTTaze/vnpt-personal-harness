@@ -34,7 +34,7 @@ class LocalRunTests(unittest.TestCase):
         cli = runpy.run_path(str(Path(__file__).with_name('track2')))
         parser = cli['configure']()
         for name, count in (('inventory', 16), ('payments', 15), ('desktop', 8),
-                            ('spreadsheets', 10), ('all', 49)):
+                            ('spreadsheets', 10), ('documents', 8), ('all', 57)):
             args = parser.parse_args(['score', '--group', name, '--job', 'public'])
             self.assertEqual(len(cli['GROUPS'][args.group]), count)
         self.assertEqual(parser.parse_args(['run']).group, 'inventory')

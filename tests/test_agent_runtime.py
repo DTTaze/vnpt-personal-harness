@@ -16,6 +16,22 @@ from personal_harness.trajectory import record_usage, redact_secrets
 
 
 class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_image_transcription_requires_a_seen_source_when_tracking_is_enabled(self):
+        path = '/app/files/form.png'
+        notes = SimpleNamespace(return_code=0, stdout='{"path":"/tmp/notes.json"}', stderr='')
+        environment = SimpleNamespace(exec=AsyncMock(return_value=notes))
+        call = SimpleNamespace(name='record_image_text', arguments=json.dumps({
+            'sources': [{'path': path, 'text': 'Mã: 0004'}],
+        }))
+
+        _, rejected = await run_tool(environment, call, observed_image_paths=set())
+        self.assertEqual(rejected['error'], 'unobserved_source')
+        self.assertEqual(rejected['paths'], [path])
+        environment.exec.assert_not_awaited()
+        _, accepted = await run_tool(environment, call, observed_image_paths={path})
+        self.assertEqual(accepted['path'], '/tmp/notes.json')
+        environment.exec.assert_awaited_once()
+
     async def test_failed_script_preserves_prior_web_write_responses(self):
         script_result = SimpleNamespace(return_code=1, stdout='',
                                         stderr='HARNESS_WEB_WRITE=POST /records HTTP 201\nNameError: bad name\n')
@@ -306,6 +322,124 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
         kwargs = requests.await_args.kwargs
         self.assertEqual(kwargs['tool_choice']['function']['name'], 'run_shell')
         self.assertIn('phép tính độc lập', kwargs['messages'][0]['content'])
+
+    async def test_local_image_extraction_lists_the_directory_and_prefetches_a_bounded_batch(self):
+        output = '/app/output/rows.csv'
+        sources = [f'/app/files/scans/{number}.png' for number in range(5)]
+        listing = SimpleNamespace(return_code=0, stdout=json.dumps(sources), stderr='')
+        frames = [SimpleNamespace(return_code=0, stdout=json.dumps({
+            'ok': True, 'path': source, 'media_type': 'image/png', 'region': None,
+            'size': [800, 600], 'image_base64': f'frame-{number}',
+        })) for number, source in enumerate(sources[:4])]
+        check = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': output, 'status': 'ok'}]))
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[listing, *frames, check]))
+        requests, trace = await self.run_agent(
+            [self.response()], environment, turns=1,
+            instruction=f'Đọc ảnh trong `/app/files/scans/` và ghi `{output}`.',
+        )
+
+        kwargs = requests.await_args.kwargs
+        self.assertIn('/app/files/scans/4.png', kwargs['messages'][1]['content'])
+        pictures = [part for part in kwargs['messages'][-1]['content'] if part['type'] == 'image_url']
+        self.assertEqual(len(pictures), 4)
+        self.assertEqual([tool['function']['name'] for tool in kwargs['tools']].count('write_outputs'), 1)
+        self.assertNotIn('frame-0', json.dumps(trace))
+
+    async def test_local_scanned_pdf_prefetches_and_labels_the_boundary_pages(self):
+        source = '/app/files/source.pdf'
+        output = '/app/output/extract.txt'
+        text_layer = SimpleNamespace(return_code=0, stdout=json.dumps({
+            'ok': True, 'path': source, 'page_count': 6, 'lines': [], 'hint': 'Không có lớp chữ.',
+        }))
+        frames = [SimpleNamespace(return_code=0, stdout=json.dumps({
+            'ok': True, 'path': source, 'page': page, 'media_type': 'image/png',
+            'region': None, 'size': [1200, 1600], 'image_base64': f'pdf-frame-{page}',
+        })) for page in (1, 6)]
+        check = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': output, 'status': 'ok'}]))
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[text_layer, *frames, check]))
+        requests, trace = await self.run_agent(
+            [self.response()], environment, turns=1,
+            instruction=f'Trích thông tin trong `{source}` và ghi vào `{output}`.',
+        )
+
+        parts = requests.await_args.kwargs['messages'][-1]['content']
+        self.assertEqual([part['text'] for part in parts if part['type'] == 'text'],
+                         [f'Ảnh nguồn được chỉ định trong đề: {source}, trang {page}.' for page in (1, 6)])
+        reads = [step['extra']['initial_read'] for step in trace['steps'] if 'initial_read' in step.get('extra', {})]
+        self.assertEqual([read['arguments'].get('page') for read in reads], [None, 1, 6])
+        self.assertNotIn('pdf-frame', json.dumps(trace))
+
+    async def test_handwritten_sources_are_recorded_one_full_image_at_a_time(self):
+        first, second = '/app/files/form-a.png', '/app/files/form-b.png'
+        output = '/app/output/extract.csv'
+
+        def frame(source, content):
+            return SimpleNamespace(return_code=0, stdout=json.dumps({
+                'ok': True, 'path': source, 'media_type': 'image/png', 'region': None,
+                'size': [800, 600], 'image_base64': content,
+            }))
+
+        def call(call_id, name, arguments):
+            entry = MagicMock(id=call_id, type='function')
+            entry.function.name, entry.function.arguments = name, json.dumps(arguments)
+            entry.model_dump.return_value = {'id': call_id, 'type': 'function', 'function': {
+                'name': name, 'arguments': entry.function.arguments,
+            }}
+            return entry
+
+        recorded = SimpleNamespace(return_code=0, stdout='{"path":"/tmp/observations.json"}', stderr='')
+        check = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': output, 'status': 'ok'}]))
+        reads = [call('first', 'record_image_text', {'sources': [{'path': first, 'text': 'Mã: 0004'}]}),
+                 call('view', 'view_image', {'path': second}),
+                 call('second', 'record_image_text', {'sources': [{'path': second, 'text': 'Mã: 0005'}]})]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            frame(first, 'image-a'), recorded, frame(second, 'image-b'), recorded, check,
+        ]))
+        requests, trace = await self.run_agent(
+            [*(self.response(tool_calls=[read]) for read in reads), self.response()], environment, turns=8,
+            instruction=f'Đọc biểu mẫu viết tay trong `{first}` và `{second}`. Ghi `{output}`.',
+        )
+
+        for turn, expected, old in ((0, 'image-a', 'image-b'), (2, 'image-b', 'image-a')):
+            request = requests.await_args_list[turn].kwargs
+            self.assertEqual(request['tool_choice']['function']['name'], 'record_image_text')
+            self.assertIn(f'base64,{expected}', json.dumps(request['messages']))
+            self.assertNotIn(f'base64,{old}', json.dumps(request['messages']))
+        self.assertEqual(trace['steps'][1]['extra']['initial_read']['arguments'], {'path': first})
+        self.assertTrue(trace['extra']['run_metadata']['image_transcription_saved'])
+
+    async def test_document_tool_batch_reports_when_a_fifth_image_is_deferred(self):
+        source = '/app/files/source.pdf'
+        output = '/app/output/extract.txt'
+        text_layer = SimpleNamespace(return_code=0, stdout=json.dumps({
+            'ok': True, 'path': source, 'page_count': 5, 'lines': ['Nội dung'],
+        }))
+        calls = []
+        for page in range(1, 6):
+            call_id = f'image-{page}'
+            args = json.dumps({'path': source, 'page': page})
+            call = MagicMock(id=call_id, type='function')
+            call.function.name, call.function.arguments = 'view_image', args
+            call.model_dump.return_value = {'id': call_id, 'type': 'function', 'function': {
+                'name': 'view_image', 'arguments': args,
+            }}
+            calls.append(call)
+        frames = [SimpleNamespace(return_code=0, stdout=json.dumps({
+            'ok': True, 'path': source, 'page': page, 'region': None, 'media_type': 'image/png',
+            'image_base64': f'frame-{page}',
+        })) for page in range(1, 5)]
+        check = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': output, 'status': 'ok'}]))
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[text_layer, *frames, check]))
+        requests, trace = await self.run_agent(
+            [self.response(tool_calls=calls), self.response()], environment, turns=6,
+            instruction=f'Trích thông tin trong `{source}` và ghi vào `{output}`.',
+        )
+
+        second = requests.await_args_list[1].kwargs['messages']
+        self.assertEqual(sum(part['type'] == 'image_url' for part in second[-1]['content']), 4)
+        result = json.loads(trace['steps'][2]['observation']['results'][-1]['content'])
+        self.assertEqual(result['error'], 'image_batch_limit')
+        self.assertEqual(environment.exec.await_count, 6)
 
     async def test_desktop_routes_the_initial_screen_to_pro(self):
         image = "test-encoded-screen"

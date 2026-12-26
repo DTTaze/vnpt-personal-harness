@@ -291,6 +291,133 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(trace["steps"][1]["extra"]["initial_read"]["arguments"]["coordinates"])
         self.assertNotIn(image, json.dumps(trace))
 
+    async def test_remote_desktop_replay_requires_a_changed_screen_or_a_different_action(self):
+        def tool_call(key, action):
+            function = {'name': 'view_remote_screen', 'arguments': json.dumps({'actions': [action]})}
+            call = MagicMock(id=key, type='function', function=SimpleNamespace(**function))
+            call.model_dump.return_value = {'id': key, 'type': 'function', 'function': function}
+            return call
+
+        def screenshot(fingerprint, applied):
+            return SimpleNamespace(return_code=0, stdout=json.dumps({
+                'ok': True, 'path': '/tmp/screen.png', 'size': [1280, 720], 'region': None,
+                'image_base64': 'test-image', 'media_type': 'image/png',
+                'frame_sha256': fingerprint, 'actions_applied': applied,
+            }))
+
+        click = {'type': 'click', 'x': 25, 'y': 40}
+        calls = (tool_call('click', click), tool_call('replay', click), tool_call('back', {'type': 'back'}))
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[screenshot('A', 0), screenshot('A', 1), screenshot('B', 1)]))
+        requests, trace = await self.run_agent(
+            [self.response(tool_calls=[call]) for call in calls], environment, turns=3,
+            instruction='Dùng màn hình desktop ảo (`http://screen.local`, token ở `/app/.screen_token`).',
+        )
+        results = [json.loads(result['content']) for step in trace['steps']
+                   for result in (step.get('observation') or {}).get('results', [])]
+        self.assertEqual(environment.exec.await_count, 3)
+        first = requests.await_args_list[0].kwargs
+        self.assertEqual(first['tool_choice']['function']['name'], 'view_remote_screen')
+        self.assertEqual(first['max_tokens'], 4096)
+        self.assertNotIn('read_web', [tool['function']['name'] for tool in first['tools']])
+        self.assertIn('screen_notice', results[0])
+        self.assertEqual(results[1]['error'], 'unchanged_screen')
+        self.assertNotIn('screen_notice', results[2])
+
+    async def test_remote_checkpoints_reach_the_model_and_trajectory_excludes_the_pixels(self):
+        output = '/app/output/report.json'
+        actions = [{'type': 'visit_links', 'values': ['HS-14'], 'text': 'Danh sách'}]
+        function = {'name': 'view_remote_screen', 'arguments': json.dumps({'actions': actions})}
+        call = MagicMock(id='visit', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': 'visit', 'type': 'function', 'function': function}
+        base = {'ok': True, 'path': '/tmp/current.png', 'size': [1280, 720], 'region': None,
+                'media_type': 'image/png', 'image_base64': 'base-pixels', 'frame_sha256': 'same-frame'}
+        labels = [{'text': text, 'center': [50, 100 + index * 24]}
+                  for index, text in enumerate(('Hồ sơ số 14', 'Ngày lập 01/02/2026', 'Dấu xác nhận'))]
+        checkpoint = {**base, 'path': '/tmp/checkpoint.png', 'after_action': 1, 'image_base64': 'checkpoint-pixels',
+                      'target_label': 'HS-14', 'labels': labels}
+        finished = {**base, 'actions_applied': 4, 'checkpoints': [checkpoint]}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(view))
+            for view in (base, [{'path': output, 'status': 'ok'}], finished)
+        ]))
+        requests, trace = await self.run_agent(
+            [self.response(tool_calls=[call]), self.response()], environment, turns=2,
+            instruction=f'Dùng màn hình desktop ảo (`http://screen.local`, token ở `/app/.screen_token`). Ghi `{output}`.',
+        )
+        messages = requests.await_args_list[1].kwargs['messages']
+        self.assertIn('data:image/png;base64,checkpoint-pixels', str(messages[-1]['content']))
+        evidence = next(m['content'] for m in messages if m['role'] == 'user' and isinstance(m['content'], str)
+                        and m['content'].startswith('Ảnh đã lấy sau khi mở'))
+        self.assertIn('Dấu xác nhận', evidence)
+        self.assertIn('/tmp/checkpoint.png', str(trace))
+        self.assertNotIn('checkpoint-pixels', str(trace))
+        self.assertNotIn('screen_notice', str(trace))
+
+    async def test_standalone_browser_action_is_normalized_and_keeps_its_image(self):
+        original = {'name': 'switch_tab', 'arguments': '{"index":"1"}'}
+        call = MagicMock(id='tab', type='function', function=SimpleNamespace(**original))
+        call.model_dump.return_value = {'id': 'tab', 'type': 'function', 'function': original}
+        view = {'ok': True, 'path': '/tmp/screen.png', 'size': [1280, 720], 'region': None,
+                'image_base64': 'screen-pixels', 'media_type': 'image/png', 'frame_sha256': 'frame'}
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(return_code=0, stdout=json.dumps(view))))
+        requests, trace = await self.run_agent(
+            [self.response(tool_calls=[call]), self.response()], environment, turns=2,
+            instruction='Dùng màn hình desktop ảo (`http://screen.local`, token ở `/app/.screen_token`).',
+        )
+        messages = requests.await_args_list[1].kwargs['messages']
+        routed = next(message['tool_calls'][0]['function'] for message in messages if message.get('tool_calls'))
+        self.assertEqual(routed['name'], 'view_remote_screen')
+        self.assertEqual(json.loads(routed['arguments']), {'actions': [{'type': 'switch_tab', 'index': 1}]})
+        self.assertIn('data:image/png;base64,screen-pixels', str(messages[-1]['content']))
+        self.assertNotIn('screen-pixels', str(trace))
+
+    async def test_desktop_progress_is_reused_in_later_model_requests(self):
+        output = '/app/output/report.json'
+        function = {'name': 'record_desktop_progress', 'arguments': json.dumps({'items': [
+            {'item': 'Mục đang xem', 'observed': 'Mã gốc 024', 'to_do': 'Lưu và xác minh'},
+        ]})}
+        call = MagicMock(id='progress', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': 'progress', 'type': 'function', 'function': function}
+        screenshot = SimpleNamespace(return_code=0, stdout=json.dumps({
+            'ok': True, 'path': '/tmp/screen.png', 'size': [1280, 720], 'region': None,
+            'image_base64': 'screen-pixels', 'media_type': 'image/png', 'frame_sha256': 'frame',
+        }))
+        output_check = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': output, 'status': 'ok'}]))
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[screenshot, output_check]))
+        requests, trace = await self.run_agent(
+            [self.response(tool_calls=[call]), self.response()], environment, turns=2,
+            instruction=f'Dùng desktop ảo (`http://screen.local`, token ở `/app/.screen_token`). Ghi `{output}`.',
+        )
+        following_messages = requests.await_args_list[1].kwargs['messages']
+        saved = next(message for message in following_messages if message['role'] == 'user'
+                     and isinstance(message['content'], str)
+                     and message['content'].startswith('Bảng theo dõi'))
+        self.assertIn('Mã gốc 024', saved['content'])
+        self.assertIn('Lưu và xác minh', saved['content'])
+        self.assertIn('record_desktop_progress', str(trace))
+
+    async def test_remote_json_uses_desktop_for_app_and_json_builder_for_report(self):
+        output = '/app/output/answer.json'
+        screenshot = SimpleNamespace(return_code=0, stdout=json.dumps({
+            'ok': True, 'path': '/tmp/current.png', 'size': [1280, 720], 'region': None,
+            'media_type': 'image/png', 'image_base64': 'base-pixels', 'frame_sha256': 'frame',
+        }))
+        missing = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': output, 'status': 'missing_file'}]))
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[screenshot, missing, missing]))
+        function = {'name': 'run_shell', 'arguments': '{"command":"check"}'}
+        call = MagicMock(id='shell', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': 'shell', 'type': 'function', 'function': function}
+        requests, trace = await self.run_agent(
+            [self.response(tool_calls=[call]), self.response()], environment, turns=2,
+            instruction=f'Dùng màn hình desktop ảo (`http://screen.local`, token ở `/app/.screen_token`). Ghi `{output}`.',
+        )
+        tools = {tool['function']['name'] for tool in requests.await_args_list[0].kwargs['tools']}
+        self.assertTrue({'view_remote_screen', 'record_image_text', 'build_json'} <= tools)
+        self.assertFalse({'read_web', 'run_shell', 'read_document', 'read_table'} & tools)
+        self.assertEqual(requests.await_args_list[1].kwargs['tool_choice']['function']['name'], 'build_json')
+        self.assertIn('desktop_json_workflow', str(trace))
+        self.assertEqual(environment.exec.await_count, 3)
+
     async def test_web_update_keeps_service_actions_available_after_reading_multiple_tables(self):
         call = MagicMock(id='read-pages', type='function')
         call.function.name = 'read_web'
@@ -539,6 +666,23 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(trace["extra"]["run_metadata"]["stop_reason"], "gateway_error")
         self.assertEqual(trace["extra"]["run_metadata"]["output_checks"], [{"path": path, "status": "ok"}])
+
+    async def test_last_desktop_timeout_preserves_application_artifacts_for_harbor(self):
+        output = '/app/output/report.json'
+        screenshot = {'ok': True, 'size': [1280, 720], 'region': None, 'frame_sha256': 'frame'}
+        missing = [{'path': output, 'status': 'missing_file'}]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(value)) for value in (screenshot, missing)
+        ]))
+        error = APITimeoutError(request=httpx.Request('POST', 'https://example.invalid'))
+        requests, trace = await self.run_agent(
+            [error], environment, turns=1,
+            instruction=f'Dùng desktop ảo (`http://screen.local`, token ở `/app/.screen_token`). Ghi `{output}`.',
+        )
+        self.assertEqual(requests.await_count, 1)
+        self.assertEqual(trace['extra']['run_metadata']['stop_reason'], 'gateway_error')
+        self.assertEqual(trace['extra']['run_metadata']['output_checks'], missing)
+        self.assertEqual(trace['steps'][-1]['extra']['error_type'], 'APITimeoutError')
 
     async def test_repeated_local_probe_moves_to_output_writer(self):
         path = "/app/output/report.csv"

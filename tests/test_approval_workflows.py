@@ -1,0 +1,573 @@
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+from pathlib import Path
+from struct import pack
+from tempfile import TemporaryDirectory, mkdtemp
+from threading import Thread
+from time import monotonic
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase, TestCase
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
+
+from personal_harness.container_reader import READER_PROGRAM
+from personal_harness.minimal_harness import bounded_messages, initial_reads, preserve_desktop_frame, requires_web_write
+from personal_harness.remote_desktop import (
+    REMOTE_PROGRAM, declared_body_enums, declared_desktop, desktop_action_arguments, matching_task_labels,
+    normalize_action, physical_actions, remote_action_list, run_remote_screen, same_page_controls, valid_action,
+    visible_start_url,
+)
+
+
+INSTRUCTION = ('Use token `/app/.desktop_token` as Authorization: Bearer. '
+               'GET http://desktop.local/v1/screenshot, POST http://desktop.local/v1/action')
+
+
+class DesktopToolTests(IsolatedAsyncioTestCase):
+    async def test_binds_declared_endpoints_and_rejects_bad_actions_before_exec(self):
+        endpoint = declared_desktop(INSTRUCTION)
+        self.assertEqual(endpoint, {'origin': 'http://desktop.local', 'token_path': '/app/.desktop_token'})
+        self.assertIsNone(declared_desktop(INSTRUCTION.replace('desktop.local/v1/action', 'other.local/v1/action')))
+        self.assertIsNone(declared_desktop(INSTRUCTION.replace('/v1/action', '/v1/action-data')))
+        environment = AsyncMock()
+        for action in ({'action': 'click', 'x': 1, 'y': 2}, {'type': 'click', 'x': True, 'y': 2},
+                       {'type': 'scroll', 'x': 2, 'y': 2, 'dy': 0}, {'type': 'key', 'key': 'Tab'}):
+            result = await run_remote_screen(environment, endpoint, {'actions': [action]})
+            self.assertEqual(result['error'], 'invalid_arguments')
+        environment.exec.assert_not_called()
+
+    def test_recognizes_gui_root_without_opening_other_task_links(self):
+        instruction = ('Dùng màn hình desktop ảo (`http://screen.local:8040`, token nằm ở `/app/.screen_token`). '
+                       'Tài liệu có tại http://docs.local:8000.')
+        endpoint = {'origin': 'http://screen.local:8040', 'token_path': '/app/.screen_token'}
+        self.assertEqual(declared_desktop(instruction), endpoint)
+        self.assertIsNone(declared_desktop(instruction.replace('desktop ảo', 'trang web')))
+        self.assertIsNone(declared_desktop(instruction + ' GET http://screen.local:8040/v1/screenshot'))
+        self.assertIsNone(declared_desktop(instruction + ' Dùng lại `/app/.other_token`.'))
+        self.assertIsNone(declared_desktop(instruction.replace('/app/.screen_token', '/app/../.screen_token')))
+
+    def test_normalizes_coordinates_without_accepting_out_of_range_points(self):
+        self.assertEqual(normalize_action({'type': 'click', 'x': ['12', '21']}), {'type': 'click', 'x': 12, 'y': 21})
+        self.assertFalse(valid_action(normalize_action({'type': 'click', 'x': '-1', 'y': 20})))
+        self.assertFalse(valid_action(normalize_action({'type': 'click', 'x': '1.5', 'y': 20})))
+
+    def test_find_and_fill_only_use_native_browser_input(self):
+        search = physical_actions({'type': 'find_text', 'text': 'Chờ duyệt'})
+        self.assertEqual(search[0], {'type': 'key', 'keys': ['ctrl', 'f']})
+        self.assertEqual(search[2], {'type': 'type', 'text': 'Chờ duyệt'})
+        self.assertEqual(search[-1], {'type': 'key', 'keys': ['escape']})
+        fill = physical_actions({'type': 'fill', 'x': 55, 'y': 65, 'values': ['Hồ sơ', 'Dòng 1\nDòng 2']})
+        self.assertEqual(fill, [
+            {'type': 'focus_field', 'x': 55, 'y': 65}, {'type': 'key', 'keys': ['ctrl', 'a']},
+            {'type': 'type', 'text': 'Hồ sơ'}, {'type': 'key', 'keys': ['tab']},
+            {'type': 'key', 'keys': ['ctrl', 'a']}, {'type': 'type', 'text': 'Dòng 1\nDòng 2'},
+        ])
+        option = {'type': 'choose_option', 'x': 55, 'y': 65, 'text': 'Đóng', 'region': [50, 70, 100, 150]}
+        self.assertTrue(valid_action(option))
+        self.assertEqual(physical_actions(option), [
+            {'type': 'focus_select', 'x': 55, 'y': 65}, {'type': 'wait', 'ms': 250},
+            {'type': 'click_label', 'text': 'Đóng', 'region': [50, 70, 100, 150]},
+        ])
+        equivalent = {key: value for key, value in option.items() if key != 'text'}
+        equivalent['values'] = ['Đóng']
+        self.assertEqual(normalize_action(equivalent), option)
+        equivalent['values'].append('Mở')
+        self.assertFalse(valid_action(normalize_action(equivalent)))
+
+    def test_visiting_related_links_checks_the_parent_before_the_next_link(self):
+        actions = physical_actions({'type': 'visit_links', 'values': ['AA-11', 'AA-12'],
+                                    'text': 'Danh sách hồ sơ', 'region': [55, 110, 300, 450]})
+        self.assertEqual([step['type'] for step in actions], ['click_label', 'capture', 'back', 'require_label'] * 2)
+        self.assertEqual(actions[3], {'type': 'require_label', 'text': 'Danh sách hồ sơ'})
+        self.assertEqual(actions[5], {'type': 'capture', 'label': 'AA-12'})
+        self.assertFalse(valid_action({'type': 'visit_links', 'values': ['A', 'B', 'C', 'D'], 'text': 'Danh sách'}))
+        public_args = '{"labels":["HS-14","HS-23"],"list_label":"Danh sách hồ sơ","tab_index":1}'
+        self.assertEqual(desktop_action_arguments('inspect_visible_links', public_args), {'actions': [
+            {'type': 'visit_links', 'values': ['HS-14', 'HS-23'], 'text': 'Danh sách hồ sơ', 'index': 1},
+        ]})
+        key = json.dumps({'keys': '["alt", "left"]'})
+        self.assertEqual(desktop_action_arguments('key_press', key), {'actions': [
+            {'type': 'key', 'keys': ['alt', 'left']},
+        ]})
+
+    def test_diagnostic_frame_stores_pixels_separately_from_trajectory(self):
+        frame = {'media_type': 'image/png'}
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            preserve_desktop_frame(root, frame, 'iVBORw0KGgpzY3JlZW4=', name='initial')
+            self.assertEqual((root / 'desktop-initial.png').read_bytes(), b'\x89PNG\r\n\x1a\nscreen')
+            self.assertEqual(frame['diagnostic_frame'], 'desktop-initial.png')
+            preserve_desktop_frame(root, {}, 'invalid bytes', name='bad')
+            self.assertFalse((root / 'desktop-bad.png').exists())
+
+    def test_matches_task_phrases_to_live_labels(self):
+        state = {'text': 'Danh sach cho xac nhan', 'center': [143, 268]}
+        heading = {'text': 'Tất cả hồ sơ', 'center': [280, 323]}
+        self.assertEqual(matching_task_labels('Xử lý **hồ sơ ở trạng thái "Chờ xác nhận"**.', [heading, state]),
+                         [{'phrase': 'Chờ xác nhận', **state}])
+        self.assertEqual(matching_task_labels('Xử lý "Chờ xác nhận".', [heading, state], [state]),
+                         [{'phrase': 'Chờ xác nhận', **state, 'link': True}])
+
+    def test_task_label_match_includes_the_aligned_table_cells(self):
+        row = [{'text': text, 'center': point} for text, point in [
+            ('HS-42', [200, 310]), ('Lê An', [310, 308]), ('Tổ Kỹ thuật', [417, 312]), ('Mở', [640, 309]),
+        ]]
+        other = {'text': 'HS-43', 'center': [200, 341]}
+        matches = matching_task_labels('Xử lý các hồ sơ của **Tổ Kỹ thuật** đang mở.', [other, *reversed(row)])
+        self.assertEqual(matches, [{'phrase': 'Tổ Kỹ thuật', **row[2], 'same_row': row}])
+
+    def test_link_layout_recognizes_a_stable_list_despite_one_ocr_change(self):
+        links = [{'text': f'HS-{i}', 'center': [110, 80 + 30 * i]} for i in range(4)]
+        before = {'link_labels': links}
+        changed = {**links[-1], 'text': 'H5-3'}
+        self.assertTrue(same_page_controls(before, {'link_labels': [*links[:-1], changed]}))
+        self.assertFalse(same_page_controls(before, {'link_labels': links[:2]}))
+        self.assertFalse(same_page_controls(before, {'link_labels': links, 'region': [0, 0, 100, 100]}))
+
+    async def test_remote_coordinate_validation_uses_the_latest_screen_size(self):
+        actions = '[{"type":"click","x":"32","y":720}]'
+        self.assertEqual(remote_action_list(actions), [{'type': 'click', 'x': 32, 'y': 720}])
+        env = AsyncMock()
+        endpoint = {**declared_desktop(INSTRUCTION), 'viewport': [1280, 720]}
+        result = await run_remote_screen(env, endpoint, {'actions': actions})
+        self.assertEqual(result['error'], 'outside_viewport')
+        env.exec.assert_not_awaited()
+
+    async def test_remote_coordinates_reject_clicks_that_would_minimize_a_visible_browser(self):
+        endpoint = {**declared_desktop(INSTRUCTION), 'viewport': [1280, 720], 'taskbar_top': 691}
+        env = AsyncMock()
+        result = await run_remote_screen(env, endpoint, {'actions': [{'type': 'click', 'x': 275, 'y': 715}]})
+        self.assertEqual(result['error'], 'desktop_taskbar')
+        self.assertEqual(result['taskbar_top'], 691)
+        env.exec.assert_not_awaited()
+
+    async def test_partial_fill_reports_physical_steps_without_counting_the_unfinished_action(self):
+        environment = AsyncMock()
+        environment.exec.return_value = SimpleNamespace(return_code=0, stdout='{"ok":false,"actions_applied":2}')
+        result = await run_remote_screen(environment, declared_desktop(INSTRUCTION), {'actions': [
+            {'type': 'fill', 'x': 10, 'y': 20, 'values': ['Giá trị mới']}, {'type': 'capture'},
+        ]})
+        self.assertEqual(result, {'ok': False, 'actions_applied': 0, 'steps_applied': 2})
+
+    async def test_exact_enum_codes_are_checked_before_any_form_actions(self):
+        text = '  - `Trạng thái: HOAN_TAT | CHO_XU_LY`\n  - `Mã kiểm tra: <KHONG_CO | NHAP_LAI>`\n'
+        enums = declared_body_enums(text)
+        self.assertEqual(enums, {'Trạng thái': ['HOAN_TAT', 'CHO_XU_LY'], 'Mã kiểm tra': ['KHONG_CO', 'NHAP_LAI']})
+        environment = AsyncMock()
+        endpoint = {**declared_desktop(INSTRUCTION), 'body_enums': enums}
+        action = {'type': 'fill', 'x': 10, 'y': 20, 'values': ['Trạng thái: HOAN_TAT\nMã kiểm tra: Không có']}
+        result = await run_remote_screen(environment, endpoint, {'actions': [{'type': 'click', 'x': 5, 'y': 5}, action]})
+        self.assertEqual(result['error'], 'body_enum_mismatch')
+        self.assertEqual(result['expected'], ['KHONG_CO', 'NHAP_LAI'])
+        environment.exec.assert_not_awaited()
+
+        environment.exec.return_value = SimpleNamespace(return_code=0, stdout='{"ok":true,"actions_applied":3}')
+        action['values'] = ['Trạng thái: HOAN_TAT\nMã kiểm tra: KHONG_CO']
+        self.assertTrue((await run_remote_screen(environment, endpoint, {'actions': [action]}))['ok'])
+        environment.exec.assert_awaited_once()
+
+    async def test_returning_to_start_accepts_only_a_valid_observed_address(self):
+        url = 'http://work.local:8040/records?view=open'
+        self.assertEqual(visible_start_url(url), url)
+        for invalid in ('https://elsewhere.example/dashboard', 'http://work.local.other.com/',
+                        'http://work.local/access?session=temporary', 'http://work.local/doc.pdf'):
+            self.assertIsNone(visible_start_url(invalid))
+        action = {'type': 'return_to_start'}
+        self.assertEqual(physical_actions(action, start_url=url), [
+            {'type': 'focus_address'}, {'type': 'key', 'keys': ['ctrl', 'l']},
+            {'type': 'type', 'text': url}, {'type': 'key', 'keys': ['enter']},
+        ])
+        env = AsyncMock()
+        result = await run_remote_screen(env, declared_desktop(INSTRUCTION), {'actions': [action]})
+        self.assertEqual(result['error'], 'start_page_unknown')
+        env.exec.assert_not_awaited()
+
+
+class DesktopProtocolTests(TestCase):
+    def test_native_select_recognizes_a_gray_control_next_to_a_label(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        width, height = 240, 160
+        rgb = bytearray(bytes([243, 244, 246]) * width * height)
+
+        def draw_pixel(col, row, color):
+            offset = 3 * (row * width + col)
+            rgb[offset:offset + 3] = bytes([color]) * 3
+
+        for row in range(60, 79):
+            for col in range(82, 200):
+                edge = row in (60, 78) or col in (82, 199)
+                draw_pixel(col, row, 118 if edge else 255)
+        for col, row in ((189, 68), (190, 69), (191, 70), (192, 69), (193, 68)):
+            draw_pixel(col, row, 0)
+        snap = scope['nearby_text_field']
+        self.assertIsNone(snap(rgb, width, height, 66, 69))
+        self.assertEqual(snap(rgb, width, height, 66, 69, native_select=True), [94, 69])
+        self.assertIsNone(snap(rgb, width, height, 105, 69, native_select=True))
+
+    def test_native_select_search_does_not_click_a_matching_code_in_the_page_legend(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        popup = physical_actions({'type': 'choose_option', 'x': 1190, 'y': 348, 'text': 'XS'})[-1]
+        tsv = ('block_num\tpar_num\tline_num\tleft\ttop\twidth\theight\tconf\ttext\n'
+               '1\t1\t1\t1175\t352\t17\t12\t99\tXS\n'
+               '2\t1\t1\t118\t470\t17\t12\t99\tXS')
+        matches = scope['screen_label_positions'](tsv, popup['text'], search_region=popup['region'])
+        self.assertEqual(matches, [{'text': 'XS', 'center': [1183, 358]}])
+
+    def test_recognizes_a_desktop_panel_and_leaves_plain_page_footers_available(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        width, height, top = 480, 320, 293
+        content = bytes([220, 224, 232]) * width * top
+        edge = bytes([178, 172, 166]) * width
+        background = bytes([246, 245, 244])
+        panel = bytearray(background * width * (height - top - 1))
+        self.assertIsNone(scope['desktop_panel_top'](content + edge + panel, width, height))
+        for row in range(4, 15):
+            for x in range(4, 65):
+                offset = 3 * (row * width + x)
+                panel[offset:offset + 3] = bytes([20, 108, 216])
+        self.assertEqual(scope['desktop_panel_top'](content + edge + panel, width, height), top)
+
+    def test_x11_click_precedes_capture_in_the_same_container_call(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        commands = Mock()
+        image = {'size': [640, 480]}
+        with patch('time.sleep'), patch.dict(scope, execute=commands, screen_image=Mock(return_value=image)):
+            result = scope['view_screen'](':99', click=[130, 83])
+        self.assertEqual(commands.call_args_list[0].args[0],
+                         ['env', 'DISPLAY=:99', 'xdotool', 'mousemove', '130', '83', 'click', '1'])
+        self.assertEqual(commands.call_args_list[1].args[0][0:3], ['import', '-display', ':99'])
+        self.assertEqual(result, {'display': ':99', **image})
+
+    def test_observes_state_after_a_partial_sequence_without_resending(self):
+        requests = []
+        png = b'\x89PNG\r\n\x1a\nmock-screen'
+
+        class Service(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_POST(self):
+                action = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                requests.append((self.path, self.headers['Authorization'], action))
+                if action['type'] == 'key':
+                    self.send_response(422)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"ok":true}')
+
+            def do_GET(self):
+                requests.append((self.path, self.headers['Authorization']))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(png)
+
+        # Execute the shipped container code with temporary screen and token fixtures.
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        exec(REMOTE_PROGRAM.split('\ntry:\n    result = remote_desktop', 1)[0], scope)
+        token = Mock()
+        token.is_relative_to.return_value = True
+        token.stat.return_value.st_size = 14
+        token.read_text.return_value = 'temporary-test'
+
+        def read_screen(path, **kwargs):
+            self.assertEqual(Path(path).read_bytes(), png)
+            self.assertFalse(kwargs['coordinates'])
+            return {'size': [1280, 720], 'image_base64': 'screen'}
+
+        with TemporaryDirectory() as directory, HTTPServer(('127.0.0.1', 0), Service) as server:
+            worker = Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                with (patch.dict(scope, safe_path=lambda _path: token, screen_image=read_screen),
+                      patch('tempfile.mkdtemp', side_effect=lambda **_kwargs: mkdtemp(dir=directory))):
+                    result = scope['remote_desktop'](
+                        f'http://127.0.0.1:{server.server_port}', '/app/.desktop_token',
+                        actions=[{'type': 'click', 'x': 10, 'y': 20}, {'type': 'wait', 'ms': 0},
+                                 {'type': 'capture'}, {'type': 'key', 'keys': ['Ctrl', 'minus']},
+                                 {'type': 'click', 'x': 30, 'y': 40}], delay_ms=0,
+                    )
+                    self.assertEqual(Path(result['path']).read_bytes(), png)
+                    self.assertEqual(Path(result['checkpoints'][0]['path']).read_bytes(), png)
+                    first_requests = requests.copy()
+                    requests.clear()
+                    final_capture = scope['remote_desktop'](
+                        f'http://127.0.0.1:{server.server_port}', '/app/.desktop_token',
+                        actions=[{'type': 'click', 'x': 10, 'y': 20}, {'type': 'capture'}], delay_ms=0,
+                    )
+            finally:
+                server.shutdown()
+                worker.join()
+        self.assertEqual([row[0] for row in first_requests], ['/v1/action', '/v1/screenshot', '/v1/action', '/v1/screenshot'])
+        self.assertTrue(all(row[1] == 'Bearer temporary-test' for row in first_requests))
+        self.assertEqual(first_requests[2][2], {'type': 'key', 'keys': ['ctrl', '-']})
+        self.assertEqual(result['actions_applied'], 3)
+        self.assertEqual(result['image_base64'], 'screen')
+        self.assertNotIn('temporary-test', str(result))
+        self.assertEqual([row[0] for row in requests], ['/v1/action', '/v1/screenshot'])
+        self.assertEqual(final_capture['actions_applied'], 2)
+        self.assertNotIn('checkpoints', final_capture)
+
+    def test_crop_label_coordinates_remain_relative_to_the_desktop(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        bitmap = {'size': [1280, 720], 'image_base64': 'cG5n'}
+        labels = [{'text': 'Chọn', 'center': [120, 60]}]
+        with (patch('shutil.which', return_value='/usr/bin/tesseract'),
+              patch.dict(scope, view_image=Mock(return_value=bitmap), execute=Mock(return_value='tsv'),
+                         screen_label_positions=Mock(return_value=labels))):
+            result = scope['screen_image'](Path('/tmp/test.png'), region=[90, 40, 100, 50],
+                                           coordinates=True, labels=True, crop_labels=True)
+        self.assertEqual(result['labels'], [{'text': 'Chọn', 'center': [130, 60]}])
+
+    def test_browser_pdf_uses_body_ocr_and_keeps_the_screenshot(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        exec(REMOTE_PROGRAM.split('\ntry:\n    result = remote_desktop', 1)[0], scope)
+        pdf_view = {'size': [1280, 720], 'labels': [{'text': 'site.local/visible.pdf', 'center': [220, 64]}]}
+        ocr = Mock(return_value='Quy tắc hiển thị trong tài liệu')
+        with (TemporaryDirectory() as directory, patch('tempfile.mkdtemp', return_value=directory),
+              patch.dict(scope, fetch_screen=Mock(return_value=b'screenshot'),
+                         screen_image=Mock(return_value=pdf_view), image_text=ocr)):
+            result = scope['capture_frame'](Mock(), 'http://screen.local', {}, 'vie+eng', None)
+            self.assertEqual(Path(result['path']).read_bytes(), b'screenshot')
+        self.assertEqual(result['document_text'], 'Quy tắc hiển thị trong tài liệu')
+        self.assertEqual(ocr.call_args.args[1:4], ('vie+eng', 6, (0, 130, 1280, 590)))
+
+    def test_initial_browser_address_requires_two_agreeing_ocr_reads(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        exec(REMOTE_PROGRAM.split('\ntry:\n    result = remote_desktop', 1)[0], scope)
+        frame = {'size': [1280, 720], 'path': '/tmp/test.png'}
+        address = 'Not secure work.local:8040/process?view=open'
+        with (patch('shutil.which', return_value='/usr/bin/tesseract'),
+              patch.dict(scope, image_text=Mock(side_effect=[address, '', address]))):
+            self.assertEqual(scope['browser_location'](frame), 'http://work.local:8040/process?view=open')
+        with (patch('shutil.which', return_value='/usr/bin/tesseract'),
+              patch.dict(scope, image_text=Mock(side_effect=[address, address.replace('8040', '8048'), '']))):
+            self.assertIsNone(scope['browser_location'](frame))
+
+    def test_return_to_start_only_types_when_a_browser_is_visible(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        exec(REMOTE_PROGRAM.split('\ntry:\n    result = remote_desktop', 1)[0], scope)
+        token = Mock()
+        token.is_relative_to.return_value = True
+        token.stat.return_value.st_size = 12
+        token.read_text.return_value = 'example-token'
+        send = Mock(return_value=True)
+        png = b'\x89PNG\r\n\x1a\n' + b'\x00\x00\x00\x0dIHDR' + pack('!II', 1280, 720)
+        url = 'http://work.local:8040/records'
+        actions = physical_actions({'type': 'return_to_start'}, start_url=url)
+        for browser_seen in (False, True):
+            with self.subTest(browser_seen=browser_seen):
+                send.reset_mock()
+                with patch.dict(scope, safe_path=lambda _path: token, build_opener=Mock(), send_screen_action=send,
+                                fetch_screen=Mock(return_value=png), capture_frame=Mock(return_value={'size': [1280, 720]}),
+                                visible_task_browser=Mock(side_effect=[False, browser_seen]), sleep=Mock()):
+                    result = scope['remote_desktop']('http://screen.local', '/app/token', actions=actions, delay_ms=0)
+                self.assertEqual(result['ok'], browser_seen)
+                sent = [call.args[3] for call in send.call_args_list]
+                self.assertEqual(sent[0], {'type': 'key', 'keys': ['alt', 'tab']})
+                self.assertEqual(sent[1:], [{'type': 'click', 'x': 500, 'y': 63}, *actions[1:]] if browser_seen else [])
+
+    def test_click_link_distinguishes_an_underlined_link_from_the_same_label_in_a_menu(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        exec(REMOTE_PROGRAM.split('\ntry:\n    result = remote_desktop', 1)[0], scope)
+        width, height = 100, 200
+        rgb = bytearray([255]) * (3 * width * height)
+        for x in range(18, 59):
+            offset = 3 * (155 * width + x)
+            rgb[offset:offset + 3] = bytes([10, 90, 180])
+        labels = [{'text': 'Hộp thư', 'center': [40, 100], 'bounds': [18, 95, 59, 105]},
+                  {'text': 'Hộp thư', 'center': [40, 150], 'bounds': [18, 135, 59, 165]}]
+        with patch.dict(scope, execute=Mock(), screen_label_positions=Mock(return_value=labels),
+                        screen_pixels=Mock(return_value=(rgb, width, height))):
+            matches = scope['find_screen_labels'](b'png', 'Hộp thư', 'vie+eng', None, monotonic() + 7,
+                                                  link_only=True)
+        self.assertEqual(matches, [{'text': 'Hộp thư', 'center': [40, 150]}])
+
+    def test_small_label_ocr_falls_back_to_an_enlarged_crop_and_maps_coordinates(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        exec(REMOTE_PROGRAM.split('\ntry:\n    result = remote_desktop', 1)[0], scope)
+        png = b'\x89PNG\r\n\x1a\n' + b'\x00\x00\x00\x0dIHDR' + pack('!II', 1280, 720)
+        execute = Mock(side_effect=['unreadable', '', 'enlarged'])
+        positions = Mock(side_effect=[[], [{'text': 'HS-14', 'center': [68, 42]}]])
+        with (patch('shutil.which', return_value='/usr/bin/convert'),
+              patch.dict(scope, execute=execute, screen_label_positions=positions)):
+            matches = scope['find_screen_labels'](png, 'HS-14', 'vie+eng', [150, 200, 230, 120], monotonic() + 7)
+        self.assertEqual(matches, [{'text': 'HS-14', 'center': [184, 221]}])
+        self.assertIn('230x120+150+200', execute.call_args_list[1].args[0])
+
+    def test_visit_links_stops_if_the_list_did_not_return(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        exec(REMOTE_PROGRAM.split('\ntry:\n    result = remote_desktop', 1)[0], scope)
+        token = Mock()
+        token.is_relative_to.return_value = True
+        token.stat.return_value.st_size = 12
+        token.read_text.return_value = 'example-token'
+        endpoints = MagicMock()
+        endpoints.open.return_value.__enter__.return_value.read.return_value = b'{"ok":true}'
+        find = Mock(side_effect=[[{'text': 'HS-1', 'center': [40, 70]}], [], []])
+        capture = Mock(side_effect=[{'path': '/tmp/first.png'}, {'path': '/tmp/end.png'}])
+        actions = physical_actions({'type': 'visit_links', 'values': ['HS-1', 'HS-2'], 'text': 'Danh sách hồ sơ'})
+        with patch.dict(scope, safe_path=lambda _path: token, build_opener=lambda *_args: endpoints,
+                        fetch_screen=Mock(return_value=b'png'), find_screen_labels=find, capture_frame=capture,
+                        sleep=Mock()):
+            outcome = scope['remote_desktop']('http://screen.local', '/app/token', actions=actions)
+        self.assertFalse(outcome['ok'])
+        self.assertEqual(outcome['actions_applied'], 3)
+        self.assertEqual(outcome['checkpoints'][0]['target_label'], 'HS-1')
+        self.assertEqual(outcome['path'], '/tmp/end.png')
+        self.assertEqual(find.call_args.args[1], 'HS-1')
+        self.assertEqual(find.call_args.args[3], [0, 62, 80, 16])
+        requested = [json.loads(call.args[0].data) for call in endpoints.open.call_args_list]
+        self.assertEqual(requested, [{'type': 'click', 'x': 40, 'y': 70}, {'type': 'key', 'keys': ['alt', 'left']}])
+
+    def test_visit_links_can_confirm_the_same_link_when_ocr_misses_the_list_heading(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        exec(REMOTE_PROGRAM.split('\ntry:\n    result = remote_desktop', 1)[0], scope)
+        token = Mock()
+        token.is_relative_to.return_value = True
+        token.stat.return_value.st_size = 12
+        token.read_text.return_value = 'example-token'
+        first = {'text': 'HS-1', 'center': [70, 140]}
+        second = {'text': 'HS-2', 'center': [70, 170]}
+        find = Mock(side_effect=[[first], [], [first], [second], [{'text': 'Danh sách', 'center': [200, 100]}]])
+        capture = Mock(side_effect=[{'path': '/tmp/first.png'}, {'path': '/tmp/second.png'}, {'path': '/tmp/end.png'}])
+        actions = physical_actions({'type': 'visit_links', 'values': ['HS-1', 'HS-2'], 'text': 'Danh sách hồ sơ'})
+        with patch.dict(scope, safe_path=lambda _path: token, build_opener=Mock(), send_screen_action=Mock(return_value=True),
+                        fetch_screen=Mock(return_value=b'png'), find_screen_labels=find, capture_frame=capture, sleep=Mock()):
+            outcome = scope['remote_desktop']('http://screen.local', '/app/token', actions=actions, delay_ms=0)
+        self.assertTrue(outcome['ok'])
+        self.assertEqual([frame['target_label'] for frame in outcome['checkpoints']], ['HS-1', 'HS-2'])
+        self.assertEqual(find.call_args_list[2].args[3], [30, 132, 80, 16])
+
+    def test_anchor_uses_the_matching_words_instead_of_the_center_of_a_whole_row(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        tsv = ('block_num\tpar_num\tline_num\tleft\ttop\twidth\theight\tconf\ttext\n'
+               '1\t1\t1\t20\t30\t40\t10\t99\tChứng\n'
+               '1\t1\t1\t70\t30\t15\t10\t99\ttừ\n'
+               '1\t1\t1\t200\t30\t100\t10\t99\t12345')
+        self.assertEqual(scope['screen_label_positions'](tsv, 'chung tu'),
+                         [{'text': 'Chứng từ', 'center': [52, 35]}])
+        self.assertEqual(scope['screen_label_positions'](tsv, 'không có'), [])
+        attachment = tsv.splitlines()[0] + '\n1\t1\t1\t23\t55\t100\t10\t95\tpuy_che_nghi_le.pdf'
+        self.assertEqual(scope['screen_label_positions'](attachment, 'quy_che_nghi_le.pdf', allow_ocr_typo=True),
+                         [{'text': 'puy_che_nghi_le.pdf', 'center': [73, 60]}])
+        self.assertEqual(scope['screen_label_positions'](attachment.replace('le.pdf', '22.pdf'),
+                                                          'quy_che_nghi_22.pdf', allow_ocr_typo=True), [])
+        two_regions = (tsv.splitlines()[0] + '\n1\t1\t1\t20\t30\t90\t10\t99\tPhiếu yêu cầu'
+                       + '\n2\t1\t1\t250\t330\t90\t10\t99\tPhiếu yêu cấu')
+        self.assertEqual(scope['screen_label_positions'](two_regions, 'Phiếu yêu cầu', allow_ocr_typo=True,
+                                                          search_region=[200, 300, 200, 100]),
+                         [{'text': 'Phiếu yêu cấu', 'center': [295, 335]}])
+
+    def test_only_visually_underlined_colored_controls_are_labelled_as_links(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        width, height = 52, 22
+        rgb = bytearray([255] * (3 * width * height))
+        for x in range(4, 15):
+            index = (11 * width + x) * 3
+            rgb[index:index + 3] = b'\x00\x31\xa1'
+        labels = [{'text': 'Bản ghi', 'center': [9, 6], 'bounds': [4, 3, 16, 9]},
+                  {'text': 'Nhãn tĩnh', 'center': [27, 6], 'bounds': [21, 3, 35, 9]}]
+        self.assertEqual(scope['underlined_links'](rgb, width, height, labels),
+                         [{'text': 'Bản ghi', 'center': [9, 6]}])
+
+    def test_snap_focus_from_near_the_label_into_the_input(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        width, height = 240, 100
+        rgb = bytearray([245] * (3 * width * height))
+        for y in range(31, 65):
+            for x in range(69, width):
+                index = (y * width + x) * 3
+                rgb[index:index + 3] = b'\xff\xf3\xb0'  # Highlight around an edited field.
+        for y in range(35, 60):
+            for x in range(105, 222):
+                index = (y * width + x) * 3
+                rgb[index:index + 3] = b'\xa4\xb5\xc7' if y in (35, 59) or x in (105, 221) else b'\xff\xff\xff'
+        field = scope['nearby_text_field']
+        self.assertEqual(field(rgb, width, height, 85, 47), [117, 47])
+        self.assertIsNone(field(rgb, width, height, 130, 47))
+        self.assertIsNone(field(rgb, width, height, 28, 47))
+
+
+class DocumentWorkflowTests(TestCase):
+    def test_large_recent_tool_results_are_compacted_without_losing_the_policy(self):
+        messages = [{'role': 'system', 'content': 'system'}, {'role': 'user', 'content': 'instruction'}]
+        for ref, name, text in [('policy', 'read_document', 'Full policy text'), *[
+            (f'page{i}', 'read_web', f'Result in /tmp/page{i}.json\n' + 'table cell ' * 1600) for i in range(3)
+        ]]:
+            messages.extend([{'role': 'assistant', 'tool_calls': [{'id': ref, 'function': {'name': name}}]},
+                             {'role': 'tool', 'tool_call_id': ref, 'content': text}])
+        compacted, count, tool_chars = bounded_messages(messages)
+        self.assertGreater(count, 0)
+        self.assertLessEqual(tool_chars, 24_000)
+        self.assertEqual(compacted[3], messages[3])
+        for index in (5, 7, 9):
+            self.assertEqual(compacted[index]['tool_call_id'], messages[index]['tool_call_id'])
+            self.assertIn(f'/tmp/page{(index - 5) // 2}.json', compacted[index]['content'])
+
+    def test_remote_history_preserves_frame_paths_and_far_fewer_old_labels(self):
+        messages = [{'role': 'system', 'content': 'system'}, {'role': 'user', 'content': 'instruction'}]
+        for index in range(28):
+            reference = f'frame-{index}'
+            view = {'path': f'/tmp/desktop-{index}/screen.png', 'actions_applied': 1,
+                    'labels': [{'text': 'table row data ' * 6, 'center': [600, 300]}] * 44}
+            if index == 1:
+                view['document_label'] = 'policy.pdf'
+                view['frame_sha256'] = 'document-frame'
+                view['labels'] = [{'text': 'Nguồn quy tắc', 'center': [600, 300]}] * 12
+            messages.extend([
+                {'role': 'assistant', 'tool_calls': [{'id': reference, 'function': {'name': 'view_remote_screen'}}]},
+                {'role': 'tool', 'tool_call_id': reference, 'content': json.dumps(view)},
+                {'role': 'user', 'content': [{'type': 'text', 'text': f'caption {index}'},
+                                             {'type': 'image_url', 'image_url': {'url': f'image{index}'}}]},
+            ])
+        compacted, _, tool_chars = bounded_messages(messages, remote=True, tool_char_limit=12000, image_limit=1)
+        self.assertLessEqual(tool_chars, 12000)
+        views = [message['content'] for message in compacted if message['role'] == 'tool']
+        self.assertEqual(len(views), 28)
+        self.assertIn('/tmp/desktop-0/screen.png', views[0])
+        self.assertNotIn('table row', views[0])
+        self.assertIn('Nguồn quy tắc', json.loads(views[1])['labels'][0]['text'])
+        self.assertIn('table row', views[-1])
+        self.assertNotIn('caption 0', str(compacted))
+        self.assertEqual(compacted[-1]['content'][-1]['image_url']['url'], 'image27')
+
+    def test_approval_on_an_authenticated_service_is_a_write(self):
+        instructions = ('Xử lý hồ sơ ở https://app.local:8443/ui, cookie `/app/.session`.\n'
+                        'Duyệt hoặc từ chối từng hồ sơ.\n'
+                        'Đọc `/app/files/policy.pdf` và `/app/files/forms/form-*.pdf`.')
+        self.assertTrue(requires_web_write(instructions))
+        self.assertFalse(requires_web_write(instructions.replace('Duyệt hoặc', 'Không duyệt hoặc')))
+        self.assertEqual([(tool.name, json.loads(tool.arguments)) for tool in initial_reads(instructions)], [
+            ('read_document', {'path': '/app/files/policy.pdf', 'max_pages': 4}),
+            ('read_web', {'urls': ['https://app.local:8443/ui'], 'cookie_file': '/app/.session',
+                          'inspect_scripts': True}),
+        ])
+
+    def test_visual_pdf_read_renders_only_the_requested_page(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        original = scope['view_image']
+        render = Mock(return_value=Path('/tmp/page.png'))
+        bitmap = Mock(return_value={'size': [100, 50], 'image_base64': 'page bytes'})
+        with patch.dict(scope, render_pdf_page=render, view_image=bitmap):
+            result = original(Path('/app/forms.pdf'), page=3, region=[0, 0, 20, 20])
+        self.assertEqual(render.call_args.args[:2], (Path('/app/forms.pdf'), 3))
+        bitmap.assert_called_once_with(Path('/tmp/page.png'), region=[0, 0, 20, 20], enhance=False, adaptive=False)
+        self.assertEqual(result['page'], 3)

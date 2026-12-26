@@ -6,6 +6,38 @@ from unittest.mock import MagicMock, patch
 
 
 class LocalRunTests(unittest.TestCase):
+    def test_reuses_a_saved_agent_package_without_changing_the_original(self):
+        cli = runpy.run_path(str(Path(__file__).with_name('track2')))
+        with TemporaryDirectory() as root:
+            local = Path(root)
+            kit = local / 'kit'
+            task = kit / 'tasks/public/example'
+            task.mkdir(parents=True)
+            (task / 'task.toml').write_text('version = "1.0"', encoding='utf-8')
+            for name in ('track2.json', 'CHECKSUMS.json', 'RELEASE'):
+                (kit / name).write_text('{}', encoding='utf-8')
+            previous = local / 'previous/agent-src/personal_harness'
+            previous.mkdir(parents=True)
+            (previous / '__init__.py').write_text('', encoding='utf-8')
+            saved_code = 'VERSION = "previous"\n'
+            (previous / 'minimal_harness.py').write_text(saved_code, encoding='utf-8')
+            args = cli['configure']().parse_args(['run', '--kit', str(kit), '--agent-source', str(previous)])
+            first = local / 'trial'
+            first.mkdir()
+            _, snapshot = cli['stage_run'](first, args, ('example',))
+            self.assertEqual((snapshot / 'personal_harness/minimal_harness.py').read_text(encoding='utf-8'), saved_code)
+            self.assertEqual((previous / 'minimal_harness.py').read_text(encoding='utf-8'), saved_code)
+            digest = (first / 'agent-source.sha256').read_text(encoding='ascii').strip()
+            self.assertRegex(digest, r'^[0-9a-f]{64}$')
+
+    def test_groups_select_the_expected_tasks(self):
+        cli = runpy.run_path(str(Path(__file__).with_name('track2')))
+        parser = cli['configure']()
+        for name, count in (('inventory', 16), ('payments', 15), ('desktop', 8), ('all', 39)):
+            args = parser.parse_args(['score', '--group', name, '--job', 'public'])
+            self.assertEqual(len(cli['GROUPS'][args.group]), count)
+        self.assertEqual(parser.parse_args(['run']).group, 'inventory')
+
     def test_default_runs_two_trials_and_writes_progress_for_an_existing_result(self):
         cli = runpy.run_path(str(Path(__file__).with_name('track2')))
         args = cli['configure']().parse_args(['run', '--model', 'v-flash'])

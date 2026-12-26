@@ -1,6 +1,7 @@
 """Harbor agent that plans with the model and executes inside the task container."""
 
 import asyncio
+import base64
 import json
 import os
 import re
@@ -15,8 +16,16 @@ from harbor.agents.terminus_2.terminus_2 import Terminus2
 from openai import APIConnectionError, APITimeoutError, AsyncOpenAI, InternalServerError, RateLimitError
 from pydantic import Field
 
+from .desktop_progress import (
+    DESKTOP_PROGRESS_TOOL, desktop_checkpoint_message, desktop_progress_message, remember_desktop_checkpoints,
+    update_desktop_progress,
+)
 from .file_tools import SCREEN_TOOL
 from .gateway_budget import estimate_tokens, shared_budget
+from .remote_desktop import (
+    INSPECT_LINKS_TOOL, REMOTE_SCREEN_TOOL, declared_body_enums, declared_desktop, desktop_action_arguments,
+    matching_task_labels, remote_action_list, same_page_controls, same_screen, visible_start_url,
+)
 from .tool_runtime import (
     IMAGE_TEXT_TOOL, TOOLS, check_outputs, excerpt, json_output_requirements, json_tool_for, output_paths,
     output_writer_tool_for, rules_tool_for, run_tool,
@@ -31,6 +40,14 @@ MODEL_REQUEST_TIMEOUT_SECONDS = 60
 RECOVERY_REQUEST_TIMEOUT_SECONDS = 40
 SERVICE_OUTPUT_RESERVE_SECONDS = 130
 TOOL_CONTEXT_CHARS = 24_000
+REMOTE_TOOL_CONTEXT_CHARS = 12_000
+REMOTE_NO_CHANGE = (
+    "Ảnh sau thao tác vẫn ở cùng màn hình. Kiểm tra lại địa chỉ, tiêu đề và đúng vị trí điều khiển. "
+    "Nếu vừa đọc xong tệp mở trong cùng tab, dùng {\"type\":\"back\"} để trở lại trang trước. "
+    "Nếu tệp mở ở tab riêng, dùng switch_tab để về tab ứng dụng đã thấy. "
+    "Nếu bấm vào vùng không tác dụng, thử click_label với nhãn duy nhất hoặc phóng to vùng cần tìm. "
+    "Đọc lại kết quả trước khi gửi hoặc lưu thêm lần nữa."
+)
 GATEWAY_RETRIES = 2
 THINKING_MODELS = {"v-flash", "v-swift"}
 FLASH_MODEL = "vnptai-hackathon-2026/v-flash"
@@ -49,9 +66,11 @@ SYSTEM_PROMPT = (
     "Khớp chuỗi byte dài trước và giữ số dòng gốc. Khi đã có bảng ánh xạ và quy tắc, chạy script "
     "chuyển đổi end-to-end trên toàn bộ tệp, ghi đầu ra và đối chiếu tổng số dòng đầu vào, hợp lệ và bị loại. "
     "Dùng view_image trước với ảnh có bảng, chữ viết tay hoặc dấu chọn. Dùng OCR để đối chiếu, chọn vùng theo "
-    "kích thước ảnh khi cần. Nếu chữ nhỏ hoặc mờ, lấy một nhóm vùng gồm tiêu đề, dòng cần đọc và tổng; "
+    "kích thước ảnh khi cần. Với PDF có dấu chọn hoặc dấu mộc, dùng view_image và chỉ rõ số trang. "
+    "Nếu chữ nhỏ hoặc mờ, lấy một nhóm vùng gồm tiêu đề, dòng cần đọc và tổng; "
     "đối chiếu cột số bằng phép tính từ các cột liên quan khi có. Nếu tăng tương phản chưa đủ, thử lọc nền cục bộ. "
-    "Khi đọc nhiều ảnh, ghi ngay các dòng đã đọc vào tệp tạm có tên nguồn và số dòng, giữ riêng từng cột. "
+    "Khi đọc nhiều ảnh hoặc trang dạng ảnh, xem từng nhóm tối đa bốn ảnh. Ghi ngay các dòng đã đọc vào tệp tạm "
+    "có tên nguồn và số dòng, giữ riêng từng cột, rồi mở nhóm tiếp theo. "
     "Đọc lại vùng còn nghi ngờ và làm phép tính trên dữ liệu đã ghi. "
     "Dùng read_web lấy các trang liên quan theo nhóm, truyền cookie_file trong đề. "
     "Tải link đính kèm bằng read_web(download=true) và đọc file_path. Đọc form và các trường bắt buộc "
@@ -100,6 +119,7 @@ OUTPUT_REVIEW = (
     "Đối chiếu tất cả thao tác dịch vụ đề yêu cầu bằng trạng thái đọc lại. Chỉ kết thúc khi đã kiểm đủ."
 )
 APP_WRITE = re.compile(r"\b(?:cập nhật|lập phiếu|đóng đơn|gửi thư|thay đổi|điền|lưu|chỉnh sửa|xóa)\b")
+APP_DECISION = re.compile(r"\b(?:duyệt|từ chối)\s+(?:hoặc|với|kèm|từng)\b")
 TASK_URL = re.compile(r"https?://[\w.-]+\.local(?![\w-]|\.[\w-])(?::[0-9]+)?(?:/[^\s`'\"<>]*)?")
 SOURCE_PDF = re.compile(r"`(/app/files/[^`\r\n]+\.pdf)`|(/app/files/[^\s`<>]+\.pdf)\b", re.IGNORECASE)
 SOURCE_IMAGE = re.compile(
@@ -107,6 +127,10 @@ SOURCE_IMAGE = re.compile(
     r"(/app/files/[^\s`<>]+\.(?:png|jpe?g|tiff?|webp|bmp))\b", re.IGNORECASE,
 )
 SOURCE_DOCUMENT_DIRECTORY = re.compile(r"`(/app/files/[^`\r\n]*/)`|(/app/files/[^\s`'\"<>]*/)(?=$|[\s`'\"<>.,;:)])")
+LOCAL_SOURCE_FILE = re.compile(
+    r"`/app/(?!output/)[^`\r\n]+\.(?:pdf|docx|csv|tsv|xlsx|xlsm)`|"
+    r"/app/(?!output/)[^\s`<>]+\.(?:pdf|docx|csv|tsv|xlsx|xlsm)\b|/app/files/", re.I,
+)
 DOCUMENT_SOURCE_DESCRIPTION = re.compile(r"\b(?:ảnh|scan|chụp|photo|image|screenshot|pdf|chứng từ)\b", re.IGNORECASE)
 LIST_SOURCE_DOCUMENTS = """
 import json
@@ -133,7 +157,7 @@ SOLVE_CONTEXT_TOOLS = {
 }
 
 
-def bounded_messages(messages, *, image_limit=4):
+def bounded_messages(messages, *, image_limit=4, tool_char_limit=TOOL_CONTEXT_CHARS, remote=False):
     """Shorten older tool results while keeping each tool call and response paired."""
     indices = [index for index, message in enumerate(messages) if message["role"] == "tool"]
     size = sum(len(messages[index]["content"]) for index in indices)
@@ -153,29 +177,95 @@ def bounded_messages(messages, *, image_limit=4):
         compacted[index] = {**message, "content": content}
         if len(content) == 1:
             compacted[index]["content"] = content[0]["text"]
+        if remote and not any(part["type"] == "image_url" for part in content):
+            compacted[index] = None  # Older frame paths remain in their paired tool results.
     count = 0
     tool_names = {
         call["id"]: call.get("function", {}).get("name")
         for message in messages
         for call in message.get("tool_calls", ())
     }
+    document_views = set()
+    if remote:
+        snapshots = set()
+        for index in reversed(indices):
+            if tool_names.get(messages[index]["tool_call_id"]) != "view_remote_screen":
+                continue
+            try:
+                view = json.loads(messages[index]["content"])
+            except ValueError:
+                continue
+            if not isinstance(view, dict):
+                continue
+            for frame in [view, *view.get("checkpoints", [])]:
+                if frame.get("document_label") and len(frame.get("labels", ())) >= 10:
+                    stamp = frame.get("frame_sha256")
+                    if stamp not in snapshots:
+                        document_views.add(index)
+                        snapshots.add(stamp)
+            if len(document_views) >= 2:
+                break
     # Keep a complete bounded document before shortening exploratory tool results.
     def is_reference(index):
         message = messages[index]
         name = tool_names.get(message["tool_call_id"])
         limit = 7000 if name == "read_document" else 4000
-        return name in {"read_document", "read_text", "record_rules"} and len(message["content"]) <= limit
+        return index in document_views or (
+            name in {"read_document", "read_text", "record_rules"} and len(message["content"]) <= limit
+        )
 
-    for index in sorted(indices[:-3], key=is_reference):
-        if size <= TOOL_CONTEXT_CHARS:
+    if remote:
+        for index in indices[:-2]:
+            message = messages[index]
+            if index in document_views or tool_names.get(message["tool_call_id"]) != "view_remote_screen":
+                continue
+            try:
+                full = json.loads(message["content"])
+            except ValueError:
+                continue
+            if not isinstance(full, dict):
+                continue
+            brief = {key: full[key] for key in ("path", "actions_applied", "action_error", "error") if key in full}
+            if frames := full.get("checkpoints"):
+                brief["checkpoint_paths"] = [frame["path"] for frame in frames]
+            if labels := full.get("labels"):
+                brief["header"] = [label["text"][:70] for label in labels if 82 <= label["center"][1] <= 200][:3]
+            summary = json.dumps(brief, ensure_ascii=False)
+            if len(summary) < len(message["content"]):
+                compacted[index] = {**message, "content": summary}
+                size -= len(message["content"]) - len(summary)
+                count += 1
+
+    older = indices[:-3]
+    latest = sorted(indices[-3:], key=lambda index: len(messages[index]["content"]), reverse=True)
+    ordered = ([index for index in older if not is_reference(index)]
+               + [index for index in latest if not is_reference(index)]
+               + [index for index in older if is_reference(index)])
+    for index in ordered:
+        if size <= tool_char_limit:
             break
-        content = messages[index]["content"]
-        shortened = excerpt(content, 650)
+        content = compacted[index]["content"]
+        # Leave room for the omission marker added by excerpt().
+        recent_minimum = 2000 if remote else 3600
+        limit = max(recent_minimum, len(content) - (size - tool_char_limit) - 40) if index in latest else 650
+        shortened = excerpt(content, limit)
         if len(shortened) < len(content):
             compacted[index] = {**messages[index], "content": shortened}
             size -= len(content) - len(shortened)
             count += 1
-    return compacted, count, size
+    if remote:
+        for index in sorted(indices, key=lambda item: (is_reference(item), item in latest, item)):
+            if size <= tool_char_limit:
+                break
+            content = compacted[index]["content"]
+            if len(content) < 320:
+                continue
+            limit = max(240, len(content) - (size - tool_char_limit) - 50)
+            shortened = excerpt(content, limit)
+            compacted[index] = {**compacted[index], "content": shortened}
+            size -= len(content) - len(shortened)
+            count += 1
+    return [message for message in compacted if message is not None], count, size
 
 
 def solving_messages(messages):
@@ -193,6 +283,21 @@ def solving_messages(messages):
         elif message.get("tool_call_id") in call_ids:
             selected.append(message)
     return selected
+
+
+def preserve_desktop_frame(logs_dir, frame, encoded, *, name):
+    extension = {"image/png": "png", "image/jpeg": "jpg"}.get(frame.get("media_type"))
+    if extension is None or len(encoded) > 2_800_000:
+        return
+    try:
+        data = base64.b64decode(encoded, validate=True)
+        if not data.startswith(b"\x89PNG\r\n\x1a\n" if extension == "png" else b"\xff\xd8\xff"):
+            return
+        name = f"desktop-{name}.{extension}"
+        (logs_dir / name).write_bytes(data)
+    except (OSError, ValueError):
+        return
+    frame["diagnostic_frame"] = name
 
 
 def retry_delay(error):
@@ -218,11 +323,12 @@ def requires_web_write(instruction):
     text = instruction.casefold()
     if not re.search(r"https?://", text):
         return False
+    authenticated_service = COOKIE_PATH.search(instruction) and TASK_URL.search(instruction)
     for clause in re.split(r"[\n.!?;]", text):
         prefix = clause.strip(" -*\t")
         if prefix.startswith(("không ", "nếu ", "đừng ")) or "/app/output/" in clause:
             continue
-        if APP_WRITE.search(clause):
+        if APP_WRITE.search(clause) or authenticated_service and APP_DECISION.search(clause):
             return True
     return False
 
@@ -231,7 +337,8 @@ def initial_reads(instruction):
     """Seed the model with explicitly named sources and the task's entry pages."""
     source_lines = tuple(line for line in instruction.splitlines()
                          if not re.search(r"\b(?:không|đừng)\s+(?:mở|đọc|dùng|truy cập)\b", line, re.I))
-    docs = tuple(dict.fromkeys(match[1] or match[2] for line in source_lines for match in SOURCE_PDF.finditer(line)))[:3]
+    pdf_paths = (match[1] or match[2] for line in source_lines for match in SOURCE_PDF.finditer(line))
+    docs = tuple(dict.fromkeys(path for path in pdf_paths if not any(marker in path for marker in '*?[')))[:3]
     images = tuple(dict.fromkeys(match[1] or match[2] for line in source_lines for match in SOURCE_IMAGE.finditer(line)))[:4]
     directories = tuple(dict.fromkeys(match[1] or match[2] for line in source_lines
                                       if DOCUMENT_SOURCE_DESCRIPTION.search(line)
@@ -272,6 +379,7 @@ class MinimalAgentOptions(AgentOptions):
     specialist_model: str | None = None
     initial_model: str | None = None
     allow_model_fallback: bool = True
+    desktop_trace_frames: bool = False
 
 
 class MinimalAgent(BaseAgent):
@@ -294,7 +402,7 @@ class MinimalAgent(BaseAgent):
         return "vnpt-personal-minimal"
 
     def version(self):
-        return "0.24.0"
+        return "0.37.0"
 
     async def setup(self, environment):
         self.logs_dir.mkdir(parents=True, exist_ok=True)
@@ -309,8 +417,19 @@ class MinimalAgent(BaseAgent):
 
         task_text = instruction.casefold()
         display = LOCAL_DISPLAY.search(instruction)
-        desktop = bool(display or "xdotool" in task_text)
-        app_write = requires_web_write(instruction)
+        remote_desktop = declared_desktop(instruction)
+        if remote_desktop and (body_enums := declared_body_enums(instruction)):
+            remote_desktop['body_enums'] = body_enums
+        local_desktop = bool(display or "xdotool" in task_text)
+        desktop = local_desktop or remote_desktop is not None
+        app_write = not remote_desktop and requires_web_write(instruction)
+        expected_outputs = output_paths(instruction)
+        json_outputs = tuple(output for output in expected_outputs if output.lower().endswith(".json"))
+        remote_only = False
+        if remote_desktop:
+            origin = remote_desktop["origin"]
+            remote_only = all(url == origin or url.startswith(origin + "/") for url in TASK_URL.findall(instruction))
+        remote_json_workflow = remote_only and bool(json_outputs) and len(json_outputs) == len(expected_outputs)
 
         initial_reason = "gateway_default"
         if self.options.initial_model:
@@ -318,7 +437,7 @@ class MinimalAgent(BaseAgent):
             if model not in models:
                 raise ValueError("initial_model phải thuộc danh sách VNPTAI_MODELS.")
             initial_reason = "configured_initial_model"
-        elif desktop and PRO_MODEL in models:
+        elif local_desktop and PRO_MODEL in models:
             model, initial_reason = PRO_MODEL, "desktop_visual_workflow"
         elif app_write and SWIFT_MODEL in models:
             model, initial_reason = SWIFT_MODEL, "web_service_workflow"
@@ -333,11 +452,14 @@ class MinimalAgent(BaseAgent):
             recovery_models = tuple(dict.fromkeys((model, *(name for name in alternates if name in models))))
         budget = shared_budget(connection.resolved_base_url, api_key, models)
         system_prompt = SYSTEM_PROMPT
-        if desktop:
+        if local_desktop:
             system_prompt = (
                 "Thực hiện đề bằng dữ liệu và dịch vụ được cấp trong container. Dùng view_screen để xem màn hình X11 "
-                "theo DISPLAY của đề. Có thể gọi công cụ chụp ngay sau "
-                "lệnh thao tác đã biết tọa độ. Dùng nút điều hướng nhìn thấy trên ảnh để chụp từng trang. "
+                "theo DISPLAY của đề. Dùng click=[x,y] trong cùng lần chụp khi điểm bấm đã nhìn thấy. "
+                "Với danh sách có vị trí hàng cố định, có thể lấy tối đa bốn ảnh chi tiết trong một lượt gọi model "
+                "bằng nhiều lần view_screen, mỗi lần chọn một hàng. Kiểm mã trên ảnh chi tiết trước khi dùng dữ liệu. "
+                "Nếu các quyết định phụ thuộc thứ tự hoặc số dư chung, xem đủ bản ghi trong phạm vi, lập bảng và tính "
+                "theo thứ tự quy định trước khi lưu. Dùng nút điều hướng nhìn thấy trên ảnh để chụp từng trang. "
                 "Dùng tọa độ center của nhãn OCR tương ứng để bấm nút, rồi chụp và so sánh trang sau khi bấm. "
                 "Thước bao quanh ảnh toàn màn hình hiển thị tọa độ thật. Với region, xác định vị trí theo tỷ lệ "
                 "trong chiều rộng và chiều cao của vùng gốc rồi cộng tọa độ đầu vùng để bấm. "
@@ -345,14 +467,73 @@ class MinimalAgent(BaseAgent):
                 "Dùng clipboard X11 để dán chữ Unicode khi cần. Khi gọi xclip để giữ nội dung clipboard, "
                 "chuyển stdout và stderr vào /dev/null để tiến trình nền không chặn lệnh shell. "
                 "Với trường yêu cầu số nguyên, ưu tiên chữ số ASCII, áp dụng đúng đơn vị và quy tắc làm tròn của đề. "
+                "Khi một quyết định dùng menu chọn mã, mở menu cho bản ghi hiện tại, chọn đúng mục nhìn thấy, rồi chụp "
+                "để xác minh mã đang được chọn trước khi bấm nút quyết định. Mã cũ có thể giữ nguyên khi đổi bản ghi. "
+                "Nếu ảnh toàn màn hình khó đọc, phóng to cả nhãn và giá trị của menu. "
                 "Có thể chuyển ô bằng Tab sau khi xác nhận ô đang được chọn. Chụp lại để kiểm tra đủ nội dung từng ô "
                 "trước khi bấm lưu, rồi chụp lại trạng thái đã lưu. Nếu đề yêu cầu tệp, ghi và mở lại để kiểm tra."
+            )
+        elif remote_desktop:
+            file_work = (
+                "Dùng record_desktop_progress để giữ dữ kiện theo mã, việc cần làm và trạng thái đã đọc lại. "
+                "Dùng build_json để tính toán và ghi báo cáo. "
+                if remote_json_workflow else "Dùng run_shell để tính toán và làm việc với tệp đầu ra. "
+            )
+            system_prompt = (
+                "Dùng view_remote_screen cho giao diện desktop trong đề. Công cụ đã biết URL và đọc token trong container. "
+                + file_work + "Không dò endpoint ứng dụng hoặc đọc token từ shell. "
+                "Dùng các trang của ứng dụng trong đề và những liên kết được giao diện hiển thị. "
+                "Tương tác ứng dụng qua các điều khiển nhìn thấy trên desktop. Ảnh toàn màn hình giữ nguyên kích thước "
+                "gốc, không thêm viền. Tọa độ OCR luôn là pixel gốc, kể cả khi chụp vùng. Kiểm tiêu đề, mã bản ghi và tab sau khi "
+                "điều hướng. Dùng Alt+Left để quay lại cùng tab. Chỉ đóng tab khi đã thấy tài liệu mở ở tab riêng. "
+                "Nếu ảnh thanh địa chỉ cho thấy PDF hoặc ảnh đã mở ngay trên tab thư hoặc biểu mẫu, dùng thao tác back "
+                "sau khi đọc. Nếu mở tab mới, dùng switch_tab với số thứ tự của tab ứng dụng đã thấy, tính từ 1. "
+                "Nếu chỉ thấy nền desktop vì trình duyệt bị thu nhỏ, dùng restore_browser. Nếu tab làm việc đã đóng, "
+                "dùng return_to_start khi công cụ đọc được địa chỉ làm việc ban đầu. "
+                "Dùng click_label với cụm chữ đang thấy. Dùng click_link cho hàng liên kết gạch chân khi chữ trùng nhãn "
+                "menu hoặc tiêu đề. link_labels cho nhãn và tọa độ của các liên kết đã nhận diện. "
+                "Khi có nhiều tâm khớp, chọn đúng vùng region hoặc tâm được trả về. "
+                "Nếu chữ cần chưa thấy vì ở ngoài màn hình, find_text tìm trên trang và cuộn tới chữ. Sau đó kiểm ảnh để bấm. "
+                "Dùng Ctrl+- để thu màn hình bảng dài, Ctrl+0 để trở về cỡ gốc, PageDown hoặc End để đọc phần bên dưới. "
+                "Nếu lần bấm chưa mở đúng mục, dùng vùng ảnh chứa điều khiển để xác định lại tọa độ trước khi bấm. "
+                "Mỗi lần chụp có đường dẫn PNG. Dùng view_image hoặc ocr_image với đường dẫn đó để đọc lại nội dung cũ "
+                "mà vẫn đứng ở trang hiện tại. Nếu ảnh đính kèm đã hiển thị trong thư, đọc trực tiếp vùng số liệu, chữ ký "
+                "và dấu ở đó. Khi đã đọc đủ quy chế, tóm tắt bằng record_rules nếu có công cụ này, rồi quay lại ứng dụng. "
+                "Trước khi mở chi tiết, dùng liên kết đang thấy dẫn thẳng tới hàng đợi hoặc phạm vi trong đề. Dùng "
+                "task_label_matches để tìm nhãn trùng cụm của đề và các ô same_row. Nếu chỉ có bộ lọc đang hiện Tất cả, "
+                "mở menu và chọn trạng thái đề yêu cầu trước khi mở hàng. Kiểm số hàng và phạm vi trên ảnh mới vì "
+                "tiêu đề trang có thể giữ nguyên. "
+                "Khi phạm vi đã nằm ngay trong bảng nhìn thấy thì mở liên kết mã của đúng hàng, đừng dò bộ lọc khác. "
+                "Ghi lại quy tắc, mã, số liệu "
+                "và kết quả đã xác minh theo từng bản ghi, ưu tiên ghi vào /tmp khi có nhiều trang. Nếu các quyết định "
+                "phụ thuộc một số dư hoặc thứ tự chung, tính theo quy chế trên toàn nhóm liên quan trước khi lưu. "
+                "Với các bản ghi độc lập, lưu và kiểm lại từng bản ghi ngay khi có đủ căn cứ, rồi mới khảo sát mục tiếp theo. "
+                "Gộp thao tác đã biết. Để xem chi tiết rồi quay về danh sách cùng tab, dùng click, capture, back trong "
+                "cùng lô. Với 2–3 liên kết đọc chi tiết đã thấy trên cùng danh sách, dùng inspect_visible_links và chỉ rõ nhãn "
+                "để kiểm tra đã trở lại danh sách. Dừng lô khi cần nhìn điều khiển mới. "
+                "Với form, dùng choose_option khi đã biết nhãn lựa chọn và menu đang đóng. Nếu nhãn menu gốc của trình "
+                "duyệt khó OCR, sau khi nhìn rõ menu có thể gõ ký tự đầu duy nhất rồi Enter. Kiểm giá trị hiển thị và mã "
+                "bản ghi trước khi lưu. Bấm đúng nút Lưu, hoặc dùng phím tắt lưu mà giao diện đã ghi rõ. "
+                "Với thư trả lời, "
+                "xác định thư gốc đúng theo đề. Nếu trang chi tiết không có nút trả lời, về danh sách thư và tìm form soạn, "
+                "có thể nằm phía dưới. Khi đã thấy ô đầu và thứ tự các ô, dùng fill với x, y và values theo thứ tự Tab. "
+                "Giữ nguyên UTF-8, xuống dòng và nhãn theo yêu cầu. Mã viết hoa trong mẫu thư phải chép nguyên văn, "
+                "kể cả khi mã có nghĩa giống một từ tiếng Việt. Kiểm cả phần form ở cuối trang. "
+                "Nếu danh sách có ô trạng thái sửa trực tiếp, kiểm đúng mã hàng rồi chọn giá trị theo chú thích, "
+                "kiểm tra lại các ô và dùng nút Lưu trên danh sách. "
+                "Kiểm tra người nhận, tiêu đề, mã thư gốc và nội dung trước khi gửi. Xử lý hộp thoại xác nhận nếu có. "
+                "Sau thao tác ghi, đọc lại trạng thái hoặc thư đã gửi trước khi thử lại, vì thao tác có thể đã thành công. "
+                "Khi đã đối chiếu đủ dữ kiện, gọi build_json trong cùng lượt với thao tác desktop tiếp theo để sớm có báo cáo. "
+                "Đọc lại tệp và cập nhật nếu trạng thái đã lưu khác kết quả tính. "
+                "Giữ câu hỏi còn thiếu trong ghi chép, không đưa giả định do thiếu dữ liệu vào báo cáo."
             )
         if app_write:
             system_prompt += (
                 " Nếu đề cần cả sửa trên dịch vụ và nộp tệp, dùng một script để thực hiện các thay đổi đã tính, "
                 "đọc lại kết quả và ghi báo cáo tương ứng. Ghi báo cáo trong cùng lượt công cụ với thao tác dịch vụ. "
-                "Nếu dịch vụ đã cập nhật, kiểm bằng kết quả đọc lại và ghi tệp ngay trong cùng lệnh kiểm tra."
+                "Với quyết định khó hoàn tác, kiểm số liệu và mã lý do trên từng bản ghi trong kế hoạch trước khi gửi. "
+                "Dùng cùng giá trị đã kiểm cho trường gửi và báo cáo. Nếu dịch vụ đã cập nhật, đọc lại từng giá trị "
+                "đã lưu và ghi tệp ngay trong cùng lệnh kiểm tra."
             )
         messages = [
             {"role": "system", "content": system_prompt},
@@ -371,15 +552,24 @@ class MinimalAgent(BaseAgent):
             "requests_by_model": {},
         }
         path = self.logs_dir / "trajectory.json"
-        expected_outputs = output_paths(instruction)
         uses_reason_codes = "reason_code" in task_text or "mã lý do" in task_text
-        json_outputs = tuple(output for output in expected_outputs if output.lower().endswith(".json"))
         json_requirements = json_output_requirements(instruction, json_outputs)
-        available_tools = list(TOOLS)
+        excluded_tools = set()
+        if remote_only:
+            excluded_tools.add('read_web')
+        if remote_json_workflow:
+            excluded_tools.add('run_shell')
+            if not LOCAL_SOURCE_FILE.search(instruction):
+                excluded_tools.update(('read_document', 'read_table'))
+        available_tools = [tool for tool in TOOLS if tool["function"]["name"] not in excluded_tools]
         if json_outputs:
             available_tools.append(json_tool_for(json_outputs, json_requirements))
-        if desktop:
+        if local_desktop:
             available_tools.append(SCREEN_TOOL)
+        elif remote_desktop:
+            available_tools[:0] = (REMOTE_SCREEN_TOOL, INSPECT_LINKS_TOOL)
+            if remote_json_workflow:
+                available_tools.extend((IMAGE_TEXT_TOOL, DESKTOP_PROGRESS_TOOL))
         image_transcription = bool(expected_outputs) and not desktop
         planned_keys = json_requirements.get(json_outputs[0], ()) if len(json_outputs) == 1 else ()
         if planned_keys:
@@ -422,6 +612,13 @@ class MinimalAgent(BaseAgent):
         repeat_blocked = False
         batch_write_confirmed = False
         batch_report_requested = False
+        remote_view = None
+        desktop_progress = {}
+        desktop_checkpoints = {}
+        desktop_unchanged_clicks = 0
+        unchanged_remote_actions = None
+        observed_desktop_documents = set()
+        recorded_desktop_documents = set()
         try:
             async with (
                 timeout,
@@ -476,20 +673,36 @@ class MinimalAgent(BaseAgent):
                     messages.append({"role": "user", "content": source_images})
                     image_observed = True
                 initial_picture = bool(source_images)
-                if display:
-                    screenshot = SimpleNamespace(name="view_screen", arguments=json.dumps({
+                if display or remote_desktop:
+                    screenshot = (SimpleNamespace(name="view_screen", arguments=json.dumps({
                         "display": display[1], "coordinates": True, "prepare_ocr": True,
-                    }))
-                    arguments, result = await run_tool(environment, screenshot)
+                    })) if display else SimpleNamespace(name="view_remote_screen", arguments="{}"))
+                    screen_connection = {**remote_desktop, "prepare_ocr": True} if remote_desktop else None
+                    arguments, result = await run_tool(environment, screenshot, remote_desktop=screen_connection)
                     encoded = result.pop("image_base64", None)
+                    if remote_desktop and result.get("frame_sha256"):
+                        remote_view = result
+                        if start_url := visible_start_url(result.get("initial_browser_url")):
+                            remote_desktop["start_url"] = start_url
                     if encoded:
+                        if remote_desktop and self.options.desktop_trace_frames:
+                            preserve_desktop_frame(self.logs_dir, result, encoded, name="initial")
                         initial_picture = True
                         width, height = result["size"]
                         description = f"Ảnh màn hình nhiệm vụ trước khi thao tác, {width} × {height} pixel."
+                        if remote_desktop and remote_desktop.get("start_url"):
+                            description += " Có thể dùng return_to_start để mở lại trang này nếu tab làm việc bị đóng."
+                        if (panel := result.get("taskbar_top")) is not None:
+                            description += f" Thanh tác vụ desktop bắt đầu ở y={panel}. Cuộn để xem nội dung bên dưới."
                         if result.get("coordinates"):
-                            description += " Các vạch ở viền là tọa độ gốc dùng được với xdotool."
+                            description += " Các vạch ở viền hiển thị tọa độ pixel gốc."
                         if labels := result.get("labels"):
                             description += " Nhãn OCR và tọa độ tâm theo pixel: " + json.dumps(labels, ensure_ascii=False)
+                            if result.get("link_labels"):
+                                description += " Liên kết gạch chân đã nhận diện: " + json.dumps(result["link_labels"], ensure_ascii=False)
+                            if remote_desktop and (matches := matching_task_labels(instruction, labels, result.get("link_labels", ()))):
+                                result["task_label_matches"] = matches
+                                description += " Các nhãn trùng cụm từ được nhấn mạnh trong đề: " + json.dumps(matches, ensure_ascii=False)
                         messages.append({"role": "user", "content": [
                             {"type": "text", "text": description},
                             {"type": "image_url", "image_url": {"url": f"data:{result['media_type']};base64,{encoded}"}},
@@ -576,16 +789,50 @@ class MinimalAgent(BaseAgent):
                     request_history = solving_messages(messages) if build_now and rules_recorded else messages
                     has_saved_source_text = context.metadata.get("image_transcription_saved", False)
                     image_limit = 0 if has_saved_source_text and turn - last_image_turn > 3 else 4
+                    if remote_desktop:
+                        latest_content = messages[-1]["content"]
+                        latest_images = (sum(part["type"] == "image_url" for part in latest_content)
+                                         if isinstance(latest_content, list) else 0)
+                        image_limit = min(image_limit, max(1, min(latest_images, 4)))
                     if recovering_timeout:
                         image_limit = min(image_limit, 2 if consecutive_gateway_errors == 1 else 0)
+                    saved_checkpoints = desktop_checkpoint_message(desktop_checkpoints) if remote_json_workflow else None
+                    remote_tool_limit = REMOTE_TOOL_CONTEXT_CHARS - (len(saved_checkpoints["content"]) if saved_checkpoints else 0)
                     request_messages, compacted, tool_chars = bounded_messages(
                         request_history, image_limit=image_limit,
+                        tool_char_limit=remote_tool_limit if remote_desktop else TOOL_CONTEXT_CHARS,
+                        remote=remote_desktop is not None,
                     )
+                    if saved_checkpoints:
+                        request_messages.insert(2, saved_checkpoints)
+                    if remote_json_workflow and (progress := desktop_progress_message(desktop_progress)):
+                        request_messages.insert(2, progress)
                     request_tools = available_tools
                     if image_transcription and image_observed:
                         request_tools = [*available_tools, IMAGE_TEXT_TOOL]
                     if pending_reminder:
                         reminders.append(pending_reminder)
+                    if remote_view and desktop_unchanged_clicks >= 2 and remote_view.get("link_labels"):
+                        links = remote_view["link_labels"][:12]
+                        reminders.append(
+                            "Các cú bấm gần đây chưa đổi danh sách. Dùng nhãn của liên kết đúng mục đã thấy với "
+                            "click_label hoặc inspect_visible_links. Các liên kết ở ảnh mới nhất là "
+                            + json.dumps(links, ensure_ascii=False)
+                        )
+                    if remote_view and (document_label := remote_view.get("document_label")):
+                        if document_label in recorded_desktop_documents:
+                            reminders.append(
+                                "Đã ghi quy tắc sau khi quan sát PDF đang mở. Nếu phần đã ghi đủ, áp dụng và trở lại giao diện tác vụ."
+                            )
+                            if remote_desktop.get("start_url") and desktop_unchanged_clicks >= 2:
+                                reminders.append(
+                                    "Nếu không còn thấy tab làm việc hoặc quay lại không đổi trang, dùng return_to_start."
+                                )
+                        elif planned_keys and not rules_recorded and not recovering_timeout:
+                            reminders.append(
+                                "Ảnh đang hiển thị tài liệu PDF. Đọc document_text cùng ảnh. Chụp phần còn thiếu nếu cần. "
+                                "Khi đã đọc đủ, ghi quy tắc vào record_rules để dùng sau khi quay lại tab ứng dụng."
+                            )
                     if uses_reason_codes and turn > 1:
                         reminders.append(
                             "Khi ghi mã lý do, dùng nguyên văn mã của trường hợp tương ứng trong quy định. "
@@ -593,6 +840,11 @@ class MinimalAgent(BaseAgent):
                         )
                     if review_now:
                         reminders.append(OUTPUT_REVIEW)
+                        if remote_desktop:
+                            reminders.append(
+                                "Kiểm cả giao diện desktop. So từng thao tác đề yêu cầu với giá trị đã lưu hoặc thư đã gửi. "
+                                "Hoàn tất phần còn thiếu trước khi kết thúc."
+                            )
                         if app_write and not context.metadata.get("service_write_responses"):
                             reminders.append(
                                 "Tiện ích web chưa ghi nhận phản hồi HTTP cho thao tác ghi. Dùng GET đọc lại các bản ghi "
@@ -607,10 +859,26 @@ class MinimalAgent(BaseAgent):
                             "Nếu đã có dữ liệu và quy tắc, chuyển sang script thực thi ngay. Script phải ghi tệp, "
                             "mở lại để kiểm tra và in số liệu đối soát. Với nguồn còn thiếu, lấy các nguồn còn lại cùng lượt."
                         )
+                    if remote_json_workflow and turn in (7, max(8, self.max_turns // 2)) and not desktop_progress:
+                        reminders.append(
+                            "Ghi dữ kiện đã đọc theo mã bằng record_desktop_progress. Ngay trong lượt này có thể gọi "
+                            "thêm công cụ desktop để tiếp tục thao tác đang làm."
+                        )
+                    if remote_json_workflow and turn % 6 == 0 and any(note.get("to_do") for note in desktop_progress.values()):
+                        reminders.append(
+                            "Đối chiếu các mục to_do với dữ kiện đã ghi. Nếu một mục độc lập đã đủ căn cứ, dùng lượt "
+                            "này để đi tới điều khiển lưu của mục đó, ghi và kiểm lại trước khi mở lại các nguồn đã đọc."
+                        )
                     if remaining <= 2 or seconds_left <= 75:
                         reminders.append(
                             f"Còn {remaining + 1} lượt gọi model kể cả lượt này và khoảng {seconds_left} giây. "
                             "Ưu tiên lưu và kiểm tra kết quả đã xác minh."
+                        )
+                    if remote_desktop and (remaining <= 6 or seconds_left <= SERVICE_OUTPUT_RESERVE_SECONDS):
+                        reminders.append(
+                            "Ưu tiên dùng các lượt còn lại để lưu, đọc lại trạng thái và ghi báo cáo cho các kết quả đã "
+                            "xác minh. Với form hoặc thư nhiều ô, gộp các thao tác nhập đã biết trong một lô, rồi kiểm "
+                            "nội dung trước khi bấm nút ghi hoặc gửi."
                         )
                     if remaining <= 2 and output_issues:
                         reminders.append(
@@ -667,7 +935,9 @@ class MinimalAgent(BaseAgent):
                     if service_report_due and seconds_left <= 75:
                         request_timeout = min(request_timeout, 22)
                     completion_options = {"timeout": min(request_timeout, max(1, seconds_left - 15))}
-                    if transcribe_now:
+                    if remote_desktop and turn == 1 and initial_picture:
+                        completion_options["tool_choice"] = {"type": "function", "function": {"name": "view_remote_screen"}}
+                    elif transcribe_now:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "record_image_text"}}
                     elif plan_now:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "record_rules"}}
@@ -677,8 +947,11 @@ class MinimalAgent(BaseAgent):
                         request_tools = [*request_tools, output_writer_tool_for(expected_outputs)]
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "write_outputs"}}
                     elif remaining == 0 and output_issues:
-                        completion_options["tool_choice"] = {"type": "function", "function": {"name": "run_shell"}}
+                        output_tool = "build_json" if remote_json_workflow else "run_shell"
+                        completion_options["tool_choice"] = {"type": "function", "function": {"name": output_tool}}
                     max_tokens = 8192 if thinking_allowed or execution_request else 4096
+                    if remote_desktop and phase == "work" and not recovering_response:
+                        max_tokens = min(max_tokens, 4096)
                     queued = clock()
                     estimate = estimate_tokens(request_messages, request_tools, max_tokens)
                     families = tuple(name.rsplit("/", 1)[-1] for name in model_order)
@@ -709,6 +982,8 @@ class MinimalAgent(BaseAgent):
                                      "quota_admitted_monotonic_ms": round(reserved.started * 1000),
                                      "quota_model_tokens_reserved": reserved.model_tokens_at_admission,
                                      "quota_total_tokens_reserved": reserved.total_tokens_at_admission}
+                    if saved_checkpoints:
+                        request_trace["desktop_checkpoint_chars"] = len(saved_checkpoints["content"])
                     context.metadata["model_requests"] += 1
                     requests_by_model = context.metadata["requests_by_model"]
                     requests_by_model[request_model] = requests_by_model.get(request_model, 0) + 1
@@ -736,8 +1011,8 @@ class MinimalAgent(BaseAgent):
                         })
                         if not retry:
                             context.metadata["stop_reason"] = "gateway_error"
-                            if verified_outputs:
-                                break  # Let Harbor grade outputs already stored in the container.
+                            if verified_outputs or remote_view:
+                                break  # Harbor can collect saved application state even when the report is missing.
                             raise  # Let Harbor handle gateway failures after local retries are exhausted.
                         if isinstance(error, APITimeoutError):
                             recovering_timeout = True
@@ -821,20 +1096,36 @@ class MinimalAgent(BaseAgent):
                         context.metadata["stop_reason"] = "output_incomplete" if output_issues else "model_finished"
                         break
 
+                    assistant_calls = [call.model_dump(include={"id", "type", "function"}) for call in calls]
                     messages.append({
                         "role": "assistant",
                         "content": content,
-                        "tool_calls": [call.model_dump(include={"id", "type", "function"}) for call in calls],
+                        "tool_calls": assistant_calls,
                     })
                     step["tool_calls"] = []
                     step["observation"] = {"results": []}
                     images = []
-                    for call in calls:
+                    for call, assistant_call in zip(calls, assistant_calls, strict=True):
                         started = clock()
+                        if remote_desktop and (converted := desktop_action_arguments(
+                            call.function.name, call.function.arguments,
+                        )):
+                            function = {"name": "view_remote_screen", "arguments": json.dumps(converted, ensure_ascii=False)}
+                            assistant_call["function"] = function
+                            call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
                         if call.function.name in {"build_json", "run_shell", "write_outputs"}:
                             output_check_current = False
                             outputs_changed = True
                         shell_call = call.function.name == "run_shell"
+                        remote_call = call.function.name == "view_remote_screen" and remote_desktop is not None
+                        replay = False
+                        if remote_call and unchanged_remote_actions:
+                            try:
+                                arguments = json.loads(call.function.arguments)
+                                replay = (isinstance(arguments, dict)
+                                          and remote_action_list(arguments.get("actions")) == unchanged_remote_actions)
+                            except (ValueError, TypeError):
+                                pass
                         if (
                             local_build and shell_call and last_shell_arguments is not None
                             and call.function.arguments == last_shell_arguments
@@ -845,12 +1136,60 @@ class MinimalAgent(BaseAgent):
                                 "ok": False, "error": "repeated_command",
                                 "message": "Lệnh này đã chạy thành công. Dùng kết quả đã có để tiến tới ghi và kiểm tra đầu ra.",
                             }
+                        elif replay:
+                            result = {"ok": False, "error": "unchanged_screen", "message": REMOTE_NO_CHANGE}
+                        elif remote_json_workflow and call.function.name == "record_desktop_progress":
+                            try:
+                                arguments = json.loads(call.function.arguments)
+                            except (TypeError, ValueError):
+                                arguments = {}
+                            if not isinstance(arguments, dict):
+                                arguments = {}
+                            result = update_desktop_progress(desktop_progress, arguments)
+                        elif call.function.name in excluded_tools:
+                            arguments = {}
+                            result = {"ok": False, "error": "desktop_json_workflow",
+                                      "message": "Dùng view_remote_screen cho ứng dụng, ocr_image cho ảnh và build_json cho báo cáo."}
                         else:
+                            screen_connection = remote_desktop
+                            if remote_call and remote_view and remote_view.get("size"):
+                                screen_connection = {**remote_desktop, "viewport": remote_view["size"]}
+                                if (panel := remote_view.get("taskbar_top")) is not None:
+                                    screen_connection["taskbar_top"] = panel
                             arguments, result = await run_tool(
                                 environment, call.function, expected_outputs=expected_outputs, json_outputs=json_outputs,
                                 web_helper=web_helper, json_requirements=json_requirements, web_sources=web_sources,
+                                remote_desktop=screen_connection,
                             )
                             last_shell_arguments = call.function.arguments if shell_call and result.get("ok") else None
+                        if remote_call and result.get("frame_sha256"):
+                            unchanged = same_screen(remote_view, result)
+                            if remote_json_workflow:
+                                remember_desktop_checkpoints(desktop_checkpoints, result)
+                            if result.get("region") and remote_view and (panel := remote_view.get("taskbar_top")) is not None:
+                                result["taskbar_top"] = panel
+                            observed_desktop_documents.update(
+                                frame["document_label"] for frame in [*result.get("checkpoints", []), result]
+                                if frame.get("document_label")
+                            )
+                            actions = remote_action_list(arguments.get("actions", [])) or []
+                            clicked = any(action["type"] in {"click", "click_label", "click_link", "double_click"}
+                                          for action in actions)
+                            if clicked and (unchanged or same_page_controls(remote_view, result)):
+                                desktop_unchanged_clicks += 1
+                            elif not unchanged:
+                                desktop_unchanged_clicks = 0
+                            if matches := matching_task_labels(instruction, result.get("labels", []), result.get("link_labels", ())):
+                                result["task_label_matches"] = matches
+                            if (unchanged and (result.get("steps_applied", result.get("actions_applied"))
+                                               or result.get("action_error"))
+                                    and not result.get("checkpoints")
+                                    and any(action.get("type") != "wait" for action in actions)):
+                                unchanged_remote_actions = actions
+                                result["screen_notice"] = REMOTE_NO_CHANGE
+                            elif not unchanged:
+                                unchanged_remote_actions = None
+                            remote_view = result
                         result["duration_ms"] = round((clock() - started) * 1000)
                         if app_write and (write_responses := result.get("http_write_responses")):
                             context.metadata["service_write_responses"] = (
@@ -864,17 +1203,31 @@ class MinimalAgent(BaseAgent):
                                     "đích theo từng bản ghi trước khi gửi thêm. Áp dụng chỉ các thay đổi còn thiếu từ kế hoạch "
                                     "và tạo báo cáo từ kết quả đã đối soát."
                                 )
-                        if call.function.name in {"view_image", "view_screen"} and (encoded := result.pop("image_base64", None)):
-                            image_observed = True
-                            last_image_turn = turn
-                            description = (f"Ảnh từ {call.function.name} {call.id}: {result['path']}, "
-                                           f"vùng {result['region'] or 'toàn ảnh'}.")
-                            if result.get("coordinates"):
-                                description += " Các vạch ở viền là tọa độ gốc trên màn hình."
-                            images.extend([
-                                {"type": "text", "text": description},
-                                {"type": "image_url", "image_url": {"url": f"data:{result['media_type']};base64,{encoded}"}},
-                            ])
+                        if call.function.name in {"view_image", "view_screen", "view_remote_screen"}:
+                            for number, frame in enumerate([*result.get("checkpoints", []), result], 1):
+                                encoded = frame.pop("image_base64", None)
+                                if not encoded:
+                                    continue
+                                image_observed = True
+                                last_image_turn = turn
+                                description = (f"Ảnh từ {call.function.name} {call.id}: {frame['path']}, "
+                                               f"vùng {frame['region'] or 'toàn ảnh'}.")
+                                if "after_action" in frame:
+                                    description += f" Chụp sau {frame['after_action']} thao tác trong lô."
+                                if target := frame.get("target_label"):
+                                    description += f" Chi tiết đã mở từ nhãn {target}."
+                                if remote_call and frame is result and frame.get("link_labels"):
+                                    links = [f"{link['text'][:64]} tại {link['center']}" for link in frame["link_labels"][:10]]
+                                    description += " Liên kết đang thấy: " + " | ".join(links)
+                                if remote_call and self.options.desktop_trace_frames and (turn <= 3 or turn % 4 == 0):
+                                    name = f"{turn:03}-{len(step['tool_calls']) + 1:02}-{number:02}"
+                                    preserve_desktop_frame(self.logs_dir, frame, encoded, name=name)
+                                if frame.get("coordinates"):
+                                    description += " Các vạch ở viền là tọa độ gốc trên màn hình."
+                                images.extend([
+                                    {"type": "text", "text": description},
+                                    {"type": "image_url", "image_url": {"url": f"data:{frame['media_type']};base64,{encoded}"}},
+                                ])
                         if call.function.name == "run_shell":
                             truncation_streak = truncation_streak + 1 if result.get("truncated") else 0
                         if call.function.name == "read_web" and result.get("ok"):
@@ -887,6 +1240,8 @@ class MinimalAgent(BaseAgent):
                         if call.function.name == "record_rules" and result.get("ok"):
                             rules_recorded = True
                             context.metadata["rules_recorded"] = True
+                            recorded_desktop_documents.update(observed_desktop_documents)
+                            observed_desktop_documents.clear()
                         if call.function.name == "record_image_text" and result.get("ok"):
                             image_text_paths.append(result["path"])
                             context.metadata["image_transcription_saved"] = True

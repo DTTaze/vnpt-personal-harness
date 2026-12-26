@@ -74,7 +74,9 @@ FILE_TOOLS = [
                        "description": 'Chỉ OCR các ký tự này, ví dụ "0123456789/.-" cho vùng chứa một ngày.'},
     }),
     file_tool("view_image", "Xem trực tiếp ảnh gốc hoặc vùng cần đọc. Ưu tiên công cụ này cho bảng ảnh, "
-              "chữ mờ, số nhỏ, cột số lượng và dấu ✓/✗. Vùng cắt được phóng to, tọa độ theo ảnh gốc.", {
+              "chữ mờ, số nhỏ, cột số lượng và dấu ✓/✗. Có thể xem một trang PDF. "
+              "Vùng cắt được phóng to, tọa độ theo ảnh gốc hoặc ảnh render trang PDF.", {
+        "page": {"type": "integer", "minimum": 1, "maximum": 100_000, "description": "Số trang PDF, mặc định 1."},
         "region": REGION,
         "enhance": {"type": "boolean", "description": "Tăng tương phản khi ảnh mờ. Mặc định false."},
         "adaptive": ADAPTIVE,
@@ -84,13 +86,15 @@ SCREEN_TOOL = {
     "type": "function",
     "function": {
         "name": "view_screen",
-        "description": "Chụp màn hình X11 của nhiệm vụ và gửi ảnh để quan sát. Có thể phóng to một vùng.",
+        "description": "Chụp màn hình X11. Có thể bấm một điểm đã quan sát rồi chụp hoặc phóng to một vùng.",
         "parameters": {
             "type": "object",
             "properties": {
                 "display": {"type": "string", "minLength": 2, "maxLength": 8,
                             "description": "Giá trị DISPLAY cục bộ trong đề, ví dụ :99."},
                 "region": REGION,
+                "click": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 20_000},
+                          "minItems": 2, "maxItems": 2, "description": "[x, y] theo pixel gốc cần bấm trước khi chụp."},
                 "coordinates": {"type": "boolean", "default": True,
                                 "description": "Hiển thị thước tọa độ gốc quanh ảnh toàn màn hình."},
                 "labels": {"type": "boolean", "default": True, "description": "Trả nhãn OCR và tọa độ gốc nếu có."},

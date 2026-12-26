@@ -8,8 +8,9 @@ Harness cá nhân cho VNPT AI Hackathon 2026 Track 2. `MinimalAgent` đọc dữ
 | `read_table` | CSV, TSV, XLSX và XLSM theo hàng, cột và sheet. Hỗ trợ chọn encoding và dấu phân cách cho CSV/TSV. |
 | `read_document` | PDF theo trang và DOCX theo dòng. `max_pages` đọc theo nhóm trang PDF có lớp chữ. OCR đọc từng trang. |
 | `ocr_image` | Đọc chữ tiếng Việt và tiếng Anh trong ảnh. Có thể chọn vùng, lọc nền và giới hạn ký tự cần nhận dạng. |
-| `view_image` | Gửi ảnh hoặc vùng ảnh đã phóng to đến model VNPT, với tùy chọn tăng tương phản và lọc nền. Trajectory ghi đường dẫn và vùng đã xem. |
-| `view_screen` | Chụp màn hình X11 trong container khi đề yêu cầu thao tác bằng màn hình ảo. |
+| `view_image` | Gửi ảnh, vùng ảnh phóng to hoặc một trang PDF đến model VNPT. Trajectory ghi đường dẫn và vùng đã xem. |
+| `view_screen` | Chụp màn hình X11 trong container. Có thể bấm một điểm đã quan sát ngay trước khi chụp. |
+| `view_remote_screen` | Gộp thao tác, bấm theo nhãn OCR, tìm chữ, điền biểu mẫu và chụp ảnh giữa lô. Đọc token trong container và lưu ảnh gốc ở `/tmp` để xem lại. |
 | `record_image_text` | Ghi bản chép từ ảnh vào tệp JSON tạm trong container để dùng lại khi đối chiếu và tính toán. |
 | `read_web` | Gửi GET theo nhóm tới dịch vụ task để đọc các trang, biểu mẫu và dữ liệu JSON. `download=true` tải tệp đính kèm. Bảng, JSON đầy đủ và tệp tải về nằm trong `/tmp`. |
 | `record_rules` | Ghi quy tắc tính cho từng khóa JSON khi đề liệt kê rõ các khóa. |
@@ -45,6 +46,6 @@ Khi có trong `VNPTAI_MODELS`, V Pro được ưu tiên cho tác vụ X11, còn 
 
 Trong cùng tiến trình Harbor, các agent dùng chung bộ điều phối số lượt và token. Agent có thể chọn một model hợp lệ khác còn hạn mức, cập nhật ước tính bằng usage của gateway và chờ theo `Retry-After` khi gặp 429. Ngân sách lượt gọi tính cả các lần thử lại. Trajectory ghi model, lý do chọn model, thời gian chờ hạn mức, token và kết quả kiểm tra tệp trong container.
 
-## Chấm local nhóm Hàng hóa và kho
+## Chấm local các nhóm public
 
-Dùng phần mở rộng `track2 local` để chạy song song, chạy tuần tự với `-n 1` hoặc chấm lại artifact của job public đã có. [Cách chạy và đọc điểm local theo ground truth](local_eval/README.md)
+Dùng `track2 local` để chấm nhóm Hàng hóa và kho (`inventory`), Duyệt chi và thanh toán (`payments`), Thao tác qua desktop ảo (`desktop`) hoặc tất cả nhóm đã hỗ trợ (`all`). Có thể chạy song song, chạy tuần tự với `-n 1` và chấm lại artifact của job public đã có. [Cách chạy và đọc điểm local theo ground truth](local_eval/README.md)

@@ -1,9 +1,12 @@
-# Chấm local nhóm Hàng hóa và kho
+# Chấm local task public
 
 Chạy từ gốc repo bằng Python của môi trường Track 2. Trên Windows, chạy trong WSL có Docker và starter kit đã cài. Lệnh lấy cấu hình gateway từ `kit/.env.team` theo mặc định.
 
 ```bash
 python local_eval/track2 local run --group inventory --name inventory-final
+python local_eval/track2 local run --group payments --ak max_turns=32 -n 2 --name payments-baseline
+python local_eval/track2 local run --group desktop --ak max_turns=32 -n 2 --name desktop-baseline
+python local_eval/track2 local run --group all --ak max_turns=32 -n 2 --name public-final
 python local_eval/track2 local run --task d1.cap-nhat-gia-hang-loat.s0100 --name price-check
 python local_eval/track2 local score --group inventory \
   --job .harness-runs/local/inventory-final/jobs/public --name inventory-rescore
@@ -18,11 +21,19 @@ track2() { python "$TRACK2_LOCAL" "$@"; }
 
 `local run` mặc định chạy hai task đồng thời trong Harbor, tối đa 24 yêu cầu model mỗi task và có V Pro bổ trợ. Dùng `-n 1` để chạy tuần tự khi đối chiếu hạn mức gateway. Harness chọn model theo dạng nhiệm vụ từ `VNPTAI_MODELS`. Dùng `--model v-flash`, `--model v-swift` hoặc `--model v-pro` để thử nghiệm một model duy nhất. Có thể dùng `--kit`, `--env-file` và `--ak K=V`. Khi truyền `--ak`, hãy truyền cả các tùy chọn agent cần giữ cho lần chạy đó.
 
+Chạy các lượt đối chứng model lần lượt trên cùng key. Dùng `-n` bên trong mỗi job để các trial cùng dùng một bộ điều phối hạn mức gateway.
+
 Có thể lặp `--task` để chạy một tập con, chẳng hạn khi thử lại phần job bị ngắt. Dùng tên lượt mới và giữ cùng phiên bản mã nguồn, model và tùy chọn agent khi cần gộp điểm từ các tập bổ sung nhau.
+
+Để chạy lại với đúng mã của một lượt trước, truyền `--agent-source .harness-runs/local/<name>/agent-src/personal_harness` cùng các tùy chọn model và agent của lượt đó. Runner tạo snapshot mới từ thư mục gói này.
 
 Runner sao chép task đã chọn, giữ cấu hình và checksum phát hành, rồi chạy `track2 run` trên bản sao. Harbor thu các artifact do task public công bố sau pha agent. Bộ chấm trên host đọc các artifact khi trial tương ứng kết thúc. Ground truth mặc định ở `ground-truth/public`. Báo cáo JSON, dấu vân tay mã agent và job thử nghiệm nằm trong `.harness-runs/local/<name>/`, ở ngoài `kit/`. Khi đóng gói harness, dùng package trong `src/` và các tệp cài đặt của dự án. Công cụ `local_eval/`, ground truth và các lượt thử local nằm ngoài phần đóng gói.
 
 Điểm 1 yêu cầu snapshot ứng dụng hoàn chỉnh đúng với bản tham chiếu, đủ tệp JSON theo đề và giữ nguyên các tệp nguồn ở các task có yêu cầu đó. Các danh sách JSON được so không phụ thuộc thứ tự nhưng vẫn kiểm số lần xuất hiện. Phiếu kho được nối với các dòng hàng theo nội dung nghiệp vụ để chấp nhận ID tự sinh khác nhau. Với form desktop, bộ chấm chấp nhận số có dấu chấm ngăn nghìn và hậu tố `đ` theo đề.
+
+Nhóm `payments` đối chiếu quyết định, mã lý do, số tiền, báo cáo, nhật ký desktop và thư gửi theo artifact yêu cầu của từng họ. CSV yêu cầu đúng tiêu đề, đủ một dòng cho mỗi mã và số tiền dạng số nguyên. Thư gửi được đối chiếu theo người nhận, mã thư gốc và ba dòng nhãn. Bộ chấm giữ số lần gửi và chấp nhận thứ tự gửi, ID tự sinh và thời điểm gửi khác nhau. Với task yêu cầu giữ nguồn, bộ chấm so SHA-256 của toàn bộ cây tệp đã thu.
+
+Nhóm `desktop` kiểm tra báo cáo JSON, toàn bộ diff ứng dụng và nhật ký desktop đã thu đủ. Điểm dựa trên quyết định và mã lý do, biến động quỹ phép, yêu cầu hỗ trợ đã đóng, thư gửi đúng người nhận và mã thư gốc, tiêu đề có nội dung và các dòng nhãn tiếng Việt theo đề. Bộ chấm chấp nhận thứ tự danh sách, thứ tự gửi và các ID, thời điểm tự sinh khác nhau. Các thư trùng và thay đổi bản ghi ngoài phạm vi đều làm mất điểm.
 
 Bộ chấm kiểm số phiếu giao và các dòng hàng của phiếu nhập. Ô ghi chú tự do có thể khác giữa các lượt. Bộ chấm chấp nhận hủy phiếu nhập sai khi dòng hủy đảo đúng phiếu được lập trong lượt và có phiếu thay thế của cùng đơn, kho và phiếu giao. Với phiếu kiểm kê, quy chế cho phép lập phiếu bù, nên đối chiếu tổng điều chỉnh theo mã hàng, kho và số biên bản.
 

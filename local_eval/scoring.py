@@ -1,11 +1,13 @@
 """Read finished Harbor trials and compare only their collected artifacts."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 import hashlib
 from pathlib import Path
 
+import desktop
+import payments
 from inventory import (
     ANSWER, COUNT, DESKTOP, PRICE, SOURCE_FILES, STATE, TASKS, SnapshotError, answer,
     app_state, load_json, validate_reference_state,
@@ -21,12 +23,33 @@ def sha256(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def trial_paths(job, tasks):
-    directories = list(job.iterdir()) if job.is_dir() else []
+def job_details(job):
+    details = {'job': str(job)}
+    try:
+        details['n_concurrent_trials'] = load_json(job / 'config.json').get('n_concurrent_trials')
+        result = load_json(job / 'result.json')
+        details.update(started_at=result.get('started_at'), finished_at=result.get('finished_at'))
+    except BAD_DATA:
+        pass
+    fingerprint = job.parent.parent / 'agent-source.sha256'
+    if fingerprint.is_file():
+        details['agent_source_sha256'] = fingerprint.read_text(encoding='ascii').strip()
+    return details
+
+
+def trial_paths(job, tasks, *, reference=False):
     trials = {task: [] for task in tasks}
-    for path in sorted(directories):
-        task, separator, _ = path.name.partition('__')
-        if separator and task in trials and path.is_dir() and not path.is_symlink():
+    directories = sorted(job.iterdir()) if job.is_dir() else ()
+    for path in directories:
+        task, separator, _ = path.name.rpartition('__')
+        if not separator or not path.is_dir() or path.is_symlink():
+            continue
+        if reference or task not in trials:
+            try:
+                task = load_json(path / 'result.json')['task_name'].removeprefix('btc/')
+            except BAD_DATA:
+                continue
+        if task in trials:
             trials[task].append(path)
     return trials
 
@@ -71,9 +94,41 @@ def source_hashes(trial):
 @dataclass(frozen=True)
 class Reference:
     checksum: str
-    changes: dict
+    changes: dict | None
     answer: dict | None
     sources: dict | None
+
+
+def state_service(task):
+    if task in desktop.TASKS:
+        return 'biz'
+    if task in payments.TASKS:
+        return payments.STATE_SERVICES.get(payments.TASKS[task])
+    return 'gui' if TASKS[task] == DESKTOP else 'shop'
+
+
+def answer_path(task):
+    return payments.CSV_OUTPUT if payments.TASKS.get(task) == payments.SUPPLIER_PAYMENT else ANSWER
+
+
+def read_answer(path, task):
+    if task in desktop.TASKS:
+        return desktop.desktop_answer(path, desktop.TASKS[task])
+    if task in payments.TASKS:
+        return payments.payment_answer(path, payments.TASKS[task])
+    return answer(path, task)
+
+
+def read_state(path, task):
+    if task in desktop.TASKS:
+        return desktop.desktop_state(path, desktop.TASKS[task])
+    if task in payments.TASKS:
+        return payments.payment_state(path, payments.TASKS[task])
+    return app_state(path)
+
+
+def needs_desktop_actions(task):
+    return task in desktop.TASKS or payments.TASKS.get(task) == payments.VOUCHER_DESKTOP
 
 
 def load_reference(root, checksums, task, trial):
@@ -82,7 +137,7 @@ def load_reference(root, checksums, task, trial):
         if checksums.get(relative) != sha256(path):
             raise ValueError(f'Checksum tham chiếu không khớp cho {path.name}.')
 
-    family = TASKS[task]
+    family = TASKS.get(task) or payments.TASKS.get(task) or desktop.TASKS[task]
     result_file = trial / 'result.json'
     verify(result_file)
     result = load_json(result_file)
@@ -94,21 +149,37 @@ def load_reference(root, checksums, task, trial):
 
     verify(artifacts_path(trial, Path('manifest.json')))
     manifest = manifest_for(trial)
-    if not collected(manifest, STATE, 'gui' if family == DESKTOP else 'shop'):
-        raise ValueError('Manifest tham chiếu không xác nhận đã thu snapshot ứng dụng.')
-    path = artifacts_path(trial, STATE)
-    verify(path)
-    entries, changes = app_state(path)
-    validate_reference_state(task, entries, changes)
+    entries, changes = [], None
+    service = state_service(task)
+    if service:
+        if not collected(manifest, STATE, service):
+            raise ValueError('Manifest tham chiếu không xác nhận đã thu snapshot ứng dụng.')
+        path = artifacts_path(trial, STATE)
+        verify(path)
+        entries, changes = read_state(path, task)
+        if task in TASKS:
+            validate_reference_state(task, entries, changes)
 
     expected_answer = sources = None
     if family != DESKTOP:
-        if not collected(manifest, ANSWER.parent):
+        output = answer_path(task)
+        if not collected(manifest, output.parent):
             raise ValueError('Manifest tham chiếu không xác nhận đã thu /app/output.')
-        path = artifacts_path(trial, ANSWER)
+        path = artifacts_path(trial, output)
         verify(path)
-        expected_answer = answer(path, task)
-    if family in (PRICE, COUNT):
+        expected_answer = read_answer(path, task)
+        if task in payments.TASKS:
+            payments.validate_reference(entries, family, path)
+        elif task in desktop.TASKS:
+            desktop.validate_reference(entries, family, expected_answer)
+    if needs_desktop_actions(task):
+        if not collected(manifest, payments.ACTION_LOG, 'desktop'):
+            raise ValueError('Manifest tham chiếu không xác nhận đã thu nhật ký desktop.')
+        path = artifacts_path(trial, payments.ACTION_LOG)
+        verify(path)
+        if not payments.desktop_actions(path):
+            raise ValueError('Nhật ký desktop tham chiếu thiếu thao tác thành công.')
+    if family in (PRICE, COUNT) or family in payments.PRESERVE_SOURCES:
         if not collected(manifest, SOURCE_FILES):
             raise ValueError('Manifest tham chiếu không xác nhận đã thu /app/files.')
         source = artifacts_path(trial, SOURCE_FILES)
@@ -129,10 +200,25 @@ def metrics(result, trial):
         duration = round((datetime.fromisoformat(finished) - datetime.fromisoformat(started)).total_seconds(), 3)
     metadata = (result.get('agent_result') or {}).get('metadata') or {}
     api_errors = None
+    usage_by_model = None
+    quota_wait_ms = None
+    timeouts_by_model = None
     try:
         trajectory = load_json(trial / 'agent/trajectory.json')
         api_errors = Counter(step['extra']['error_type'] for step in trajectory['steps']
                              if step['source'] == 'system' and step.get('extra', {}).get('error_type'))
+        usage = defaultdict(Counter)
+        timeouts_by_model = Counter()
+        quota_wait_ms = 0
+        for step in trajectory['steps']:
+            extra = step.get('extra') or {}
+            quota_wait_ms += extra.get('quota_wait_ms', 0)
+            if extra.get('error_type') == 'APITimeoutError' and extra.get('model'):
+                timeouts_by_model[extra['model']] += 1
+            if step.get('model_name') and step.get('metrics'):
+                usage[step['model_name']].update({key: step['metrics'].get(key, 0) or 0
+                                                 for key in ('prompt_tokens', 'completion_tokens', 'cached_tokens')})
+        usage_by_model = {model: dict(counts) for model, counts in usage.items()}
     except BAD_DATA:
         pass
     return {
@@ -143,27 +229,35 @@ def metrics(result, trial):
         'gateway_retries': metadata.get('gateway_retries'),
         'api_errors': dict(api_errors) if api_errors is not None else None,
         'rate_limits': api_errors['RateLimitError'] if api_errors is not None else None,
+        'timeouts_by_model': dict(timeouts_by_model) if timeouts_by_model is not None else None,
+        'usage_by_model': usage_by_model,
+        'quota_wait_seconds': round(quota_wait_ms / 1000, 3) if quota_wait_ms is not None else None,
         'stop_reason': metadata.get('stop_reason'),
     }
 
 
-def compare_state(path, reference):
-    _, actual = app_state(path)
+def compare_state(path, reference, task):
+    _, actual = read_state(path, task)
     differences = {}
     for table in sorted(actual.keys() | reference.changes.keys()):
         expected_rows = reference.changes.get(table)
         actual_rows = actual.get(table)
         if expected_rows != actual_rows:
+            expected_rows = expected_rows or Counter()
+            actual_rows = actual_rows or Counter()
             differences[table] = {
-                'expected_changes': sum((expected_rows or {}).values()),
-                'actual_changes': sum((actual_rows or {}).values()),
+                'expected_changes': expected_rows.total(),
+                'actual_changes': actual_rows.total(),
+                'missing_changes': (expected_rows - actual_rows).total(),
+                'unexpected_changes': (actual_rows - expected_rows).total(),
             }
     return {'tables': differences} if differences else {}
 
 
 def compare_answer(path, reference, task):
-    actual = answer(path, task)
-    fields = [field for field in sorted(reference.answer) if reference.answer[field] != actual[field]]
+    actual = read_answer(path, task)
+    fields = [field for field in sorted(reference.answer.keys() | actual.keys())
+              if field not in reference.answer or field not in actual or reference.answer[field] != actual[field]]
     return {'fields': fields} if fields else {}
 
 
@@ -172,6 +266,10 @@ def compare_sources(trial, reference):
     files = sorted(name for name in actual.keys() | reference.sources.keys()
                    if actual.get(name) != reference.sources.get(name))
     return {'files': files} if files else {}
+
+
+def compare_actions(path):
+    return {} if payments.desktop_actions(path) else {'detail': 'Nhật ký desktop thiếu thao tác thành công.'}
 
 
 def grade_check(name, available, compare):
@@ -207,15 +305,21 @@ def grade_trial(task, reference, trial):
     except BAD_DATA as error:
         return {**record, 'status': 'evidence_missing', 'detail': str(error)}
 
-    service = 'gui' if TASKS[task] == DESKTOP else 'shop'
-    checks = [grade_check('application_state', collected(manifest, STATE, service),
-                          lambda: compare_state(artifacts_path(trial, STATE), reference))]
+    checks = []
+    if reference.changes is not None:
+        checks.append(grade_check('application_state', collected(manifest, STATE, state_service(task)),
+                                  lambda: compare_state(artifacts_path(trial, STATE), reference, task)))
     if reference.answer is not None:
-        checks.append(grade_check('answer_json', collected(manifest, ANSWER.parent),
-                                  lambda: compare_answer(artifacts_path(trial, ANSWER), reference, task)))
+        output = answer_path(task)
+        checks.append(grade_check('answer_json' if output == ANSWER else 'answer_csv',
+                                  collected(manifest, output.parent),
+                                  lambda: compare_answer(artifacts_path(trial, output), reference, task)))
     if reference.sources is not None:
         checks.append(grade_check('unchanged_source_files', collected(manifest, SOURCE_FILES),
                                   lambda: compare_sources(trial, reference)))
+    if needs_desktop_actions(task):
+        checks.append(grade_check('desktop_actions', collected(manifest, payments.ACTION_LOG, 'desktop'),
+                                  lambda: compare_actions(artifacts_path(trial, payments.ACTION_LOG))))
     statuses = {entry['status'] for entry in checks}
     status = next((item for item in ('wrong_output', 'missing_output', 'evidence_missing') if item in statuses), 'pass')
     return {**record, 'status': status, 'score': {'pass': 1, 'wrong_output': 0, 'missing_output': 0}.get(status),
@@ -223,7 +327,7 @@ def grade_trial(task, reference, trial):
 
 
 def score_jobs(jobs, ground_truth, tasks, *, latest_completed=False):
-    reference_trials = trial_paths(ground_truth / 'job', tasks)
+    reference_trials = trial_paths(ground_truth / 'job', tasks, reference=True)
     actual_trials = {task: [] for task in tasks}
     for job in dict.fromkeys(jobs):
         for task, trials in trial_paths(job, tasks).items():
@@ -268,8 +372,11 @@ def score_jobs(jobs, ground_truth, tasks, *, latest_completed=False):
         'label': SCORE_LABEL,
         'rubric_sha256': sha256(Path(__file__)),
         'inventory_rules_sha256': sha256(Path(__file__).with_name('inventory.py')),
+        'payments_rules_sha256': sha256(Path(payments.__file__)),
+        'desktop_rules_sha256': sha256(Path(desktop.__file__)),
         'ground_truth_manifest_sha256': manifest_hash,
         'jobs': [str(job) for job in jobs],
+        'job_details': [job_details(job) for job in jobs],
         'use_latest_completed_attempt': latest_completed,
         'passed': sum(row['score'] == 1 for row in rows),
         'scored': sum(row['score'] is not None for row in rows),

@@ -13,7 +13,9 @@ import subprocess
 import sys
 from uuid import uuid4
 
-from inventory import GROUP, TASKS
+import desktop
+import inventory
+import payments
 from scoring import SCORE_LABEL, score_jobs
 
 
@@ -23,6 +25,9 @@ AGENT = 'personal_harness.minimal_harness:MinimalAgent'
 DEFAULT_OPTIONS = ('max_turns=24', 'specialist_model=vnptai-hackathon-2026/v-pro')
 UPSTREAM = [sys.executable, '-m', 'track2']
 MODEL_PREFIX = 'vnptai-hackathon-2026/'
+TASKS = inventory.TASKS | payments.TASKS | desktop.TASKS
+GROUPS = {inventory.GROUP: inventory.TASKS, payments.GROUP: payments.TASKS, desktop.GROUP: desktop.TASKS,
+          'all': TASKS}
 
 
 def positive_int(value):
@@ -40,11 +45,14 @@ def configure():
     for command in (run, score):
         select = command.add_mutually_exclusive_group()
         select.add_argument('--task', choices=TASKS, metavar='TASK_ID', action='append',
-                            help='chọn một task trong nhóm inventory, có thể lặp')
-        select.add_argument('--group', choices=[GROUP], help='mặc định là inventory, gồm 16 task')
+                            help='chọn một task public được hỗ trợ, có thể lặp')
+        select.add_argument('--group', choices=GROUPS, default=inventory.GROUP,
+                            help='inventory là mặc định, all chọn mọi nhóm đã hỗ trợ')
         command.add_argument('--ground-truth', type=Path, default=REPO / 'ground-truth/public')
         command.add_argument('--name', help='tên duy nhất của lần chạy local hoặc báo cáo')
     run.add_argument('--kit', type=Path, default=REPO / 'kit')
+    run.add_argument('--agent-source', type=Path, default=REPO / 'src/personal_harness',
+                     help='thư mục gói personal_harness, có thể dùng bản mã lưu từ lượt đã chạy')
     run.add_argument('--env-file', type=Path, help='mặc định dùng .env.team trong kit')
     run.add_argument('-n', '--n-concurrent', type=positive_int, default=2,
                      help='số task chạy đồng thời, mặc định 2; dùng 1 để chạy tuần tự')
@@ -73,6 +81,9 @@ def new_run(name):
 
 def stage_run(directory, args, tasks):
     official = args.kit.resolve()
+    agent_source = args.agent_source.resolve()
+    if not (agent_source / 'minimal_harness.py').is_file() or not (agent_source / '__init__.py').is_file():
+        raise ValueError('--agent-source phải trỏ đến thư mục gói personal_harness hoàn chỉnh.')
     stage = directory / 'runner'
     stage.mkdir()
     for name in ('track2.json', 'CHECKSUMS.json', 'RELEASE'):
@@ -85,7 +96,7 @@ def stage_run(directory, args, tasks):
         shutil.copytree(source, stage / relative)
 
     snapshot = directory / 'agent-src'
-    shutil.copytree(REPO / 'src/personal_harness', snapshot / 'personal_harness',
+    shutil.copytree(agent_source, snapshot / 'personal_harness',
                     ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     digest = hashlib.sha256()
     for path in sorted(snapshot.rglob('*.py')):
@@ -161,7 +172,7 @@ def main(argv):
         return code
     parser = configure()
     args = parser.parse_args(argv[1:])
-    tasks = tuple(dict.fromkeys(args.task)) if args.task else tuple(TASKS)
+    tasks = tuple(dict.fromkeys(args.task)) if args.task else tuple(GROUPS[args.group])
     try:
         directory = new_run(args.name)
         exit_code = 0

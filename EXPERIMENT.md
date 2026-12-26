@@ -1,5 +1,173 @@
 # Thử nghiệm harness
 
+## 2026-12-26 · Desktop ảo K10–K13
+
+Baseline MinimalAgent 0.26.0 đạt **0/8**. Cả tám trial đã chấm từ artifact với `-n 2`, `max_turns=32`, V Swift do gateway cấp ban đầu và cho phép chuyển model theo hạn mức. Job mất 29 phút 47 giây, trung vị pha agent 350,1 giây, pha dài nhất 532,9 giây. SHA-256 mã agent là `53e861e7d9535a7e7375824d6f8febef945187638531d1a63021acf2f87b5dd8`. Báo cáo chấm lại nhận diện được cả hai tên thư mục K12 bị rút gọn. [Baseline score.json](.harness-runs/local/desktop-v026-baseline-rescore/score.json)
+
+| Task | Điểm baseline | Pha agent baseline (giây) | Yêu cầu baseline | Điểm chẩn đoán 0.31.0 |
+| --- | ---: | ---: | ---: | ---: |
+| `d6.duyet-nghi-phep.s0100` | 0 | 387,7 | 32 | — |
+| `d6.duyet-nghi-phep.s0102` | 0 | 532,9 | 28 | 0 |
+| `d6.han-muc-cong-no.s0100` | 0 | 312,5 | 32 | — |
+| `d6.han-muc-cong-no.s0113` | 0 | 530,7 | 28 | 0 |
+| `d5.cap-nhat-thong-tin-khach.s0100` | 0 | 281,0 | 32 | — |
+| `d5.cap-nhat-thong-tin-khach.s0102` | 0 | 397,4 | 32 | 0 |
+| `d5.chon-nha-cung-cap.s0101` | 0 | 262,6 | 32 | 0 |
+| `d5.chon-nha-cung-cap.s0103` | 0 | 197,4 | 32 | — |
+
+| Model ở baseline | Yêu cầu | Token vào và ra | Timeout |
+| --- | ---: | ---: | ---: |
+| V Flash | 103 | 1.384.715 | 1 |
+| V Swift | 100 | 1.106.688 | 5 |
+| V Pro | 45 | 598.942 | 5 |
+
+Baseline có 2 lỗi 429 và tổng 1.032,5 giây chờ cấp hạn mức, gồm các khoảng chờ đồng thời. K12 và K13 chỉ khai báo URL gốc và tệp token, khiến 0.26.0 bỏ qua công cụ desktop và không lưu được thay đổi. K10 có lỗi thiếu tọa độ, lệnh `wait` chưa hỗ trợ và HTTP 400 khi dùng `minus`. K11 `s0100` gọi 20 lượt `run_shell` và không lưu quyết định. K11 `s0113` gặp 6 timeout, với ước tính đầu vào và đầu ra khoảng 27.512–33.423 token cho các yêu cầu bị timeout. [K12](.harness-runs/local/desktop-v026-baseline/jobs/public/d5.cap-nhat-thong-tin-khach.s010__JM5JNrn/agent/trajectory.json) · [K10](.harness-runs/local/desktop-v026-baseline/jobs/public/d6.duyet-nghi-phep.s0102__W4qbhWk/agent/trajectory.json) · [K11](.harness-runs/local/desktop-v026-baseline/jobs/public/d6.han-muc-cong-no.s0113__ZLdFh2K/agent/trajectory.json)
+
+0.27.0 nhận diện mô tả desktop có URL gốc và token, giữ ảnh để đọc lại trong container, hỗ trợ lô đến 12 thao tác có chờ và chuẩn hóa phím, trả tọa độ OCR cho ảnh cắt và giảm ngữ cảnh hình ảnh đã cũ. Prompt yêu cầu kiểm chứng bản ghi, đọc lại trạng thái và ghi báo cáo sớm. Nhánh gọi gateway, lựa chọn model và giới hạn 600 giây giữ theo cấu hình baseline.
+
+Lượt chẩn đoán 0.27.0 với một biến thể mỗi nhóm đạt **0/4**, chạy `-n 2`, `max_turns=32` trong 14 phút 6 giây. K12 `s0102` có JSON đúng, hai thư và hai lượt đóng yêu cầu còn thiếu. K13 `s0101` ở lại màn hình PDF nhiều lượt. K11 `s0113` mở các đơn đã giao từ danh sách chung trong khi giao diện có liên kết tới hàng đợi duyệt. K10 `s0102` dùng nhiều lệnh shell cho từng thao tác và chưa ghi báo cáo. Tổng 128 yêu cầu, 1.756.641 token, 1 timeout V Pro, 0 lỗi 429 và 342,7 giây chờ cấp hạn mức. [Điểm chẩn đoán](.harness-runs/local/desktop-v027-diagnosis/score.json) · [K12](.harness-runs/local/desktop-v027-diagnosis/jobs/public/d5.cap-nhat-thong-tin-khach.s010__qnWJQSY/agent/trajectory.json) · [K11](.harness-runs/local/desktop-v027-diagnosis/jobs/public/d6.han-muc-cong-no.s0113__P6ymEhN/agent/trajectory.json)
+
+0.28.0 thêm thao tác quay lại và bấm theo nhãn OCR duy nhất, phát hiện màn hình giữ nguyên sau thao tác và ngăn phát lại cùng lô trên màn hình đó. Agent chọn công cụ desktop ở lượt đầu, ưu tiên hàng đợi hoặc bộ lọc phù hợp với đề và xử lý sớm từng bản ghi độc lập đã xác minh. Kiểm thử cục bộ đạt 72 ca harness và 21 ca bộ chấm. Các ca mới mô phỏng giao thức desktop HTTP, tọa độ OCR sau cắt ảnh, lần bấm lặp trong vòng gọi model và tên trial Harbor bị cắt.
+
+Ba lượt đối chứng `d5.chon-nha-cung-cap.s0101` dùng 0.28.0 cùng SHA-256 `cb67ac1c2459d1c277ff99e36610f5d484a0bdc5598525ed1383bc5a80dfeb83`, `-n 1`, `max_turns=32` và pin model riêng từng lượt. Các lượt dùng cùng bộ chấm và ground truth.
+
+| Model | Điểm | Pha agent (giây) | Yêu cầu | Token vào và ra | Chờ hạn mức (giây) | 429 | Timeout |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [V Flash](.harness-runs/local/desktop-v028-matrix-v-flash/score.json) | 0 | 350,2 | 32 | 296.430 | 88,5 | 0 | 0 |
+| [V Swift](.harness-runs/local/desktop-v028-matrix-v-swift/score.json) | 0 | 528,4 | 30 | 435.495 | 373,7 | 0 | 0 |
+| [V Pro](.harness-runs/local/desktop-v028-matrix-v-pro/score.json) | 0 | 525,5 | 25 | 327.642 | 314,9 | 0 | 0 |
+
+Container của V Flash không cài được OCR dù cùng cấu hình mã. V Swift và V Pro mở được thư và tài liệu, sau đó hết ngân sách chờ cấp hạn mức khi còn thiếu thư gửi và báo cáo. Kết quả chưa xác nhận model nào cải thiện điểm. Giữ cách chọn model mặc định để đánh giá các sửa đổi giao diện ở 0.29.0.
+
+0.29.0 chuẩn bị OCR tiếng Anh trước, sau đó nạp tiếng Việt trong thời gian còn lại. Lệnh bấm theo nhãn chấp nhận một lỗi ký tự OCR cho cụm chữ dài khi có đúng một vị trí và giữ nguyên đối chiếu chính xác với chuỗi chứa chữ số. Agent có thể chụp hai ảnh giữa lô và xem lại ảnh gốc sau đó. Với đề chỉ có dịch vụ desktop và đầu ra JSON, agent dùng công cụ desktop, lưu bản chép từ ảnh và ghi bằng `build_json`. Lượt thao tác thông thường đặt tối đa 4.096 token, dựa trên số token đầu ra quan sát được ở 0.27.0 và 0.28.0. Lượt phục hồi sau khi phản hồi bị cắt có thể dùng giới hạn 8.192. Kiểm thử đạt 75 ca harness và 21 ca bộ chấm, gồm ảnh giữa lô, giữ lại ảnh khi thao tác lỗi, sửa một ký tự OCR và định tuyến công cụ cho quy trình desktop có báo cáo JSON.
+
+0.29.0 đạt **0/4** với `-n 2` và `max_turns=32`. Bốn lượt có thao tác desktop và tệp JSON. K12 `s0102` ghi đúng báo cáo, còn trạng thái ứng dụng thiếu các thay đổi. K13 `s0101` đúng nhà cung cấp và tổng giá trị, nhưng thêm một báo giá hợp lệ vào `bi_loai` và chưa gửi thư. K10 và K11 thiếu quyết định đã lưu. Job mất 16 phút 3 giây, dùng 128 yêu cầu và 2.103.290 token, có 6 timeout, 0 lỗi 429 và 597,3 giây chờ hạn mức. [Điểm 0.29.0](.harness-runs/local/desktop-v029-diagnosis/score.json)
+
+0.30.0 giữ lại đường dẫn và nhãn tiêu đề của các ảnh desktop cũ để rút nhỏ ngữ cảnh, đồng thời loại lượt chụp trùng ở cuối lô. Công cụ trả các vị trí khớp khi nhãn trùng, cho giới hạn vùng tìm và chọn tab đã thấy theo số thứ tự. Các cụm được nhấn mạnh trong đề được đối chiếu với nhãn OCR đang hiển thị. Lượt chẩn đoán thử `max_turns=44` vì cả bốn trial 0.29.0 dừng ở mốc 32 trong khi pha agent vẫn dưới 600 giây. Khi tiến trình Harbor ngừng, K12 `s0102` và K13 `s0101` đã chấm ở 0 sau 409,0 và 357,1 giây. Hai trial K10 và K11 thiếu `result.json`. [Điểm chấm lại 0.30.0](.harness-runs/local/desktop-v030-diagnosis-rescore/score.json)
+
+0.31.0 xác thực tọa độ theo kích thước ảnh, giữ tối đa ba ảnh giữa lô, đọc OCR phần thân khi trình duyệt mở PDF và giữ những kết quả đọc quy chế gần nhất trong ngữ cảnh. 0.32.0 giữ nguyên kích thước ảnh toàn màn hình để tọa độ trùng với ảnh, đưa thêm nhãn ở giữa khung hình vào kết quả OCR, hỗ trợ tìm chữ bằng Chromium và điền các ô liên tiếp theo thứ tự Tab. Kiểm thử cục bộ đạt 80 ca harness và 21 ca bộ chấm. Các ca mới kiểm tra chuỗi phím tìm và điền, giữ tiếng Việt và xuống dòng, từ chối bấm ngoài màn hình và giới hạn vùng điều khiển khi OCR trả nhiều vị trí.
+
+0.31.0 đạt **0/4** trong 13 phút 55 giây với `-n 2` và `max_turns=44`. Bốn trial dùng đủ 44 yêu cầu, tổng 1.997.504 token và 368,5 giây chờ cấp hạn mức. Hai timeout đều trên V Flash, tổng lỗi 429 bằng 0. K12 `s0102` ghi đúng JSON. Snapshot của lượt này thiếu cả hai thư và hai lần đóng yêu cầu. K13 `s0101` trích được quy chế từ ảnh PDF nhưng bỏ sót báo giá và chưa gửi thư. [Điểm 0.31.0](.harness-runs/local/desktop-v031-diagnosis/score.json) · [K12](.harness-runs/local/desktop-v031-diagnosis/jobs/public/d5.cap-nhat-thong-tin-khach.s010__RL9nhxV/agent/trajectory.json) · [K13](.harness-runs/local/desktop-v031-diagnosis/jobs/public/d5.chon-nha-cung-cap.s0101__ArCPVFh/agent/trajectory.json)
+
+0.32.0 đạt **0/4** trong 14 phút 16 giây với cùng bốn biến thể, `-n 2` và `max_turns=44`. Job dùng 176 yêu cầu, 1.972.494 token, 322,0 giây chờ, hai timeout và 0 lỗi 429. K12 vẫn ghi đúng JSON. K10 bấm nhiều lần vào tiêu đề bảng dù hàng đúng phòng ban đã có sẵn. K13 gặp lỗi tìm mã thư sau khi thu trình duyệt, trong khi OCR đọc đúng các mã đó ở mức phóng mặc định. [Điểm 0.32.0](.harness-runs/local/desktop-v032-diagnosis/score.json) · [K10](.harness-runs/local/desktop-v032-diagnosis/jobs/public/d6.duyet-nghi-phep.s0102__3p6iazS/agent/trajectory.json) · [K13](.harness-runs/local/desktop-v032-diagnosis/jobs/public/d5.chon-nha-cung-cap.s0101__bUL7VQB/agent/trajectory.json)
+
+0.33.0 thêm `visit_links` để mở nhiều mục đã quan sát từ cùng một danh sách, chụp từng mục rồi kiểm lại nhãn danh sách trước khi mở mục tiếp theo. Khi OCR khó đọc nhãn, công cụ thử phóng to vùng tìm. Agent thấy các ô cùng hàng với nhãn khớp phạm vi đề và giữ kết quả đọc quy chế khi quay lại PDF. Lượt chẩn đoán có thể bật `desktop_trace_frames=true` để lưu một số ảnh vào thư mục log agent và đối chiếu trực quan với tọa độ trong trajectory. Kiểm thử cục bộ đạt 87 ca harness và 21 ca bộ chấm.
+
+0.34.0 đưa thao tác đọc nhiều liên kết ra công cụ `inspect_visible_links` và nhận diện chữ gạch chân màu từ điểm ảnh bên trong khung OCR. Thử trực tiếp trên ảnh đầu lượt K13 xác nhận nhận diện được liên kết mã thư và loại được tiêu đề tĩnh. Ảnh thật cũng xác nhận hai kiểu bố cục cần hướng dẫn thêm cho agent. K12 cho chỉnh trạng thái ngay ở bảng rồi bấm Lưu. K13 có form soạn nằm dưới danh sách thư. Kiểm thử cục bộ đạt 88 ca harness và 21 ca bộ chấm. [Bảng trạng thái K12](.harness-runs/local/desktop-v033-diagnosis/jobs/public/d5.cap-nhat-thong-tin-khach.s010__HfHrNV6/agent/desktop-008-01-01.png) · [Hộp thư K13](.harness-runs/local/desktop-v033-diagnosis/jobs/public/d5.chon-nha-cung-cap.s0101__UBT3jXo/agent/desktop-initial.png)
+
+0.34.0 đạt **0/4** với `-n 2` và `max_turns=56`. Job mất 18 phút 27 giây, dùng 224 yêu cầu, 2.797.765 token và 795,4 giây chờ cấp hạn mức. Có một lỗi kết nối API, 0 timeout và 0 lỗi 429. K10 `s0102` ghi đúng JSON và lưu một quyết định. Snapshot thiếu quyết định còn lại và phần cập nhật quỹ phép tương ứng. K12 `s0102` ghi đúng JSON và lưu hai thư với mã lý do sai khác mẫu. [Điểm 0.34.0](.harness-runs/local/desktop-v034-diagnosis/score.json)
+
+Ở 0.34.0, lệnh điền theo lô trên K12 `s0102` bấm trúng cột nhãn, khiến các lần Tab sau đó nhập lệch trường. 0.35.0 dùng viền và nền ô trong ảnh mới để đưa điểm bấm gần nhãn vào ô trên cùng hàng. Kiểm tra trên ảnh của trial xác nhận điểm bấm được dịch vào trường người nhận. Bản này cũng giữ bảng theo dõi theo mã qua các lượt model và gợi ý liên kết đang thấy khi nhiều lần bấm chưa chuyển trang. [Ảnh biểu mẫu sau lần điền lệch](.harness-runs/local/desktop-v034-diagnosis/jobs/public/d5.cap-nhat-thong-tin-khach.s010__NwWsvfm/agent/desktop-028-01-01.png)
+
+K12 `s0102` đã lưu hai thư đúng người nhận và mã thư gốc ở 0.34.0, nhưng dùng `Không` thay cho mã `KHONG` và chưa đóng hai phiếu. 0.35.0 đọc danh sách mã được khai báo trong dòng mẫu của đề và báo lỗi trước khi nhập nếu nội dung dùng mã ngoài danh sách. Ở K11 `s0113`, agent đã đóng tab ban đầu trong khi PDF vẫn mở. Công cụ mới có thể mở lại trang làm việc nếu hai lần OCR thanh địa chỉ ban đầu cho cùng URL nội bộ hợp lệ. Bộ nhận diện liên kết cũng giữ nhãn điều hướng đầu trang và hỗ trợ nét gạch chân đứt đoạn. Kiểm tra ảnh thật đã nhận diện được hai liên kết điều hướng ở K11. Kiểm thử cục bộ đạt 97 ca harness và 21 ca bộ chấm. [Trial K12](.harness-runs/local/desktop-v034-diagnosis/jobs/public/d5.cap-nhat-thong-tin-khach.s010__NwWsvfm/) · [Màn hình ban đầu K11](.harness-runs/local/desktop-v034-diagnosis/jobs/public/d6.han-muc-cong-no.s0113__nLtAgqA/agent/desktop-initial.png)
+
+Trong 0.35.0, K12 `s0102` lưu đúng hai lượt đóng phiếu. Bộ chấm ghi 0 vì thiếu cả hai thư gửi và JSON. Trajectory cho thấy công cụ chọn mã từ chú thích toàn trang hai lần. Phím chọn theo ký tự trong menu và nút lưu có số lượng thay đổi đã cập nhật đúng trạng thái trước khi pha agent dừng vì hạn mức. K13 `s0101` đọc nhiều thư trong một lô, nhưng ghi chép quy chế dài 514 ký tự bị từ chối và một lần bấm thanh tác vụ thu nhỏ trình duyệt. Yêu cầu cuối gặp timeout nên trial K13 có trạng thái `run_error`. [Trajectory K12](.harness-runs/local/desktop-v035-diagnosis/jobs/public/d5.cap-nhat-thong-tin-khach.s010__dgxvUUq/agent/trajectory.json) · [Ảnh trình duyệt thu nhỏ K13](.harness-runs/local/desktop-v035-diagnosis/jobs/public/d5.chon-nha-cung-cap.s0101__bgXbD72/agent/desktop-028-01-01.png)
+
+0.35.0 hoàn tất trong 18 phút 57 giây với `-n 2` và `max_turns=56`. Hai trial có điểm 0 và hai trial không có điểm vì timeout ở yêu cầu cuối. K10 `s0102` cũng thu nhỏ trình duyệt sau khi bấm trên thanh tác vụ, rồi kết thúc khi chưa lưu quyết định hoặc JSON. K11 `s0113` gọi sai trường `values` cho mã chọn và nhiều lần bấm nhãn cạnh ô chọn. Cả job dùng 209 yêu cầu, 2.885.280 token, 704,9 giây chờ hạn mức, 3 timeout và 0 lỗi 429. Hai timeout trên V Swift và một trên V Flash. [Điểm 0.35.0](.harness-runs/local/desktop-v035-diagnosis/score.json) · [K10](.harness-runs/local/desktop-v035-diagnosis/jobs/public/d6.duyet-nghi-phep.s0102__HXXmYEq/agent/trajectory.json) · [K11](.harness-runs/local/desktop-v035-diagnosis/jobs/public/d6.han-muc-cong-no.s0113__a8XPvsY/agent/trajectory.json)
+
+0.36.0 giới hạn tìm lựa chọn quanh ô đang mở, thêm bấm riêng liên kết gạch chân, nhận diện thanh tác vụ và kiểm tra cửa sổ trình duyệt trước khi đưa địa chỉ ban đầu vào thanh địa chỉ. Bảng theo dõi giữ tối đa 900 ký tự dữ kiện mỗi mục và trả lỗi kèm tên trường cùng giới hạn. Khi gateway hết số lượt thử sau khi đã thấy desktop, agent vẫn trả trajectory và để Harbor thu trạng thái lưu. OCR xác nhận đúng URL trên bốn ảnh ban đầu và từ chối ảnh đã thu nhỏ trình duyệt. Thử điểm ảnh nhận đúng ranh giới thanh tác vụ trên ba ảnh thật và dịch điểm bấm K11 từ nhãn x=303 vào ô chọn x=334 trên cùng hàng. Kiểm thử đạt 105 ca harness và 21 ca bộ chấm, gồm mã trùng ở chú thích, nhãn trùng menu, khôi phục trình duyệt và thu trạng thái sau timeout. [Ảnh đầu lượt K11](.harness-runs/local/desktop-v035-diagnosis/jobs/public/d6.han-muc-cong-no.s0113__a8XPvsY/agent/desktop-initial.png)
+
+Trajectory 0.36.0 xác nhận công cụ đọc được địa chỉ ban đầu ở K12 và K13 và lưu được ghi chép quy chế 515 ký tự. Agent vẫn mở lại các thư có dữ kiện đã xuất hiện trong OCR. 0.37.0 giữ nhãn liên kết, đường dẫn và OCR của từng ảnh giữa lô trong ngân sách ngữ cảnh hiện có. Khi OCR bỏ sót tiêu đề danh sách sau khi quay về, công cụ tìm lại liên kết vừa mở gần vị trí ban đầu để xác nhận. Các trường ghi chép tùy chọn để trống được bỏ qua, giúp giữ dữ kiện của các mục còn lại. Runner local nhận `--agent-source` để tái lập từ gói mã đã lưu. [K12](.harness-runs/local/desktop-v036-diagnosis/jobs/public/d5.cap-nhat-thong-tin-khach.s010__eG4hmca/agent/trajectory.json) · [K13](.harness-runs/local/desktop-v036-diagnosis/jobs/public/d5.chon-nha-cung-cap.s0101__fEgY3rj/agent/trajectory.json)
+
+Các báo cáo từ baseline chấm lại đến 0.35.0 đối chiếu cùng SHA-256 manifest ground truth `69a0ad33dc15c41d64bec0cea94f45cfd93f3313d2d837a0946c6be7edb05a68`, bộ chấm `ac8f7ae9fb4709389d3507bf615a39274a58e6e4ae380644e59ea06ba02c9ec7` và quy tắc desktop `a0fe459fb402c4ecccf217db8815d70e645e34d1525a20c0591b0f0a83c6f514`.
+
+Tại mốc đóng gói, 0.36.0 đạt 0/4 và 0.37.0 đạt 0/2. Lượt 0.37.0 chạy tuần tự với `-n 1`, `max_turns=56` và `desktop_trace_frames=true`. Hai trial dùng 112 yêu cầu, chờ hạn mức tổng cộng 7,3 giây và gặp một timeout. Pha agent của K12 `s0102` mất 344,5 giây, K13 `s0101` mất 403,2 giây. Chưa có kết quả đủ tám task trên cùng bản mã. [Điểm 0.36.0](.harness-runs/local/desktop-v036-diagnosis/score.json) · [Điểm 0.37.0](.harness-runs/local/desktop-v037-mail-diagnosis/score.json)
+
+Từ gốc repo trong WSL dùng Python của Track 2. `--agent-source` chọn gói mã đã lưu, còn `local score` chấm lại artifact đã thu. Cả hai lệnh chọn cùng tám task.
+
+```bash
+tasks=(
+  --task d6.duyet-nghi-phep.s0100 --task d6.duyet-nghi-phep.s0102
+  --task d6.han-muc-cong-no.s0100 --task d6.han-muc-cong-no.s0113
+  --task d5.cap-nhat-thong-tin-khach.s0100 --task d5.cap-nhat-thong-tin-khach.s0102
+  --task d5.chon-nha-cung-cap.s0101 --task d5.chon-nha-cung-cap.s0103
+)
+python local_eval/track2 local run -n 2 --ak max_turns=32 --name desktop-baseline-repro \
+  --agent-source .harness-runs/local/desktop-v026-baseline/agent-src/personal_harness "${tasks[@]}"
+python local_eval/track2 local score --job .harness-runs/local/desktop-v026-baseline/jobs/public \
+  --name desktop-baseline-rescore-repro "${tasks[@]}"
+```
+
+Với mã nguồn 0.28.0, lặp đối chứng từng model.
+
+```bash
+for model in v-flash v-swift v-pro; do
+  python local_eval/track2 local run -n 1 --ak max_turns=32 --model "$model" \
+    --agent-source .harness-runs/local/desktop-v028-matrix-v-swift/agent-src/personal_harness \
+    --task d5.chon-nha-cung-cap.s0101 --name "desktop-matrix-$model-repro"
+done
+```
+
+Lượt chẩn đoán 0.31.0 dùng một biến thể mỗi nhóm và giới hạn 44 yêu cầu.
+
+```bash
+python local_eval/track2 local run -n 2 --ak max_turns=44 --name desktop-v031-diagnosis-repro \
+  --agent-source .harness-runs/local/desktop-v031-diagnosis/agent-src/personal_harness \
+  --task d6.duyet-nghi-phep.s0102 --task d6.han-muc-cong-no.s0113 \
+  --task d5.cap-nhat-thong-tin-khach.s0102 --task d5.chon-nha-cung-cap.s0101
+```
+
+Lượt chẩn đoán từ 0.34.0 dùng bốn biến thể với log ảnh và 56 lượt model tối đa. Để tái lập 0.36.0, dùng mã nguồn lưu cùng lượt chạy.
+
+```bash
+python local_eval/track2 local run -n 2 --ak max_turns=56 --ak desktop_trace_frames=true \
+  --name desktop-v036-diagnosis-repro \
+  --agent-source .harness-runs/local/desktop-v036-diagnosis/agent-src/personal_harness \
+  --task d6.duyet-nghi-phep.s0102 --task d6.han-muc-cong-no.s0113 \
+  --task d5.cap-nhat-thong-tin-khach.s0102 --task d5.chon-nha-cung-cap.s0101
+```
+
+## 2026-12-26 · Baseline nhóm Duyệt chi và thanh toán
+
+MinimalAgent 0.24.0 đạt **5/15 task** ở nhóm `payments`. Job chấm đủ 15 task với `-n 2` và `max_turns=32`. Mã agent có SHA-256 `8518373ca81e302e93d44afba3b56d169cc0efd30ad4ac9b4852b0dd9575494b`, trùng bản nhóm `inventory` đạt **16/16**. Bộ chấm cập nhật xác nhận lại cả 16 artifact đã đạt điểm của nhóm `inventory`. [Baseline nhóm 2](.harness-runs/local/payments-v024-baseline-verified/score.json) · [Baseline nhóm 1 chấm lại](.harness-runs/local/inventory-v024-baseline-rubric-final/score.json)
+
+| Task | Điểm baseline | Pha agent (giây) |
+| --- | ---: | ---: |
+| `d1.duyet-phieu-chi-gui.s0104` | 0 | 195,1 |
+| `d1.duyet-phieu-chi-gui.s0105` | 0 | 250,0 |
+| `d1.duyet-phieu-chi-gui.s0116` | 0 | 228,4 |
+| `d2.duyet-chi-quy.s0100` | 0 | 277,3 |
+| `d2.duyet-chi-quy.s0101` | 0 | 459,9 |
+| `d2.duyet-thanh-toan-ncc.s0100` | 1 | 87,7 |
+| `d2.duyet-thanh-toan-ncc.s0101` | 1 | 99,7 |
+| `d2.duyet-thanh-toan-ncc.s0102` | 1 | 124,4 |
+| `d5.doi-chieu-ba-ben.s0100` | 0 | 533,2 |
+| `d5.doi-chieu-ba-ben.s0101` | 0 | 534,0 |
+| `d5.doi-chieu-ba-ben.s0102` | 0 | 531,6 |
+| `d6.cong-tac-phi.s0100` | 1 | 299,3 |
+| `d6.cong-tac-phi.s0101` | 1 | 218,0 |
+| `d6.cong-tac-phi.s0102` | 0 | 318,1 |
+| `d6.cong-tac-phi.s0103` | 0 | 339,2 |
+
+Job mất 42 phút 44 giây. Trung vị pha agent là 277,3 giây, pha dài nhất là 534,0 giây. Cửa sổ 60 giây theo thời điểm cấp hạn mức đạt đỉnh 20 yêu cầu và 162.028 token được gateway báo lại. Tổng thời gian chờ hạn mức của các trial là 2.200,5 giây, gồm các khoảng chờ đồng thời.
+
+| Model trong luồng hỗn hợp | Yêu cầu | Token đầu vào và đầu ra | Timeout yêu cầu | Lỗi 429 |
+| --- | ---: | ---: | ---: | ---: |
+| V Flash | 157 | 2.399.676 | 3 | 0 |
+| V Swift | 131 | 1.829.129 | 3 | 0 |
+| V Pro | 82 | 1.313.137 | 0 | 0 |
+
+- Cả ba lượt desktop từ xa dùng hết 32 yêu cầu khi vẫn thiếu quyết định và báo cáo. Trajectory ghi nhiều lần gọi sai trường JSON của dịch vụ desktop. [Trajectory s0104](.harness-runs/local/payments-v024-baseline/jobs/public/d1.duyet-phieu-chi-gui.s0104__maHN4LK/agent/trajectory.json)
+- X11 `s0101` tạo báo cáo và lưu hai trong năm quyết định. Bản ghi số tiền đã duyệt và mã lý do trên ứng dụng được kiểm riêng với báo cáo. [Trajectory s0101](.harness-runs/local/payments-v024-baseline/jobs/public/d2.duyet-chi-quy.s0101__pGZYLaQ/agent/trajectory.json)
+- Ba lượt đối chiếu ba bên chưa lưu phê duyệt. `s0101` sinh thêm tám ảnh khi chạy lệnh chuyển PDF trong cây thư mục nguồn. [Trajectory s0101](.harness-runs/local/payments-v024-baseline/jobs/public/d5.doi-chieu-ba-ben.s0101__A5bLzQE/agent/trajectory.json)
+- Công tác phí `s0102` có báo cáo đúng nhưng một số tiền trong ứng dụng cao hơn tham chiếu 50.000 đồng. Bộ chấm xác nhận JSON đạt và trạng thái ứng dụng sai. [Trajectory s0102](.harness-runs/local/payments-v024-baseline/jobs/public/d6.cong-tac-phi.s0102__U3gRucL/agent/trajectory.json)
+
+### Đối chứng trên 0.25.0
+
+Lượt năm task dùng hai trial đồng thời và tối đa 32 yêu cầu. Thay đổi gồm công cụ thao tác và chụp màn hình, xem một trang PDF qua tệp tạm và nhận diện quyết định duyệt trên dịch vụ có phiên đăng nhập. [Kết quả](.harness-runs/local/payments-v025-diagnosis/score.json)
+
+| Task | 0.24.0 | 0.25.0 | Pha agent 0.25.0 (giây) |
+| --- | ---: | ---: | ---: |
+| `d1.duyet-phieu-chi-gui.s0104` | 0 | 0 | 275,0 |
+| `d2.duyet-chi-quy.s0101` | 0 | 0 | 388,2 |
+| `d4.doi-chieu-nhap-kho.s0100` | 1 | 1 | 114,3 |
+| `d5.doi-chieu-ba-ben.s0101` | 0 | 0 | 530,8 |
+| `d6.cong-tac-phi.s0102` | 0 | 1 | 516,3 |
+
+Ở công tác phí `s0102`, hai khoản được duyệt đã được đọc lại với đúng số tiền 5.100.000 và 5.850.000 đồng. Ở duyệt chi quỹ `s0101`, cả năm quyết định đã lưu và báo cáo đúng. Ba mã từ chối bị lưu theo lựa chọn cũ của menu. Công cụ desktop từ xa gửi đúng cấu trúc thao tác nhưng chưa có nhãn OCR, và trial hết lượt khi dò tọa độ. [Trajectory công tác phí](.harness-runs/local/payments-v025-diagnosis/jobs/public/d6.cong-tac-phi.s0102__GWYtnWE/agent/trajectory.json) · [Trajectory duyệt chi quỹ](.harness-runs/local/payments-v025-diagnosis/jobs/public/d2.duyet-chi-quy.s0101__xuaDJeH/agent/trajectory.json)
+
+Trong lượt đối chiếu ba bên, một yêu cầu giữ 46.355 ký tự kết quả công cụ do ba phản hồi mới nhất được giữ nguyên. Agent phải chờ hạn mức 49,1 giây trước lượt ghi báo cáo và hết ngân sách gateway trước lượt kiểm tra tiếp theo. 0.26.0 có thể rút gọn cả phản hồi mới quá dài, giữ đường dẫn tệp đã lưu và duy trì cặp lời gọi với phản hồi. Bản này cũng thử chuẩn bị OCR khi mở desktop từ xa và yêu cầu đọc lại giá trị đã chọn trước khi lưu quyết định. [Trajectory đối chiếu](.harness-runs/local/payments-v025-diagnosis/jobs/public/d5.doi-chieu-ba-ben.s0101__hNGDYsU/agent/trajectory.json)
+
 ## 2026-12-25 · Baseline public nhóm Hàng hóa và kho
 
 MinimalAgent 0.16.0 đạt **1 điểm local ở 3/16 task**. Có 12 task sai hoặc thiếu đầu ra. Task nhập kho `s0105` gặp `APITimeoutError` ở cả hai lượt và chưa có điểm. Baseline dùng lại chín lượt đã lưu có cùng phiên bản agent, checksum task, cấu hình V Swift và V Pro bổ trợ, tối đa 24 yêu cầu model và một task mỗi lần. Bảy task còn lại chạy bằng snapshot mã 0.16.0. [Điểm local theo ground truth](.harness-runs/local/inventory-baseline-v016-parallel-eval/score.json)

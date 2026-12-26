@@ -7,6 +7,7 @@ from pathlib import PurePosixPath
 
 from .container_reader import EXCEL_DEPENDENCIES, exec_in_container
 from .file_tools import FILE_TOOL_PARAMETERS, FILE_TOOLS, run_file_tool
+from .remote_desktop import run_remote_screen
 from .web_reader import WEB_READER_PROGRAM
 
 
@@ -395,7 +396,7 @@ def rules_tool_for(keys):
 
 
 async def run_tool(environment, function, *, expected_outputs=(), json_outputs=(), json_requirements=None,
-                   web_helper="", web_sources=None):
+                   web_helper="", web_sources=None, remote_desktop=None):
     try:
         arguments = json.loads(function.arguments)
     except (TypeError, ValueError):
@@ -404,6 +405,8 @@ async def run_tool(environment, function, *, expected_outputs=(), json_outputs=(
         return {}, {"ok": False, "error": "invalid_arguments", "message": "Tham số phải là đối tượng JSON hợp lệ."}
     if function.name == "run_shell":
         return arguments, await run_shell(environment, arguments)
+    if function.name == "view_remote_screen" and remote_desktop:
+        return arguments, await run_remote_screen(environment, remote_desktop, arguments)
     if function.name == "record_image_text":
         sources = arguments.get("sources")
         if (set(arguments) != {"sources"} or not isinstance(sources, list) or not 1 <= len(sources) <= 4

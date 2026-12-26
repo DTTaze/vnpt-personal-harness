@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
@@ -230,7 +231,7 @@ def read_docx(path):
     return lines
 
 
-def ensure_ocr(language):
+def ensure_ocr(language, *, update_timeout=28, install_timeout=34):
     if shutil.which('tesseract'):
         installed = set(execute(['tesseract', '--list-langs']).splitlines())
         if set(language.split('+')) <= installed:
@@ -240,12 +241,13 @@ def ensure_ocr(language):
     apt = ['apt-get', '-o', 'Acquire::Retries=0', '-o', 'Acquire::http::Timeout=8',
            '-o', 'Acquire::https::Timeout=8', '-o', 'DPkg::Lock::Timeout=5']
     if not any(Path('/var/lib/apt/lists').glob('*Packages*')):
-        execute([*apt, 'update', '-qq'], timeout=28, purpose='dependency_unavailable')
+        execute([*apt, 'update', '-qq'], timeout=update_timeout, purpose='dependency_unavailable')
     packages = ['tesseract-ocr', *(f'tesseract-ocr-{lang}' for lang in language.split('+'))]
-    execute([*apt, 'install', '-y', '--no-install-recommends', *packages], timeout=34, purpose='dependency_unavailable')
+    execute([*apt, 'install', '-y', '--no-install-recommends', *packages], timeout=install_timeout,
+            purpose='dependency_unavailable')
 
 
-def image_text(path, language, psm, region=None, *, adaptive=False, characters=None):
+def image_text(path, language, psm, region=None, *, adaptive=False, characters=None, timeout=25):
     image_format = IMAGE_FORMATS.get(path.suffix.lower())
     if image_format is None:
         raise ReadError('unsupported_format', 'ocr_image hỗ trợ PNG, JPEG, TIFF, BMP và WebP.')
@@ -254,7 +256,7 @@ def image_text(path, language, psm, region=None, *, adaptive=False, characters=N
     if characters:
         command.extend(['-c', f'tessedit_char_whitelist={characters}'])
     if region is None and not adaptive:
-        return execute(command, timeout=25)
+        return execute(command, timeout=timeout)
     with tempfile.TemporaryDirectory(prefix='vnpt-ocr-', dir='/tmp') as temporary:
         crop = Path(temporary) / 'crop.png'
         render = ['convert', f'{image_format}:-[0]']
@@ -266,7 +268,7 @@ def image_text(path, language, psm, region=None, *, adaptive=False, characters=N
             render.extend(['-colorspace', 'Gray', '-lat', '31x31+3%'])
         execute([*render, str(crop)], timeout=10, stdin=path.read_bytes())
         command[1] = str(crop)
-        return execute(command, timeout=25)
+        return execute(command, timeout=timeout)
 
 
 def ocr_image(path, *, language='vie+eng', psm=3, region=None, adaptive=False, characters=None,
@@ -280,10 +282,25 @@ def display_geometry(width, height, *, zoom):
     return f'{max(1, round(width * scale))}x{max(1, round(height * scale))}'
 
 
-def view_image(path, *, region=None, enhance=False, adaptive=False):
+def render_pdf_page(path, page, prefix):
+    execute(['pdftoppm', '-f', str(page), '-l', str(page), '-singlefile', '-r', '180', '-png',
+             str(path), str(prefix)])
+    result = prefix.with_suffix('.png')
+    if not result.is_file():
+        raise ReadError('page_out_of_range', 'Không có ảnh cho trang PDF được yêu cầu.')
+    return result
+
+
+def view_image(path, *, region=None, enhance=False, adaptive=False, page=1):
+    if path.suffix.lower() == '.pdf':
+        with tempfile.TemporaryDirectory(prefix='vnpt-render-', dir='/tmp') as temporary:
+            image = render_pdf_page(path, page, Path(temporary) / 'page')
+            return {'page': page, **view_image(image, region=region, enhance=enhance, adaptive=adaptive)}
+    if page != 1:
+        raise ReadError('invalid_arguments', 'Chỉ định số trang khi xem PDF.')
     image_format = IMAGE_FORMATS.get(path.suffix.lower())
     if image_format is None:
-        raise ReadError('unsupported_format', 'view_image hỗ trợ PNG, JPEG, TIFF, BMP và WebP.')
+        raise ReadError('unsupported_format', 'view_image hỗ trợ PDF, PNG, JPEG, TIFF, BMP và WebP.')
     converter = shutil.which('magick') or shutil.which('convert')
     if converter is None:
         raise ReadError('dependency_unavailable', 'Cần ImageMagick để chuẩn bị ảnh.')
@@ -345,7 +362,24 @@ def add_screen_rulers(path, destination, width, height):
              '-strokewidth', '0.4', '-draw', ' '.join(ticks), str(destination)], timeout=10)
 
 
-def screen_label_positions(tsv):
+def screen_tokens(text):
+    ascii_text = ''.join(char for char in unicodedata.normalize('NFD', text.casefold())
+                         if not unicodedata.combining(char)).replace('đ', 'd')
+    return re.findall(r'[^\W_]+', ascii_text)
+
+
+def single_character_error(observed, expected):
+    if len(observed) == len(expected):
+        return sum(left != right for left, right in zip(observed, expected)) == 1
+    if abs(len(observed) - len(expected)) != 1:
+        return False
+    short, long = sorted((observed, expected), key=len)
+    index = next((index for index, char in enumerate(short) if long[index] != char), len(short))
+    return short[index:] == long[index + 1:]
+
+
+def screen_label_positions(tsv, query=None, *, allow_ocr_typo=False, max_labels=48, search_region=None,
+                           include_bounds=False):
     lines = {}
     for row in csv.DictReader(tsv.splitlines(), delimiter='\t'):
         word = row.get('text')
@@ -355,20 +389,219 @@ def screen_label_positions(tsv):
         x, y, width, height = (int(row[field]) for field in ('left', 'top', 'width', 'height'))
         lines.setdefault(key, []).append((word.strip(), x, y, x + width, y + height))
     labels = []
+    near_labels = []
+    wanted = screen_tokens(query) if query is not None else None
+    term = ' '.join(wanted or ())
+    allow_ocr_typo = (allow_ocr_typo and (len(term) >= 16 or len(term) >= 12 and len(wanted or ()) >= 2)
+                      and not any(char.isdigit() for char in term))
     for words in lines.values():
-        x0 = min(word[1] for word in words)
-        y0 = min(word[2] for word in words)
-        x1 = max(word[3] for word in words)
-        y1 = max(word[4] for word in words)
-        labels.append({'text': ' '.join(word[0] for word in words)[:140],
-                       'center': [(x0 + x1) // 2, (y0 + y1) // 2]})
-    if len(labels) > 48:
+        matches = [(words, labels)]
+        if query is not None:
+            matches = []
+            located = [(token, word) for word in words for token in screen_tokens(word[0])]
+            if wanted:
+                for index in range(len(located) - len(wanted) + 1):
+                    window = located[index:index + len(wanted)]
+                    observed = ' '.join(token for token, _ in window)
+                    if observed == term:
+                        matches.append((list(dict.fromkeys(word for _, word in window)), labels))
+                    elif allow_ocr_typo and single_character_error(observed, term):
+                        matches.append((list(dict.fromkeys(word for _, word in window)), near_labels))
+        for match, output in matches:
+            x0 = min(word[1] for word in match)
+            y0 = min(word[2] for word in match)
+            x1 = max(word[3] for word in match)
+            y1 = max(word[4] for word in match)
+            center = [(x0 + x1) // 2, (y0 + y1) // 2]
+            if search_region:
+                x, y, width, height = search_region
+                if not (x <= center[0] < x + width and y <= center[1] < y + height):
+                    continue
+            label = {'text': ' '.join(word[0] for word in match)[:140], 'center': center}
+            if include_bounds:
+                label['bounds'] = [x0, y0, x1, y1]
+            output.append(label)
+    if query is not None:
+        return labels or near_labels
+    if max_labels is not None and len(labels) > max_labels:
         labels.sort(key=lambda label: label['center'][1])
-        return labels[:32] + labels[-16:]
+        if max_labels == 48:
+            return labels[:32] + labels[-16:]
+        return sample_desktop_labels(labels, max_labels)
     return labels
 
 
-def view_screen(display, *, region=None, coordinates=True, labels=True, prepare_ocr=False):
+def sample_desktop_labels(labels, limit):
+    ordered = sorted(labels, key=lambda label: label['center'][1])
+    if len(ordered) <= limit:
+        return ordered
+    top = min(46, limit * 2 // 3)
+    rest = limit - top
+    sampled = [ordered[top + index * (len(ordered) - top - 1) // max(1, rest - 1)] for index in range(rest)]
+    return ordered[:top] + sampled
+
+
+def underlined_links(rgb, width, height, labels):
+    link_labels = []
+    for label in labels:
+        x0, y0, x1, y1 = label['bounds']
+        span = x1 - x0
+        minimum_run = max(6, span * 3 // 5)
+        for y in range(max(y0, label['center'][1] + 1, 0), min(y1 + 5, height)):
+            run = 0
+            longest = 0
+            coverage = 0
+            for x in range(max(x0, 0), min(x1, width)):
+                offset = 3 * (y * width + x)
+                red, green, blue = rgb[offset:offset + 3]
+                if blue >= 110 and blue - green >= 32 and (blue - red >= 30 or red - green >= 25):
+                    run += 1
+                    coverage += 1
+                    longest = max(longest, run)
+                else:
+                    run = 0
+                if run >= minimum_run:
+                    break
+            if run >= minimum_run or coverage * 4 >= span * 3 and longest >= max(6, span // 8):
+                link_labels.append({key: label[key] for key in ('text', 'center')})
+                break
+    return link_labels[:24]
+
+
+def desktop_panel_top(rgb, width, height):
+    """Recognize a bottom desktop panel with a border and colorful launcher icons."""
+    if width < 360 or height < 200:
+        return None
+
+    def pixel(x, y):
+        offset = 3 * (y * width + x)
+        return rgb[offset:offset + 3]
+
+    probes = (width // 2, width * 2 // 3, width * 3 // 4, width - 12)
+    background = pixel(probes[0], height - 3)
+    if min(background) < 225 or max(background) - min(background) > 12:
+        return None
+    for top in range(height - 52, height - 18):
+        border = pixel(probes[0], top)
+        if max(border) - min(border) > 25 or not 25 <= sum(background) // 3 - sum(border) // 3 <= 110:
+            continue
+        if any(pixel(x, top) != border for x in probes):
+            continue
+        if any(pixel(x, row) != background for x in probes for row in (top + 1, height - 10, height - 3)):
+            continue
+        icons = [pixel(x, row) for x in range(4, 85, 5) for row in range(top + 5, height - 4, 4)]
+        if sum(max(color) - min(color) > 75 for color in icons) >= 8:
+            return top
+    return None
+
+
+def nearby_text_field(rgb, width, height, x, y, *, native_select=False):
+    """Find a light input with a visible border at the requested row."""
+    def pixel(px, py):
+        start = 3 * (py * width + px)
+        return rgb[start:start + 3]
+
+    def border(color):
+        red, green, blue = color
+        return (min(color) >= 105 and (110 if native_select else 150) <= (red + green + blue) / 3 <= 230
+                and max(color) - min(color) <= 95 and red <= blue + 20)
+
+    left, right = max(1, x - 100), min(width - 1, x + 240)
+    upper, lower = max(1, y - 34), min(height - 1, y + 35)
+    edges = []
+    for row in range(upper, lower):
+        start = None
+        for col in range(left, right + 1):
+            color = pixel(col, row)
+            if col < right and border(color):
+                start = col if start is None else start
+            elif start is not None:
+                if col - start >= (40 if native_select else 60):
+                    edges.append((row, start, col - 1))
+                start = None
+
+    candidates = []
+    for top, x0, x1 in edges:
+        if top >= y or not x - 24 <= x0 <= x + 72:
+            continue
+        for bottom, bx0, bx1 in edges:
+            if not y < bottom or not 15 <= bottom - top <= 58 or abs(bx0 - x0) > 3 or abs(bx1 - x1) > 5:
+                continue
+            if not all(border(pixel(x0, row)) or border(pixel(x0 - 1, row))
+                       for row in (top + 4, (top + bottom) // 2, bottom - 4)):
+                continue
+            middle = (top + bottom) // 2
+            if native_select:
+                marks = (pixel(px, py) for px in range(x1 - 13, x1 - 2) for py in range(middle - 3, middle + 4))
+                if sum(max(color) < 100 for color in marks) < 4:
+                    continue
+            sample_x = (x0 + 6, (x0 + x1) // 2, x1 - 5) if native_select else (x0 + 6, x0 + 26, x0 + 53)
+            sample = [pixel(px, py) for px in sample_x for py in (top + 3, bottom - 3)]
+            if sum(min(color) >= 238 for color in sample) < 5:
+                continue
+            if x0 + 2 < x < x1 - 2:
+                return None
+            candidates.append((top, x0, bottom))
+    if not candidates:
+        return None
+    top, x0, bottom = min(candidates, key=lambda box: (abs(box[1] - x), box[2] - box[0]))
+    return [x0 + 12, (top + bottom) // 2]
+
+
+def screen_image(path, *, region, coordinates, labels, label_language='eng', crop_labels=False, max_labels=48,
+                 mark_links=False):
+    image = view_image(path, region=region)
+    if labels and (region is None or crop_labels) and shutil.which('tesseract'):
+        try:
+            source = 'stdin' if region else str(path)
+            bitmap = base64.b64decode(image['image_base64']) if region else None
+            tsv = execute(['tesseract', source, 'stdout', '-l', label_language, '--psm', '11', 'tsv'],
+                          timeout=10, stdin=bitmap)
+            inspect_links = mark_links and region is None
+            positions = screen_label_positions(tsv, max_labels=None if inspect_links else max_labels,
+                                               include_bounds=inspect_links)
+            if region:
+                x, y, width, height = region
+                scaled_width, scaled_height = map(int, display_geometry(width, height, zoom=3).split('x'))
+                for label in positions:
+                    cx, cy = label['center']
+                    label['center'] = [x + cx * width // scaled_width, y + cy * height // scaled_height]
+            if inspect_links:
+                width, height = image['size']
+                converter = shutil.which('magick') or shutil.which('convert')
+                if converter and 0 < width * height <= 3_000_000:
+                    try:
+                        rgb = subprocess.run([converter, str(path), '-background', 'white', '-alpha', 'remove',
+                                              '-colorspace', 'sRGB', '-depth', '8', 'rgb:-'],
+                                             capture_output=True, timeout=3, check=False)
+                        if not rgb.returncode and len(rgb.stdout) == 3 * width * height:
+                            clickable = sorted((label for label in positions if label['center'][1] >= 85),
+                                               key=lambda label: label['center'][1])
+                            image['link_labels'] = underlined_links(rgb.stdout, width, height, clickable)
+                            if (panel := desktop_panel_top(rgb.stdout, width, height)) is not None:
+                                image['taskbar_top'] = panel
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+                for label in positions:
+                    label.pop('bounds')
+                positions = sample_desktop_labels(positions, max_labels)
+            image['labels'] = positions
+        except (ReadError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+            image['label_error'] = str(error)
+    if coordinates and region is None:
+        ruler_path = path.with_name('coordinate-guide.png')
+        try:
+            add_screen_rulers(path, ruler_path, *image['size'])
+            guide = view_image(ruler_path)
+        except (ReadError, OSError, ValueError, subprocess.TimeoutExpired):
+            pass
+        else:
+            image.update({key: guide[key] for key in ('image_base64', 'media_type')})
+            image['coordinates'] = True
+    return image
+
+
+def view_screen(display, *, region=None, coordinates=True, labels=True, prepare_ocr=False, click=None):
     if not re.fullmatch(r':[0-9]{1,4}(?:\.[0-9]{1,2})?', display):
         raise ReadError('invalid_arguments', 'Display X11 phải dùng cú pháp cục bộ, ví dụ :99.')
     label_error = None
@@ -379,26 +612,14 @@ def view_screen(display, *, region=None, coordinates=True, labels=True, prepare_
             label_error = str(error)
     with tempfile.TemporaryDirectory(prefix='vnpt-screen-', dir='/tmp') as temporary:
         path = Path(temporary) / 'screen.png'
+        if click is not None:
+            x, y = map(str, click)
+            execute(['env', f'DISPLAY={display}', 'xdotool', 'mousemove', x, y, 'click', '1'], timeout=5)
+            time.sleep(0.35)
         execute(['import', '-display', display, '-window', 'root', str(path)], timeout=10)
-        image = view_image(path, region=region)
-        if labels and region is None and shutil.which('tesseract'):
-            try:
-                tsv = execute(['tesseract', str(path), 'stdout', '-l', 'eng', '--psm', '11', 'tsv'], timeout=10)
-                image['labels'] = screen_label_positions(tsv)
-            except (ReadError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
-                label_error = str(error)
+        image = screen_image(path, region=region, coordinates=coordinates, labels=labels)
         if label_error:
             image['label_error'] = label_error
-        if coordinates and region is None:
-            ruler_path = path.with_name('coordinate-guide.png')
-            try:
-                add_screen_rulers(path, ruler_path, *image['size'])
-                guide = view_image(ruler_path)
-            except (ReadError, OSError, ValueError, subprocess.TimeoutExpired):
-                pass
-            else:
-                image.update({key: guide[key] for key in ('image_base64', 'media_type')})
-                image['coordinates'] = True
         return {'display': display, **image}
 
 
@@ -418,9 +639,8 @@ def read_document(path, *, page=1, max_pages=1, start_line=1, max_lines=100, ocr
     range_args = ['-f', str(page), '-l', str(end_page)]
     if ocr:
         with tempfile.TemporaryDirectory(prefix='vnpt-pdf-', dir='/tmp') as temporary:
-            prefix = Path(temporary) / 'page'
-            execute(['pdftoppm', *range_args, '-singlefile', '-r', '180', '-png', str(path), str(prefix)])
-            text = image_text(prefix.with_suffix('.png'), language, 3)
+            image = render_pdf_page(path, page, Path(temporary) / 'page')
+            text = image_text(image, language, 3)
     else:
         text = execute(['pdftotext', *range_args, '-layout', '-enc', 'UTF-8', str(path), '-'])
     result = {'format': 'pdf', 'page': page, 'end_page': end_page, 'page_count': pages, 'ocr': ocr,
@@ -433,7 +653,7 @@ def read_document(path, *, page=1, max_pages=1, start_line=1, max_lines=100, ocr
         result['next_args'] = {'page': result['next_page'], 'max_pages': max_pages,
                                'max_lines': max_lines, 'ocr': ocr, 'language': language}
     if not ocr and not text.strip():
-        result['hint'] = 'Trang không có lớp chữ đọc được. Thử ocr=true cho trang này.'
+        result['hint'] = 'Trang không có lớp chữ đọc được. Dùng OCR để lấy văn bản hoặc view_image để xem trang.'
     return result
 
 

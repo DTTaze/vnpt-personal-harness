@@ -18,6 +18,8 @@ import documents
 import inventory
 import payments
 import spreadsheets
+import web
+import x11
 from scoring import SCORE_LABEL, score_jobs
 
 
@@ -27,9 +29,11 @@ AGENT = 'personal_harness.minimal_harness:MinimalAgent'
 DEFAULT_OPTIONS = ('max_turns=24', 'specialist_model=vnptai-hackathon-2026/v-pro')
 UPSTREAM = [sys.executable, '-m', 'track2']
 MODEL_PREFIX = 'vnptai-hackathon-2026/'
-TASKS = inventory.TASKS | payments.TASKS | desktop.TASKS | spreadsheets.TASKS | documents.TASKS
+TASKS = inventory.TASKS | payments.TASKS | desktop.TASKS | spreadsheets.TASKS | documents.TASKS | x11.TASKS | web.TASKS
 GROUPS = {inventory.GROUP: inventory.TASKS, payments.GROUP: payments.TASKS, desktop.GROUP: desktop.TASKS,
-          spreadsheets.GROUP: spreadsheets.TASKS, documents.GROUP: documents.TASKS, 'all': TASKS}
+          spreadsheets.GROUP: spreadsheets.TASKS, documents.GROUP: documents.TASKS, x11.GROUP: x11.TASKS,
+          web.GROUP: web.TASKS,
+          'all': TASKS}
 
 
 def positive_int(value):

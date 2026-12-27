@@ -8,11 +8,14 @@ import re
 import shlex
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from time import time
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
+from harbor.agents.agent_auth_resolution import ModelConnectionSpec, ProviderAccess
 from harbor.agents.base import AgentCapabilities, BaseAgent
 from harbor.agents.options import AgentOptions
-from harbor.agents.terminus_2.terminus_2 import Terminus2
+from harbor.models.model_api_format import ModelApiFormat
 from openai import APIConnectionError, APITimeoutError, AsyncOpenAI, InternalServerError, RateLimitError
 from pydantic import Field
 
@@ -20,15 +23,16 @@ from .desktop_progress import (
     DESKTOP_PROGRESS_TOOL, desktop_checkpoint_message, desktop_progress_message, remember_desktop_checkpoints,
     update_desktop_progress,
 )
-from .file_tools import SCREEN_TOOL
+from .file_tools import PDF_INDEX_TOOL, PDF_MATCHES_TOOL, SCREEN_TOOL
 from .gateway_budget import estimate_tokens, shared_budget
 from .remote_desktop import (
     INSPECT_LINKS_TOOL, REMOTE_SCREEN_TOOL, declared_body_enums, declared_desktop, desktop_action_arguments,
     matching_task_labels, remote_action_list, same_page_controls, same_screen, visible_start_url,
 )
 from .tool_runtime import (
-    IMAGE_TEXT_TOOL, TOOLS, check_outputs, excerpt, json_output_requirements, json_tool_for, output_paths,
-    output_writer_tool_for, rules_tool_for, run_tool,
+    IMAGE_TEXT_TOOL, TOOLS, WEB_FORM_TOOL, WEB_JSON_TOOL, WEB_PLAN_TOOL, WEB_ROWS_TOOL, WEB_STATE_TOOL, check_outputs,
+    document_package_catalog, excerpt, is_web_write_attempt, json_output_requirements, json_tool_for, output_paths, output_writer_tool_for,
+    package_output_path, package_report_code_fields, rules_tool_for, run_tool,
 )
 from .trajectory import add_step, record_usage, write_trajectory
 
@@ -39,8 +43,11 @@ TIMEOUT_CLEANUP_SECONDS = 5
 MODEL_REQUEST_TIMEOUT_SECONDS = 60
 RECOVERY_REQUEST_TIMEOUT_SECONDS = 40
 SERVICE_OUTPUT_RESERVE_SECONDS = 130
+MAIL_PLAN_RESERVE_SECONDS = 225
 TOOL_CONTEXT_CHARS = 24_000
 WORKBOOK_TOOL_CONTEXT_CHARS = 12_000
+WEB_TOOL_CONTEXT_CHARS = 16_000
+WEB_SCRIPT_CONTEXT_CHARS = 10_000
 REMOTE_TOOL_CONTEXT_CHARS = 12_000
 REMOTE_NO_CHANGE = (
     "Ảnh sau thao tác vẫn ở cùng màn hình. Kiểm tra lại địa chỉ, tiêu đề và đúng vị trí điều khiển. "
@@ -112,12 +119,125 @@ SYSTEM_PROMPT = (
     "hoặc số liệu kiểm tra. Đọc lỗi và sửa nguyên nhân trước lần gọi mới. "
     "Chỉ kết thúc sau khi kiểm tra đủ mọi tệp và trạng thái dịch vụ theo đề."
 )
+WEB_WORKFLOW_PROMPT = (
+    "Thực hiện đề bằng tệp và giao diện dịch vụ nhiệm vụ cấp. Không đọc bộ chấm hoặc lời giải mẫu. "
+    "Giữ cookie trong container và chỉ truyền cho "
+    "origin đã quan sát. Dùng trang đã mở, URL liên kết, form và API được JavaScript thực sự gọi. GET dùng cho "
+    "trang đọc, POST dùng cho action ghi xác định từ form hoặc mã giao diện. Trong lô đọc đầu, mở trang chứa "
+    "form ghi qua liên kết đã thấy để biết action và tên trường cùng lúc với khảo sát dữ liệu. "
+    "Với JavaScript, đối chiếu actions và dòng mã đã thấy trước khi POST. Nếu giao diện dùng một thao tác tạo "
+    "bản ghi và một thao tác thêm từng dòng, thực hiện đúng hai bước. Chỉ gửi những trường mà mã giao diện truyền. "
+    "Đọc lược đồ và vài bản ghi thật. "
+    "Với trang chi tiết có definitions, lấy ngày, trạng thái và mã bằng cặp nhãn–giá trị. "
+    "Chú giải ở cuối trang chỉ dùng để hiểu mã trạng thái. SKU và các dòng chi tiết lấy từ hàng của bảng đã quan sát. "
+    "Ở bảng dài, dùng data_path/row_links hoặc JSON đầy đủ để lấy mọi bản ghi trong phạm vi, đi hết phân trang nếu có. "
+    "Với bảng HTML có liên kết chi tiết, dùng read_web_rows với data_path và bảng đã thấy để mở cả lô hàng liên quan. "
+    "Khi chỉ xử lý một ngày, dùng cell_prefix theo cột và định dạng ngày đã thấy để lấy các dòng trong ngày đó. "
+    "Nếu đã có inbox_batch, dùng json.load để đọc toàn bộ danh sách tại inbox_batch.batch_index.path "
+    "trong một script. Mỗi mục đã có URL, đường dẫn trang đã lưu và tệp đính kèm. "
+    "Nếu inbox_batch có attachment_index.path, json.load trả list các trang. "
+    "Mỗi trang có url, attachments và thông tin PDF trong attachments[].pdf_record "
+    "gồm pages, text và marked_rows. Nếu index_pdfs trả attachment_index, dùng theo cùng định dạng. "
+    "Văn bản từ tệp ảnh đính kèm nằm trong attachments[].image_record.text khi OCR đã đọc được. "
+    "Nếu ảnh có các dòng được đánh dấu, xem cả image_record.marked_rows và xác minh vùng còn mơ hồ. "
+    "Hàng của tệp CSV hoặc TSV nhỏ nằm trong attachments[].table_record.rows khi đã đọc được UTF-8. "
+    "Nếu attachment_index có mail_timeline.path, đọc dict theo địa chỉ người gửi với các thư xếp từ cũ đến mới. "
+    "Mỗi thư có id, subject, received_at, trang đã lưu và tệp đính kèm. Dùng bảng liên hệ nếu một khách có nhiều địa chỉ. "
+    "mail_timeline.evidence_path là JSONL gọn gồm thân thư, dấu chọn gắn với hàng nguồn và dữ liệu CSV. "
+    "selected_preview là phần xem nhanh các dòng có dấu chọn kèm mã thư và tên gốc; dùng tệp JSONL để lấy đủ. "
+    "Dùng một script đọc từng dòng bằng json.loads, nối theo sender/id/received_at và đối chiếu các hàng có dấu. "
+    "Dùng chỉ mục đầy đủ cho dữ liệu ngoài hàng đánh dấu hoặc tài liệu chưa có hàng nhận dạng. "
+    "Dùng mã thư có thật trong bảng hộp thư và filename hoặc file_path trong attachments cùng thư làm khóa nối. "
+    "Dùng một script để lọc các thư và chọn dòng đánh dấu, kể cả khi tên tệp giống nhau. "
+    "Chỉ mục lô là mảng JSON của các trang đã lưu. Duyệt trực tiếp json.load(tệp) hoặc dùng load_web_batch. "
+    "Trong read_web_rows, dùng chỉ mục lô đã nạp để chọn vị trí từ 0 trong mảng đó. "
+    "Với nhóm nhỏ đã lập chỉ mục đính kèm, dùng mail_evidence trong kết quả để đọc thân thư và hàng có dấu. "
+    "Dùng data_path của trang có bảng khi cần đọc lại trạng thái dịch vụ. "
+    "Nếu inbox_batch có pdf_index, dùng tên tệp trong attachments.file_path làm khóa chỉ mục. "
+    "Khi tên bị đổi vì trùng hoặc không hợp lệ, lấy tên gốc từ attachments.filename của cùng mục. "
+    "Đọc đủ các trang trong chỉ mục PDF trước khi kết luận tài liệu không có điều kiện có thể đổi quyết định. "
+    "In số lượng và tập mã cần xử lý trước khi mở chi tiết. Gộp đọc các chi tiết bằng script, nối theo mã gốc và "
+    "ghi dữ liệu về /tmp; kết quả mẫu chỉ để nhận lược đồ. Giữ đúng liên kết thư gốc với tệp tải. "
+    "Với trang thư, read_web(download_attachments=true) tải liên kết tệp đã thấy; đường dẫn và tên tệp nằm trong attachments. "
+    "Nếu trang JSON chỉ có tên tệp, dùng attachment_template từ URL tải đã thấy, với phần tên là {filename}. "
+    "Trong một read_web, mở tối đa 32 trang chi tiết đã chọn cùng origin, gồm cả trang không cần tải tệp. "
+    "Sau lượt đọc nhiều trang, dùng load_web_records(batch_index.path) trong build_json để lấy các trang theo URL. "
+    "fields là dict từ cặp nhãn–giá trị đã thấy, tables chứa tất cả hàng. Kiểm tên nhãn trên trang mẫu. "
+    "Nối theo khóa gốc và kiểm khóa bị thiếu trước khi tính. Khi chưa nối được ngày hoặc trạng thái, "
+    "kiểm trang nguồn trước khi áp giá trị mặc định. Chỉ chép tay những trường còn cần xem ảnh. "
+    "Tệp tải nằm chung ở thư mục của lượt tải, có ánh xạ đến từng trang. Sau khi gom đủ PDF, lập chỉ mục trên "
+    "pdf_batch.directory từ lượt tải. Các lượt chỉ đọc trang HTML tạo thư mục riêng. "
+    "Nếu đã tải qua nhiều lượt, gom bản sao PDF vào một thư mục tạm với tên duy nhất trước khi lập chỉ mục. "
+    "Với nhiều PDF cùng thư mục, dùng index_pdfs để đọc toàn bộ nhóm và tìm trang chứa từ khóa, rồi lọc index_path "
+    "bằng script. Trong index_path, documents là dict theo tên tệp, có sample, hits và pages. Đọc text của các trang "
+    "đã lập chỉ mục cho mọi tệp ứng viên trong một script, rồi mở lại riêng trang có dữ kiện mơ hồ. "
+    "Dùng json, csv, datetime và openpyxl từ read_table trong script. Đọc PDF bằng công cụ PDF sẵn có của harness. "
+    "Nếu workbook đã có snapshot_path, dùng sheets[tên sheet][0] cho hàng tiêu đề và sheets[tên sheet][1:] "
+    "cho các hàng dữ liệu khi tiêu đề ở hàng đầu. Mỗi hàng là list giá trị theo thứ tự cột. "
+    "Kiểm tập khóa khớp sau phép nối. Khi thiếu giá trị bắt buộc, đối chiếu lại bảng nguồn trước khi tính hoặc ghi. "
+    "Nếu phần nguồn đã đọc có index_path của thư mục này, dùng chỉ mục đó để phân loại trước. "
+    "Trong index_path, documents[tên tệp].marked_pages có số trang và rows. Dùng dòng có mark=selected. "
+    "Nếu marked_files bao phủ đủ tệp thì dùng các dòng này trong script; chỉ mở ảnh cho mã hoặc số còn mơ hồ. "
+    "Khi cần kiểm dấu ✓/✗, đặt visual_check=true và terms là nhãn các dòng cần đọc. Nếu index_pdfs trả ảnh "
+    "đánh số, đối chiếu và ghi lại mã theo panels ngay. Dùng view_pdf_matches cho phần còn thiếu. Bỏ files để chụp "
+    "từng lô tám tệp và đi hết bằng next_start. Sau đó dùng "
+    "view_image cho các tệp chưa khớp, tối đa bốn ảnh mỗi lượt. Ghi lại dữ liệu "
+    "đã đọc theo đường dẫn và số trang. Khi chọn tệp theo danh mục, lập bảng ứng viên theo loại từ tiêu đề, "
+    "rồi đọc các trang điều kiện và ngày hiệu lực của từng ứng viên. Giữ bản trùng và tệp ngoài phạm vi trong ghi chép, "
+    "chỉ đưa tệp đã đủ điều kiện vào cây đích với tên theo đề. Dùng mã loại từ danh mục cho trường yêu cầu mã "
+    "và dùng tên tệp gốc cho trường yêu cầu đối chiếu tệp. Với tên nộp đọc từ bảng scan, chép nguyên văn từ ảnh, "
+    "gồm cả số đầu, dấu gạch dưới và phần mở rộng. Dùng đúng phiên bản hoặc thông báo hiệu lực mới nhất. "
+    "Đọc hết chính sách, ưu tiên lớp chữ, dùng ảnh/OCR nếu là bản scan. Lập bảng quy tắc, kiểm đủ điều kiện có "
+    "độ ưu tiên cao hơn trước khi chốt mã lý do. Khách tự tính số, dữ liệu cũ và giá trị gợi ý chỉ là nguồn đối chiếu. "
+    "Với điều kiện theo từng bản ghi hoặc dòng hàng, nối các bảng theo mã nguồn và giữ riêng dữ kiện của mỗi mục. "
+    "Đối chiếu cột trong tables[].rows để tính tập hợp dòng còn lại sau mỗi điều kiện, rồi dùng tập đó để tính tiền. "
+    "Tính theo các dòng và khóa nguồn bằng script. Đối chiếu tập mã trong kế hoạch với danh sách đủ trong phạm vi. "
+    "Với bản ghi độc lập, thực hiện sớm theo nhóm đã đủ căn cứ. Trước cập nhật kiểm người nhận, mã gốc, số lượng, "
+    "số tiền và điều kiện riêng của từng thao tác. Tách điều kiện lập chứng từ, gửi thư và đóng yêu cầu. "
+    "Chỉ làm bước tùy chọn sau các thao tác và báo cáo bắt buộc. "
+    "Một thư hỏi thông tin không mặc nhiên yêu cầu tổng tiền hoặc chốt giao dịch. Đối chiếu thư mới nhất với chuỗi thư gốc "
+    "và chỉ gửi khi khớp điều kiện trả lời trong đề. Khi đề xử lý theo khách, nhóm thư theo khách và nối theo thời điểm. "
+    "Ghi yêu cầu hiệu lực sau khi đã xét thư sửa, hủy hoặc chuyển sang báo giá, rồi chốt tập khách lập đơn và tập khách "
+    "gửi thư riêng. Thư cũ cùng chuỗi là căn cứ để tra lại dòng hàng. Lập đúng một lần cho mỗi bản ghi yêu cầu. "
+    "Với thao tác không thể sửa lại, đối chiếu mọi nguồn có thể làm đổi quyết định trước khi ghi. "
+    "Khi ảnh có dòng được chọn hoặc gạch bỏ, xem trực tiếp ô đánh dấu trước khi dùng số liệu từ OCR. "
+    "Nếu bản ghi mới đã có nhưng thiếu dòng, đọc lại rồi bổ sung vào đúng bản ghi đó. Chỉ hủy hoặc xóa khi "
+    "đề hoặc quy chế được cấp yêu cầu thao tác ấy. "
+    "Với một form, dùng submit_web_form để giữ cookie và trường ẩn. Trong script dùng hàm Python submit_form. "
+    "Với trường chọn, đọc options của từng bản ghi từ form hiện tại và chọn đúng value. "
+    "Với một thao tác API đã thấy trong JavaScript, dùng submit_web_json với URL và body đúng lược đồ. "
+    "Tạo bản ghi một lần, lấy ID từ JSON trả về và dùng ID đó để thêm dòng liên quan. "
+    "Với nhiều thao tác, dùng các hàm web từ build_json hoặc từ helper trong run_shell. Đặt operation_key ổn định "
+    "theo bản ghi và thao tác. Ghi ngay mã trả về cho từng lần tạo hoặc gửi. Khi sửa script, tiếp tục từ mã đã lưu, "
+    "không chạy lại phần tạo hoặc gửi đã có phản hồi. Khi POST trả tệp phản hồi có form cho dòng phụ, dùng luôn "
+    "URL và action đã trả về. Với nhiều form dùng các lời gọi cùng lượt hoặc vòng lặp trong script. "
+    "Nếu ứng dụng báo từ chối toàn bộ thay đổi, đọc lại trạng thái để xác nhận. Khi đã xác nhận chưa ghi gì, "
+    "sửa dữ liệu theo form hiện tại và dùng operation_key mới cho lần gửi đã sửa. "
+    "Sau POST, đọc cả nội dung và form trả về. Trang yêu cầu xác nhận là một bước trung gian. Nếu có confirmation, "
+    "đối chiếu preview với kế hoạch, rồi gửi đúng page_url, form_url, captured_page và fields trả về, dùng "
+    "operation_key khác bước đầu. Form chỉ có trường ẩn thì gửi fields={} để giữ giá trị mà ứng dụng cấp. "
+    "Trong script đặt capture_forms=True ở bước đầu, bỏ preview khỏi tham số gửi xác nhận. "
+    "Đọc lại từng trạng thái đã lưu và thư đã gửi qua GET. Giữ đủ số lần gửi, người nhận, mã thư được trả lời và các dòng nhãn. "
+    "Ghi báo cáo từ cùng kết quả đã đối chiếu; cập nhật báo cáo trong cùng lượt công cụ với thao tác và kiểm tra. "
+    "Tệp báo cáo chứa đúng định dạng và tập khóa đề nêu. Phân biệt mã loại, mã bản ghi và tên tệp. Đối chiếu riêng "
+    "điều kiện đưa một mục vào từng danh sách báo cáo. Lưu dữ liệu thô trong /tmp. Chỉ kết thúc sau khi kiểm đủ "
+    "mọi bản ghi, tệp nộp và trạng thái dịch vụ."
+)
 OUTPUT_REVIEW = (
     "Đối soát tệp đầu ra với quy ước và đặc tả đã ghi. Kiểm tra từng nhánh được nêu trong tài liệu, "
     "kể cả các trường hợp biên và bản ghi liên quan ngoài phạm vi lọc chính. "
     "Đối chiếu các trường mã hoặc enum với giá trị nguyên văn trong nguồn, kể cả hoa thường. "
     "Nếu cần sửa, chạy script hoàn chỉnh và ghi lại tệp ngay trong cùng lần gọi. "
     "Đối chiếu tất cả thao tác dịch vụ đề yêu cầu bằng trạng thái đọc lại. Chỉ kết thúc khi đã kiểm đủ."
+)
+WEB_STATE_PROMPT = (
+    "Báo cáo đã lưu và đúng cấu trúc. Đọc báo cáo, đối chiếu tập mã với phạm vi đề và sửa mục ngoài phạm vi nếu có. "
+    "Kiểm trạng thái trên ứng dụng, xác định thao tác bắt buộc nào còn thiếu. Với các mục đã đủ căn cứ, dùng "
+    "submit_web_form, submit_web_json hoặc một script gộp để thực thi theo action và trường đã quan sát. "
+    "Giữ cookie trong container và chỉ gửi tới origin đã quan sát. Ghi theo đúng điều kiện của từng thao tác "
+    "và đọc lại trạng thái sau mỗi lô. Nếu nguồn mâu thuẫn báo cáo, đối chiếu riêng mục đó trước khi gửi. "
+    "Dùng mã thư, người nhận và giá trị đã xác nhận. Kiểm mẫu trước khi chạy cả lô, rồi chỉ gửi phần còn thiếu. "
+    "Nếu mọi thao tác đã hoàn tất hoặc dữ liệu dẫn đến không có thay đổi hợp lệ, xác nhận bằng dữ liệu ứng dụng."
 )
 WORKBOOK_PROMPT = (
     "Hoàn thành workbook trong container bằng đề, dữ liệu và tài liệu quy định được cấp. "
@@ -184,13 +304,18 @@ DOCUMENT_REVIEW = (
 )
 APP_WRITE = re.compile(r"\b(?:cập nhật|lập phiếu|đóng đơn|gửi thư|thay đổi|điền|lưu|chỉnh sửa|xóa)\b")
 APP_DECISION = re.compile(r"\b(?:duyệt|từ chối)\s+(?:hoặc|với|kèm|từng)\b")
+WEB_FORM_WRITE = re.compile(
+    r"\b(?:tạo\s+(?:\*\*)?(?:một\s+)?(?:đơn|phiếu|bản ghi)|"
+    r"trả lời\s+(?:đúng|thư|vào)|đóng\s+(?:ticket|yêu cầu hỗ trợ))\b"
+)
 TASK_URL = re.compile(r"https?://[\w.-]+\.local(?![\w-]|\.[\w-])(?::[0-9]+)?(?:/[^\s`'\"<>]*)?")
 SOURCE_PDF = re.compile(r"`(/app/files/[^`\r\n]+\.pdf)`|(/app/files/[^\s`<>]+\.pdf)\b", re.IGNORECASE)
 SOURCE_IMAGE = re.compile(
     r"`(/app/files/[^`\r\n]+\.(?:png|jpe?g|tiff?|webp|bmp))`|"
     r"(/app/files/[^\s`<>]+\.(?:png|jpe?g|tiff?|webp|bmp))\b", re.IGNORECASE,
 )
-SOURCE_DOCUMENT_DIRECTORY = re.compile(r"`(/app/files/[^`\r\n]*/)`|(/app/files/[^\s`'\"<>]*/)(?=$|[\s`'\"<>.,;:)])")
+SOURCE_DOCUMENT_DIRECTORY = re.compile(r"`(/app/files/(?:[^`\r\n]*/)?)`|(/app/files/(?:[^\s`'\"<>]*/)?)(?=$|[\s`'\"<>.,;:)])")
+WEB_SOURCE_DIRECTORY = re.compile(r"`(/app/(?!output/)[^`\r\n]+/)`|(/app/(?!output/)[^\s`'\"<>]+/)(?=$|[\s`'\"<>.,;:)])")
 SOURCE_WORKBOOK = re.compile(
     r"`(/app/(?!output/)[^`\r\n]+\.(?:xlsx|xlsm))`|"
     r"(/app/(?!output/)[^\s`'<>]+\.(?:xlsx|xlsm))\b", re.IGNORECASE,
@@ -223,9 +348,82 @@ SOLVE_CONTEXT_TOOLS = {
     "read_document", "read_web", "read_text", "read_table", "ocr_image", "view_image", "record_image_text",
     "record_rules", "build_json",
 }
+WEB_READ_TOOLS = {'read_web', 'read_web_rows'}
+WEB_SCRIPT_ARGUMENTS = {'run_shell': 'command', 'build_json': 'script', 'update_web_state': 'script'}
+TEMP_JSON_PATH = r'/tmp/(?:[\w-]+/)*[\w.-]+\.json'
+SAVED_JSON_LINE = re.compile(
+    rf'(?im)^\s*(?:đã (?:lưu|ghi)|saved(?: to)?|wrote)\s+({TEMP_JSON_PATH})(?=\s|$)'
+)
+JSON_WRITE_TARGET = re.compile(
+    rf"""\bopen\s*\(\s*['"]({TEMP_JSON_PATH})['"]\s*,\s*(?:mode\s*=\s*)?['"][wax][bt]?['"]"""
+)
 
 
-def bounded_messages(messages, *, image_limit=4, tool_char_limit=TOOL_CONTEXT_CHARS, remote=False):
+def web_read_pointer(content):
+    try:
+        observation = json.loads(content)
+        pages = observation.get('pages', ())
+    except (ValueError, AttributeError):
+        return content
+    pointers = []
+    for page in pages:
+        pointer = {name: page[name] for name in ('url', 'data_path', 'json_path', 'file_path', 'filename', 'error')
+                   if name in page}
+        if forms := [form for form in page.get('forms', ()) if form.get('method') == 'POST']:
+            pointer['forms'] = forms[:6]
+        if tables := page.get('tables'):
+            pointer['tables'] = [{key: table[key] for key in ('index', 'heading', 'headers', 'row_count') if key in table}
+                                 for table in tables[:6]]
+        for key in ('attachments', 'script_files'):
+            if assets := page.get(key):
+                pointer[key] = [{name: asset[name] for name in ('text', 'filename', 'file_path', 'url', 'error')
+                                 if name in asset} for asset in assets]
+        pointers.append(pointer)
+    if not pointers:
+        return content
+    summary = json.dumps({key: value for key, value in (
+        ('helper_dir', observation.get('helper_dir')), ('pdf_batch', observation.get('pdf_batch')),
+        ('batch_index', observation.get('batch_index')), ('inbox_batch', observation.get('inbox_batch')),
+        ('pages', pointers),
+    ) if value is not None}, ensure_ascii=False)
+    return min((summary, content), key=len)
+
+
+def compact_web_scripts(messages):
+    scripts = []
+    for index, message in enumerate(messages):
+        if message is None:
+            continue
+        for call_index, call in enumerate(message.get('tool_calls', ())):
+            function = call.get('function', {})
+            field = WEB_SCRIPT_ARGUMENTS.get(function.get('name'))
+            if field is None:
+                continue
+            try:
+                arguments = json.loads(function['arguments'])
+            except (KeyError, TypeError, ValueError):
+                continue
+            code = arguments.get(field) if isinstance(arguments, dict) else None
+            if isinstance(code, str):
+                scripts.append((index, call_index, field, arguments, code))
+    size = sum(len(code) for _, _, _, _, code in scripts)
+    for index, call_index, field, arguments, code in scripts[:-3]:
+        if size <= WEB_SCRIPT_CONTEXT_CHARS:
+            break
+        limit = min(1000, max(400, len(code) - (size - WEB_SCRIPT_CONTEXT_CHARS) - 40))
+        summary = excerpt(code, limit)
+        if len(summary) >= len(code):
+            continue
+        calls = list(messages[index]['tool_calls'])
+        call = calls[call_index]
+        calls[call_index] = {**call, 'function': {
+            **call['function'], 'arguments': json.dumps({**arguments, field: summary}, ensure_ascii=False),
+        }}
+        messages[index] = {**messages[index], 'tool_calls': calls}
+        size -= len(code) - len(summary)
+
+
+def bounded_messages(messages, *, image_limit=4, tool_char_limit=TOOL_CONTEXT_CHARS, remote=False, web=False):
     """Shorten older tool results while keeping each tool call and response paired."""
     indices = [index for index, message in enumerate(messages) if message["role"] == "tool"]
     size = sum(len(messages[index]["content"]) for index in indices)
@@ -304,6 +502,18 @@ def bounded_messages(messages, *, image_limit=4, tool_char_limit=TOOL_CONTEXT_CH
                 size -= len(message["content"]) - len(summary)
                 count += 1
 
+    if web and size > tool_char_limit:
+        for index in indices[:-3]:
+            message = messages[index]
+            if tool_names.get(message['tool_call_id']) not in WEB_READ_TOOLS:
+                continue
+            content = message['content']
+            summary = web_read_pointer(content)
+            if len(summary) < len(content):
+                compacted[index] = {**message, 'content': summary}
+                size -= len(content) - len(summary)
+                count += 1
+
     older = indices[:-3]
     latest = sorted(indices[-3:], key=lambda index: len(messages[index]["content"]), reverse=True)
     ordered = ([index for index in older if not is_reference(index)]
@@ -316,12 +526,15 @@ def bounded_messages(messages, *, image_limit=4, tool_char_limit=TOOL_CONTEXT_CH
         # Leave room for the omission marker added by excerpt().
         recent_minimum = 2000 if remote else 3600
         limit = max(recent_minimum, len(content) - (size - tool_char_limit) - 40) if index in latest else 650
-        shortened = excerpt(content, limit)
+        if web and tool_names.get(messages[index]['tool_call_id']) in WEB_READ_TOOLS:
+            shortened = web_read_pointer(content)
+        else:
+            shortened = excerpt(content, limit)
         if len(shortened) < len(content):
             compacted[index] = {**messages[index], "content": shortened}
             size -= len(content) - len(shortened)
             count += 1
-    if remote:
+    if remote or web:
         for index in sorted(indices, key=lambda item: (is_reference(item), item in latest, item)):
             if size <= tool_char_limit:
                 break
@@ -333,6 +546,8 @@ def bounded_messages(messages, *, image_limit=4, tool_char_limit=TOOL_CONTEXT_CH
             compacted[index] = {**compacted[index], "content": shortened}
             size -= len(content) - len(shortened)
             count += 1
+    if web:
+        compact_web_scripts(compacted)
     return [message for message in compacted if message is not None], count, size
 
 
@@ -386,7 +601,7 @@ def retry_delay(error):
     return default
 
 
-def requires_web_write(instruction):
+def requires_web_write(instruction, *, include_form_actions=False):
     """Identify instructions that require service changes as well as a file."""
     text = instruction.casefold()
     if not re.search(r"https?://", text):
@@ -396,20 +611,197 @@ def requires_web_write(instruction):
         prefix = clause.strip(" -*\t")
         if prefix.startswith(("không ", "nếu ", "đừng ")) or "/app/output/" in clause:
             continue
-        if APP_WRITE.search(clause) or authenticated_service and APP_DECISION.search(clause):
+        if APP_WRITE.search(clause) or authenticated_service and (
+            APP_DECISION.search(clause) or include_form_actions and WEB_FORM_WRITE.search(clause)
+        ):
             return True
     return False
 
 
-def initial_reads(instruction, *, spreadsheet=False, local_documents=False, image_limit=4):
+def needs_web_plan(instruction):
+    """Identify scoped writes that depend on comparing values before sending."""
+    return bool(re.search(r'\bkhông\s+(?:thực hiện|làm)\s+(?:thao tác|việc)\s+(?:nào\s+)?khác\b', instruction, re.I)
+                and re.search(r'\b(?:đối chiếu|áp dụng|tuân thủ|tính theo)\b', instruction, re.I)
+                and re.search(r'\b(?:số tiền|đơn giá|số lượng|hiệu lực|mã lý do)\b', instruction, re.I))
+
+
+def reads_web_attachments(instruction):
+    attachment = r'\b(?:tệp|file|ảnh|tem(?: thiết bị)?|tài liệu)\s+đính kèm\b'
+    exclusion = rf'\b(?:(?:không|đừng)\s+(?:mở|đọc|tải)|bỏ qua)\s+(?:các\s+)?{attachment}'
+    if re.search(exclusion, instruction, re.I):
+        return False
+    return bool(re.search(rf'\b(?:mở|đọc|tải)\b[^\n.]{{0,160}}{attachment}|{attachment}[^\n.]{{0,60}}\bmở\b',
+                          instruction, re.I))
+
+
+def requested_inbox_day(instruction):
+    date_token = r'\d{1,2}/\d{1,2}/\d{4}\b'
+    scope = rf'\bthư nhận(?: được)? trong ngày\s+({date_token})'
+    if re.search(rf'{scope}[*\s]*(?:đến|và|hoặc)\s*(?:ngày\s+)?{date_token}', instruction, re.I):
+        return None
+    dates = set(re.findall(scope, instruction, re.I))
+    if len(dates) == 1:
+        try:
+            return datetime.strptime(dates.pop(), '%d/%m/%Y').date()
+        except ValueError:
+            pass
+    return None
+
+
+def inbox_day_rows(pages, day, *, attachments):
+    candidates = []
+    for page in pages:
+        if not page.get('data_path'):
+            continue
+        for table in page.get('tables', []):
+            headers = [' '.join(value.casefold().split()) for value in table.get('headers', ())]
+            if not {'người gửi', 'tiêu đề'} <= set(headers):
+                continue
+            for column, header in enumerate(headers):
+                if header not in {'nhận lúc', 'ngày nhận', 'thời điểm nhận'}:
+                    continue
+                examples = [row[column].split()[0] for row in table.get('sample_rows', ())
+                            if len(row) > column and row[column].strip()]
+                for pattern, date_format in ((r'\d{4}-\d{2}-\d{2}', '%Y-%m-%d'),
+                                             (r'\d{2}/\d{2}/\d{4}', '%d/%m/%Y')):
+                    if examples and all(re.fullmatch(pattern, value) for value in examples):
+                        candidates.append({
+                            'data_path': page['data_path'], 'table_index': table['index'],
+                            'cell_prefix': {'column': column, 'value': day.strftime(date_format)},
+                            'download_attachments': attachments,
+                        })
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def web_pdf_batch(result):
+    if batch := result.get('pdf_batch'):
+        images = list(dict.fromkeys(
+            path for page in result['pages'] for attachment in page.get('attachments', ())
+            if (path := attachment.get('file_path'))
+            and path.casefold().endswith(('.png', '.jpg', '.jpeg', '.bmp', '.tif', '.tiff', '.webp'))
+        ))[:4]
+        single_page = result['pages'][0].get('data_path') if len(result['pages']) == 1 else None
+        return {**batch, 'helper_dir': result['helper_dir'], 'batch_index': result.get('batch_index'),
+                'images': images, 'possible_mail_listing': single_page}
+    return None
+
+
+async def link_web_pdf_index(environment, batch, indexed, *, recognize_images=False, mail_list_path=None):
+    if not (batch and batch['count'] and batch.get('batch_index') and indexed.get('index_path')):
+        return {}
+    image_records = {}
+    if recognize_images and batch['images'] and not indexed.get('ocr_error'):
+        reads = [SimpleNamespace(name='ocr_image', arguments=json.dumps({'path': path, 'visual_check': True}))
+                 for path in batch['images']]
+        try:
+            async with asyncio.timeout(12):
+                results = await asyncio.gather(*(run_tool(environment, read) for read in reads))
+        except TimeoutError:
+            pass
+        else:
+            for args, result in results:
+                if not (result.get('ok') and result.get('lines')):
+                    continue
+                record = {'source': 'ocr', 'text': '\n'.join(result['lines'])[:1800]}
+                if marked := result.get('marked_rows'):
+                    record['marked_rows'] = [{**row, 'text': row['text'][:200]} for row in marked[:10]]
+                image_records[args['path']] = record
+    command = shlex.join([
+        'python3', '-X', 'utf8', '-c',
+        'import json,sys; sys.path.insert(0,sys.argv[1]); '
+        'from task_web import save_web_attachment_index; '
+        'print(json.dumps(save_web_attachment_index(*sys.argv[2:4], json.loads(sys.argv[4]), sys.argv[5]), ensure_ascii=False))',
+        batch['helper_dir'], batch['batch_index']['path'], indexed['index_path'], json.dumps(image_records, ensure_ascii=False),
+        mail_list_path or batch['possible_mail_listing'] or '',
+    ])
+    join = SimpleNamespace(name='run_shell', arguments=json.dumps({'command': command, 'timeout_sec': 12}))
+    _, combined = await run_tool(environment, join)
+    if combined.get('ok'):
+        try:
+            index = json.loads(combined['stdout'])
+        except (KeyError, ValueError):
+            pass
+        else:
+            if isinstance(index, dict) and index.get('path'):
+                return index
+    return {}
+
+
+async def prefetch_inbox_day(environment, result, arguments, cookie_file, *, index_attachments=False):
+    call = SimpleNamespace(name='read_web_rows', arguments=json.dumps(arguments))
+    _, batch = await run_tool(environment, call, web_sources=saved_web_sources(result['pages'], cookie_file))
+    report = {'ok': batch.get('ok'), 'arguments': arguments}
+    if batch.get('ok'):
+        result['pages'].extend(batch['pages'])
+        for key in ('batch_index', 'pdf_batch'):
+            if key in batch:
+                report[key] = batch[key]
+                result.setdefault(key, batch[key])
+        report['pages'] = len(batch['pages'])
+        pdfs = batch.get('pdf_batch')
+        if index_attachments and pdfs and 2 <= pdfs['count'] <= 32:
+            index_call = SimpleNamespace(name='index_pdfs', arguments=json.dumps({
+                'path': pdfs['directory'], 'max_pages': 6, 'visual_check': True,
+            }))
+            index_args, indexed = await run_tool(environment, index_call)
+            report['pdf_index'] = {'arguments': index_args, **{
+                key: indexed[key] for key in (
+                    'ok', 'index_path', 'max_pages', 'total_files', 'marked_files', 'unindexed_files',
+                    'ocr_error', 'index_format', 'visual_match_files', 'error', 'message', 'duration_ms',
+                ) if key in indexed
+            }}
+            if indexed.get('ok') and (linked := await link_web_pdf_index(
+                    environment, web_pdf_batch(batch), indexed, recognize_images=True, mail_list_path=arguments['data_path'])):
+                report['attachment_index'] = linked
+    else:
+        report.update(error=batch.get('error'), message=batch.get('message'))
+    result['inbox_batch'] = report
+    if batch.get('ok'):
+        return {'arguments': arguments, 'result': {**batch, 'inbox_batch': report}}
+    return None
+
+
+def compact_prefetched_inbox(result):
+    """Keep source pages and a detail preview when every detail is in the saved batch index."""
+    batch = result.get('inbox_batch', {})
+    count = batch.get('pages', 0)
+    pages = result.get('pages', ())
+    index = batch.get('batch_index', {})
+    if not (batch.get('ok') and 8 < count <= len(pages) and index.get('path') and index.get('count') == count):
+        return result
+    details = pages[-count:]
+    if any(page.get('error') for page in details):
+        return result
+    return {
+        **result,
+        'pages': [*pages[:-count], details[0]],
+        'inbox_batch': {**batch, 'preview_pages': 1},
+    }
+
+
+def web_source_index(source_lines):
+    """Prefetch a named input folder when the task tells the agent to compare its documents."""
+    for line in source_lines:
+        scopes = re.finditer(r'\b(?:tài liệu|hồ sơ|chứng từ)\s+(?:nguồn\s+)?(?:nằm\s+)?(?:trong|tại)\s+', line, re.I)
+        for scope in scopes:
+            match = WEB_SOURCE_DIRECTORY.match(line, scope.end())
+            if not match:
+                continue
+            path = match[1] or match[2]
+            if not any(marker in path for marker in '*?[]<>') and '..' not in path.split('/'):
+                return path
+    return None
+
+
+def initial_reads(instruction, *, spreadsheet=False, local_documents=False, web_workflow=False, image_limit=4):
     """Seed the model with explicitly named sources and the task's entry pages."""
     source_lines = tuple(line for line in instruction.splitlines()
                          if not re.search(r"\b(?:không|đừng)\s+(?:mở|đọc|dùng|truy cập)\b", line, re.I))
     pdf_paths = (match[1] or match[2] for line in source_lines for match in SOURCE_PDF.finditer(line))
     docs = tuple(dict.fromkeys(path for path in pdf_paths if not any(marker in path for marker in '*?[')))[:3]
+    paths = (match[1] or match[2] for line in source_lines for match in SOURCE_WORKBOOK.finditer(line))
+    workbooks = tuple(dict.fromkeys(path for path in paths if not any(marker in path for marker in '*?[')))[:2]
     if spreadsheet:
-        paths = (match[1] or match[2] for line in source_lines for match in SOURCE_WORKBOOK.finditer(line))
-        workbooks = tuple(dict.fromkeys(path for path in paths if not any(marker in path for marker in '*?[')))[:2]
         if not workbooks:
             return []
         return [
@@ -421,15 +813,25 @@ def initial_reads(instruction, *, spreadsheet=False, local_documents=False, imag
     images = tuple(dict.fromkeys(match[1] or match[2] for line in source_lines
                                  for match in SOURCE_IMAGE.finditer(line)))[:image_limit]
     directories = tuple(dict.fromkeys(match[1] or match[2] for line in source_lines
-                                      if DOCUMENT_SOURCE_DESCRIPTION.search(line)
+                                      if DOCUMENT_SOURCE_DESCRIPTION.search(line) or web_workflow and re.search(
+                                          r'\b(?:chính sách|quy chế|quy định|hướng dẫn)\s+bổ sung\b', line, re.I)
                                       for match in SOURCE_DOCUMENT_DIRECTORY.finditer(line)))[:3]
     urls = tuple(dict.fromkeys(match[0].rstrip('.,;)') for line in source_lines for match in TASK_URL.finditer(line)))[:3]
-    if (not urls and not local_documents) or not (docs or images or directories):
+    if (not urls and not local_documents) or not (web_workflow or docs or images or directories):
         return []
     reads = [("read_document", {"path": path, "max_pages": 4}) for path in docs]
     cookie = COOKIE_PATH.search(instruction)
-    if cookie:
+    if cookie and urls:
         reads.append(("read_web", {"urls": list(urls), "cookie_file": cookie[1], "inspect_scripts": True}))
+    if web_workflow:
+        reads.extend(("read_table", {"path": path, "overview": True, "snapshot": True})
+                     for path in workbooks)
+        if source_index := web_source_index(source_lines):
+            index_args = {'path': source_index, 'max_pages': 3}
+            if '✓' in instruction and '✗' in instruction:
+                index_args['visual_check'] = True
+            reads.append(('index_pdfs', index_args))
+            directories = tuple(path for path in directories if path != source_index)
     reads.extend(("view_image", {"path": path}) for path in images)
     if directories and (len(images) < image_limit or len(docs) < 3):
         command = shlex.join(["python3", "-X", "utf8", "-c", LIST_SOURCE_DOCUMENTS, json.dumps(directories)])
@@ -443,14 +845,148 @@ def saved_web_sources(pages, cookie_file):
         paths = {key: page[key] for key in ("data_path", "json_path") if key in page}
         if paths:
             sources[page["url"]] = {**paths, "cookie_file": cookie_file}
+            if page.get('forms'):
+                sources[page['url']]['forms'] = page['forms']
+            if page.get('tables'):
+                sources[page['url']]['tables'] = [table['index'] for table in page['tables'] if 'index' in table]
+                mail_tables = [
+                    table['index'] for table in page['tables'] if 'index' in table
+                    and {'người gửi', 'tiêu đề'} <= {header.strip().casefold() for header in table.get('headers', ())}
+                ]
+                if mail_tables:
+                    sources[page['url']]['mail_tables'] = mail_tables
     return sources
 
 
-async def inspect_outputs(environment, paths, requirements, context, trajectory):
+def observed_mail_table(arguments, sources):
+    return any(
+        source.get('data_path') == arguments.get('data_path') and arguments.get('table_index') in source.get('mail_tables', ())
+        for source in sources.values()
+    )
+
+
+def remember_web_batch(batches, result):
+    batch = result.get('batch_index', {})
+    if not batch.get('path') or batch.get('count', 0) < 2 or not result['pages']:
+        return
+    pages = result['pages']
+    page = next((page for page in pages if page.get('definitions') or page.get('tables')), pages[0])
+    batches[batch['path']] = {
+        'path': batch['path'], 'count': batch['count'], 'sample_url': page['url'],
+        'fields': batch.get('definition_labels', []),
+        'table_headers': [table['headers'] for table in page.get('tables', ()) if table.get('headers')][:2],
+    }
+
+
+def observed_post_forms(sources, *, limit=6):
+    forms = {}
+    for page_url, source in reversed(sources.items()):
+        for form in source.get('forms', ()):
+            if form['method'] != 'POST':
+                continue
+            fields = [field['name'] for field in form['fields'] if field.get('type', '').lower() != 'hidden']
+            signature = tuple(dict.fromkeys(re.sub(r'\[[^\]]*\d[^\]]*\]', '[]', field) for field in fields))
+            forms.setdefault((form['url'], signature), {'page_url': page_url, 'form_url': form['url'],
+                                                        'fields': fields[:6]})
+            if len(forms) == limit:
+                return list(forms.values())
+    return list(forms.values())
+
+
+def named_web_links(instruction, pages, *, limit=3):
+    """Follow explicitly named navigation links on the task's entry pages."""
+    task = ' '.join(instruction.casefold().split())
+    visited = {page['url'] for page in pages}
+    links = []
+    for page in pages:
+        origin = urlsplit(page['url'])[:2]
+        for link in page.get('links', ()):
+            label = ' '.join(link['text'].casefold().split())
+            url = link['url']
+            label_pattern = rf'(?<!\w){re.escape(label)}(?!\w)'
+            if len(label.split()) < 2 or not re.search(label_pattern, task):
+                continue
+            if re.search(rf'\b(?:không|đừng)\s+(?:mở|đọc|vào|truy cập)\s+{label_pattern}', task):
+                continue
+            if re.search(r'\b(?:đăng xuất|thoát|hủy|xoá|xóa|logout|log out|sign out|delete|cancel)\b', label):
+                continue
+            if urlsplit(url)[:2] == origin and url not in visited:
+                visited.add(url)
+                links.append(url)
+                if len(links) == limit:
+                    return links
+    return links
+
+
+def declared_mail_labels(instruction):
+    if not re.search(r'\b(?:gửi|trả lời|phản hồi)\b[^\n.]{0,90}\bthư\b', instruction, re.I):
+        return ()
+    labels = []
+    for label, example in re.findall(r'`([^`:\r\n]{2,80}):\s+([^`\r\n]+)`', instruction):
+        if example.startswith('<') or re.fullmatch(r'[A-Z0-9_]+(?:\s*\|\s*[A-Z0-9_]+)+', example):
+            labels.append(label.strip())
+    return tuple(dict.fromkeys(labels))
+
+
+def web_ocr_visual_source(name, arguments, result):
+    path = arguments.get('path')
+    if not result.get('ok') or not isinstance(path, str):
+        return None
+    suffix = path.casefold()
+    if name == 'ocr_image' and suffix.endswith(('.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp', '.webp')):
+        return {'path': path}
+    pdf_ocr = (name == 'ocr_image' and suffix.endswith('.pdf')) or (name == 'read_document' and result.get('ocr'))
+    if not pdf_ocr or not result.get('page'):
+        return None
+    file_rows = [line for line in result.get('lines', ())
+                 if re.search(r'\.\s*(?:pdf|docx|xlsx|csv|png|jpe?g|zip)\b', line, re.I)]
+    if len(file_rows) >= 2:
+        return {'path': path, 'page': result['page']}
+    return None
+
+
+def package_json_requirements(requirements, package):
+    if not package or not package[2]:
+        return requirements
+    _, catalog, reports, _ = package
+    checks = requirements.copy()
+    for report, fields in reports.items():
+        keys = requirements.get(report)
+        if isinstance(keys, (list, tuple)) and set(fields) <= set(keys):
+            checks[report] = {'root_keys': keys, 'catalog_fields': fields,
+                              'catalog_codes': sorted({code for code, _ in catalog})}
+    return checks
+
+
+async def inspect_outputs(environment, paths, requirements, context, trajectory, *, package=None):
+    requirements = package_json_requirements(requirements, package)
+    if package:
+        path, catalog, _, unique_contents = package
+        if catalog or unique_contents:
+            paths = [*paths, path]
+            directory = {'unique_contents': True} if unique_contents else {}
+            if catalog:
+                directory['allowed_filenames'] = sorted({name for _, name in catalog})
+            requirements = {**requirements, path: directory}
     results = await check_outputs(environment, paths, requirements)
     context.metadata["output_checks"] = results
     add_step(trajectory, "system", "Kiểm tra tệp đầu ra trong container.", extra={"output_checks": results})
     return [entry for entry in results if entry["status"] not in {"ok", "check_unavailable"}]
+
+
+def align_wall_deadline(timeout, wall_deadline):
+    clock = asyncio.get_running_loop().time
+    remaining = wall_deadline - time()
+    deadline = min(timeout.when(), clock() + max(0, remaining))
+    if deadline < timeout.when():
+        timeout.reschedule(deadline)
+    return deadline
+
+
+async def watch_wall_deadline(timeout, wall_deadline):
+    while not timeout.expired():
+        align_wall_deadline(timeout, wall_deadline)
+        await asyncio.sleep(1)
 
 
 class MinimalAgentOptions(AgentOptions):
@@ -463,7 +999,15 @@ class MinimalAgentOptions(AgentOptions):
 
 
 class MinimalAgent(BaseAgent):
-    MODEL_CONNECTION = Terminus2.MODEL_CONNECTION
+    MODEL_CONNECTION = ModelConnectionSpec(
+        base_url_destination_names={"default": None},
+        base_url_overrides={("openai", None): None},
+        agent_provider_access=ProviderAccess(
+            api_key_candidate_names=["OPENAI_API_KEY"],
+            base_url_candidate_names=["OPENAI_BASE_URL", "OPENAI_API_BASE"],
+        ),
+        supported_api_formats=[ModelApiFormat.OPENAI_CHAT_COMPLETIONS],
+    )
     capabilities = AgentCapabilities(base_url=True)
     options_model = MinimalAgentOptions
     options: MinimalAgentOptions
@@ -482,12 +1026,17 @@ class MinimalAgent(BaseAgent):
         return "vnpt-personal-minimal"
 
     def version(self):
-        return "0.47.0"
+        return "0.136.0"
 
     async def setup(self, environment):
         self.logs_dir.mkdir(parents=True, exist_ok=True)
 
     async def run(self, instruction, environment, context):
+        clock = asyncio.get_running_loop().time
+        usable_seconds = TIME_BUDGET_SECONDS - TIMEOUT_CLEANUP_SECONDS
+        deadline = clock() + usable_seconds
+        wall_started = time()
+        wall_deadline = wall_started + usable_seconds
         connection = self.model_connection
         api_key = connection.api_key
         model = connection.model_id
@@ -504,7 +1053,25 @@ class MinimalAgent(BaseAgent):
         desktop = local_desktop or remote_desktop is not None
         app_write = not remote_desktop and requires_web_write(instruction)
         expected_outputs = output_paths(instruction)
+        web_workflow = bool(not desktop and expected_outputs and COOKIE_PATH.search(instruction) and TASK_URL.search(instruction))
+        web_visual_marks = web_workflow and '✓' in instruction and '✗' in instruction
+        web_attachment_rows = web_workflow and reads_web_attachments(instruction)
+        inbox_day = requested_inbox_day(instruction) if web_workflow else None
+        mail_plan_day = inbox_day.isoformat() if inbox_day and re.search(
+            r'\bmã thư mới nhất của khách\b', task_text,
+        ) else None
+        mail_labels = declared_mail_labels(instruction) if web_workflow else ()
+        package_path = package_output_path(instruction) if web_workflow else None
+        package_names = set()
+        service_write = app_write or web_workflow and requires_web_write(instruction, include_form_actions=True)
+        verify_web_plan = web_workflow and service_write and needs_web_plan(instruction)
         json_outputs = tuple(output for output in expected_outputs if output.lower().endswith(".json"))
+        package_reports = {path: fields for path in json_outputs
+                           if package_path and (fields := package_report_code_fields(instruction, path))}
+        unique_package_contents = bool(package_path and re.search(
+            r'\b(?:bản|tệp)\s+trùng\s+nội dung[^.\n]{0,100}\bchỉ\s+(?:nộp|sao chép|giữ)\s+một\b', instruction, re.I,
+        ))
+        package_output = (package_path, package_names, package_reports, unique_package_contents)
         workbook_reads = []
         if not desktop and not app_write and expected_outputs and all(
             output.lower().endswith((".xlsx", ".xlsm")) for output in expected_outputs
@@ -547,28 +1114,70 @@ class MinimalAgent(BaseAgent):
             recovery_models = tuple(dict.fromkeys((model, *(name for name in alternates if name in models))))
         budget = shared_budget(connection.resolved_base_url, api_key, models)
         system_prompt = WORKBOOK_PROMPT if workbook_reads else SYSTEM_PROMPT
+        if web_workflow:
+            system_prompt = WEB_WORKFLOW_PROMPT
+            if mail_labels:
+                system_prompt += " Mỗi thư được yêu cầu phải có một dòng riêng cho từng nhãn nguyên văn: " + ", ".join(mail_labels) + "."
+                if re.search(r'<số (?:tiền|nguyên)>\s+đ\b', task_text):
+                    system_prompt += " Dòng số tiền dùng chữ số liền nhau, theo sau là một dấu cách và đơn vị đ."
+            if re.search(r'\b(?:tháng dương lịch|tháng [^.\n]{0,35}theo lịch)\b', task_text):
+                system_prompt += (
+                    " Khi tính số tháng theo lịch, dùng from task_web import add_calendar_months, parse_calendar_date. "
+                    "Hàm nhận ngày dạng chuỗi hoặc date và trả date. Đọc bảng thời hạn và bảng lịch sử nguồn trước khi tính."
+                    " Khi quy chế quy định thay mốc và hợp nhất các khoảng, dùng calendar_expiry(start, months, "
+                    "reset_dates=[], extension_periods=[]) từ task_web hoặc trực tiếp trong build_json. "
+                    "Lọc riêng các sự kiện được phép thay mốc và các khoảng được phép gia hạn theo quy chế. "
+                    "Đối soát một mục có thay mốc và một mục có khoảng giao nhau nếu nguồn có các tình huống đó."
+                )
+            if re.search(r'\b(?:phần còn|số lượng còn)\s+giao\b', task_text):
+                system_prompt += (
+                    " Khi chính sách có thay thế rồi hủy lần thay thế gần nhất, dùng from task_web import remaining_quantities. "
+                    "Hàm nhận initial là dict theo khóa nghiệp vụ gốc, revisions là cặp (khóa, số lượng mới hoặc None khi hủy) "
+                    "đã lọc và xếp thứ tự theo quy chế, fulfilled là cặp (khóa, số lượng) đã lọc theo đúng chứng từ, "
+                    "trạng thái và ngày. Dùng khóa ghép mã hàng và kho khi quy chế tính riêng từng kho. "
+                    "Hàm trả phần còn lại từng khóa. Cộng theo mã hàng sau khi đối trừ từng kho."
+                )
+        if verify_web_plan:
+            system_prompt += (
+                " Trước lần ghi đầu tiên vào dịch vụ, tính các giá trị sẽ gửi bằng dữ liệu mới nhất, rồi gọi record_web_plan. "
+                "Đối chiếu giá trị đã chọn với giá trị nguồn có thể mâu thuẫn và kiểm các điều kiện tính trên cả nhóm bản ghi. "
+                "Lưu riêng thao tác, giá trị, mã dòng và căn cứ, kể cả quyết định không gửi. "
+                "Đọc lại kế hoạch đã lưu để thực thi trong lượt kế tiếp."
+            )
+            if mail_plan_day:
+                system_prompt += (
+                    " Trước khi chốt kế hoạch, duyệt từng người gửi trong latest_by_sender. "
+                    "Đối chiếu tiêu đề và nguyên văn thân thư, gồm cả thư không có tệp. "
+                    "Khi tiêu đề xác nhận đặt hàng và thân thư có số lượng cụ thể cùng yêu cầu phản hồi, "
+                    "đánh giá theo điều kiện lập đơn trong đề. Phân biệt với thư nói rõ chưa đặt hoặc chỉ hỏi giá. "
+                    "Kiểm riêng phạm vi gửi thư. Khi đề yêu cầu đặt hàng hoặc báo tổng tiền, thư chỉ hỏi đơn giá "
+                    "không đủ điều kiện gửi nếu không có yêu cầu báo tổng tiền. "
+                    "Lập phản hồi cho trường hợp cần gửi, và ghi mã thư mới nhất cùng lý do loại trong checks."
+                )
         if document_workflow:
             system_prompt = DOCUMENT_PROMPT + (" " + HANDWRITTEN_FIELDS if handwritten else "")
         if local_desktop:
             system_prompt = (
-                "Thực hiện đề bằng dữ liệu và dịch vụ được cấp trong container. Dùng view_screen để xem màn hình X11 "
-                "theo DISPLAY của đề. Dùng click=[x,y] trong cùng lần chụp khi điểm bấm đã nhìn thấy. "
-                "Với danh sách có vị trí hàng cố định, có thể lấy tối đa bốn ảnh chi tiết trong một lượt gọi model "
-                "bằng nhiều lần view_screen, mỗi lần chọn một hàng. Kiểm mã trên ảnh chi tiết trước khi dùng dữ liệu. "
-                "Nếu các quyết định phụ thuộc thứ tự hoặc số dư chung, xem đủ bản ghi trong phạm vi, lập bảng và tính "
-                "theo thứ tự quy định trước khi lưu. Dùng nút điều hướng nhìn thấy trên ảnh để chụp từng trang. "
-                "Dùng tọa độ center của nhãn OCR tương ứng để bấm nút, rồi chụp và so sánh trang sau khi bấm. "
-                "Thước bao quanh ảnh toàn màn hình hiển thị tọa độ thật. Với region, xác định vị trí theo tỷ lệ "
-                "trong chiều rộng và chiều cao của vùng gốc rồi cộng tọa độ đầu vùng để bấm. "
-                "Đọc đủ dòng, ghi thành bảng và tính bằng script. "
-                "Dùng clipboard X11 để dán chữ Unicode khi cần. Khi gọi xclip để giữ nội dung clipboard, "
-                "chuyển stdout và stderr vào /dev/null để tiến trình nền không chặn lệnh shell. "
-                "Với trường yêu cầu số nguyên, ưu tiên chữ số ASCII, áp dụng đúng đơn vị và quy tắc làm tròn của đề. "
-                "Khi một quyết định dùng menu chọn mã, mở menu cho bản ghi hiện tại, chọn đúng mục nhìn thấy, rồi chụp "
-                "để xác minh mã đang được chọn trước khi bấm nút quyết định. Mã cũ có thể giữ nguyên khi đổi bản ghi. "
-                "Nếu ảnh toàn màn hình khó đọc, phóng to cả nhãn và giá trị của menu. "
-                "Có thể chuyển ô bằng Tab sau khi xác nhận ô đang được chọn. Chụp lại để kiểm tra đủ nội dung từng ô "
-                "trước khi bấm lưu, rồi chụp lại trạng thái đã lưu. Nếu đề yêu cầu tệp, ghi và mở lại để kiểm tra."
+                "Thao tác với ứng dụng X11 qua ảnh màn hình, chuột và bàn phím. Đọc các tệp nguồn được nêu trong đề. "
+                "Dùng view_screen theo DISPLAY trong đề. Gộp bấm nút và chụp ảnh sau bấm trong cùng lời gọi. "
+                "Ưu tiên click_label với nút hoặc tab có chữ. Công cụ tìm phần nhãn cần bấm trong cả dòng OCR. "
+                "Ảnh toàn màn hình mặc định giữ nguyên gốc pixel X11. Dùng tọa độ đó hoặc tâm nhãn OCR để bấm. "
+                "Nếu OCR chưa có hoặc ảnh chưa đổi, phóng vùng chứa điều khiển và tính tọa độ trên màn hình từ vùng gốc. "
+                "Với các tab đã thấy, có thể thử ctrl+Tab và đọc tiêu đề để xác nhận tab vừa đổi. "
+                "Với các trang hoặc hàng có điều khiển cố định, gọi tối đa bốn view_screen theo thứ tự trong cùng lượt, "
+                "mỗi lần bấm đúng nút đã thấy rồi chụp. Kiểm số trang hoặc mã hàng để phân biệt các ảnh. "
+                "Ghi mã, ngày và số liệu vừa đọc bằng record_desktop_progress, gộp lời gọi với bước điều hướng tiếp theo. "
+                "Với bảng nhiều tab, ghi đủ dữ kiện có quyết định ở cả hai tab. Đối chiếu bản ghi theo mã hoặc tên và ngày. "
+                "Nếu có phụ thuộc thứ tự hoặc số dư chung, lập kế hoạch cho toàn bộ nhóm theo quy chế trước khi lưu. "
+                "Với quyết định dùng menu, gộp chọn hàng và mở menu bằng clicks=[điểm_hàng, điểm_ô_menu], "
+                "thêm option là nguyên văn mã cần chọn. Ảnh trả về cho biết mục được chọn. Nếu menu chưa nhận dạng đúng, "
+                "xem ảnh menu đang mở rồi bấm thẳng vào dòng có mã. Tránh dò mã bằng Down tính từ giá trị hiện tại. "
+                "Trước thao tác không thể hoàn tác, xác minh hàng hiện tại và mã đang chọn. Khi đọc được mã đúng rồi, "
+                "bấm nút quyết định và đọc lại trạng thái trong cùng view_screen. Nếu đổi hàng, kiểm mã trước khi mở lại menu. "
+                "Nếu cần báo cáo JSON, dùng build_json để ghi số liệu từ các trạng thái đã xác minh và cập nhật sau khi hoàn tất. "
+                "Với form một dòng mỗi ô, bấm vào vùng nhập của ô đầu rồi dùng fill với các giá trị nguyên văn theo thứ tự Tab. "
+                "fill dán Unicode và thay nội dung cũ. Giữ dấu tiếng Việt và định dạng theo đề. Kiểm ảnh form ngay sau khi điền, "
+                "dùng view_screen để bấm Lưu và xem lại trạng thái đã lưu. Dùng script để tính từ số liệu đã đọc khi cần."
             )
         elif remote_desktop:
             file_work = (
@@ -624,7 +1233,7 @@ class MinimalAgent(BaseAgent):
                 "Đọc lại tệp và cập nhật nếu trạng thái đã lưu khác kết quả tính. "
                 "Giữ câu hỏi còn thiếu trong ghi chép, không đưa giả định do thiếu dữ liệu vào báo cáo."
             )
-        if app_write:
+        if app_write and not web_workflow:
             system_prompt += (
                 " Nếu đề cần cả sửa trên dịch vụ và nộp tệp, dùng một script để thực hiện các thay đổi đã tính, "
                 "đọc lại kết quả và ghi báo cáo tương ứng. Ghi báo cáo trong cùng lượt công cụ với thao tác dịch vụ. "
@@ -650,28 +1259,34 @@ class MinimalAgent(BaseAgent):
         }
         path = self.logs_dir / "trajectory.json"
         uses_reason_codes = "reason_code" in task_text or "mã lý do" in task_text
-        json_requirements = json_output_requirements(instruction, json_outputs)
+        json_requirements = json_output_requirements(instruction, json_outputs, dynamic_maps=web_workflow)
         excluded_tools = set()
-        if remote_only:
+        if remote_only or local_desktop and not TASK_URL.search(instruction):
             excluded_tools.add('read_web')
         if remote_json_workflow:
             excluded_tools.add('run_shell')
             if not LOCAL_SOURCE_FILE.search(instruction):
                 excluded_tools.update(('read_document', 'read_table'))
         available_tools = [tool for tool in TOOLS if tool["function"]["name"] not in excluded_tools]
+        if web_workflow:
+            available_tools.extend((WEB_ROWS_TOOL, WEB_FORM_TOOL, WEB_JSON_TOOL, PDF_INDEX_TOOL, PDF_MATCHES_TOOL))
+        if verify_web_plan:
+            available_tools.append(WEB_PLAN_TOOL)
         if workbook_reads or document_workflow:
             available_tools.append(output_writer_tool_for(expected_outputs))
         if json_outputs:
             available_tools.append(json_tool_for(json_outputs, json_requirements))
         if local_desktop:
-            available_tools.append(SCREEN_TOOL)
+            available_tools.extend((SCREEN_TOOL, DESKTOP_PROGRESS_TOOL))
         elif remote_desktop:
             available_tools[:0] = (REMOTE_SCREEN_TOOL, INSPECT_LINKS_TOOL)
             if remote_json_workflow:
                 available_tools.extend((IMAGE_TEXT_TOOL, DESKTOP_PROGRESS_TOOL))
         image_transcription = bool(expected_outputs) and not desktop
         planned_keys = json_requirements.get(json_outputs[0], ()) if len(json_outputs) == 1 else ()
-        if planned_keys:
+        if isinstance(planned_keys, dict):
+            planned_keys = ()
+        if planned_keys and not local_desktop:
             available_tools.append(rules_tool_for(planned_keys))
         trajectory = {
             "schema_version": "ATIF-v1.8",
@@ -682,15 +1297,14 @@ class MinimalAgent(BaseAgent):
         add_step(trajectory, "user", instruction)
         write_trajectory(path, trajectory, context, api_key)
 
-        # Give the client time to close before Harbor's 600-second agent timeout.
-        clock = asyncio.get_running_loop().time
-        deadline = clock() + TIME_BUDGET_SECONDS - TIMEOUT_CLEANUP_SECONDS
         timeout = asyncio.timeout_at(deadline)
+        wall_watcher = None
         truncation_streak = 0
         recovering_length = False
         recovering_timeout = False
         timed_out_models = set()
         local_execution_without_reasoning = False
+        web_execution_without_reasoning = False
         output_repair_used = False
         output_check_current = False
         output_issues = []
@@ -701,6 +1315,19 @@ class MinimalAgent(BaseAgent):
         web_helper = ""
         web_tables = set()
         web_sources = {}
+        web_image_paths = set()
+        web_pdf_batches = {}
+        web_record_batches = {}
+        web_page_batches = {}
+        web_record_build_requested = False
+        web_state_update_requested = False
+        prefetched_inbox = None
+        web_plan_path = None
+        planned_web_build_requested = False
+        mail_plan_requested = False
+        write_blocked_by_plan = False
+        mail_plan_needs_repair = False
+        recent_web_json = None
         json_builder_succeeded = False
         rules_recorded = False
         image_observed = False
@@ -714,12 +1341,16 @@ class MinimalAgent(BaseAgent):
         batch_write_confirmed = False
         batch_report_requested = False
         remote_view = None
+        x11_view = None
+        x11_unchanged_click = None
         desktop_progress = {}
         desktop_checkpoints = {}
         desktop_unchanged_clicks = 0
         unchanged_remote_actions = None
         observed_desktop_documents = set()
         recorded_desktop_documents = set()
+        x11_require_action = False
+        x11_empty_recovery_used = False
         try:
             async with (
                 timeout,
@@ -728,15 +1359,22 @@ class MinimalAgent(BaseAgent):
                     timeout=MODEL_REQUEST_TIMEOUT_SECONDS, max_retries=0,
                 ) as client,
             ):
+                wall_watcher = asyncio.create_task(watch_wall_deadline(timeout, wall_deadline))
                 prepared = []
                 source_images = []
-                reads = initial_reads(instruction) if app_write else workbook_reads or document_reads
+                if local_desktop:
+                    reads = [read for read in initial_reads(instruction, local_documents=True)
+                             if read.name == "read_document"]
+                else:
+                    reads = (initial_reads(instruction, web_workflow=web_workflow) if app_write or web_workflow
+                             else workbook_reads or document_reads)
                 single_pdf = document_workflow and len(reads) == 1 and reads[0].name == "read_document"
                 source_names = {json.loads(read.arguments)["path"] for read in reads
                                 if read.name in ("read_document", "view_image")}
                 named_pdfs = sum(path.casefold().endswith('.pdf') for path in source_names)
                 named_images = len(source_names) - named_pdfs
                 first_image_limit = document_image_limit if document_workflow else 4
+                web_navigation_read = False
                 for read in reads:
                     arguments, result = await run_tool(environment, read)
                     if read.name == "run_shell" and result.get("ok"):
@@ -760,8 +1398,15 @@ class MinimalAgent(BaseAgent):
                             reads.append(SimpleNamespace(name="view_image", arguments=json.dumps({
                                 "path": arguments["path"], "page": page,
                             })))
+                    if (web_workflow and read.name == "read_document" and result.get("hint")
+                            and result.get("page_count") == 1):
+                        reads.append(SimpleNamespace(name="view_image", arguments=json.dumps({
+                            "path": arguments["path"], "page": 1,
+                        })))
                     encoded = result.pop("image_base64", None)
                     if encoded:
+                        if web_workflow:
+                            web_image_paths.add((result['path'], result.get('page')))
                         if handwritten:
                             opened_handwritten_images.add(result["path"])
                         page_label = f", trang {result['page']}" if "page" in result else ""
@@ -770,14 +1415,35 @@ class MinimalAgent(BaseAgent):
                             {"type": "image_url", "image_url": {"url": f"data:{result['media_type']};base64,{encoded}"}},
                         ])
                     step_data = {"tool": read.name, "arguments": arguments, "result": result}
+                    if inbox_day and read.name == 'read_web' and result.get('ok'):
+                        if scoped_rows := inbox_day_rows(result['pages'], inbox_day, attachments=web_attachment_rows):
+                            prefetched_inbox = await prefetch_inbox_day(
+                                environment, result, scoped_rows, arguments.get('cookie_file'),
+                                index_attachments=deadline - clock() >= SERVICE_OUTPUT_RESERVE_SECONDS + 180,
+                            )
+                            inbox_day = None
                     add_step(trajectory, "system", "Đọc nguồn được chỉ định trong đề.", extra={"initial_read": step_data})
                     write_trajectory(path, trajectory, context, api_key)
                     if not result.get("ok"):
                         continue
-                    prepared.append(step_data)
+                    model_result = compact_prefetched_inbox(result) if web_workflow and read.name == "read_web" else result
+                    prepared.append({**step_data, 'result': model_result})
                     if read.name == "read_web":
                         web_helper = result["helper_dir"]
                         web_sources.update(saved_web_sources(result["pages"], arguments.get("cookie_file")))
+                        if web_workflow:
+                            if service_write:
+                                remember_web_batch(web_record_batches, result)
+                            if (batch_path := result.get('batch_index', {}).get('path')) and 'inbox_batch' not in result:
+                                web_page_batches[batch_path] = {'arguments': arguments, 'result': result}
+                        if batch := web_pdf_batch(result):
+                            web_pdf_batches[batch['directory']] = batch
+                        if web_workflow and not web_navigation_read:
+                            web_navigation_read = True
+                            if links := named_web_links(instruction, result['pages']):
+                                reads.append(SimpleNamespace(name='read_web', arguments=json.dumps({
+                                    'urls': links, 'cookie_file': arguments['cookie_file'], 'inspect_scripts': True,
+                                })))
                 if prepared:
                     observations = json.dumps(prepared, ensure_ascii=False)
                     messages[1] = {"role": "user", "content": instruction + "\n\nNguồn đã đọc trong container. "
@@ -788,11 +1454,13 @@ class MinimalAgent(BaseAgent):
                 initial_picture = bool(source_images)
                 if display or remote_desktop:
                     screenshot = (SimpleNamespace(name="view_screen", arguments=json.dumps({
-                        "display": display[1], "coordinates": True, "prepare_ocr": True,
+                        "display": display[1], "coordinates": False, "prepare_ocr": True,
                     })) if display else SimpleNamespace(name="view_remote_screen", arguments="{}"))
                     screen_connection = {**remote_desktop, "prepare_ocr": True} if remote_desktop else None
                     arguments, result = await run_tool(environment, screenshot, remote_desktop=screen_connection)
                     encoded = result.pop("image_base64", None)
+                    if display and encoded:
+                        x11_view = result
                     if remote_desktop and result.get("frame_sha256"):
                         remote_view = result
                         if start_url := visible_start_url(result.get("initial_browser_url")):
@@ -825,14 +1493,16 @@ class MinimalAgent(BaseAgent):
                     })
                     write_trajectory(path, trajectory, context, api_key)
                 for turn in range(1, self.max_turns + 1):
+                    deadline = align_wall_deadline(timeout, wall_deadline)
                     remaining = self.max_turns - turn
-                    write_reserve_started = (app_write or document_workflow) and (
+                    write_reserve_started = (service_write or document_workflow) and (
                         deadline - clock() <= SERVICE_OUTPUT_RESERVE_SECONDS
                     )
                     if (remaining <= 4 or outputs_changed or turn == 10 or write_reserve_started) and (
                         expected_outputs and not output_check_current
                     ):
-                        output_issues = await inspect_outputs(environment, expected_outputs, json_requirements, context, trajectory)
+                        output_issues = await inspect_outputs(environment, expected_outputs, json_requirements, context,
+                                                              trajectory, package=package_output)
                         output_check_current = True
                         outputs_changed = False
                         write_trajectory(path, trajectory, context, api_key)
@@ -840,6 +1510,12 @@ class MinimalAgent(BaseAgent):
                         entry["status"] == "ok" for entry in context.metadata["output_checks"]
                     )
                     review_now = verified_outputs and not output_review_used
+                    web_write_review = web_workflow and service_write and review_now
+                    app_state_pending = (web_workflow and service_write and verified_outputs
+                                         and not context.metadata.get('service_write_responses'))
+                    web_state_update = (app_state_pending and len(expected_outputs) == len(json_outputs) == 1
+                                        and web_helper and (not verify_web_plan or web_plan_path)
+                                        and bool(web_record_batches))
                     seconds_left = max(0, int(deadline - clock()))
                     if seconds_left <= 15 and verified_outputs:
                         context.metadata["stop_reason"] = "time_budget"
@@ -848,16 +1524,33 @@ class MinimalAgent(BaseAgent):
                     ready_to_build = (
                         len(expected_outputs) == len(json_outputs) == 1 and len(web_tables) >= 2
                         and turn >= min(5, max(2, self.max_turns - 2)) and not json_builder_succeeded
-                        and not verified_outputs and not app_write
+                        and not verified_outputs and not service_write
                     )
                     plan_now = ready_to_build and bool(planned_keys) and not rules_recorded and remaining >= 3
                     build_now = ready_to_build and not plan_now
                     local_build = (bool(expected_outputs) and not verified_outputs and not web_sources
-                                   and not image_observed and not app_write and not desktop)
+                                   and not image_observed and not service_write and not desktop)
                     batch_report_due = batch_write_confirmed and not batch_report_requested
-                    service_report_due = app_write and bool(output_issues) and (
-                        batch_report_due or remaining <= 2 or seconds_left <= SERVICE_OUTPUT_RESERVE_SECONDS
+                    report_reserve_turns = 4 if web_workflow else 2
+                    service_report_due = service_write and bool(output_issues) and (
+                        batch_report_due or remaining <= report_reserve_turns or seconds_left <= SERVICE_OUTPUT_RESERVE_SECONDS
                     )
+                    web_json_due = (service_report_due and web_workflow and remaining <= 1
+                                    and len(json_outputs) == len(expected_outputs) == 1
+                                    and any(issue['path'] in json_outputs for issue in output_issues))
+                    mail_plan_due = (verify_web_plan and mail_plan_day and prefetched_inbox
+                                     and not web_plan_path and not mail_plan_requested and remaining >= 4
+                                     and seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS
+                                     and (write_blocked_by_plan or seconds_left <= MAIL_PLAN_RESERVE_SECONDS))
+                    repair_mail_plan = (mail_plan_needs_repair and not web_plan_path
+                                        and remaining >= 2 and seconds_left > 90)
+                    web_record_build_due = (web_workflow and service_write and not verify_web_plan
+                                            and len(expected_outputs) == len(json_outputs) == 1
+                                            and not verified_outputs and not web_record_build_requested
+                                            and sum(bool(batch['fields']) for batch in web_record_batches.values()) >= 2
+                                            and SERVICE_OUTPUT_RESERVE_SECONDS < seconds_left <= 250)
+                    planned_web_build = (web_plan_path and len(expected_outputs) == len(json_outputs) == 1
+                                         and not verified_outputs and not planned_web_build_requested)
                     write_due = service_report_due or (
                         local_build and bool(output_issues) and (repeat_blocked or turn >= 10)
                     ) or (
@@ -902,7 +1595,10 @@ class MinimalAgent(BaseAgent):
                             model_order = remaining_models
                             if request_model != model_order[0]:
                                 request_model, route_reason = model_order[0], "gateway_timeout_fallback"
-                    execution_mode = local_build and local_execution_without_reasoning
+                    execution_mode = bool(
+                        local_build and local_execution_without_reasoning or web_execution_without_reasoning
+                        or mail_plan_due or repair_mail_plan or planned_web_build or web_state_update
+                    )
                     recovering_response = recovering_length or recovering_timeout
                     execution_request = recovering_response or execution_mode or transcribe_now
                     thinking_allowed = self.options.enable_thinking and not execution_request
@@ -920,19 +1616,23 @@ class MinimalAgent(BaseAgent):
                         image_limit = min(image_limit, 2 if consecutive_gateway_errors == 1 else 0)
                     saved_checkpoints = desktop_checkpoint_message(desktop_checkpoints) if remote_json_workflow else None
                     tool_limit = WORKBOOK_TOOL_CONTEXT_CHARS if workbook_reads or document_workflow else TOOL_CONTEXT_CHARS
+                    if web_workflow:
+                        tool_limit = WEB_TOOL_CONTEXT_CHARS
                     if remote_desktop:
                         tool_limit = REMOTE_TOOL_CONTEXT_CHARS - (len(saved_checkpoints["content"]) if saved_checkpoints else 0)
                     request_messages, compacted, tool_chars = bounded_messages(
                         request_history, image_limit=image_limit,
-                        tool_char_limit=tool_limit, remote=remote_desktop is not None,
+                        tool_char_limit=tool_limit, remote=remote_desktop is not None, web=web_workflow,
                     )
                     if saved_checkpoints:
                         request_messages.insert(2, saved_checkpoints)
-                    if remote_json_workflow and (progress := desktop_progress_message(desktop_progress)):
+                    if (remote_json_workflow or local_desktop) and (progress := desktop_progress_message(desktop_progress)):
                         request_messages.insert(2, progress)
                     request_tools = available_tools
+                    if web_state_update:
+                        request_tools = [*available_tools, WEB_STATE_TOOL]
                     if image_transcription and image_observed:
-                        request_tools = [*available_tools, IMAGE_TEXT_TOOL]
+                        request_tools = [*request_tools, IMAGE_TEXT_TOOL]
                     if pending_reminder:
                         reminders.append(pending_reminder)
                     if unread_handwritten:
@@ -966,9 +1666,78 @@ class MinimalAgent(BaseAgent):
                             "Khi ghi mã lý do, dùng nguyên văn mã của trường hợp tương ứng trong quy định. "
                             "Đọc lại quy định nếu chỉ còn tên hoặc số điều khoản trong ngữ cảnh."
                         )
+                    if web_workflow and (remaining <= 5 or seconds_left <= SERVICE_OUTPUT_RESERVE_SECONDS):
+                        reminders.append(
+                            "Chốt các thao tác và tệp từ dữ liệu đã kiểm tra trong container. "
+                            "Dùng danh sách đầy đủ để phát hiện mã thiếu, và đọc lại trạng thái sau xác nhận."
+                        )
+                    if web_workflow and service_write and (turn % 4 == 0 or write_due or web_write_review):
+                        if forms := observed_post_forms(web_sources):
+                            reminders.append(
+                                "Các mẫu form POST đã thấy nằm tại các trang dưới đây. Dùng form có đúng trường "
+                                "cho từng thao tác và trang đã tải tương ứng từng bản ghi. "
+                                + json.dumps(forms, ensure_ascii=False)
+                            )
+                        if any(check.get('entry_count') == 0 for check in context.metadata.get('output_checks', ())):
+                            reminders.append(
+                                "Báo cáo đã lưu hiện có 0 mục. Đối chiếu tập yêu cầu thuộc phạm vi với phép nối nguồn. "
+                                "Nếu có yêu cầu cần xử lý, ghi lại báo cáo khi đã xác minh từng mục."
+                            )
+                    if web_workflow and context.metadata.get('service_write_responses') and turn > 1:
+                        reminders.append(
+                            "Một hoặc nhiều thao tác ghi đã nhận phản hồi. Đọc trạng thái lưu, dùng lại ID hoặc thư đã gửi "
+                            "và chỉ thực hiện các thao tác còn thiếu."
+                        )
+                    if web_plan_path and verify_web_plan:
+                        reminders.append(
+                            f"Kế hoạch đã lưu ở {web_plan_path}. Dùng nguyên giá trị đã đối chiếu trong kế hoạch khi gửi. "
+                            "Nếu phát hiện mâu thuẫn, tính lại các mục chưa gửi trước khi cập nhật."
+                        )
+                    if planned_web_build:
+                        reminders.append(
+                            "Chạy build_json cho kế hoạch vừa duyệt. Biến plan đã chứa các thao tác và giá trị đã lưu. "
+                            "Gán result đúng cấu trúc báo cáo theo đề ngay trong script. Dùng một lô thực hiện các "
+                            "thao tác đã đối chiếu. Với chứng từ có dòng chi tiết, lấy page['url'] của trang trả về "
+                            "sau submit_form. Tìm form POST thêm dòng trong page['forms'], áp từng dòng đã tính, "
+                            "rồi GET kiểm đủ mã, số lượng, đơn giá và tổng tiền trước khi gửi thư. Nếu chưa biết "
+                            "form chi tiết, in form đã quan sát và kiểm tiếp trước khi báo hoàn tất."
+                        )
+                    if mail_plan_due:
+                        reminders.append(
+                            "Chốt kế hoạch từ các thư, bảng và tệp đã đọc. Đối chiếu từng người gửi với dữ liệu đã lưu "
+                            "và ghi một lần bằng record_web_plan, gồm các thao tác đã tính và căn cứ loại. "
+                            "Nếu còn thiếu dữ kiện, ghi mục cùng nguồn cần kiểm vào pending. "
+                            "Chỉ ghi lên ứng dụng khi đã kiểm xong."
+                        )
+                    if repair_mail_plan:
+                        reminders.append(
+                            "Sửa đúng các mục được công cụ báo. Giữ các giá trị và thao tác đã kiểm. "
+                            "Với thư có mã trả lời khác, đọc nội dung thư mới nhất để tính lại nếu yêu cầu đã đổi. "
+                            "Ghi lại kế hoạch bằng record_web_plan ngay trước khi thực thi."
+                        )
+                    if web_record_build_due:
+                        reminders.append(
+                            "Tính và lưu JSON từ các lô đã lưu. Dùng load_web_records theo các đường dẫn dưới đây, "
+                            "đối chiếu khóa nối và phạm vi trước khi áp công thức. Khi lỗi phép nối, báo khóa nguồn "
+                            "còn thiếu thay vì gán trạng thái mặc định. Chỉ gửi hoặc đóng bản ghi đã đủ căn cứ. "
+                            + json.dumps(list(web_record_batches.values())[-5:], ensure_ascii=False)
+                        )
+                    if package_names and not verified_outputs:
+                        entries = ', '.join(f'{code} → {name}' for code, name in sorted(package_names)[:24])
+                        reminders.append(
+                            f"Tên nộp đã đọc từ danh mục cho {package_path} gồm {entries}. "
+                            "Dùng mã loại khi báo cáo cần mã và tên nộp đúng chính tả khi sao chép. "
+                            "Đối chiếu thời hạn và tiêu chuẩn trước khi chọn tệp nguồn cho từng mục."
+                        )
                     if review_now:
                         reminders.append(WORKBOOK_REVIEW if workbook_reads else
                                          DOCUMENT_REVIEW if document_workflow else OUTPUT_REVIEW)
+                        if web_write_review:
+                            reminders.append(
+                                "Gọi công cụ để đọc lại trạng thái đã cam kết qua giao diện. Đối chiếu từng thao tác "
+                                "bắt buộc với trạng thái thật, kể cả khi báo cáo đã đúng. Thực thi phần còn thiếu đã có "
+                                "đủ căn cứ và cập nhật lại báo cáo nếu cần."
+                            )
                         if handwritten:
                             reminders.append(
                                 "Đối chiếu riêng dãy chữ số của mã và từng từ trong lý do đã lưu với chính ảnh nguồn. "
@@ -1020,12 +1789,29 @@ class MinimalAgent(BaseAgent):
                             "Kiểm tra tệp đầu ra phát hiện " + json.dumps(output_issues, ensure_ascii=False)
                             + ". Tính, ghi và kiểm tra tệp cần thiết ngay trong lượt gọi kế tiếp."
                         )
-                    if app_write and (turn in (4, 8) or review_now):
+                    if service_write and (turn in (4, 8) or review_now):
                         reminders.append(
                             "Kiểm tiến độ cập nhật dịch vụ. Nếu dữ liệu nguồn và trường gửi đã rõ, thực thi "
                             "ngay nhóm thay đổi đã xác minh, đọc lại trạng thái, rồi lưu báo cáo tương ứng."
                         )
-                    if service_report_due:
+                    if service_report_due and web_workflow:
+                        reminders.append(
+                            "Chuyển sang lưu kết quả. Thực thi các thay đổi đã tính bằng submit_web_form hoặc submit_web_json, "
+                            "hoặc dùng build_json để thực hiện lô, đọc lại trạng thái và ghi báo cáo trong một script. "
+                            "Chỉ gọi write_outputs khi lệnh sẽ ghi và đối soát tệp đích."
+                        )
+                        if recent_web_json:
+                            reminders.append(
+                                f"Kiểm tra JSON tạm tại {recent_web_json}. "
+                                "Đọc tệp, đối chiếu tập mã và các trường với đề, rồi ghi phần đã xác minh bằng build_json. "
+                                "Gộp các thao tác dịch vụ đã xác minh vào cùng script khi lược đồ form đã rõ."
+                            )
+                        if web_json_due:
+                            reminders.append(
+                                "Lưu ngay JSON từ dữ kiện đã xác nhận. Cho lần ghi này chỉ tính và ghi tệp, "
+                                "để thao tác còn thiếu trên dịch vụ sang lượt công cụ riêng."
+                            )
+                    elif service_report_due:
                         reminders.append(
                             "Lượt này phải tạo tệp đích bằng write_outputs. Thực hiện các thay đổi còn thiếu và ghi báo cáo "
                             "trong cùng script. Nếu các thao tác đã xong, viết tệp ngay từ kết quả đã đọc lại. "
@@ -1065,8 +1851,8 @@ class MinimalAgent(BaseAgent):
                             "Khi có đặc tả, triển khai từng nhánh, giữ phạm vi của từng chỉ tiêu độc lập và kiểm tra "
                             "bằng dữ liệu thực. Tận dụng các kết quả khám phá trước đó trong chính script tính."
                         )
-                        if json_outputs[0] in json_requirements:
-                            reminders.append(f"result phải chứa các khóa {list(json_requirements[json_outputs[0]])}.")
+                        if planned_keys:
+                            reminders.append(f"result phải chứa các khóa {list(planned_keys)}.")
                     if plan_now:
                         reminders.append(
                             "Trước khi viết script, dùng record_rules để tóm tắt cách tính theo từng khóa, dựa trên tài liệu gốc. "
@@ -1077,7 +1863,20 @@ class MinimalAgent(BaseAgent):
                             "Các lượt shell liên tiếp bị cắt đầu ra. Dùng script lọc theo trường ngay trong container "
                             "và in một bản tóm tắt đủ nhỏ để tiếp tục."
                         )
-                    if reminders:
+                    if app_state_pending:
+                        task_requirements = system_prompt.removeprefix(WEB_WORKFLOW_PROMPT)
+                        if web_state_update:
+                            reminders.append(
+                                "Dùng update_web_state với report đã nạp sẵn. Nối các mục trong báo cáo với ID, "
+                                "trạng thái và người nhận đã lưu. Truyền script vào công cụ và dùng trực tiếp "
+                                "submit_form, fetch_page, load_web_records đã có trong script. "
+                                "Chỉ kiểm nguồn cần cho thao tác ghi. "
+                                + json.dumps(list(web_record_batches.values())[-5:], ensure_ascii=False)
+                            )
+                        request_messages[0] = {
+                            "role": "system", "content": " ".join([WEB_STATE_PROMPT + task_requirements, *reminders]),
+                        }
+                    elif reminders:
                         request_messages[0] = {"role": "system", "content": " ".join([system_prompt, *reminders])}
                     request_timeout = RECOVERY_REQUEST_TIMEOUT_SECONDS if recovering_timeout else MODEL_REQUEST_TIMEOUT_SECONDS
                     if service_report_due and seconds_left <= 75:
@@ -1085,29 +1884,45 @@ class MinimalAgent(BaseAgent):
                     completion_options = {"timeout": min(request_timeout, max(1, seconds_left - 15))}
                     if remote_desktop and turn == 1 and initial_picture:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "view_remote_screen"}}
+                    elif x11_require_action:
+                        completion_options["tool_choice"] = "required"
                     elif transcribe_now:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "record_image_text"}}
                     elif unread_handwritten and phase == "work" and remaining >= 3 and transcription_requested:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "view_image"}}
                     elif plan_now:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "record_rules"}}
-                    elif build_now:
+                    elif mail_plan_due or repair_mail_plan:
+                        completion_options["tool_choice"] = {"type": "function", "function": {"name": "record_web_plan"}}
+                    elif build_now or web_record_build_due or planned_web_build:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "build_json"}}
+                    elif web_json_due:
+                        completion_options["tool_choice"] = {"type": "function", "function": {"name": "build_json"}}
+                    elif service_report_due and web_workflow:
+                        request_tools = [*request_tools, output_writer_tool_for(expected_outputs)]
+                        completion_options["tool_choice"] = "required"
+                    elif web_state_update and not web_state_update_requested:
+                        completion_options["tool_choice"] = {"type": "function", "function": {"name": "update_web_state"}}
                     elif write_due:
                         if not workbook_reads and not document_workflow:
                             request_tools = [*request_tools, output_writer_tool_for(expected_outputs)]
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "write_outputs"}}
+                    elif web_write_review:
+                        completion_options["tool_choice"] = "required"
                     elif review_now and workbook_reads:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "run_shell"}}
                     elif remaining == 0 and output_issues:
                         output_tool = "build_json" if remote_json_workflow else "run_shell"
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": output_tool}}
+                    choice_option = completion_options.get("tool_choice")
+                    required_tool = choice_option["function"]["name"] if isinstance(choice_option, dict) else None
                     max_tokens = 8192 if thinking_allowed or execution_request else 4096
                     if remote_desktop and phase == "work" and not recovering_response:
                         max_tokens = min(max_tokens, 4096)
                     queued = clock()
                     estimate = estimate_tokens(request_messages, request_tools, max_tokens)
                     families = tuple(name.rsplit("/", 1)[-1] for name in model_order)
+                    deadline = align_wall_deadline(timeout, wall_deadline)
                     reserved = await budget.acquire(families, estimate, deadline - 15)
                     if reserved is None:
                         context.metadata["stop_reason"] = "gateway_budget"
@@ -1128,6 +1943,7 @@ class MinimalAgent(BaseAgent):
                     if thinking_allowed and family == "v-pro":
                         reasoning_effort = "low" if local_build or service_report_due or deadline - clock() <= 100 else "medium"
                         completion_options["reasoning_effort"] = reasoning_effort
+                    deadline = align_wall_deadline(timeout, wall_deadline)
                     completion_options["timeout"] = min(request_timeout, max(1, int(deadline - clock()) - 15))
                     started = clock()
                     request_trace = {"model_route": route_reason, "quota_wait_ms": round((started - queued) * 1000),
@@ -1164,7 +1980,7 @@ class MinimalAgent(BaseAgent):
                         })
                         if not retry:
                             context.metadata["stop_reason"] = "gateway_error"
-                            if verified_outputs or remote_view:
+                            if verified_outputs or remote_view or x11_view or (web_workflow and web_sources):
                                 break  # Harbor can collect saved application state even when the report is missing.
                             raise  # Let Harbor handle gateway failures after local retries are exhausted.
                         if isinstance(error, APITimeoutError):
@@ -1183,12 +1999,21 @@ class MinimalAgent(BaseAgent):
                     reserved.record_usage(response.usage)
                     consecutive_gateway_errors = 0
                     pending_reminder = ""
+                    x11_require_action = False
                     if review_now:
                         output_review_used = True
                         context.metadata["output_review_requested"] = True
                     if service_report_due and batch_report_due:
                         batch_report_requested = True
                         context.metadata["report_requested_after_batch_write"] = True
+                    if mail_plan_due and required_tool == "record_web_plan":
+                        context.metadata["mail_plan_requested_before_reserve"] = True
+                    if repair_mail_plan and required_tool == "record_web_plan":
+                        context.metadata["mail_plan_repair_requested"] = True
+                    if web_record_build_due and required_tool == "build_json":
+                        context.metadata["web_record_build_requested"] = True
+                    if planned_web_build and required_tool == "build_json":
+                        context.metadata["planned_web_build_requested"] = True
                     choice = response.choices[0] if response.choices else None
                     content = (choice.message.content or "") if choice else ""
                     finish_reason = choice.finish_reason if choice else None
@@ -1199,7 +2024,7 @@ class MinimalAgent(BaseAgent):
                             "response_id": response.id, "finish_reason": finish_reason,
                             "request": turn, "compacted_tool_results": compacted, "tool_context_chars": tool_chars,
                             "excluded_messages": len(messages) - len(request_history),
-                            "output_review": review_now, "phase": phase,
+                            "output_review": review_now, "app_state_pending": app_state_pending, "phase": phase,
                             "model_duration_ms": round((clock() - started) * 1000),
                             "reasoning_effort": reasoning_effort, "length_recovery": recovering_length,
                             "timeout_recovery": recovering_timeout, "execution_without_reasoning": execution_mode,
@@ -1210,9 +2035,14 @@ class MinimalAgent(BaseAgent):
                     write_trajectory(path, trajectory, context, api_key)
 
                     if choice is None or finish_reason in {"length", "content_filter"}:
-                        if finish_reason == "length" and remaining and not recovering_length:
+                        if finish_reason == "length" and remaining and (
+                            not recovering_length or web_workflow and service_write and not web_execution_without_reasoning
+                        ):
                             recovering_length = True
                             local_execution_without_reasoning |= local_build
+                            if (web_workflow and service_write and
+                                    deadline - clock() <= SERVICE_OUTPUT_RESERVE_SECONDS + MODEL_REQUEST_TIMEOUT_SECONDS):
+                                web_execution_without_reasoning = True
                             pending_reminder = (
                                 "Phản hồi vừa rồi bị cắt và các lệnh trong đó chưa chạy. "
                                 "Dùng lượt này để thực thi: gọi công cụ với một script ngắn, ghi ngay đầu ra đã tính "
@@ -1221,6 +2051,14 @@ class MinimalAgent(BaseAgent):
                             continue
                         context.metadata["stop_reason"] = "incomplete_response"
                         break
+                    if required_tool == "record_web_plan":
+                        mail_plan_requested |= bool(mail_plan_due)
+                        mail_plan_needs_repair &= not repair_mail_plan
+                    elif required_tool == "build_json":
+                        web_record_build_requested |= bool(web_record_build_due)
+                        planned_web_build_requested |= bool(planned_web_build)
+                    elif required_tool == "update_web_state":
+                        web_state_update_requested = True
                     recovering_length = False
                     recovering_timeout = False
                     timed_out_models.clear()
@@ -1228,8 +2066,16 @@ class MinimalAgent(BaseAgent):
                         transcription_requested = True
                     calls = [call for call in choice.message.tool_calls or [] if call.type == "function"]
                     if not calls:
+                        if local_desktop and not content.strip() and remaining and not x11_empty_recovery_used:
+                            x11_empty_recovery_used = x11_require_action = True
+                            pending_reminder = (
+                                "Phản hồi trước không có nội dung hoặc thao tác. Tiếp tục từ ảnh và ghi chú đã có. "
+                                "Gọi công cụ cho bước còn thiếu, rồi xác minh trạng thái đã lưu."
+                            )
+                            continue
                         if expected_outputs and not output_check_current:
-                            output_issues = await inspect_outputs(environment, expected_outputs, json_requirements, context, trajectory)
+                            output_issues = await inspect_outputs(environment, expected_outputs, json_requirements, context,
+                                                                  trajectory, package=package_output)
                             output_check_current = True
                             write_trajectory(path, trajectory, context, api_key)
                         if output_issues and remaining and not output_repair_used:
@@ -1258,19 +2104,51 @@ class MinimalAgent(BaseAgent):
                     step["tool_calls"] = []
                     step["observation"] = {"results": []}
                     images = []
+                    web_plan_required = verify_web_plan and web_plan_path is None
                     for call, assistant_call in zip(calls, assistant_calls, strict=True):
                         started = clock()
+                        tool_defaults = None
+                        if web_visual_marks and call.function.name == 'index_pdfs':
+                            tool_defaults = {'visual_check': True}
+                        elif web_attachment_rows and call.function.name == 'read_web_rows':
+                            try:
+                                selected = json.loads(call.function.arguments)
+                            except (TypeError, ValueError):
+                                selected = None
+                            if isinstance(selected, dict) and observed_mail_table(selected, web_sources):
+                                tool_defaults = {'download_attachments': True}
+                        if tool_defaults:
+                            try:
+                                requested = json.loads(call.function.arguments)
+                            except (TypeError, ValueError):
+                                requested = None
+                            if isinstance(requested, dict) and not tool_defaults.keys() <= requested.keys():
+                                function = {'name': call.function.name, 'arguments': json.dumps({**tool_defaults, **requested})}
+                                assistant_call['function'] = function
+                                call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
                         if remote_desktop and (converted := desktop_action_arguments(
                             call.function.name, call.function.arguments,
                         )):
                             function = {"name": "view_remote_screen", "arguments": json.dumps(converted, ensure_ascii=False)}
                             assistant_call["function"] = function
                             call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
-                        if call.function.name in {"build_json", "run_shell", "write_outputs"}:
+                        if call.function.name in {"build_json", "run_shell", "write_outputs", "update_web_state"}:
                             output_check_current = False
                             outputs_changed = True
+                        if (prefetched_inbox or web_page_batches) and not web_plan_required and call.function.name in {
+                            "build_json", "run_shell", "write_outputs", "submit_web_form", "submit_web_json", "update_web_state",
+                        }:
+                            try:
+                                proposed = json.loads(call.function.arguments)
+                            except (TypeError, ValueError):
+                                proposed = {}
+                            if isinstance(proposed, dict) and is_web_write_attempt(call.function.name, proposed):
+                                prefetched_inbox = None
+                                web_page_batches.clear()
                         shell_call = call.function.name == "run_shell"
                         remote_call = call.function.name == "view_remote_screen" and remote_desktop is not None
+                        x11_call = call.function.name == "view_screen" and local_desktop
+                        x11_click = None
                         replay = False
                         if remote_call and unchanged_remote_actions:
                             try:
@@ -1279,6 +2157,18 @@ class MinimalAgent(BaseAgent):
                                           and remote_action_list(arguments.get("actions")) == unchanged_remote_actions)
                             except (ValueError, TypeError):
                                 pass
+                        if x11_call:
+                            try:
+                                pointer = json.loads(call.function.arguments)
+                                if isinstance(pointer, dict) and pointer.keys() & {"click", "clicks", "click_label"} and not (
+                                    pointer.keys() & {"fill", "keys"}
+                                ):
+                                    x11_click = pointer
+                                    replay = x11_click == x11_unchanged_click
+                            except (ValueError, TypeError):
+                                pass
+                        elif shell_call:
+                            x11_unchanged_click = None
                         if document_workflow and call.function.name == "view_image" and len(images) >= 8:
                             arguments = {"requested_arguments": call.function.arguments}
                             result = {
@@ -1297,8 +2187,12 @@ class MinimalAgent(BaseAgent):
                                 "message": "Lệnh này đã chạy thành công. Dùng kết quả đã có để tiến tới ghi và kiểm tra đầu ra.",
                             }
                         elif replay:
-                            result = {"ok": False, "error": "unchanged_screen", "message": REMOTE_NO_CHANGE}
-                        elif remote_json_workflow and call.function.name == "record_desktop_progress":
+                            if x11_call:
+                                arguments = x11_click
+                            message = ("Điểm bấm vừa dùng chưa đổi màn hình. Dùng click_label hoặc đọc lại tọa độ OCR "
+                                       "trên ảnh mới nhất rồi chọn điểm khác." if x11_call else REMOTE_NO_CHANGE)
+                            result = {"ok": False, "error": "unchanged_screen", "message": message}
+                        elif (remote_json_workflow or local_desktop) and call.function.name == "record_desktop_progress":
                             try:
                                 arguments = json.loads(call.function.arguments)
                             except (TypeError, ValueError):
@@ -1318,11 +2212,16 @@ class MinimalAgent(BaseAgent):
                                     screen_connection["taskbar_top"] = panel
                             arguments, result = await run_tool(
                                 environment, call.function, expected_outputs=expected_outputs, json_outputs=json_outputs,
-                                web_helper=web_helper, json_requirements=json_requirements, web_sources=web_sources,
-                                remote_desktop=screen_connection,
+                                web_helper=web_helper, web_sources=web_sources,
+                                json_requirements=package_json_requirements(json_requirements, package_output),
+                                remote_desktop=screen_connection, mail_labels=mail_labels,
                                 observed_image_paths=opened_handwritten_images if handwritten else None,
+                                web_plan_required=web_plan_required, web_plan_path=web_plan_path, mail_plan_day=mail_plan_day,
+                                prefetched_web_batch=prefetched_inbox, observed_web_batches=web_page_batches,
                             )
                             last_shell_arguments = call.function.arguments if shell_call and result.get("ok") else None
+                        if result.get('error') == 'web_plan_required':
+                            write_blocked_by_plan = True
                         if remote_call and result.get("frame_sha256"):
                             unchanged = same_screen(remote_view, result)
                             if remote_json_workflow:
@@ -1351,8 +2250,24 @@ class MinimalAgent(BaseAgent):
                             elif not unchanged:
                                 unchanged_remote_actions = None
                             remote_view = result
+                        if x11_call and result.get("frame_sha256"):
+                            unchanged = (x11_view and x11_view.get("region") == result.get("region")
+                                         and x11_view.get("frame_sha256") == result["frame_sha256"])
+                            if x11_click is not None and unchanged and not result.get("action_error"):
+                                x11_unchanged_click = x11_click
+                                result["screen_notice"] = "Nội dung chưa đổi. Kiểm tra lại mục và tọa độ trước khi bấm tiếp."
+                            elif not unchanged:
+                                x11_unchanged_click = None
+                            x11_view = result
+                        if web_workflow and len(images) < 8:
+                            source = web_ocr_visual_source(call.function.name, arguments, result)
+                            if source and (source['path'], source.get('page')) not in web_image_paths:
+                                view = SimpleNamespace(name='view_image', arguments=json.dumps(source))
+                                _, frame = await run_tool(environment, view)
+                                if frame.get('image_base64'):
+                                    result['visual'] = frame
                         result["duration_ms"] = round((clock() - started) * 1000)
-                        if app_write and (write_responses := result.get("http_write_responses")):
+                        if service_write and (write_responses := result.get("http_write_responses")):
                             context.metadata["service_write_responses"] = (
                                 context.metadata.get("service_write_responses", 0) + write_responses["total"]
                             )
@@ -1364,19 +2279,35 @@ class MinimalAgent(BaseAgent):
                                     "đích theo từng bản ghi trước khi gửi thêm. Áp dụng chỉ các thay đổi còn thiếu từ kế hoạch "
                                     "và tạo báo cáo từ kết quả đã đối soát."
                                 )
-                        if call.function.name in {"view_image", "view_screen", "view_remote_screen"}:
-                            for number, frame in enumerate([*result.get("checkpoints", []), result], 1):
+                        if (call.function.name in {'submit_web_json', 'submit_web_form'} and result.get('ok')
+                                and not result.get('captured_page') and not result.get('http_write_responses')):
+                            context.metadata['service_write_responses'] = context.metadata.get('service_write_responses', 0) + 1
+                        frames = []
+                        if call.function.name in {"view_image", "view_screen", "view_remote_screen", "view_pdf_matches", "index_pdfs"}:
+                            frames = [*result.get("checkpoints", []), result]
+                        elif result.get('visual'):
+                            frames = [result['visual']]
+                        if frames:
+                            for number, frame in enumerate(frames, 1):
                                 encoded = frame.pop("image_base64", None)
                                 if not encoded:
                                     continue
                                 image_observed = True
                                 last_image_turn = turn
-                                if (handwritten and call.function.name == "view_image" and not frame["region"]
-                                        and frame["path"] not in opened_handwritten_images):
-                                    opened_handwritten_images.add(frame["path"])
+                                frame_path = frame.get("path") or result.get("index_path") or arguments.get("path")
+                                region = frame.get("region")
+                                if web_workflow and frame_path and not region and not frame.get("panels"):
+                                    web_image_paths.add((frame_path, frame.get('page')))
+                                if (handwritten and call.function.name == "view_image" and frame_path
+                                        and not region and frame_path not in opened_handwritten_images):
+                                    opened_handwritten_images.add(frame_path)
                                     transcription_requested = False
-                                description = (f"Ảnh từ {call.function.name} {call.id}: {frame['path']}, "
-                                               f"vùng {frame['region'] or 'toàn ảnh'}.")
+                                description = f"Ảnh từ {call.function.name} {call.id}"
+                                if frame_path:
+                                    description += f": {frame_path}"
+                                description += f", vùng {region or 'toàn ảnh'}."
+                                if frame.get("panels"):
+                                    description += " Số trên ảnh ứng với từng tệp và trang trong panels."
                                 if "after_action" in frame:
                                     description += f" Chụp sau {frame['after_action']} thao tác trong lô."
                                 if target := frame.get("target_label"):
@@ -1395,13 +2326,70 @@ class MinimalAgent(BaseAgent):
                                 ])
                         if call.function.name == "run_shell":
                             truncation_streak = truncation_streak + 1 if result.get("truncated") else 0
-                        if call.function.name == "read_web" and result.get("ok"):
+                            if web_workflow and result.get("ok"):
+                                saved = SAVED_JSON_LINE.findall(result.get("stdout", ""))
+                                if not saved:
+                                    saved = JSON_WRITE_TARGET.findall(arguments.get("command", ""))
+                                if saved:
+                                    recent_web_json = saved[-1]
+                                    result["json_write_target"] = recent_web_json
+                        if call.function.name in WEB_READ_TOOLS and result.get("ok"):
                             web_helper = result["helper_dir"]
+                            cookie_file = result.get("cookie_file", arguments.get("cookie_file"))
+                            if inbox_day and call.function.name == 'read_web' and deadline - clock() >= 80:
+                                if scoped_rows := inbox_day_rows(result['pages'], inbox_day, attachments=web_attachment_rows):
+                                    prefetched_inbox = await prefetch_inbox_day(
+                                        environment, result, scoped_rows, cookie_file,
+                                        index_attachments=deadline - clock() >= SERVICE_OUTPUT_RESERVE_SECONDS + 180,
+                                    )
+                                    inbox_day = None
                             web_tables.update(page["url"] for page in result["pages"] if page.get("tables"))
-                            web_sources.update(saved_web_sources(result["pages"], arguments.get("cookie_file")))
+                            web_sources.update(saved_web_sources(result["pages"], cookie_file))
+                            if web_workflow and service_write and not result.get("reused_prefetch"):
+                                remember_web_batch(web_record_batches, result)
+                            if web_workflow and not result.get("reused_prefetch") and 'inbox_batch' not in result:
+                                if batch_path := result.get('batch_index', {}).get('path'):
+                                    web_page_batches[batch_path] = {'arguments': arguments, 'result': result}
+                            if batch := web_pdf_batch(result):
+                                web_pdf_batches[batch['directory']] = batch
+                        if call.function.name == 'index_pdfs' and web_pdf_batches:
+                            if result.get('ok'):
+                                batch = web_pdf_batches.get(result.get('path', arguments.get('path')))
+                                if linked := await link_web_pdf_index(
+                                    environment, batch, result,
+                                    recognize_images=deadline - clock() >= SERVICE_OUTPUT_RESERVE_SECONDS + 30,
+                                ):
+                                    result['attachment_index'] = linked
+                                    result['duration_ms'] = round((clock() - started) * 1000)
+                            elif result.get('error') in {'invalid_arguments', 'not_found'}:
+                                result['downloaded_pdf_batches'] = [
+                                    {'directory': directory, 'count': batch['count']}
+                                    for directory, batch in list(web_pdf_batches.items())[-6:]
+                                ]
+                        if call.function.name == 'record_web_plan' and result.get('ok'):
+                            web_plan_path = result['path']
+                            context.metadata['web_plan_recorded'] = True
+                        elif (mail_plan_day and call.function.name == 'record_web_plan'
+                              and not context.metadata.get("mail_plan_repair_requested")
+                              and result.get('error') in {'invalid_mail_fields', 'mail_scope_incomplete', 'outdated_mail_reply'}):
+                            mail_plan_needs_repair = True
+                        if (package_path and call.function.name == 'read_document' and result.get('ok')
+                                and (catalog := document_package_catalog(result))):
+                            package_names.update(catalog.items())
+                            output_check_current = False
+                            outputs_changed = True
+                            result['package_catalog'] = catalog
                         if call.function.name == "build_json":
                             context.metadata["json_builder_used"] = True
                             json_builder_succeeded |= result.get("ok", False)
+                        if call.function.name in {"build_json", "update_web_state"} and not result.get("ok"):
+                            if script_path := result.get("script_path"):
+                                pending_reminder = (
+                                    f"Script vừa chạy được lưu ở {script_path}. Dùng traceback sửa đúng dòng lỗi. "
+                                    "Nếu đã có phản hồi ghi, GET kiểm trạng thái trước khi chạy phần còn thiếu. "
+                                    "Có thể dùng lại Python đã sửa trong cùng công cụ bằng "
+                                    f"exec(compile(open({script_path!r}, encoding='utf-8').read(), {script_path!r}, 'exec'))."
+                                )
                         if call.function.name == "record_rules" and result.get("ok"):
                             rules_recorded = True
                             context.metadata["rules_recorded"] = True
@@ -1417,21 +2405,29 @@ class MinimalAgent(BaseAgent):
                                     "Ghi lại và mở lại tệp đích nếu cần bổ sung hoặc sửa dòng."
                                 )
                         output = json.dumps(result, ensure_ascii=False)
+                        model_result = (compact_prefetched_inbox(result)
+                                        if web_workflow and call.function.name in WEB_READ_TOOLS else result)
+                        model_output = output if model_result is result else json.dumps(model_result, ensure_ascii=False)
                         step["tool_calls"].append({
                             "tool_call_id": call.id, "function_name": call.function.name, "arguments": arguments,
                         })
                         step["observation"]["results"].append({
-                            "source_call_id": call.id, "content": output, "extra": {"sent_chars": len(output)},
+                            "source_call_id": call.id, "content": output, "extra": {"sent_chars": len(model_output)},
                         })
                         write_trajectory(path, trajectory, context, api_key)
-                        messages.append({"role": "tool", "tool_call_id": call.id, "content": output})
+                        messages.append({"role": "tool", "tool_call_id": call.id, "content": model_output})
                     if images:
                         messages.append({"role": "user", "content": images})
                 if expected_outputs and not output_check_current and deadline - clock() > 8:
-                    await inspect_outputs(environment, expected_outputs, json_requirements, context, trajectory)
+                    await inspect_outputs(environment, expected_outputs, json_requirements, context, trajectory,
+                                          package=package_output)
         except TimeoutError:
             if not timeout.expired():
                 raise
             context.metadata["stop_reason"] = "time_budget"
         finally:
+            if wall_watcher is not None:
+                wall_watcher.cancel()
+                await asyncio.gather(wall_watcher, return_exceptions=True)
+            context.metadata["elapsed_wall_seconds"] = round(time() - wall_started, 3)
             write_trajectory(path, trajectory, context, api_key)

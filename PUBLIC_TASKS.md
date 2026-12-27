@@ -14,9 +14,9 @@ Mỗi dòng là phạm vi của một Goal. Các biến thể trong cùng dòng 
 
 | Trạng thái | Mã nhóm kỹ năng | Số nhóm | Số task |
 | --- | --- | ---: | ---: |
-| [Đạt điểm tối đa](#đạt-điểm-tối-đa-37-task) | K05–K09, K23–K32 | 15 | 37 |
-| [Đã chạy, chưa đạt tối đa](#đã-chạy-chưa-đạt-tối-đa-9-task) | K02–K04 | 3 | 9 |
-| [Chưa có điểm local](#chưa-có-điểm-local-43-task) | K14–K22, K33–K37 | 14 | 43 |
+| [Đạt điểm tối đa](#đạt-điểm-tối-đa-45-task) | K05–K09, K14–K17, K23–K32 | 19 | 45 |
+| [Đã chạy, chưa đạt tối đa](#đã-chạy-chưa-đạt-tối-đa-27-task) | K02–K04, K18–K22 | 8 | 27 |
+| [Chưa có điểm local](#chưa-có-điểm-local-17-task) | K33–K37 | 5 | 17 |
 | [Bỏ qua desktop ảo](#bỏ-qua-desktop-ảo-11-task) | K01, K10–K13 | 5 | 11 |
 
 Cột **Đạt 1** đếm số task đạt 1 theo ground truth. Mỗi kết quả đạt tối đa được xác nhận trên phiên bản harness ghi ở mục tương ứng. Khi mở Goal mới, lấy baseline bằng mã harness hiện tại.
@@ -29,7 +29,7 @@ python local_eval/track2 local run -n 2 --ak max_turns=32 --name k02-baseline \
   --task d2.duyet-chi-quy.s0101
 ```
 
-## Đạt điểm tối đa (37 task)
+## Đạt điểm tối đa (45 task)
 
 ### Duyệt thanh toán nhà cung cấp · `payments` (3/3)
 
@@ -49,6 +49,17 @@ Bốn nhóm K06–K09 đạt 16/16 trên cùng harness 0.24.0. [Điểm cuối](
 | K07 | Web | Đọc ảnh phiếu giao, ghép đơn mua và dòng hàng, lập phiếu nhập hoặc từ chối, đóng đơn đúng quy trình. | `d1.nhap-kho-theo-giao-hang` | [s0105](kit/tasks/public/d1.nhap-kho-theo-giao-hang.s0105/instruction.md) · [s0106](kit/tasks/public/d1.nhap-kho-theo-giao-hang.s0106/instruction.md) · [s0111](kit/tasks/public/d1.nhap-kho-theo-giao-hang.s0111/instruction.md) · [s0112](kit/tasks/public/d1.nhap-kho-theo-giao-hang.s0112/instruction.md) · [s0125](kit/tasks/public/d1.nhap-kho-theo-giao-hang.s0125/instruction.md) | 5 | 5/5 |
 | K08 | Web | Đọc biên bản kiểm kê, đối chiếu tồn theo mã hàng và kho, lập phiếu điều chỉnh có dấu và xuất JSON. | `d1.dieu-chinh-ton-kho` | [s0100](kit/tasks/public/d1.dieu-chinh-ton-kho.s0100/instruction.md) · [s0101](kit/tasks/public/d1.dieu-chinh-ton-kho.s0101/instruction.md) · [s0103](kit/tasks/public/d1.dieu-chinh-ton-kho.s0103/instruction.md) · [s0105](kit/tasks/public/d1.dieu-chinh-ton-kho.s0105/instruction.md) · [s0106](kit/tasks/public/d1.dieu-chinh-ton-kho.s0106/instruction.md) | 5 | 5/5 |
 | K09 | X11 | Đọc hai trang chứng từ trên màn hình, tìm dòng thiếu, tính tiền thực nhận và thuế, lưu ba trường trên form. | `d4.doi-chieu-nhap-kho` | [s0100](kit/tasks/public/d4.doi-chieu-nhap-kho.s0100/instruction.md) · [s0102](kit/tasks/public/d4.doi-chieu-nhap-kho.s0102/instruction.md) | 2 | 2/2 |
+
+### Thao tác qua X11 · `x11` (8/8)
+
+K14–K17 đạt **8/8** trên cùng harness 0.51.0. Baseline 0.47.0 đạt 5/8. [Điểm cuối](.harness-runs/local/x11-v051-final/score.json) · [Báo cáo thử nghiệm](EXPERIMENT.md#xác-nhận-88-trên-0510)
+
+| Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task | Đạt 1 |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| K14 | X11 | Nối đơn nghỉ với lịch trực ở tab khác, áp quy chế và lưu quyết định cho đúng tuần. | `d2.duyet-don-nghi-phep` | [s0100](kit/tasks/public/d2.duyet-don-nghi-phep.s0100/instruction.md) · [s0106](kit/tasks/public/d2.duyet-don-nghi-phep.s0106/instruction.md) | 2 | 2/2 |
+| K15 | X11 | Lật qua các ảnh trên màn hình, nhận diện hóa đơn mục tiêu và lưu bốn trường trên form. | `d4.xem-tim-hoa-don` | [s0100](kit/tasks/public/d4.xem-tim-hoa-don.s0100/instruction.md) · [s0103](kit/tasks/public/d4.xem-tim-hoa-don.s0103/instruction.md) | 2 | 2/2 |
+| K16 | X11 | Đọc số liệu và đúng chỉ tiêu từ báo cáo trên màn hình, điền và lưu form. | `d4.xem-bao-cao` | [s0100](kit/tasks/public/d4.xem-bao-cao.s0100/instruction.md) · [s0101](kit/tasks/public/d4.xem-bao-cao.s0101/instruction.md) | 2 | 2/2 |
+| K17 | X11 | Đọc hợp đồng nhiều trang trên màn hình, lấy đúng thông tin theo điều khoản và lưu form. | `d4.xem-hop-dong` | [s0100](kit/tasks/public/d4.xem-hop-dong.s0100/instruction.md) · [s0101](kit/tasks/public/d4.xem-hop-dong.s0101/instruction.md) | 2 | 2/2 |
 
 ### Xử lý bảng tính · `spreadsheets` (10/10)
 
@@ -83,7 +94,9 @@ Nhóm `documents` (K28–K32) đạt **8/8** trên cùng harness 0.47.0 theo rub
 
 Cả **6/6 tên được chấm** khớp ground truth. Tính cả hai ô được miễn, **7/8 tên** khớp. Sai khác ở phiếu `0319` được ghi lại để đối chiếu khi tối ưu nhận dạng tên. [Chi tiết đối chiếu tên](EXPERIMENT.md#lỗi-nhận-dạng-tên-để-xử-lý-riêng)
 
-## Đã chạy, chưa đạt tối đa (9 task)
+## Đã chạy, chưa đạt tối đa (27 task)
+
+Các mục dưới đây phân nhóm theo nghiệp vụ. Cột **Môi trường** cho biết task chạy trên Web hay X11. Trong 27 task ở phần này, 25 task có thao tác Web, gồm 7 task thanh toán (K03–K04) và 18 task thuộc các quy trình khác (K18–K22).
 
 ### Duyệt chi và thanh toán · `payments` (9 task)
 
@@ -95,28 +108,46 @@ Bảng dùng lượt chạy đủ biến thể trên 0.24.0. Lượt chẩn đo�
 | K03 | Web | Nối đơn mua PDF, phiếu kho và hóa đơn XML; tính thực nhập và phần đã thanh toán, lưu quyết định và gửi thư từ chối. | `d5.doi-chieu-ba-ben` | [s0100](kit/tasks/public/d5.doi-chieu-ba-ben.s0100/instruction.md) · [s0101](kit/tasks/public/d5.doi-chieu-ba-ben.s0101/instruction.md) · [s0102](kit/tasks/public/d5.doi-chieu-ba-ben.s0102/instruction.md) | 3 | 0/3 |
 | K04 | Web | Đối chiếu PDF đính kèm với hồ sơ nhân sự, tính số tiền theo quy chế, lưu quyết định và JSON. | `d6.cong-tac-phi` | [s0100](kit/tasks/public/d6.cong-tac-phi.s0100/instruction.md) · [s0101](kit/tasks/public/d6.cong-tac-phi.s0101/instruction.md) · [s0102](kit/tasks/public/d6.cong-tac-phi.s0102/instruction.md) · [s0103](kit/tasks/public/d6.cong-tac-phi.s0103/instruction.md) | 4 | 2/4 |
 
-## Chưa có điểm local (43 task)
+### Các quy trình nghiệp vụ khác trên web · K18–K22 (18 task)
 
-Các nhóm dưới đây chưa có báo cáo điểm local theo ground truth. Khi mở Goal, bổ sung bộ chấm trên host và xác minh bằng chứng cần thu trước khi chạy baseline.
+Kết quả chốt K18–K22 trên harness 0.136.0 là **9/18 task đạt 1 (50%)** và 9 task đạt 0. Baseline 0.51.0 đạt 7/18 với cùng rubric và ground truth gói 100. [Điểm cuối](.harness-runs/local/web-v136-all18-scored/score.json) · [Điểm baseline](.harness-runs/local/web-v051-baseline-web-100/score.json) · [Báo cáo thử nghiệm](EXPERIMENT.md#chấm-chốt-nhóm-web-trên-01360)
 
-### Thao tác qua X11 (8 task)
+| Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task | Đạt 1 |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| K18 | Web | Xác định đơn đặt hàng và bảng giá hiệu lực theo chuỗi thư, tạo đơn đúng dòng hàng và trả lời thư. | `d5.don-hang-b2b` | [s0100](kit/tasks/public/d5.don-hang-b2b.s0100/instruction.md) · [s0101](kit/tasks/public/d5.don-hang-b2b.s0101/instruction.md) · [s0104](kit/tasks/public/d5.don-hang-b2b.s0104/instruction.md) | 3 | 1/3 |
+| K19 | Web | Đọc thể lệ và điều kiện mã, tính mức giảm và cập nhật đúng đơn đủ điều kiện. | `d6.ap-dung-ma-giam-gia` | [s0103](kit/tasks/public/d6.ap-dung-ma-giam-gia.s0103/instruction.md) · [s0104](kit/tasks/public/d6.ap-dung-ma-giam-gia.s0104/instruction.md) · [s0105](kit/tasks/public/d6.ap-dung-ma-giam-gia.s0105/instruction.md) · [s0107](kit/tasks/public/d6.ap-dung-ma-giam-gia.s0107/instruction.md) | 4 | 1/4 |
+| K20 | Web | Tính khoản hoàn theo từng sản phẩm, chỉ lập phiếu hợp lệ và gắn đúng yêu cầu hỗ trợ. | `d6.hoan-tien` | [s0100](kit/tasks/public/d6.hoan-tien.s0100/instruction.md) · [s0101](kit/tasks/public/d6.hoan-tien.s0101/instruction.md) · [s0105](kit/tasks/public/d6.hoan-tien.s0105/instruction.md) · [s0106](kit/tasks/public/d6.hoan-tien.s0106/instruction.md) · [s0115](kit/tasks/public/d6.hoan-tien.s0115/instruction.md) | 5 | 4/5 |
+| K21 | Web | Xác minh serial, ngày giao và lịch sử sửa; tính hạn, cập nhật ticket và gửi đúng thư trả lời. | `d5.tra-cuu-bao-hanh` | [s0101](kit/tasks/public/d5.tra-cuu-bao-hanh.s0101/instruction.md) · [s0102](kit/tasks/public/d5.tra-cuu-bao-hanh.s0102/instruction.md) · [s0103](kit/tasks/public/d5.tra-cuu-bao-hanh.s0103/instruction.md) | 3 | 2/3 |
+| K22 | Web + tệp | Áp phụ lục đính chính từ thư, lọc và đặt tên bộ hồ sơ hợp lệ, trả lời thư mời gốc. | `d5.ho-so-du-thau` | [s0100](kit/tasks/public/d5.ho-so-du-thau.s0100/instruction.md) · [s0101](kit/tasks/public/d5.ho-so-du-thau.s0101/instruction.md) · [s0104](kit/tasks/public/d5.ho-so-du-thau.s0104/instruction.md) | 3 | 1/3 |
 
-| Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task |
-| --- | --- | --- | --- | --- | ---: |
-| K14 | X11 | Nối đơn nghỉ với lịch trực ở tab khác, áp quy chế và lưu quyết định cho đúng tuần. | `d2.duyet-don-nghi-phep` | [s0100](kit/tasks/public/d2.duyet-don-nghi-phep.s0100/instruction.md) · [s0106](kit/tasks/public/d2.duyet-don-nghi-phep.s0106/instruction.md) | 2 |
-| K15 | X11 | Lật qua các ảnh trên màn hình, nhận diện hóa đơn mục tiêu và lưu bốn trường trên form. | `d4.xem-tim-hoa-don` | [s0100](kit/tasks/public/d4.xem-tim-hoa-don.s0100/instruction.md) · [s0103](kit/tasks/public/d4.xem-tim-hoa-don.s0103/instruction.md) | 2 |
-| K16 | X11 | Đọc số liệu và đúng chỉ tiêu từ báo cáo trên màn hình, điền và lưu form. | `d4.xem-bao-cao` | [s0100](kit/tasks/public/d4.xem-bao-cao.s0100/instruction.md) · [s0101](kit/tasks/public/d4.xem-bao-cao.s0101/instruction.md) | 2 |
-| K17 | X11 | Đọc hợp đồng nhiều trang trên màn hình, lấy đúng thông tin theo điều khoản và lưu form. | `d4.xem-hop-dong` | [s0100](kit/tasks/public/d4.xem-hop-dong.s0100/instruction.md) · [s0101](kit/tasks/public/d4.xem-hop-dong.s0101/instruction.md) | 2 |
+#### Kỹ năng dùng chung
 
-### Thao tác trên ứng dụng web (18 task)
+| Kỹ năng | Kiểm riêng bằng |
+| --- | --- |
+| Tìm và ghép đúng bản ghi | Từ dữ liệu có nhiều kết quả gần giống, xác định đúng ID của thư, đơn, ticket hoặc hồ sơ cần xử lý. |
+| Chọn nguồn còn hiệu lực | Khi có nhiều thư, tệp hoặc phiên bản quy định, chỉ ra bản được áp dụng và điều khoản làm căn cứ. |
+| Lưu và đọc lại trạng thái trên web | Thực hiện thao tác trên một bản ghi mẫu, mở lại và so khớp ID cùng các trường vừa lưu. |
+| Trả lời đúng luồng thư | Gửi thư trên dữ liệu mẫu rồi kiểm tra luồng, người nhận và nội dung đã gửi. Áp dụng cho K18, K21 và K22. |
+| Kiểm đầu ra tệp | Với đề yêu cầu JSON hoặc bộ hồ sơ, đọc lại tệp đã ghi và đối chiếu cấu trúc, tên tệp và nội dung với kết quả xử lý. |
 
-| Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task |
-| --- | --- | --- | --- | --- | ---: |
-| K18 | Web | Xác định đơn đặt hàng và bảng giá hiệu lực theo chuỗi thư, tạo đơn đúng dòng hàng và trả lời thư. | `d5.don-hang-b2b` | [s0100](kit/tasks/public/d5.don-hang-b2b.s0100/instruction.md) · [s0101](kit/tasks/public/d5.don-hang-b2b.s0101/instruction.md) · [s0104](kit/tasks/public/d5.don-hang-b2b.s0104/instruction.md) | 3 |
-| K19 | Web | Đọc thể lệ và điều kiện mã, tính mức giảm và cập nhật đúng đơn đủ điều kiện. | `d6.ap-dung-ma-giam-gia` | [s0103](kit/tasks/public/d6.ap-dung-ma-giam-gia.s0103/instruction.md) · [s0104](kit/tasks/public/d6.ap-dung-ma-giam-gia.s0104/instruction.md) · [s0105](kit/tasks/public/d6.ap-dung-ma-giam-gia.s0105/instruction.md) · [s0107](kit/tasks/public/d6.ap-dung-ma-giam-gia.s0107/instruction.md) | 4 |
-| K20 | Web | Tính khoản hoàn theo từng sản phẩm, chỉ lập phiếu hợp lệ và gắn đúng yêu cầu hỗ trợ. | `d6.hoan-tien` | [s0100](kit/tasks/public/d6.hoan-tien.s0100/instruction.md) · [s0101](kit/tasks/public/d6.hoan-tien.s0101/instruction.md) · [s0105](kit/tasks/public/d6.hoan-tien.s0105/instruction.md) · [s0106](kit/tasks/public/d6.hoan-tien.s0106/instruction.md) · [s0115](kit/tasks/public/d6.hoan-tien.s0115/instruction.md) | 5 |
-| K21 | Web | Xác minh serial, ngày giao và lịch sử sửa; tính hạn, cập nhật ticket và gửi đúng thư trả lời. | `d5.tra-cuu-bao-hanh` | [s0101](kit/tasks/public/d5.tra-cuu-bao-hanh.s0101/instruction.md) · [s0102](kit/tasks/public/d5.tra-cuu-bao-hanh.s0102/instruction.md) · [s0103](kit/tasks/public/d5.tra-cuu-bao-hanh.s0103/instruction.md) | 3 |
-| K22 | Web + tệp | Áp phụ lục đính chính từ thư, lọc và đặt tên bộ hồ sơ hợp lệ, trả lời thư mời gốc. | `d5.ho-so-du-thau` | [s0100](kit/tasks/public/d5.ho-so-du-thau.s0100/instruction.md) · [s0101](kit/tasks/public/d5.ho-so-du-thau.s0101/instruction.md) · [s0104](kit/tasks/public/d5.ho-so-du-thau.s0104/instruction.md) | 3 |
+#### Kỹ năng theo nghiệp vụ
+
+| Mã | Kỹ năng nhỏ | Tiêu chí kiểm riêng |
+| --- | --- | --- |
+| K18 | Xác định yêu cầu đặt hàng cuối cùng | Trích đúng mã hàng và số lượng từ chuỗi thư có nội dung thay đổi. |
+| K18 | Ghép bảng giá và lập dòng hàng | Chọn bảng giá hiệu lực, ghép đúng SKU và kiểm tra đơn giá, số lượng từng dòng trên đơn đã lưu. |
+| K19 | Xác định đơn đủ điều kiện | Từ điều kiện chương trình và dữ liệu đơn, trả danh sách đơn được áp mã cùng lý do loại từng đơn còn lại. |
+| K19 | Tính và áp giảm giá | Tính mức giảm theo thể lệ, đọc lại số tiền trên đơn đủ điều kiện và kiểm tra đơn bị loại giữ nguyên. |
+| K20 | Tính khoản hoàn theo sản phẩm | Đối chiếu từng dòng hàng với quy định và kiểm tra số tiền hoàn từng dòng cùng tổng tiền. |
+| K20 | Lập phiếu hoàn và gắn yêu cầu hỗ trợ | Kiểm tra phiếu đã lưu có đúng dòng hàng hợp lệ, tổng tiền và ID yêu cầu hỗ trợ. |
+| K21 | Xác minh sản phẩm và lịch sử | Ghép đúng serial với ngày giao và lịch sử sửa của cùng sản phẩm. |
+| K21 | Tính hạn và cập nhật kết luận bảo hành | Kiểm tra ngày hết hạn, kết luận trên ticket và nội dung thư trả lời khớp nhau. |
+| K22 | Áp phụ lục đính chính | Từ thư mời và phụ lục, liệt kê yêu cầu cuối cùng cho từng loại tài liệu. |
+| K22 | Lọc, đặt tên và đóng bộ hồ sơ | Kiểm tra cây đầu ra có đủ tệp hợp lệ, đúng phiên bản và đúng tên quy định. |
+
+Khi cải thiện một kỹ năng, kiểm riêng bằng dữ liệu mẫu có cả ca hợp lệ và ca dễ nhầm. Sau đó chạy lại biến thể tương ứng ở bảng trên để kiểm tra toàn bộ quy trình. Điểm 9/18 là kết quả toàn task trên 0.136.0. Tiêu chí trong hai bảng là tiêu chí kiểm riêng đề xuất.
+
+## Chưa có điểm local (17 task)
 
 ### Xử lý cây tệp và dữ liệu vận hành (17 task)
 

@@ -241,6 +241,92 @@ class DesktopProtocolTests(TestCase):
         self.assertEqual(commands.call_args_list[1].args[0][0:3], ['import', '-display', ':99'])
         self.assertEqual(result, {'display': ':99', **image})
 
+    def test_x11_fill_preserves_unicode_and_captures_after_the_key_sequence(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        commands = Mock()
+        image = Mock(return_value={'size': [640, 480]})
+        with patch('time.sleep'), patch('subprocess.run', return_value=SimpleNamespace(returncode=0)) as paste, patch.dict(
+            scope, execute=commands, screen_image=image,
+        ):
+            scope['view_screen'](':99', clicks=[[130, 83], [240, 160]], fill=['Tiếng Việt', ''], keys=['Return'],
+                                 region=[100, 80, 400, 250])
+        args = [call.args[0] for call in commands.call_args_list]
+        self.assertEqual(args[0][-5:], ['mousemove', '130', '83', 'click', '1'])
+        self.assertEqual(args[1][-5:], ['mousemove', '240', '160', 'click', '1'])
+        self.assertEqual(args[2][-3:], ['Home', 'shift+End', 'BackSpace'])
+        self.assertEqual(args[3][-1], 'ctrl+v')
+        self.assertEqual(args[4][-1], 'Tab')
+        self.assertEqual(args[5][-3:], ['Home', 'shift+End', 'BackSpace'])
+        self.assertEqual(args[6][-1], 'Return')
+        self.assertEqual(args[7][:3], ['import', '-display', ':99'])
+        self.assertEqual(paste.call_args.kwargs['input'], 'Tiếng Việt'.encode('utf-8'))
+        self.assertTrue(image.call_args.kwargs['crop_labels'])
+
+    def test_x11_click_label_uses_only_the_matching_words_of_a_grouped_line(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        tsv = ('block_num\tpar_num\tline_num\tleft\ttop\twidth\theight\tconf\ttext\n'
+               '1\t1\t1\t12\t687\t45\t16\t93\tSchedule\n'
+               '1\t1\t1\t75\t687\t4\t16\t93\t|\n'
+               '1\t1\t1\t94\t687\t52\t16\t93\tReview\n'
+               '1\t1\t1\t150\t687\t48\t16\t93\tqueue')
+        signature = 'a' * 64
+        command = Mock(side_effect=['', tsv, '', '', signature, '', tsv, signature])
+        with patch('time.sleep'), patch('shutil.which', return_value='/usr/bin/tesseract'), patch.dict(
+            scope, execute=command, screen_image=Mock(return_value={'size': [800, 720]}),
+        ):
+            clicked = scope['view_screen'](':99', click_label='Review queue')
+            absent = scope['view_screen'](':99', click_label='Review queue', region=[0, 0, 300, 300], keys=['Return'])
+        self.assertEqual(command.call_args_list[2].args[0][-5:], ['mousemove', '146', '695', 'click', '1'])
+        self.assertEqual(clicked['clicked_label'], {'text': 'Review queue', 'center': [146, 695]})
+        self.assertEqual(clicked['frame_sha256'], signature)
+        self.assertEqual(absent['action_error'], 'label_not_found')
+        self.assertFalse(any('Return' in call.args[0] for call in command.call_args_list))
+
+    def test_x11_click_label_limits_ocr_install_recovery_to_one_attempt(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        error = scope['ReadError']('dependency_unavailable', 'no OCR')
+        install = Mock(side_effect=error)
+
+        def execute(command, **kwargs):
+            if command[0] == 'tesseract':
+                raise error
+            return ''
+
+        with TemporaryDirectory() as root, patch('shutil.which', return_value=None), patch.dict(
+            scope, Path=lambda value: Path(root) / 'retry' if value == '/tmp/vnpt-x11-ocr-retried' else Path(value),
+            execute=execute, ensure_ocr=install, screen_image=Mock(return_value={'size': [800, 720]}),
+        ):
+            for _ in range(2):
+                result = scope['view_screen'](':99', click_label='Review queue')
+                self.assertEqual(result['action_error'], 'label_unavailable')
+                self.assertEqual(result['label_error'], 'no OCR')
+        install.assert_called_once_with('eng', update_timeout=24, install_timeout=30)
+
+    def test_x11_option_opens_menu_and_ignores_matching_text_in_closed_control(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        commands = Mock(return_value='')
+        current = {'text': 'KEEP', 'center': [180, 413]}
+        option = {'text': 'KEEP', 'center': [180, 460]}
+        with patch('time.sleep'), patch.dict(
+            scope, execute=commands, screen_image=Mock(return_value={'size': [800, 720]}),
+            x11_label_matches=Mock(side_effect=[[current, option], [current]]),
+        ):
+            result = scope['view_screen'](':99', clicks=[[100, 82], [185, 413]], option='KEEP')
+            missed = scope['view_screen'](':99', click=[185, 413], option='KEEP')
+        self.assertEqual(result['selected_option'], option)
+        self.assertEqual(missed['action_error'], 'label_not_found')
+        args = [call.args[0] for call in commands.call_args_list]
+        self.assertEqual(args[0][-5:], ['mousemove', '100', '82', 'click', '1'])
+        self.assertEqual(args[1][-5:], ['mousemove', '185', '413', 'click', '1'])
+        self.assertEqual(args[2][:3], ['import', '-display', ':99'])
+        self.assertEqual(args[3][-5:], ['mousemove', '180', '460', 'click', '1'])
+        self.assertEqual(args[4][:3], ['import', '-display', ':99'])
+        self.assertEqual(sum('click' in command for command in args), 4)
+
     def test_observes_state_after_a_partial_sequence_without_resending(self):
         requests = []
         png = b'\x89PNG\r\n\x1a\nmock-screen'

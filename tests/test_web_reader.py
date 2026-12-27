@@ -1,6 +1,8 @@
+from datetime import date, datetime
 import unittest
 from email.message import Message
 from io import BytesIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError, URLError
@@ -19,6 +21,123 @@ class WebReaderTests(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(TemporaryDirectory())
         self.enterContext(patch.dict(self.reader, {'POST_RECEIPTS': Path(directory) / 'receipts'}))
+
+    def test_calendar_months_accept_observed_date_formats_and_clamp_end_of_month(self):
+        add_months = self.reader['add_calendar_months']
+        self.assertEqual(add_months('31.01.2024', 1), date(2024, 2, 29))
+        self.assertEqual(add_months('31/01/2025', 1), date(2025, 2, 28))
+        self.assertEqual(add_months('2025-12-30', 2), date(2026, 2, 28))
+        self.assertEqual(add_months('2025-12-30 13:45:00', 2), date(2026, 2, 28))
+        self.assertEqual(add_months(date(2025, 3, 31), -1), date(2025, 2, 28))
+        self.assertEqual(add_months(datetime(2025, 8, 13, 6), 0), date(2025, 8, 13))
+        with self.assertRaises(ValueError):
+            add_months('31.02.2024', 1)
+        with self.assertRaises(ValueError):
+            add_months('2025-01-02', True)
+
+    def test_calendar_expiry_takes_the_latest_reset_and_counts_each_elapsed_day_once(self):
+        expiry = self.reader['calendar_expiry']
+        self.assertEqual(expiry('2025-01-31', 1), date(2025, 2, 28))
+        dates = ['2025-03-31', '2025-02-15']
+        intervals = [('2025-04-05', '2025-04-10'), ('2025-04-01', '2025-04-06'),
+                     ('2025-05-01', '2025-05-03'), ('2025-05-03', '2025-05-03')]
+        self.assertEqual(expiry('2025-01-31', 1, reset_dates=dates, extension_periods=intervals), date(2025, 5, 11))
+        with self.assertRaises(ValueError):
+            expiry('2025-01-31', 1, extension_periods=[('2025-04-05', '2025-04-01')])
+
+    def test_definition_list_preserves_dates_and_the_current_option_separately_from_the_legend(self):
+        html = (
+            '<form method="post"><dl>'
+            '<dt>Ngày nhận</dt><dd>03.07.2025</dd>'
+            '<dt>Trạng thái</dt><dd><select name="status">'
+            '<option value="P">Chờ</option><option selected value="R">Đã nhận</option>'
+            '</select></dd><dt>Ghi chú</dt><dd></dd>'
+            '<dt>Ghi chú</dt><dd>Kiểm lại</dd></dl>'
+            '<small>Chú thích trạng thái: Chờ, Đã nhận, Đã hủy</small></form>'
+        )
+        url = 'https://example.test/receipt'
+        page = self.reader['parse_page'](html, url)
+        self.assertEqual(page['definitions'], [
+            ['Ngày nhận', '03.07.2025'], ['Trạng thái', 'Đã nhận'], ['Ghi chú', ''], ['Ghi chú', 'Kiểm lại'],
+        ])
+        self.assertEqual(page['forms'][0]['fields'][0]['options'][1], {
+            'value': 'R', 'text': 'Đã nhận', 'selected': True,
+        })
+        self.assertIn('Đã hủy', page['text'])
+
+    def test_separated_paragraph_values_keep_labels_and_nested_text(self):
+        html = ('<p>Mức tối thiểu: <strong>550&nbsp;đ</strong> · Hiệu lực: 14/10/2026 đến 20/11/2026</p>'
+                '<p>Địa chỉ: Phòng tiếp nhận · Hãy gửi yêu cầu qua hệ thống.</p>'
+                '<p>Tình trạng: <span>Đang dùng</span></p>')
+        page = self.reader['parse_page'](html, 'https://example.test/record')
+        self.assertEqual(page['definitions'], [
+            ['Mức tối thiểu', '550 đ'], ['Hiệu lực', '14/10/2026 đến 20/11/2026'], ['Tình trạng', 'Đang dùng'],
+        ])
+
+    def test_remaining_quantity_restores_prior_revision_and_keeps_location_balances_separate(self):
+        initial = {('A', 'N'): 9, ('A', 'S'): 3, ('B', 'N'): 1}
+        revisions = [(('A', 'N'), 8), (('A', 'N'), 0), (('A', 'N'), None),
+                     (('A', 'S'), None), (('B', 'S'), 5)]
+        fulfilled = [(('A', 'N'), 2), (('A', 'N'), 1), (('A', 'S'), 10), (('C', 'N'), 1)]
+        actual = self.reader['remaining_quantities'](initial, revisions, fulfilled)
+        self.assertEqual(actual, {('A', 'N'): 5, ('A', 'S'): 0, ('B', 'N'): 1, ('B', 'S'): 5})
+        for amount in ('1', -1, True):
+            with self.assertRaises(ValueError):
+                self.reader['remaining_quantities'](initial, [(('A', 'N'), amount)], [])
+
+    def test_reply_plan_uses_chronology_from_saved_html_and_api_mail(self):
+        with TemporaryDirectory() as folder:
+            listing = Path(folder) / 'list.json'
+            api = Path(folder) / 'api.json'
+            listing.write_text(json.dumps({'tables': [{
+                'headers': ['Mã', 'Người gửi', 'Tiêu đề', 'Nhận lúc'],
+                'rows': [['m1', 'Customer <sales@example.test>', 'Order', '05/06/2026 08:34']],
+            }]}), encoding='utf-8')
+            api.write_text(json.dumps({'items': [
+                {'id': 'm2', 'from': 'SALES@example.test', 'receivedAt': '2026-06-05 11:50'},
+                {'id': 'm3', 'from': 'sales@example.test', 'receivedAt': '2026-06-06 13:51'},
+                {'id': 'm4', 'from': 'other@example.test', 'receivedAt': '2026-06-05 15:50'},
+            ]}), encoding='utf-8')
+            check = self.reader['recent_reply_issues']
+            target = {'source_key': 'r1', 'reply_to': 'm1', 'recipient': 'sales@example.test'}
+            self.assertEqual(check('2026-06-05', [listing, api], [target]), [
+                {'source_key': 'r1', 'reply_to': 'm1', 'later_messages': ['m2']},
+            ])
+            self.assertEqual(check('2026-06-05', [listing, api], [{**target, 'reply_to': 'm2'}]), [])
+            self.assertEqual(check('2026-06-05', [api], [target]), [])
+
+    def test_javascript_actions_preserve_the_fields_of_each_observed_dialog(self):
+        script = '''const open = () => dialog("Create record",
+          [{ name: "owner" }, { name: "description", label: "Notes (optional)" }], "Save",
+          async (values) => { const result = await api("/records", values); return result.id; });
+        const add = (id) => showDialog('Add line', [{name: 'quantity'}], 'Save',
+          (values) => api(`/records/${encodeURIComponent(id)}/lines`, values));
+        dialog("Read only", [{name: "query"}], "Show", () => showRecords());'''
+        actions = self.reader['javascript_actions'](script)
+        self.assertEqual(actions, [
+            {'label': 'Create record', 'line': 1, 'routes': ['/records'],
+             'dialog_fields': ['owner', 'description']},
+            {'label': 'Add line', 'line': 4, 'routes': ['/records/${encodeURIComponent(id)}/lines'],
+             'dialog_fields': ['quantity']},
+        ])
+
+    def test_operation_key_blocks_changed_payload_from_recreating_a_record(self):
+        url = 'https://example.test/records'
+        headers = Message()
+        headers['Content-Type'] = 'application/json'
+        response = MagicMock(headers=headers, url=url, status=201)
+        response.read.return_value = b'{"id":"record-1"}'
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value = response
+        write = self.reader['fetch_json']
+        with patch.dict(self.reader, {'build_opener': lambda *args: opener}):
+            first = write(url, method='POST', body={'note': 'initial'}, operation_key='create:reference')
+            second = write(url, method='POST', body={'note': 'initial'}, operation_key='create:reference')
+            with self.assertRaisesRegex(ValueError, 'payload khác'):
+                write(url, method='POST', body={'note': 'edited'}, operation_key='create:reference')
+        self.assertEqual(first, {'id': 'record-1'})
+        self.assertEqual(first, second)
+        opener.open.assert_called_once()
 
     def test_tables_keep_complete_rows_and_resolved_links(self):
         html = (
@@ -108,6 +227,411 @@ class WebReaderTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'HTTP 400: Invalid price'):
                 self.reader['submit_form'](url, {'price': 0})
 
+    def test_submit_form_checks_the_current_static_select_options_before_posting(self):
+        url = 'https://example.test/edit'
+        options = ''.join(f'<option value="{index}">Group {index}</option>' for index in range(32))
+        html = (
+            '<form method="post"><select name="state"><option selected value="open">Open</option>'
+            '<option disabled value="later">Later</option><option value="closed">Closed</option></select>'
+            f'<select multiple name="groups">{options}</select><select name="dynamic"></select></form>'
+        )
+        submit = MagicMock(return_value={'text': 'Đã lưu'})
+        with patch.dict(self.reader, {'fetch_html': lambda *args: (html, url), 'fetch_page': submit}):
+            for state in ('unknown', 'later'):
+                with self.assertRaisesRegex(ValueError, "state.*'open'.*'closed'"):
+                    self.reader['submit_form'](url, {'state': state})
+            submit.assert_not_called()
+            self.reader['submit_form'](url, {'state': 'closed', 'groups': ['0', '31'], 'dynamic': 'loaded'})
+
+        submit.assert_called_once_with(url, None, method='POST', allow_repeat=False,
+                                       data=[('state', 'closed'), ('groups', ['0', '31']), ('dynamic', 'loaded')])
+
+    def test_follows_confirmation_form_from_post_response_without_getting_post_url(self):
+        url = 'https://example.test/inbox'
+        confirmation = 'https://example.test/send'
+        requests = []
+
+        def fetch(address, cookie_file, **options):
+            requests.append((address, options.get('method', 'GET'), options.get('data')))
+            if address == url:
+                return '<form method="post" action="/send"><input name="body"></form>', url
+            if address == confirmation:
+                html = ('<h1>Xác nhận gửi</h1><form method="post" action="/commit">'
+                        '<input type="hidden" name="token" value="task-nonce">'
+                        '<button name="decision" value="yes">Xác nhận</button></form>')
+                return html, confirmation
+            return '<h1>Đã gửi</h1>', 'https://example.test/sent'
+
+        with patch.dict(self.reader, {'fetch_html': fetch}):
+            first = self.reader['submit_form'](url, {'body': 'Nội dung'}, capture_forms=True)
+            self.addCleanup(Path(first['captured_page']).unlink)
+            self.assertIn('Xác nhận gửi', first['text'])
+            self.assertNotIn('task-nonce', str(first))
+            second = self.reader['submit_form'](confirmation, {'decision': 'yes'}, form_url='/commit',
+                                                captured_page=first['captured_page'])
+        self.assertIn('Đã gửi', second['text'])
+        self.assertEqual(requests, [(url, 'GET', None), (confirmation, 'POST', [('body', 'Nội dung')]),
+                                    ('https://example.test/commit', 'POST', [('token', 'task-nonce'), ('decision', 'yes')])])
+
+    def test_confirmation_preserves_server_values_and_shows_readable_preview(self):
+        editor = 'https://example.test/edit'
+        action = 'https://example.test/apply'
+        requests = []
+
+        def fetch(address, cookie_file, **options):
+            data = options.get('data')
+            requests.append((address, data))
+            if address == editor:
+                return '<form method="post" action="/apply"><input name="amount"></form>', editor
+            if data == [('amount', '25')]:
+                return (
+                    '<h1>Review</h1><table><tr><td>Amount</td><td>25</td></tr></table>'
+                    '<form method="post" action="/apply"><input type="hidden" name="proof" value="server-token">'
+                    '<input type="hidden" name="amount" value="25"><button>Confirm</button></form>',
+                    action,
+                )
+            return '<h1>Saved</h1>', 'https://example.test/saved'
+
+        with patch.dict(self.reader, {'fetch_html': fetch}):
+            first = self.reader['submit_form'](editor, {'amount': '25'}, capture_forms=True, operation_key='edit')
+            self.addCleanup(Path(first['captured_page']).unlink)
+            confirmation = dict(first['confirmation'])
+            self.assertEqual(confirmation.pop('preview'), [[['Amount', '25']]])
+            self.assertEqual(confirmation['fields'], {})
+            self.assertNotIn('server-token', str(first))
+            with self.assertRaisesRegex(ValueError, 'Bỏ các trường ẩn'):
+                self.reader['submit_form'](**{**confirmation, 'fields': {'proof': 'on'}})
+            second = self.reader['submit_form'](**confirmation, operation_key='edit:confirm')
+        self.assertEqual(second['text'], 'Saved')
+        self.assertEqual(requests, [(editor, None), (action, [('amount', '25')]),
+                                    (action, [('proof', 'server-token'), ('amount', '25')])])
+
+    def test_downloads_only_same_origin_attachment_links_and_keeps_the_original_name(self):
+        home = 'https://example.test/message/1'
+        download = 'https://example.test/download?id=3'
+        html = ('<a href="/download?id=3">appendix.csv</a><a href="/inbox">Hộp thư</a>'
+                '<a href="https://example.invalid/file.csv">external.csv</a>')
+        calls = []
+
+        def get(url, cookie_file):
+            calls.append(url)
+            headers = Message()
+            headers['Content-Type'] = 'text/html' if url == home else 'application/octet-stream'
+            return (html.encode('utf-8') if url == home else b'id,value\n1,2\n'), url, headers
+
+        with TemporaryDirectory() as directory, patch.dict(self.reader, {'get': get}):
+            result = self.reader['read_pages']([home], None, Path(directory), download_attachments=True)
+            attachment, = result['pages'][0]['attachments']
+            self.assertEqual(attachment['filename'], 'appendix.csv')
+            self.assertEqual(Path(attachment['file_path']).suffix, '.csv')
+            self.assertEqual(Path(attachment['file_path']).read_bytes(), b'id,value\n1,2\n')
+        self.assertEqual(calls, [home, download])
+
+    def test_large_attachment_batch_keeps_all_message_and_file_links_in_one_directory(self):
+        root = 'https://example.test'
+        messages = [f'{root}/inbox/{number}' for number in range(9)]
+
+        def get(url, cookie_file):
+            identifier = url.rsplit('/', 1)[1]
+            headers = Message()
+            if '/inbox/' in url:
+                headers['Content-Type'] = 'text/html'
+                return f'<a href="/download/{identifier}">file-{identifier}.csv</a>'.encode(), url, headers
+            headers['Content-Type'] = 'application/octet-stream'
+            return f'id\n{identifier}\n'.encode(), url, headers
+
+        with TemporaryDirectory() as directory, patch.dict(self.reader, {'get': get}):
+            result = self.reader['read_pages'](messages, None, Path(directory), download_attachments=True)
+            self.assertEqual(len(result['pages']), 9)
+            index_text = Path(result['batch_index']['path']).read_text(encoding='utf-8')
+            index = json.loads(index_text)
+            self.assertEqual(result['batch_index']['count'], 9)
+            self.assertEqual(json.loads(index_text.splitlines()[4].removesuffix(',')), index[3])
+            for number, page in enumerate(result['pages']):
+                self.assertEqual(page['url'], messages[number])
+                self.assertNotIn('sample_rows', page)
+                file = Path(page['attachments'][0]['file_path'])
+                self.assertEqual(file.parent, Path(directory))
+                self.assertEqual(file.name, f'file-{number}.csv')
+                self.assertEqual(file.read_text(encoding='utf-8'), f'id\n{number}\n')
+                self.assertEqual(index[number]['url'], messages[number])
+                self.assertEqual(index[number]['attachments'][0]['file_path'], str(file))
+                self.assertIn(f'file-{number}.csv', index[number]['text'])
+
+    def test_named_linked_files_never_overwrite_another_download(self):
+        origin = 'https://example.test'
+        first_url, second_url = (origin + '/download/1', origin + '/download/2')
+        headers = Message()
+        headers['Content-Type'] = 'application/pdf'
+        headers['Content-Disposition'] = 'attachment; filename="../Quarterly.pdf"'
+        get = MagicMock(side_effect=[
+            (b'%PDF-first', first_url, headers),
+            (b'%PDF-second', second_url, headers),
+        ])
+        with TemporaryDirectory() as folder, patch.dict(self.reader, {'get': get}):
+            directory = Path(folder)
+            download = self.reader['download_file']
+            first = download(first_url, None, directory, 'linked-1', preserve_filename=True)
+            second = download(second_url, None, directory, 'linked-2', preserve_filename=True)
+            self.assertEqual(first['filename'], 'Quarterly.pdf')
+            self.assertEqual(second['filename'], 'Quarterly.pdf')
+            self.assertEqual(Path(first['file_path']), directory / 'Quarterly.pdf')
+            self.assertEqual(Path(second['file_path']), directory / 'attachment-linked-2.pdf')
+            self.assertEqual(Path(first['file_path']).read_bytes(), b'%PDF-first')
+            self.assertEqual(Path(second['file_path']).read_bytes(), b'%PDF-second')
+
+    def test_index_maps_small_page_batches_by_url_when_a_read_fails(self):
+        urls = [f'https://example.test/record/{number}' for number in range(3)]
+        headers = Message()
+        headers['Content-Type'] = 'text/html'
+        get = MagicMock(side_effect=[
+            (b'<h1>First</h1>', urls[0], headers),
+            OSError('Unavailable'),
+            (b'<h1>Third</h1>', urls[2], headers),
+        ])
+        with TemporaryDirectory() as directory, patch.dict(self.reader, {'get': get}):
+            batch = Path(directory) / 'batches' / 'selected'
+            report = self.reader['read_pages'](urls, None, batch)
+            index = json.loads(Path(report['batch_index']['path']).read_bytes())
+            self.assertEqual([row['url'] for row in index], [urls[0], urls[2]])
+            self.assertEqual(report['pages'][1]['error'], 'OSError')
+            third = json.loads(Path(index[1]['data_path']).read_bytes())
+            self.assertEqual(Path(index[1]['data_path']).parent, batch)
+            self.assertEqual(third['text'], 'Third')
+            self.assertEqual(list(self.reader['load_web_batch'](report['batch_index']['path'])), [urls[0], urls[2]])
+            self.assertEqual(get.call_count, 3)
+
+    def test_compact_batch_keeps_complete_tables_in_saved_pages_without_attachments(self):
+        urls = [f'https://example.test/record/{number}' for number in range(12)]
+        headers = Message()
+        headers['Content-Type'] = 'text/html'
+
+        def get(url, cookie_file):
+            number = url.rsplit('/', 1)[1]
+            body = (f'<h1>Record {number}</h1><dl><dt>Record ID</dt><dd>{number}</dd></dl>'
+                    f'<table><tr><th>Amount</th></tr><tr><td>{number}</td></tr></table>')
+            return body.encode(), url, headers
+
+        with TemporaryDirectory() as directory, patch.dict(self.reader, {'get': get}):
+            report = self.reader['read_pages'](urls, None, Path(directory), compact_batch=True)
+            index = json.loads(Path(report['batch_index']['path']).read_bytes())
+            self.assertEqual([row['url'] for row in index], urls)
+            self.assertIn('tables', report['pages'][0])
+            self.assertNotIn('tables', report['pages'][-1])
+            pages = self.reader['load_web_batch'](report['batch_index']['path'])
+            self.assertEqual(list(pages), urls)
+            self.assertEqual(pages[urls[-1]]['tables'][0]['rows'], [['11']])
+            records = self.reader['load_web_records'](report['batch_index']['path'])
+            self.assertEqual(records[urls[-1]]['fields'], {'Record ID': '11'})
+            self.assertEqual(records[urls[-1]]['tables'], pages[urls[-1]]['tables'])
+            single = self.reader['load_web_records'](index[-1]['data_path'])
+            self.assertEqual(single, {urls[-1]: records[urls[-1]]})
+
+    def test_saved_attachment_index_matches_each_original_link_to_its_indexed_pdf(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            batch = root / 'pages-index.json'
+            index = root / 'pdf-index.json'
+            table = root / 'lines.csv'
+            table.write_bytes('Mã,Số lượng\r\n"A,1",2\r\n'.encode('utf-8-sig'))
+            batch.write_text(json.dumps([
+                {'url': 'https://example.test/a', 'attachments': [{'filename': 'original.pdf', 'file_path': str(root / 'first.pdf')}]},
+                {'url': 'https://example.test/b', 'attachments': [
+                    {'filename': 'original.pdf', 'file_path': str(root / 'copy.pdf')},
+                    {'filename': 'unknown.pdf', 'error': 'download failed'},
+                    {'filename': 'notice.png', 'file_path': str(root / 'notice.png')},
+                    {'filename': 'lines.csv', 'file_path': str(table)},
+                ]},
+            ]), encoding='utf-8')
+            pdf_page = {'page': 2, 'source': 'ocr', 'text': 'Device A',
+                        'marked_rows': [{'mark': 'selected', 'text': 'Device A'}]}
+            index.write_text(json.dumps({
+                'directory': directory, 'documents': {'first.pdf': {'pages': [pdf_page], 'page_count': 2}},
+                'duplicates': {'first.pdf': ['copy.pdf']},
+            }), encoding='utf-8')
+
+            image_record = {'source': 'ocr', 'text': 'Recognized notice',
+                            'marked_rows': [{'mark': 'selected', 'text': 'Effective'}]}
+            output = self.reader['save_web_attachment_index'](batch, index, {str(root / 'notice.png'): image_record})
+            records = json.loads(Path(output['path']).read_bytes())
+
+            self.assertEqual((output['pages'], output['indexed_attachments']), (2, 2))
+            for record in records:
+                self.assertEqual(record['attachments'][0]['filename'], 'original.pdf')
+                self.assertEqual(record['attachments'][0]['pdf_record'],
+                                 {'file': 'first.pdf', 'page_count': 2, 'pages': [pdf_page]})
+            self.assertNotIn('pdf_record', records[1]['attachments'][1])
+            self.assertEqual(output['recognized_images'], 1)
+            self.assertEqual(records[1]['attachments'][2]['image_record'], image_record)
+            self.assertNotIn('image_record', records[0]['attachments'][0])
+            self.assertEqual(output['indexed_tables'], 1)
+            self.assertEqual(records[1]['attachments'][3]['table_record']['rows'], [['Mã', 'Số lượng'], ['A,1', '2']])
+
+    def test_mail_timeline_uses_the_observed_links_and_sorts_the_downloaded_scope(self):
+        root = 'https://example.test/inbox/'
+        html = '<table><tr><th>Mã thư</th><th>Người gửi</th><th>Tiêu đề</th><th>Nhận lúc</th></tr>'
+        for identifier, hour in [('m-3', 12), ('m-2', 10), ('m-1', 8)]:
+            html += (f'<tr><td><a href="{identifier}">{identifier}</a></td><td>Buyer@example.test</td>'
+                     f'<td>Subject {identifier}</td><td>2026-12-01 {hour:02}:30</td></tr>')
+        page = self.reader['parse_page'](html + '</table>', root)
+
+        with TemporaryDirectory() as directory:
+            listing = Path(directory) / 'inbox.json'
+            listing.write_text(json.dumps(page), encoding='utf-8')
+            detail = Path(directory) / 'three.json'
+            message = self.reader['parse_page'](
+                '<dl><dt>Số thư</dt><dd>m-3</dd><dt>Từ</dt><dd>Buyer@example.test</dd>'
+                '<dt>Nhận lúc</dt><dd>2026-12-01 12:30</dd></dl>'
+                '<pre>Line one<br>Line <b>two</b></pre><form><pre>Ignore</pre></form>',
+                root + 'm-3',
+            )
+            detail.write_text(json.dumps(message), encoding='utf-8')
+            observed = [
+                {'url': root + 'm-3', 'data_path': str(detail), 'attachments': [
+                    {'filename': 'three.pdf', 'pdf_record': {'page_count': 2, 'pages': [
+                        {'page': 2, 'marked_rows': [{'mark': 'selected', 'text': 'Source value'},
+                                                    {'mark': 'crossed', 'text': 'Old value'}]},
+                    ]}},
+                    {'filename': 'lines.csv', 'table_record': {'rows': [['Item', 'Count'], ['A', '4']]}},
+                ]},
+                {'url': root + 'm-1', 'data_path': '/tmp/one.json', 'attachments': []},
+            ]
+            result = self.reader['save_mail_timeline'](listing, observed, Path(directory) / 'pages-with-pdfs.json')
+            timeline = json.loads(Path(result['path']).read_bytes())
+            evidence = [json.loads(line) for line in Path(result['evidence_path']).read_text(encoding='utf-8').splitlines()]
+            selected = self.reader['read_mail_evidence'](result['evidence_path'], [str(detail), '/tmp/one.json', '/none'])
+            self.assertEqual([entry['id'] for entry in selected], ['m-3', 'm-1'])
+            detail_result = self.reader['save_mail_timeline'](None, observed, Path(directory) / 'pages-with-pdfs.json')
+            detail_timeline = json.loads(Path(detail_result['path']).read_bytes())
+
+        self.assertEqual((result['senders'], result['messages']), (1, 2))
+        thread = timeline['buyer@example.test']
+        self.assertEqual([entry['id'] for entry in thread], ['m-1', 'm-3'])
+        self.assertEqual(thread[-1]['subject'], 'Subject m-3')
+        self.assertEqual(thread[-1]['attachments'], observed[0]['attachments'])
+        self.assertEqual(thread[-1]['body'], 'Line one\nLine two')
+        self.assertEqual([entry['id'] for entry in evidence], ['m-1', 'm-3'])
+        self.assertEqual(evidence[-1]['sender'], 'buyer@example.test')
+        self.assertEqual(evidence[-1]['body'], 'Line one\nLine two')
+        pdf, table = evidence[-1]['attachments']
+        self.assertEqual(pdf['marked_rows'], [{'page': 2, 'mark': 'selected', 'text': 'Source value'},
+                                              {'page': 2, 'mark': 'crossed', 'text': 'Old value'}])
+        self.assertEqual(table['table_rows'], [['Item', 'Count'], ['A', '4']])
+        self.assertEqual(result['selected_preview'], ['m-3 | three.pdf | Source value'])
+        self.assertEqual(result['latest_by_sender'], {'buyer@example.test': {'id': 'm-3', 'subject': 'Subject m-3'}})
+        self.assertEqual(detail_result['messages'], 1)
+        self.assertEqual(detail_timeline['buyer@example.test'][0]['id'], 'm-3')
+        self.assertEqual(detail_timeline['buyer@example.test'][0]['body'], 'Line one\nLine two')
+
+    def test_mail_timeline_preserves_attachment_rows_downloaded_from_one_listing(self):
+        home = 'https://example.test/inbox/'
+        html = ('<table><tr><th>Số thư</th><th>Người gửi</th><th>Tiêu đề</th><th>Nhận lúc</th><th>Tệp</th></tr>'
+                '<tr><td><a href="m-1">m-1</a></td><td>a@example.test</td><td>One</td><td>2026-12-01 08:30</td>'
+                '<td><a href="source.pdf">source.pdf</a></td></tr>'
+                '<tr><td><a href="m-2">m-2</a></td><td>b@example.test</td><td>Two</td><td>2026-12-01 08:40</td>'
+                '<td><a href="source.pdf">source.pdf</a></td></tr>'
+                '<tr><td><a href="m-3">m-3</a></td><td>b@example.test</td><td>Three</td><td>2026-12-01 08:50</td><td></td></tr></table>')
+
+        def get(url, cookie_file):
+            headers = Message()
+            headers['Content-Type'] = 'text/html' if url == home else 'application/pdf'
+            return (html.encode() if url == home else b'%PDF-test'), url, headers
+
+        with TemporaryDirectory() as directory, patch.dict(self.reader, {'get': get}):
+            root = Path(directory)
+            loaded = self.reader['read_pages']([home], None, root, download_attachments=True)
+            listing, = loaded['pages']
+            data = json.loads(Path(loaded['batch_index']['path']).read_bytes())
+            linked, = data[0]['attachments']
+            self.assertEqual(linked['source_rows'], [[0, 0], [0, 1]])
+            self.assertEqual(Path(linked['file_path']).name, 'source.pdf')
+            output = self.reader['save_mail_timeline'](listing['data_path'], data, root / 'pages-with-pdfs.json')
+            timeline = json.loads(Path(output['path']).read_bytes())
+
+        self.assertEqual(output['messages'], 2)
+        self.assertEqual([entry['id'] for entry in timeline['b@example.test']], ['m-2'])
+        self.assertEqual(timeline['a@example.test'][0]['attachments'][0]['file_path'], linked['file_path'])
+
+    def test_json_attachment_download_uses_observed_template_and_rejects_foreign_origin(self):
+        root = 'https://example.test'
+        message = root + '/messages/4'
+        url = root + '/download/sample%20one.csv'
+        headers = Message()
+        headers['Content-Type'] = 'application/json'
+        file_headers = Message()
+        file_headers['Content-Type'] = 'text/csv'
+        get = MagicMock(side_effect=[
+            (b'{"attachment":"sample one.csv"}', message, headers),
+            (b'x,y\n1,2\n', url, file_headers),
+        ])
+        template = '/download/{filename}'
+        with TemporaryDirectory() as folder, patch.dict(self.reader, {'get': get}):
+            directory = Path(folder)
+            report = self.reader['read_pages']([message], None, directory, download_attachments=True,
+                                                attachment_template=template)
+            page, = report['pages']
+            self.assertEqual(json.loads(Path(page['json_path']).read_bytes()), {'attachment': 'sample one.csv'})
+            self.assertEqual(Path(page['attachments'][0]['file_path']).read_bytes(), b'x,y\n1,2\n')
+            with self.assertRaisesRegex(ValueError, 'cùng origin'):
+                self.reader['read_pages']([message], None, directory, download_attachments=True,
+                                          attachment_template='https://other.test' + template)
+            links = self.reader['json_attachment_links']({'attachments': [
+                {'name': 'valid.csv', 'url': '/observed/valid.csv'},
+                {'name': 'external.csv', 'url': 'https://other.test/download/external.csv'},
+                '../invalid.csv',
+            ]}, message, template)
+            self.assertEqual(links, [{'text': 'valid.csv', 'url': root + '/observed/valid.csv'}])
+        self.assertEqual([call.args for call in get.call_args_list], [(message, None), (url, None)])
+
+    def test_list_and_detail_pages_share_one_download_of_the_same_attachment(self):
+        root = 'https://example.test'
+        listing, detail, attachment = f'{root}/list', f'{root}/detail', f'{root}/files/report.pdf'
+        html_headers = Message()
+        html_headers['Content-Type'] = 'text/html'
+        file_headers = Message()
+        file_headers['Content-Type'] = 'application/pdf'
+        get = MagicMock(side_effect=[
+            (b'<a href="/files/report.pdf#page=2">report.pdf</a>', listing, html_headers),
+            (b'%PDF-fixture', attachment, file_headers),
+            (b'<a href="/files/report.pdf">report.pdf</a>', detail, html_headers),
+        ])
+        with TemporaryDirectory() as folder, patch.dict(self.reader, {'get': get}):
+            report = self.reader['read_pages']([listing, detail], None, Path(folder), download_attachments=True)
+            paths = [page['attachments'][0]['file_path'] for page in report['pages']]
+            self.assertEqual(paths[0], paths[1])
+            self.assertEqual(report['pdf_batch']['count'], 1)
+        self.assertEqual([call.args for call in get.call_args_list], [(listing, None), (attachment, None), (detail, None)])
+
+    def test_table_links_uses_the_selected_rows_and_rejects_unobserved_origin(self):
+        root = 'https://example.test'
+        page = {'url': root, 'tables': [{'row_links': [
+            [{'url': root + '/A'}, {'url': root + '/A/edit'}],
+            [{'url': 'https://other.test/B'}],
+            [{'url': root + '/C'}, {'url': root + '/C/edit'}],
+        ]}]}
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'page.json'
+            path.write_text(json.dumps(page), encoding='utf-8')
+            self.assertEqual(self.reader['table_links'](path, 0, [2, 0, 0], 1), [root + '/C/edit', root + '/A/edit'])
+            with self.assertRaisesRegex(ValueError, 'ngoài origin'):
+                self.reader['table_links'](path, 0)
+            with self.assertRaisesRegex(ValueError, 'không có liên kết'):
+                self.reader['table_links'](path, 0, [3])
+
+    def test_table_links_can_match_a_date_with_a_time_in_the_same_column(self):
+        root = 'https://example.test'
+        html = ('<table><tr><th>Mã</th><th>Nhận lúc</th></tr>'
+                '<tr><td><a href="/one">A</a></td><td>2026-05-03 10:15</td></tr>'
+                '<tr><td><a href="/two">B</a></td><td>2026-05-02 10:15</td></tr>'
+                '<tr><td><a href="/three">C</a></td><td>2026-05-03 12:00</td></tr></table>')
+        with TemporaryDirectory() as directory:
+            page = Path(directory) / 'page.json'
+            page.write_text(json.dumps(self.reader['parse_page'](html, root)), encoding='utf-8')
+            selector = {'column': 1, 'value': '2026-05-03'}
+            self.assertEqual(self.reader['table_links'](page, 0, cell_prefix=selector), [root + '/one', root + '/three'])
+            with self.assertRaisesRegex(ValueError, 'Chỉ số cột'):
+                self.reader['table_links'](page, 0, cell_prefix={**selector, 'column': 2})
+
     def test_editable_table_values_and_same_origin_scripts_are_available(self):
         html = (
             "<script src='/assets/client.js'></script><script src='https://other.test/client.js'></script>"
@@ -120,6 +644,17 @@ class WebReaderTests(unittest.TestCase):
         self.assertEqual(parsed['scripts'], ['https://example.test/assets/client.js'])
         self.assertNotIn('do-not-log', str(parsed))
 
+    def test_select_rows_show_saved_choice_while_forms_expose_available_values(self):
+        html = ('<form method="post"><table><tr><th>Trạng thái</th></tr><tr><td>'
+                '<select name="status" title="Trạng thái">'
+                '<option value="OPEN">Mở</option><option selected value="DONE">Đã đóng</option>'
+                '</select></td></tr></table></form>')
+        page = self.reader['parse_page'](html, 'https://example.test/list')
+        self.assertEqual(page['tables'][0]['rows'], [['Đã đóng']])
+        self.assertEqual(page['forms'][0]['fields'], [{'name': 'status', 'type': 'select', 'label': 'Trạng thái',
+                         'options': [{'value': 'OPEN', 'text': 'Mở'},
+                                     {'value': 'DONE', 'text': 'Đã đóng', 'selected': True}]}])
+
     def test_dynamic_page_can_index_same_origin_script_routes_without_calling_them(self):
         landing = 'https://example.test/start'
         script = 'https://example.test/assets/client.js'
@@ -129,7 +664,8 @@ class WebReaderTests(unittest.TestCase):
         script_headers['Content-Type'] = 'text/javascript'
         source = b"// Client operations\nfetch(`/records/${key}`, {method: 'POST'});\n"
         get = MagicMock(side_effect=[
-            (b'<script src="/assets/client.js"></script><script src="https://unrelated.test/ui.js"></script>',
+            (b'<script src="/assets/client.js"></script><script src="https://unrelated.test/ui.js"></script>'
+             b'<table><tr><td>A</td></tr></table>',
              landing, html_headers),
             (source, script, script_headers),
         ])
@@ -161,6 +697,7 @@ class WebReaderTests(unittest.TestCase):
             with patch.dict(self.reader, {'get': lambda *args: (b'%PDF-1.4', url, headers)}):
                 result = self.reader['read_pages']([url], None, path, download=True)
             downloaded = Path(result['pages'][0]['file_path'])
+            self.assertEqual(result['pdf_batch'], {'directory': str(path), 'count': 1})
             self.assertEqual(downloaded.suffix, '.pdf')
             self.assertEqual(downloaded.read_bytes(), b'%PDF-1.4')
 
@@ -169,6 +706,7 @@ class WebReaderTests(unittest.TestCase):
                 result = self.reader['read_pages']([url], None, path, download=True)
             self.assertFalse(result['ok'])
             self.assertNotIn('file_path', result['pages'][0])
+            self.assertNotIn('pdf_batch', result)
 
     def test_json_response_saves_full_data_and_shows_only_a_sample(self):
         url = 'https://example.test/records'

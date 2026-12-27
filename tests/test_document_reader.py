@@ -1,5 +1,7 @@
+import json
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -20,6 +22,163 @@ class TextReaderTests(unittest.TestCase):
 
 
 class DocumentReaderTests(unittest.TestCase):
+    def test_boxed_mark_distinguishes_ticks_crosses_and_uncertain_shapes(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+
+        def pixels(rows):
+            return bytes(0 if pixel == '#' else 255 for line in rows for pixel in line)
+
+        tick = ('.........##', '.........##', '........###', '.#.....###.', '###...###..',
+                '.###.###...', '..#####....', '...###.....', '....#......')
+        cross = ('##......#', '###....##', '.###..###', '..######.', '...####..',
+                 '...####..', '..######.', '.###.####', '###....##', '##......#')
+        self.assertEqual(reader['boxed_mark'](pixels(tick), len(tick[0]), len(tick)), 'selected')
+        self.assertEqual(reader['boxed_mark'](pixels(cross), len(cross[0]), len(cross)), 'crossed')
+        self.assertIsNone(reader['boxed_mark'](bytes([255]) * 90, 9, 10))
+
+    def test_pdf_marked_rows_keeps_a_column_with_only_selected_items(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        reader['pdf_mark_boxes'] = Mock(return_value=[
+            {'mark': 'selected', 'box': [100, 20, 16, 16]},
+            {'mark': 'selected', 'box': [100, 39, 16, 16]},
+        ])
+        rows = reader['pdf_marked_rows'](Path('/tmp/source.png'), [
+            {'text': 'Item A', 'top': 22, 'bottom': 34},
+            {'text': 'Item B', 'top': 41, 'bottom': 53},
+        ])
+        self.assertEqual([(row['mark'], row['text']) for row in rows], [('selected', 'Item A'), ('selected', 'Item B')])
+
+    def test_ocr_image_renders_only_the_requested_pdf_page_and_passes_the_region(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        rendered = Path('/tmp/rendered.png')
+        source = Path('/tmp/source.pdf')
+        reader['render_pdf_page'] = Mock(return_value=rendered)
+        reader['image_text'] = Mock(return_value='Dòng yêu cầu')
+        result = reader['ocr_image'](source, page=4, region=[10, 30, 120, 40])
+        self.assertEqual(reader['render_pdf_page'].call_args.args[:2], (source, 4))
+        reader['image_text'].assert_called_once_with(rendered, 'vie+eng', 3, [10, 30, 120, 40],
+                                                     adaptive=False, characters=None)
+        self.assertEqual(result['page'], 4)
+        self.assertEqual(result['lines'], ['Dòng yêu cầu'])
+
+    def test_raster_ocr_passes_positions_to_the_marked_row_reader(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        reader['ensure_ocr'] = Mock()
+        tsv = ('level\tblock_num\tpar_num\tline_num\ttop\theight\ttext\n'
+               '5\t1\t1\t1\t15\t10\tActive\n')
+        reader['execute'] = Mock(side_effect=['', tsv])
+        marked = [{'mark': 'selected', 'text': 'Active', 'box': [100, 14, 16, 16]}]
+        reader['pdf_marked_rows'] = Mock(return_value=marked)
+
+        output = reader['ocr_image'](Path('/tmp/notice.png'), visual_check=True)
+
+        self.assertEqual(output['lines'], ['Active'])
+        self.assertEqual(output['marked_rows'], marked)
+        self.assertEqual(reader['pdf_marked_rows'].call_args.args[1],
+                         [{'text': 'Active', 'top': 15, 'bottom': 25}])
+
+    def test_pdf_index_deduplicates_bytes_and_keeps_ocr_page_provenance(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        reader['pdf_page_count'] = Mock(return_value=2)
+        reader['pdf_text'] = Mock(side_effect=lambda path, first, last: 'Cover' if first == 1 else '')
+        reader['ensure_ocr'] = Mock()
+        reader['render_pdf_page'] = Mock(side_effect=lambda path, page, prefix: prefix.with_suffix('.png'))
+        tsv = ('level\tblock_num\tpar_num\tline_num\ttop\theight\ttext\n'
+               '5\t1\t1\t1\t18\t9\tNgày hiệu lực: 2026-12-29\n')
+        reader['execute'] = Mock(return_value=tsv)
+        marked = [{'mark': 'selected', 'text': 'Ngày hiệu lực: 2026-12-29', 'box': [32, 18, 16, 16]}]
+        reader['pdf_marked_rows'] = Mock(return_value=marked)
+        with TemporaryDirectory() as directory:
+            path = Path(directory)
+            reader['ROOTS'] = (path.resolve(),)
+            reader['PDF_OCR_CACHE'] = path / 'ocr-cache'
+            for name in ('a.pdf', 'copy.pdf'):
+                (path / name).write_bytes(b'identical')
+            result = reader['index_pdfs'](path, terms=['hiệu lực'], visual_check=True)
+            output = Path(result['index_path'])
+            self.addCleanup(output.unlink)
+            index = json.loads(output.read_bytes())
+        self.assertEqual(result['total_files'], 2)
+        self.assertEqual(result['duplicates'], {'a.pdf': ['copy.pdf']})
+        self.assertEqual(result['documents'][0]['hits'][0]['page'], 2)
+        self.assertEqual([page['source'] for page in index['documents']['a.pdf']['pages']], ['text', 'ocr'])
+        self.assertEqual(index['documents']['a.pdf']['hits'], result['documents'][0]['hits'])
+        self.assertEqual(index['documents']['a.pdf']['pages'][1]['lines'][0]['bottom'], 27)
+        marked_pages = [{'page': 2, 'rows': marked}]
+        self.assertEqual(result['documents'][0]['marked_pages'], marked_pages)
+        self.assertEqual(index['documents']['a.pdf']['marked_pages'], marked_pages)
+        self.assertEqual(index['documents']['a.pdf']['pages'][1]['marked_rows'], marked)
+        reader['ensure_ocr'].assert_called_once_with('vie+eng')
+
+    def test_pdf_index_reuses_ocr_and_reports_remaining_pages(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        reader['pdf_page_count'] = Mock(return_value=3)
+        reader['pdf_text'] = Mock(return_value='')
+        reader['ensure_ocr'] = Mock()
+        reader['render_pdf_page'] = Mock(side_effect=lambda path, page, prefix: prefix.with_suffix('.png'))
+        reader['execute'] = Mock(return_value=('level\tblock_num\tpar_num\tline_num\ttop\theight\ttext\n'
+                                               '5\t1\t1\t1\t18\t9\tMã xác nhận\n'))
+        with TemporaryDirectory() as directory:
+            path = Path(directory)
+            reader['ROOTS'] = (path.resolve(),)
+            reader['PDF_OCR_CACHE'] = path / 'ocr-cache'
+            (path / 'source.pdf').write_bytes(b'scanned document')
+            first = reader['index_pdfs'](path, max_pages=2, terms=['Mã'])
+            self.addCleanup(Path(first['index_path']).unlink)
+            self.assertEqual(first['unindexed_files'], ['source.pdf'])
+            self.assertEqual(first['next_max_pages'], 3)
+            self.assertEqual(reader['render_pdf_page'].call_count, 2)
+            second = reader['index_pdfs'](path, max_pages=3, terms=['xác nhận'])
+            self.addCleanup(Path(second['index_path']).unlink)
+            self.assertNotIn('next_max_pages', second)
+            self.assertEqual(reader['render_pdf_page'].call_count, 3)
+            self.assertEqual([hit['page'] for hit in second['documents'][0]['hits']], [1, 2, 3])
+
+    def test_pdf_index_locates_marked_pages_when_ocr_is_unavailable(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        reader['pdf_page_count'] = Mock(return_value=2)
+        reader['pdf_text'] = Mock(return_value='')
+        reader['ensure_ocr'] = Mock(side_effect=reader['ReadError']('dependency_unavailable', 'unavailable'))
+        reader['render_pdf_page'] = Mock(side_effect=lambda path, page, prefix: prefix.with_name(f'page-{page}.png'))
+        marks = [{'mark': 'selected', 'box': [100, 25, 14, 14]},
+                 {'mark': 'crossed', 'box': [100, 60, 14, 14]}]
+        reader['pdf_mark_boxes'] = Mock(side_effect=lambda image: marks if image.stem == 'page-2' else [])
+        reader['view_pdf_matches'] = Mock(return_value={'panels': [{'file': 'form.pdf', 'page': 2, 'label': 1}],
+                                                        'image_base64': 'image', 'next_start': None})
+        with TemporaryDirectory() as directory:
+            path = Path(directory)
+            reader['ROOTS'] = (path.resolve(),)
+            (path / 'form.pdf').write_bytes(b'form without a text layer')
+            result = reader['index_pdfs'](path, visual_check=True)
+            output = Path(result['index_path'])
+            self.addCleanup(output.unlink)
+            index = json.loads(output.read_bytes())
+
+        self.assertEqual(result['ocr_error'], 'unavailable')
+        self.assertEqual(result['visual_match_files'], 1)
+        self.assertEqual(result['checkpoints'][0]['panels'][0]['page'], 2)
+        self.assertEqual(index['documents']['form.pdf']['pages'][1]['visual_marks'], marks)
+        reader['view_pdf_matches'].assert_called_once_with(output, term='*')
+
+    def test_ocr_matches_group_words_and_keep_the_full_line_height(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        tsv = ('level\tblock_num\tpar_num\tline_num\ttop\theight\ttext\n'
+               '5\t1\t1\t3\t18\t9\tSố\n'
+               '5\t1\t1\t3\t15\t10\thiệu\n'
+               '5\t2\t1\t3\t28\t11\tĐã duyệt\n')
+        lines = reader['ocr_text_lines'](tsv)
+        self.assertEqual(lines, [{'text': 'Số hiệu', 'top': 15, 'bottom': 27},
+                                 {'text': 'Đã duyệt', 'top': 28, 'bottom': 39}])
+        self.assertEqual(reader['normalized_search_text'](lines[1]['text']), 'da duyet')
+
     def test_image_rulers_keep_regions_in_original_coordinates(self):
         reader = {'__name__': 'test_reader'}
         exec(READER_PROGRAM, reader)
@@ -81,6 +240,22 @@ class DocumentReaderTests(unittest.TestCase):
         self.assertEqual(summary['sample_width'], 2)
         self.assertEqual(summary['sample'][0]['cells_by_column'][2], legend)
         self.assertEqual(summary['sample'][1]['cells_by_column'], {1: 'Đơn vị'})
+
+    def test_small_workbook_snapshot_keeps_rows_by_sheet_and_rejects_partial_snapshot(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        rows = [('Report title', None), ('Identifier', 'Amount'), ('A-1', 50), ('A-2', None)]
+        first = SimpleNamespace(title='Records', max_row=4, max_column=2, iter_rows=Mock(return_value=iter(rows)))
+        second = SimpleNamespace(title='Notes', max_row=None, max_column=None,
+                                 iter_rows=Mock(return_value=iter([('Current',)])))
+        book = SimpleNamespace(worksheets=[first, second])
+        source = Path(reader['workbook_snapshot'](book))
+        self.addCleanup(source.unlink)
+        self.assertEqual(json.loads(source.read_bytes()), {
+            'Records': [list(row) for row in rows], 'Notes': [['Current']],
+        })
+        second.iter_rows.return_value = iter([('X',)] * 3001)
+        self.assertIsNone(reader['workbook_snapshot'](book))
 
     def test_workbook_profiles_notes_below_a_summary_and_keeps_negations(self):
         reader = {'__name__': 'test_reader'}

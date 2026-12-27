@@ -7,12 +7,17 @@ Harness cá nhân cho VNPT AI Hackathon 2026 Track 2. `MinimalAgent` đọc dữ
 | `read_text` | Văn bản, JSON, Markdown và log theo dòng. Hỗ trợ dòng dài, byte dạng hex và so mẫu theo nhiều bảng mã. |
 | `read_table` | CSV, TSV, XLSX và XLSM theo hàng, cột và sheet. Với Excel, `overview=true` lấy mẫu nhiều sheet và các giá trị khác nhau trong cột ghi chú hoặc trạng thái. Hỗ trợ chọn encoding và dấu phân cách cho CSV/TSV. |
 | `read_document` | PDF theo trang và DOCX theo dòng. `max_pages` đọc theo nhóm trang PDF có lớp chữ. OCR đọc từng trang. |
-| `ocr_image` | Đọc chữ tiếng Việt và tiếng Anh trong ảnh. Có thể chọn vùng, lọc nền và giới hạn ký tự cần nhận dạng. |
+| `ocr_image` | Đọc chữ tiếng Việt và tiếng Anh trong ảnh hoặc một trang PDF. Có thể chọn vùng, lọc nền và giới hạn ký tự cần nhận dạng. |
 | `view_image` | Gửi ảnh, vùng ảnh phóng to hoặc một trang PDF đến model VNPT. Ảnh toàn cảnh có thể kèm thước để chọn vùng theo pixel gốc. |
-| `view_screen` | Chụp màn hình X11 trong container. Có thể bấm một điểm đã quan sát ngay trước khi chụp. |
+| `view_screen` | Bấm theo tọa độ hoặc nhãn, chọn mục menu, điền ô Unicode và gửi phím trên X11. Trả ảnh sau thao tác, có thể phóng vùng và nhận diện nhãn theo tọa độ gốc. |
 | `view_remote_screen` | Gộp thao tác, bấm theo nhãn OCR, tìm chữ, điền biểu mẫu và chụp ảnh giữa lô. Đọc token trong container và lưu ảnh gốc ở `/tmp` để xem lại. |
 | `record_image_text` | Ghi bản chép từ ảnh vào tệp JSON tạm trong container để dùng lại khi đối chiếu và tính toán. |
-| `read_web` | Gửi GET theo nhóm tới dịch vụ task để đọc các trang, biểu mẫu và dữ liệu JSON. `download=true` tải tệp đính kèm. Bảng, JSON đầy đủ và tệp tải về nằm trong `/tmp`. |
+| `read_web` | Gửi GET theo nhóm tới dịch vụ task để đọc các trang, biểu mẫu và dữ liệu JSON. `download_attachments=true` tải tệp từ liên kết trên trang. Bảng, JSON đầy đủ và tệp tải về nằm trong `/tmp`. |
+| `read_web_rows` | Mở liên kết chi tiết từ tối đa 32 hàng của bảng đã đọc. Chọn theo số hàng hoặc tiền tố trong một cột. Lô nhiều trang có chỉ mục nội dung và tệp tải theo từng trang. |
+| `submit_web_form` | Gửi form POST đã đọc với cookie phiên và trường ẩn. Trả form xác nhận nếu ứng dụng cần thao tác tiếp. |
+| `record_web_plan` | Lưu giá trị, căn cứ và kiểm tra phạm vi trước khi ghi vào ứng dụng ở tác vụ yêu cầu đối chiếu dữ liệu và giới hạn thao tác. |
+| `submit_web_json` | Gửi POST JSON theo lời gọi đã thấy trong mã giao diện cùng origin. Trả dữ liệu phản hồi, gồm mã bản ghi khi dịch vụ trả mã. |
+| `index_pdfs`, `view_pdf_matches` | Lập chỉ mục theo trang cho nhóm PDF, dùng OCR trên trang scan. Ghép các dòng khớp từ khóa thành ảnh để kiểm mã và dấu chọn của từng tệp. |
 | `record_rules` | Ghi quy tắc tính cho từng khóa JSON khi đề liệt kê rõ các khóa. |
 | `build_json` | Chạy script Python do model viết và lưu biến `result` vào tệp JSON theo đề. Kiểm tra các khóa được khai báo rõ trước khi ghi. |
 | `write_outputs` | Chạy script ghi các tệp đích và kiểm tra ngay trong container khi bài xử lý tệp cần chuyển từ khảo sát sang ghi kết quả. |
@@ -48,4 +53,4 @@ Trong cùng tiến trình Harbor, các agent dùng chung bộ điều phối s�
 
 ## Chấm local các nhóm public
 
-Dùng `track2 local` để chấm nhóm Hàng hóa và kho (`inventory`), Duyệt chi và thanh toán (`payments`), Thao tác qua desktop ảo (`desktop`), Xử lý bảng tính (`spreadsheets`), Đọc ảnh và PDF từ tệp (`documents`) hoặc tất cả nhóm đã hỗ trợ (`all`). Có thể chạy song song, chạy tuần tự với `-n 1` và chấm lại artifact của job public đã có. [Cách chạy và đọc điểm local theo ground truth](local_eval/README.md)
+Dùng `track2 local` để chấm nhóm Hàng hóa và kho (`inventory`), Duyệt chi và thanh toán (`payments`), Thao tác qua desktop ảo (`desktop`), Thao tác qua X11 (`x11`), Thao tác trên ứng dụng web (`web`), Xử lý bảng tính (`spreadsheets`), Đọc ảnh và PDF từ tệp (`documents`) hoặc tất cả nhóm đã hỗ trợ (`all`). Có thể chạy song song, chạy tuần tự với `-n 1` và chấm lại artifact của job public đã có. [Cách chạy và đọc điểm local theo ground truth](local_eval/README.md)

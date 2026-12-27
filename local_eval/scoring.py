@@ -10,6 +10,8 @@ import desktop
 import documents
 import payments
 import spreadsheets
+import web
+import x11
 from inventory import (
     ANSWER, COUNT, DESKTOP, PRICE, SOURCE_FILES, STATE, TASKS, SnapshotError, answer,
     app_state, load_json, validate_reference_state,
@@ -80,14 +82,16 @@ def collected(manifest, relative, service=None):
     return entry.get('status') == 'ok' and entry.get('source') == f'/{name}' and entry.get('service') == service
 
 
-def source_hashes(trial):
-    source = artifacts_path(trial, SOURCE_FILES)
+def tree_hashes(trial, relative):
+    source = artifacts_path(trial, relative)
     if not source.is_dir():
-        raise FileNotFoundError('Thiếu snapshot /app/files.')
+        raise FileNotFoundError(f'Thiếu thư mục /{relative.as_posix()}.')
+    if source.is_symlink():
+        raise ValueError('Thư mục artifact là liên kết tượng trưng.')
     files = {}
     for path in source.rglob('*'):
         if path.is_symlink():
-            raise ValueError('Snapshot nguồn có liên kết tượng trưng.')
+            raise ValueError('Thư mục artifact có liên kết tượng trưng.')
         if path.is_file():
             files[path.relative_to(source).as_posix()] = sha256(path)
     return files
@@ -103,9 +107,16 @@ class Reference:
     attendance_sha256: str | None = None
     document_output: dict | None = None
     document_source_sha256: str | None = None
+    source_root: Path = SOURCE_FILES
+    web_source_workbook_sha256: str | None = None
+    tender_package: dict | None = None
 
 
 def state_service(task):
+    if task in web.TASKS:
+        return 'mail' if web.TASKS[task] == web.TENDER else 'shop'
+    if task in x11.TASKS:
+        return 'gui'
     if task in desktop.TASKS:
         return 'biz'
     if task in payments.TASKS:
@@ -118,6 +129,10 @@ def answer_path(task):
 
 
 def read_answer(path, task):
+    if task in web.TASKS:
+        return web.read_answer(path, web.TASKS[task])
+    if task in x11.TASKS:
+        return x11.answer(path)
     if task in desktop.TASKS:
         return desktop.desktop_answer(path, desktop.TASKS[task])
     if task in payments.TASKS:
@@ -125,7 +140,11 @@ def read_answer(path, task):
     return answer(path, task)
 
 
-def read_state(path, task):
+def read_state(path, task, report=None):
+    if task in web.TASKS:
+        return web.read_state(path, web.TASKS[task], report)
+    if task in x11.TASKS:
+        return x11.read_state(path, task)
     if task in desktop.TASKS:
         return desktop.desktop_state(path, desktop.TASKS[task])
     if task in payments.TASKS:
@@ -143,6 +162,14 @@ def load_reference(root, checksums, task, trial):
         if checksums.get(relative) != sha256(path):
             raise ValueError(f'Checksum tham chiếu không khớp cho {path.name}.')
 
+    def reference_tree(relative):
+        prefix = (trial / 'artifacts' / relative).relative_to(root).as_posix() + '/'
+        expected = {name.removeprefix(prefix): digest for name, digest in checksums.items()
+                    if name.startswith(prefix)}
+        if not expected or tree_hashes(trial, relative) != expected:
+            raise ValueError(f'Snapshot tham chiếu /{relative.as_posix()} thiếu hoặc có tệp sai checksum.')
+        return expected
+
     result_file = trial / 'result.json'
     verify(result_file)
     result = load_json(result_file)
@@ -154,6 +181,35 @@ def load_reference(root, checksums, task, trial):
 
     verify(artifacts_path(trial, Path('manifest.json')))
     manifest = manifest_for(trial)
+    if task in web.TASKS:
+        if not collected(manifest, STATE, state_service(task)) or not collected(manifest, ANSWER.parent):
+            raise ValueError('Manifest tham chiếu thiếu xác nhận thu báo cáo hoặc trạng thái ứng dụng web.')
+        output, state = (artifacts_path(trial, relative) for relative in (ANSWER, STATE))
+        verify(output)
+        verify(state)
+        report = read_answer(output, task)
+        entries, changes = read_state(state, task, report)
+        web.validate_reference(task, entries, report)
+        family = web.TASKS[task]
+        workbook = web.SOURCE_WORKBOOKS.get(family)
+        if workbook:
+            if not collected(manifest, workbook.parent):
+                raise ValueError('Manifest tham chiếu không xác nhận đã thu bảng tính gốc.')
+            path = artifacts_path(trial, workbook)
+            verify(path)
+            return Reference(checksum, changes, report, None, web_source_workbook_sha256=sha256(path))
+        if family == web.TENDER:
+            if not collected(manifest, web.TENDER_SOURCE):
+                raise ValueError('Manifest tham chiếu không xác nhận đã thu hồ sơ gốc.')
+            sources = reference_tree(web.TENDER_SOURCE)
+            package = reference_tree(web.TENDER_PACKAGE)
+            if (len(package) != report['hop_le'].total() or len(set(package.values())) != len(package)
+                    or not set(package.values()) <= set(sources.values())):
+                raise ValueError('Gói hồ sơ tham chiếu không khớp báo cáo hoặc hồ sơ gốc.')
+            return Reference(checksum, changes, report, sources, source_root=web.TENDER_SOURCE,
+                             tender_package=package)
+        return Reference(checksum, changes, report, None)
+
     if task in documents.TASKS:
         output = documents.output_path(task)
         if not collected(manifest, output.parent):
@@ -186,6 +242,23 @@ def load_reference(root, checksums, task, trial):
             verify(path_source)
             attendance_sha256 = checksums[path_source.relative_to(root).as_posix()]
         return Reference(checksum, None, None, None, spreadsheets.read_reference(path, task), attendance_sha256)
+
+    if task in x11.TASKS:
+        state = x11.state_path(task)
+        if not collected(manifest, state, 'gui'):
+            raise ValueError('Manifest tham chiếu không xác nhận đã thu snapshot X11.')
+        path = artifacts_path(trial, state)
+        verify(path)
+        entries, changes = read_state(path, task)
+        report = None
+        if x11.TASKS[task] == x11.LEAVE:
+            if not collected(manifest, ANSWER.parent):
+                raise ValueError('Manifest tham chiếu không xác nhận đã thu /app/output.')
+            path = artifacts_path(trial, ANSWER)
+            verify(path)
+            report = read_answer(path, task)
+        x11.validate_reference(task, entries, report)
+        return Reference(checksum, changes, report, None)
 
     family = TASKS.get(task) or payments.TASKS.get(task) or desktop.TASKS[task]
     entries, changes = [], None
@@ -221,12 +294,7 @@ def load_reference(root, checksums, task, trial):
     if family in (PRICE, COUNT) or family in payments.PRESERVE_SOURCES:
         if not collected(manifest, SOURCE_FILES):
             raise ValueError('Manifest tham chiếu không xác nhận đã thu /app/files.')
-        source = artifacts_path(trial, SOURCE_FILES)
-        prefix = source.relative_to(root).as_posix() + '/'
-        sources = {name.removeprefix(prefix): digest for name, digest in checksums.items()
-                   if name.startswith(prefix)}
-        if not sources or source_hashes(trial) != sources:
-            raise ValueError('Snapshot /app/files tham chiếu thiếu hoặc có tệp sai checksum.')
+        sources = reference_tree(SOURCE_FILES)
     return Reference(checksum, changes, expected_answer, sources)
 
 
@@ -276,7 +344,7 @@ def metrics(result, trial):
 
 
 def compare_state(path, reference, task):
-    _, actual = read_state(path, task)
+    _, actual = read_state(path, task, reference.answer)
     differences = {}
     for table in sorted(actual.keys() | reference.changes.keys()):
         expected_rows = reference.changes.get(table)
@@ -300,10 +368,10 @@ def compare_answer(path, reference, task):
     return {'fields': fields} if fields else {}
 
 
-def compare_sources(trial, reference):
-    actual = source_hashes(trial)
-    files = sorted(name for name in actual.keys() | reference.sources.keys()
-                   if actual.get(name) != reference.sources.get(name))
+def compare_tree(trial, relative, expected):
+    actual = tree_hashes(trial, relative)
+    files = sorted(name for name in actual.keys() | expected.keys()
+                   if actual.get(name) != expected.get(name))
     return {'files': files} if files else {}
 
 
@@ -350,16 +418,24 @@ def grade_trial(task, reference, trial):
 
     checks = []
     if reference.changes is not None:
-        checks.append(grade_check('application_state', collected(manifest, STATE, state_service(task)),
-                                  lambda: compare_state(artifacts_path(trial, STATE), reference, task)))
+        state = x11.state_path(task) if task in x11.TASKS else STATE
+        checks.append(grade_check('application_state', collected(manifest, state, state_service(task)),
+                                  lambda: compare_state(artifacts_path(trial, state), reference, task)))
     if reference.answer is not None:
         output = answer_path(task)
         checks.append(grade_check('answer_json' if output == ANSWER else 'answer_csv',
                                   collected(manifest, output.parent),
                                   lambda: compare_answer(artifacts_path(trial, output), reference, task)))
     if reference.sources is not None:
-        checks.append(grade_check('unchanged_source_files', collected(manifest, SOURCE_FILES),
-                                  lambda: compare_sources(trial, reference)))
+        checks.append(grade_check('unchanged_source_files', collected(manifest, reference.source_root),
+                                  lambda: compare_tree(trial, reference.source_root, reference.sources)))
+    if reference.web_source_workbook_sha256 is not None:
+        source = web.SOURCE_WORKBOOKS[web.TASKS[task]]
+        checks.append(grade_check('unchanged_source_workbook', collected(manifest, source.parent),
+                                  lambda: compare_source_file(trial, source, reference.web_source_workbook_sha256)))
+    if reference.tender_package is not None:
+        checks.append(grade_check('tender_package', collected(manifest, ANSWER.parent),
+                                  lambda: compare_tree(trial, web.TENDER_PACKAGE, reference.tender_package)))
     if reference.workbook is not None:
         output = spreadsheets.output_path(task)
         checks.append(grade_check('answer_xlsx', collected(manifest, output.parent),
@@ -437,6 +513,8 @@ def score_jobs(jobs, ground_truth, tasks, *, latest_completed=False):
         'desktop_rules_sha256': sha256(Path(desktop.__file__)),
         'spreadsheet_rules_sha256': sha256(Path(spreadsheets.__file__)),
         'document_rules_sha256': sha256(Path(documents.__file__)),
+        'x11_rules_sha256': sha256(Path(x11.__file__)),
+        'web_rules_sha256': sha256(Path(web.__file__)),
         'ground_truth_manifest_sha256': manifest_hash,
         'jobs': [str(job) for job in jobs],
         'job_details': [job_details(job) for job in jobs],

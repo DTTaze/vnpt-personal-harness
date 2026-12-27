@@ -16,7 +16,9 @@ async def exec_in_container(environment, command, timeout_sec):
 READER_PROGRAM = r'''
 import base64
 import codecs
+from concurrent.futures import ThreadPoolExecutor
 import csv
+import hashlib
 import importlib.util
 import io
 import json
@@ -42,6 +44,7 @@ IMAGE_FORMATS = {'.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.tif': 'tiff',
                  '.tiff': 'tiff', '.bmp': 'bmp', '.webp': 'webp'}
 WORD_NAMESPACE = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 DEPENDENCIES = Path('__EXCEL_DEPENDENCIES__')
+PDF_OCR_CACHE = Path('/tmp/vnpt-pdf-ocr-index-v2')
 
 
 class ReadError(Exception):
@@ -50,7 +53,7 @@ class ReadError(Exception):
         self.code = code
 
 
-def safe_path(value):
+def safe_path(value, *, directory=False):
     requested = Path(value)
     if not requested.is_absolute():
         raise ReadError('invalid_path', 'Hãy truyền đường dẫn tuyệt đối trong container.')
@@ -61,6 +64,10 @@ def safe_path(value):
         raise ReadError('invalid_path', 'Đường dẫn thực của tệp phải nằm trong /app hoặc /tmp.')
     if any(part.casefold() in PRIVATE_PARTS for part in (*requested.parts, *resolved.parts)):
         raise ReadError('invalid_path', 'Không đọc tệp trong thư mục bộ chấm hoặc lời giải.')
+    if directory:
+        if not resolved.is_dir():
+            raise ReadError('invalid_path', 'Đường dẫn phải trỏ đến thư mục PDF của nhiệm vụ.')
+        return resolved
     if not resolved.is_file():
         raise ReadError('invalid_path', 'Đường dẫn không trỏ đến một tệp thường.')
     if resolved.stat().st_size > MAX_FILE_BYTES:
@@ -244,8 +251,30 @@ def workbook_overview(workbook):
             'text_profiles': text_profiles, 'text_profiles_partial': next_profile is not None}
 
 
+def workbook_snapshot(workbook):
+    """Save a bounded, complete array of rows for each small sheet."""
+    sheets = {}
+    cells_left = 3000
+    bytes_left = 192_000
+    for sheet in workbook.worksheets:
+        if len(sheets) >= 8 or (sheet.max_row or 0) * (sheet.max_column or 0) > cells_left:
+            return None
+        rows = []
+        for row in sheet.iter_rows(values_only=True):
+            cells_left -= max(1, len(row))
+            bytes_left -= sum(len(value.encode('utf-8')) for value in row if isinstance(value, str))
+            if cells_left < 0 or bytes_left < 0:
+                return None
+            rows.append(row)
+        sheets[sheet.title] = rows
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir='/tmp', suffix='.json',
+                                     prefix='workbook-snapshot-', delete=False) as output:
+        json.dump(sheets, output, ensure_ascii=False, default=str)
+        return output.name
+
+
 def read_table(path, *, sheet=None, start_row=1, max_rows=25, start_column=1, max_columns=12,
-               encoding='utf-8-sig', delimiter=None, formulas=False, overview=False):
+               encoding='utf-8-sig', delimiter=None, formulas=False, overview=False, snapshot=False):
     last_col = start_column + max_columns - 1
     cell_chars = min(1500, 3600 // max_columns)
     workbook_extensions = {'.xlsx', '.xlsm'}
@@ -253,7 +282,15 @@ def read_table(path, *, sheet=None, start_row=1, max_rows=25, start_column=1, ma
         workbook = open_excel(path, formulas)
         try:
             if overview:
-                return workbook_overview(workbook)
+                result = workbook_overview(workbook)
+                if snapshot:
+                    if snapshot_path := workbook_snapshot(workbook):
+                        result['snapshot_path'] = snapshot_path
+                        result['snapshot_format'] = (
+                            'json.load trả dict theo tên sheet. Mỗi sheet là list các hàng, mỗi hàng là list giá trị. '
+                            'Với sheet có tiêu đề ở hàng đầu, dùng header = rows[0] và đọc từng hàng trong rows[1:].'
+                        )
+                return result
             sheets = workbook.sheetnames
             selected_sheet = sheet or sheets[0]
             if selected_sheet not in sheets:
@@ -340,8 +377,32 @@ def image_text(path, language, psm, region=None, *, adaptive=False, characters=N
         return execute(command, timeout=timeout)
 
 
-def ocr_image(path, *, language='vie+eng', psm=3, region=None, adaptive=False, characters=None,
-              start_line=1, max_lines=50):
+def ocr_image(path, *, page=1, language='vie+eng', psm=3, region=None, adaptive=False, characters=None,
+              start_line=1, max_lines=50, visual_check=False):
+    if visual_check and (region is not None or adaptive or characters):
+        raise ReadError('invalid_arguments', 'Đọc toàn ảnh khi cần ghép chữ với dấu chọn.')
+    if path.suffix.lower() == '.pdf':
+        with tempfile.TemporaryDirectory(prefix='vnpt-pdf-ocr-', dir='/tmp') as temporary:
+            image = render_pdf_page(path, page, Path(temporary) / 'page')
+            result = ocr_image(image, language=language, psm=psm, region=region, adaptive=adaptive,
+                               characters=characters, start_line=start_line, max_lines=max_lines, visual_check=visual_check)
+        return {'page': page, **result}
+    if page != 1:
+        raise ReadError('invalid_arguments', 'Chỉ định số trang khi đọc PDF.')
+    if visual_check:
+        if path.suffix.lower() not in IMAGE_FORMATS:
+            raise ReadError('unsupported_format', 'Cần tệp ảnh để đọc các dòng có dấu chọn.')
+        ensure_ocr(language)
+        with tempfile.TemporaryDirectory(prefix='vnpt-ocr-marks-', dir='/tmp') as temporary:
+            image = Path(temporary) / 'page.png'
+            execute(['convert', str(path), '-resize', '2000x2000', str(image)], timeout=7)
+            tsv = execute(['env', 'OMP_THREAD_LIMIT=1', 'tesseract', str(image), 'stdout',
+                           '-l', language, '--psm', str(psm), 'tsv'], timeout=10)
+            lines = ocr_text_lines(tsv)
+            result = {'language': language, **text_result([line['text'] for line in lines], start_line, max_lines)}
+            if marked := pdf_marked_rows(image, lines):
+                result['marked_rows'] = marked[:24]
+            return result
     text = image_text(path, language, psm, region, adaptive=adaptive, characters=characters)
     return {'language': language, **text_result(text.splitlines(), start_line, max_lines)}
 
@@ -686,7 +747,18 @@ def screen_image(path, *, region, coordinates, labels, label_language='eng', cro
     return image
 
 
-def view_screen(display, *, region=None, coordinates=True, labels=True, prepare_ocr=False, click=None):
+def x11_label_matches(path, label, region):
+    retry = Path('/tmp/vnpt-x11-ocr-retried')
+    if not shutil.which('tesseract') and not retry.exists():
+        retry.touch()
+        ensure_ocr('eng', update_timeout=24, install_timeout=30)
+    tsv = execute(['tesseract', str(path), 'stdout', '-l', 'eng', '--psm', '11', 'tsv'], timeout=10)
+    return screen_label_positions(tsv, label, search_region=region,
+                                  allow_ocr_typo=not re.fullmatch(r'[A-Z0-9_]+', label))
+
+
+def view_screen(display, *, region=None, coordinates=False, labels=True, prepare_ocr=False,
+                click=None, clicks=None, click_label=None, fill=None, keys=None, option=None, option_region=None):
     if not re.fullmatch(r':[0-9]{1,4}(?:\.[0-9]{1,2})?', display):
         raise ReadError('invalid_arguments', 'Display X11 phải dùng cú pháp cục bộ, ví dụ :99.')
     label_error = None
@@ -697,15 +769,181 @@ def view_screen(display, *, region=None, coordinates=True, labels=True, prepare_
             label_error = str(error)
     with tempfile.TemporaryDirectory(prefix='vnpt-screen-', dir='/tmp') as temporary:
         path = Path(temporary) / 'screen.png'
-        if click is not None:
-            x, y = map(str, click)
-            execute(['env', f'DISPLAY={display}', 'xdotool', 'mousemove', x, y, 'click', '1'], timeout=5)
-            time.sleep(0.35)
-        execute(['import', '-display', display, '-window', 'root', str(path)], timeout=10)
-        image = screen_image(path, region=region, coordinates=coordinates, labels=labels)
+        capture = ['import', '-display', display, '-window', 'root', str(path)]
+        x11 = ['env', f'DISPLAY={display}']
+
+        def press(point):
+            x, y = map(str, point)
+            execute([*x11, 'xdotool', 'mousemove', x, y, 'click', '1'], timeout=5)
+            time.sleep(0.25)
+
+        def locate(label, search_region, *, anchor=None):
+            try:
+                matches = x11_label_matches(path, label, search_region)
+                if anchor and search_region is None:
+                    x, y = anchor
+                    matches = [item for item in matches if abs(item['center'][0] - x) <= 450
+                               and 12 <= abs(item['center'][1] - y) <= 250]
+                if len(matches) == 1:
+                    return matches[0]
+                action['action_error'] = 'label_ambiguous' if matches else 'label_not_found'
+                action['label_candidates'] = matches[:6]
+            except (ReadError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+                action.update(action_error='label_unavailable', label_error=str(error))
+            return None
+
+        pointer_actions = [click] if click is not None else clicks or ()
+        action = {}
+        if click_label:
+            execute(capture, timeout=10)
+            if target := locate(click_label, region):
+                pointer_actions = [target['center']]
+                action['clicked_label'] = target
+            else:
+                fill = keys = None
+        for point in pointer_actions:
+            press(point)
+        if option:
+            execute(capture, timeout=10)
+            if target := locate(option, option_region, anchor=pointer_actions[-1]):
+                press(target['center'])
+                action['selected_option'] = target
+        for index, value in enumerate(fill or ()):
+            if index:
+                execute([*x11, 'xdotool', 'key', '--clearmodifiers', 'Tab'], timeout=5)
+            execute([*x11, 'xdotool', 'key', '--clearmodifiers', 'Home', 'shift+End', 'BackSpace'], timeout=5)
+            if value:
+                # xclip serves the clipboard in a background process. Keep it off the tool's output pipes.
+                paste = subprocess.run([*x11, 'xclip', '-selection', 'clipboard', '-i'], input=value.encode('utf-8'),
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False)
+                if paste.returncode:
+                    raise ReadError('clipboard_failed', 'Không đặt được nội dung clipboard X11.')
+                execute([*x11, 'xdotool', 'key', '--clearmodifiers', 'ctrl+v'], timeout=5)
+                time.sleep(0.12)
+        if keys:
+            execute([*x11, 'xdotool', 'key', '--clearmodifiers', '--delay', '120', *keys], timeout=8)
+        if pointer_actions or fill or keys:
+            time.sleep(0.25)
+        if not (click_label or option) or 'clicked_label' in action or 'selected_option' in action:
+            execute(capture, timeout=10)
+        image = screen_image(path, region=region, coordinates=coordinates, labels=labels, crop_labels=True)
         if label_error:
             image['label_error'] = label_error
-        return {'display': display, **image}
+        try:
+            signature = execute(['identify', '-format', '%#', str(path)], timeout=3)
+        except (ReadError, OSError, subprocess.TimeoutExpired):
+            pass
+        else:
+            if isinstance(signature, str) and re.fullmatch(r'[0-9a-f]{64}', signature):
+                image['frame_sha256'] = signature
+        return {'display': display, **image, **action}
+
+
+def pdf_page_count(path):
+    info = execute(['pdfinfo', str(path)])
+    match = re.search(r'^Pages:\s+(\d+)', info, re.MULTILINE)
+    if match is None:
+        raise ReadError('read_failed', 'Không xác định được số trang PDF.')
+    return int(match.group(1))
+
+
+def pdf_text(path, first, last):
+    return execute(['pdftotext', '-f', str(first), '-l', str(last), '-layout', '-enc', 'UTF-8', str(path), '-'])
+
+
+def normalized_search_text(text):
+    return ''.join(char for char in unicodedata.normalize('NFD', text.casefold().replace('đ', 'd'))
+                   if not unicodedata.combining(char))
+
+
+def ocr_text_lines(tsv):
+    lines = {}
+    for word in csv.DictReader(io.StringIO(tsv), delimiter='\t', quoting=csv.QUOTE_NONE):
+        if word['level'] != '5' or not word['text']:
+            continue
+        block = tuple(word[key] for key in ('block_num', 'par_num', 'line_num'))
+        top, height = int(word['top']), int(word['height'])
+        line = lines.setdefault(block, {'words': [], 'top': top, 'bottom': top + height})
+        line['words'].append(word['text'])
+        line['top'] = min(line['top'], top)
+        line['bottom'] = max(line['bottom'], top + height)
+    return [{'text': ' '.join(line['words']), 'top': line['top'], 'bottom': line['bottom']}
+            for line in lines.values()]
+
+
+def boxed_mark(grayscale, width, height):
+    """Classify a mark cropped to its ink bounds by the corners it reaches."""
+    edge_x = max(2, round(width * 0.30))
+    edge_y = max(2, round(height * 0.30))
+
+    def density(x, y, w, h):
+        return sum(grayscale[row * width + col] < 140 for row in range(y, y + h)
+                   for col in range(x, x + w)) / (w * h)
+
+    left_top = density(0, 0, edge_x, edge_y)
+    right_top = density(width - edge_x, 0, edge_x, edge_y)
+    left_bottom = density(0, height - edge_y, edge_x, edge_y)
+    right_bottom = density(width - edge_x, height - edge_y, edge_x, edge_y)
+    if min(left_top, right_top, left_bottom, right_bottom) >= 0.18:
+        return 'crossed'
+    center_x = width // 3
+    low_center = density(center_x, height - edge_y, max(1, width - 2 * center_x), edge_y)
+    if right_top >= 0.25 and max(left_top, right_bottom) <= 0.08 and low_center >= 0.25:
+        return 'selected'
+    return None
+
+
+def pdf_mark_boxes(image):
+    converter = shutil.which('magick') or shutil.which('convert')
+    if not converter:
+        return []
+    try:
+        objects = execute([converter, str(image), '-colorspace', 'Gray', '-threshold', '55%',
+                           '-define', 'connected-components:verbose=true', '-connected-components', '8', 'null:'], timeout=6)
+    except (ReadError, OSError, subprocess.TimeoutExpired):
+        return []
+    components = [tuple(map(int, match.groups())) for match in re.finditer(
+        r'(\d+)x(\d+)\+(\d+)\+(\d+)\s+[\d.]+,[\d.]+\s+(\d+)\s+gray\(0\)', objects)]
+    boxes = [(w, h, x, y) for w, h, x, y, area in components
+             if 12 <= w <= 80 and 0.8 * w <= h <= 1.2 * w and 0.15 * w * h <= area <= 0.5 * w * h]
+    marked = []
+    for w, h, x, y in boxes:
+        if not any(abs(x - xx) < w * 0.15 and abs(ww - w) < w * 0.2 and h * 0.9 < abs(y - yy) < h * 8
+                   for ww, _, xx, yy in boxes):
+            continue
+        inner = [(iw, ih, ix, iy) for iw, ih, ix, iy, _ in components
+                 if 0.32 * w < iw <= 0.81 * w and 0.30 * h < ih <= 0.82 * h
+                 and x + 0.08 * w <= ix and ix + iw <= x + 0.92 * w
+                 and y + 0.08 * h <= iy and iy + ih <= y + 0.92 * h]
+        if len(inner) != 1:
+            continue
+        iw, ih, ix, iy = inner[0]
+        try:
+            crop = subprocess.run([converter, str(image), '-crop', f'{iw}x{ih}+{ix}+{iy}', '+repage',
+                                   '-colorspace', 'Gray', '-depth', '8', 'gray:-'], capture_output=True, timeout=4, check=True)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if len(crop.stdout) != iw * ih or not (status := boxed_mark(crop.stdout, iw, ih)):
+            continue
+        marked.append({'mark': status, 'box': [x, y, w, h]})
+    if len(marked) >= 2:
+        first_x, _, first_width, _ = marked[0]['box']
+        if all(abs(item['box'][0] - first_x) < first_width * 0.15
+               and abs(item['box'][2] - first_width) < first_width * 0.2 for item in marked[1:]):
+            return sorted(marked, key=lambda item: item['box'][1])
+    return []
+
+
+def pdf_marked_rows(image, lines):
+    marked = []
+    if lines:
+        for item in pdf_mark_boxes(image):
+            _, top, _, height = item['box']
+            text = ' '.join(dict.fromkeys(line['text'] for line in lines
+                                         if abs((line['top'] + line['bottom']) / 2 - top - height / 2) < height * 0.47))
+            if text:
+                marked.append({**item, 'text': text})
+    return marked
 
 
 def read_document(path, *, page=1, max_pages=1, start_line=1, max_lines=100, ocr=False, language='vie+eng'):
@@ -713,21 +951,16 @@ def read_document(path, *, page=1, max_pages=1, start_line=1, max_lines=100, ocr
         return {'format': 'docx', **text_result(read_docx(path), start_line, max_lines)}
     if path.suffix.lower() != '.pdf':
         raise ReadError('unsupported_format', 'read_document hỗ trợ PDF và DOCX.')
-    info = execute(['pdfinfo', str(path)])
-    match = re.search(r'^Pages:\s+(\d+)', info, re.MULTILINE)
-    if match is None:
-        raise ReadError('read_failed', 'Không xác định được số trang PDF.')
-    pages = int(match.group(1))
+    pages = pdf_page_count(path)
     if page > pages:
         raise ReadError('page_out_of_range', f'PDF có {pages} trang.')
     end_page = page if ocr else min(pages, page + max_pages - 1)
-    range_args = ['-f', str(page), '-l', str(end_page)]
     if ocr:
         with tempfile.TemporaryDirectory(prefix='vnpt-pdf-', dir='/tmp') as temporary:
             image = render_pdf_page(path, page, Path(temporary) / 'page')
             text = image_text(image, language, 3)
     else:
-        text = execute(['pdftotext', *range_args, '-layout', '-enc', 'UTF-8', str(path), '-'])
+        text = pdf_text(path, page, end_page)
     result = {'format': 'pdf', 'page': page, 'end_page': end_page, 'page_count': pages, 'ocr': ocr,
               'next_page': end_page + 1 if end_page < pages else None,
               **text_result(text.splitlines(), start_line, max_lines)}
@@ -742,8 +975,247 @@ def read_document(path, *, page=1, max_pages=1, start_line=1, max_lines=100, ocr
     return result
 
 
+def index_pdfs(directory, *, max_pages=4, terms=(), ocr=True, language='vie+eng', visual_check=False):
+    """Index original page text and OCR only pages that need it."""
+    files = sorted(path for path in directory.iterdir() if path.is_file() and path.suffix.casefold() == '.pdf')
+    if not 1 <= len(files) <= 32:
+        raise ReadError('invalid_arguments', 'Cần từ 1 đến 32 PDF trong thư mục. Chia lô nếu có nhiều hơn.')
+    documents = {}
+    duplicates = {}
+    owners = {}
+    missing_text = []
+    for name in files:
+        path = safe_path(str(name))
+        with path.open('rb') as source:
+            fingerprint = hashlib.file_digest(source, 'sha256').hexdigest()
+        if fingerprint in owners:
+            duplicates.setdefault(owners[fingerprint], []).append(name.name)
+            continue
+        owners[fingerprint] = name.name
+        count = pdf_page_count(path)
+        pages = []
+        for number in range(1, min(count, max_pages) + 1):
+            text = pdf_text(path, number, number).strip()
+            page = {'page': number, 'text': text, 'source': 'text' if text else 'unread'}
+            pages.append(page)
+            if not text:
+                missing_text.append((path, page, fingerprint))
+        documents[name.name] = {'page_count': count, 'pages': pages}
+
+    ocr_error = None
+    if ocr and missing_text:
+        try:
+            ensure_ocr(language)
+        except (ReadError, subprocess.TimeoutExpired) as error:
+            ocr_error = str(error)
+        else:
+            def ocr_page(item):
+                path, page, fingerprint = item
+                cache = PDF_OCR_CACHE / f'{fingerprint}-{language}-{page["page"]}-{int(visual_check)}.json'
+                try:
+                    saved = json.loads(cache.read_text(encoding='utf-8'))
+                except (OSError, ValueError):
+                    saved = {}
+                lines = saved.get('lines') if isinstance(saved, dict) else None
+                if isinstance(lines, list) and all(isinstance(line, dict) and isinstance(line.get('text'), str)
+                                                   and type(line.get('top')) is int and type(line.get('bottom')) is int
+                                                   for line in lines):
+                    page.update(text='\n'.join(line['text'] for line in lines),
+                                source='ocr' if lines else 'unread', lines=lines)
+                    if marked := saved.get('marked_rows'):
+                        page['marked_rows'] = marked
+                    return
+                try:
+                    with tempfile.TemporaryDirectory(prefix='vnpt-pdf-', dir='/tmp') as temporary:
+                        image = render_pdf_page(path, page['page'], Path(temporary) / 'page')
+                        tsv = execute(['env', 'OMP_THREAD_LIMIT=1', 'tesseract', str(image), 'stdout',
+                                       '-l', language, '--psm', '3', 'tsv'], timeout=12)
+                        lines = ocr_text_lines(tsv)
+                        marked = pdf_marked_rows(image, lines) if visual_check else []
+                except (ReadError, subprocess.TimeoutExpired) as error:
+                    page['error'] = str(error)[:250]
+                else:
+                    page.update(text='\n'.join(line['text'] for line in lines),
+                                source='ocr' if lines else 'unread', lines=lines)
+                    if marked:
+                        page['marked_rows'] = marked
+                    if lines:
+                        try:
+                            cache.parent.mkdir(mode=0o700, exist_ok=True)
+                            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=cache.parent) as output:
+                                json.dump({'lines': lines, 'marked_rows': marked}, output, ensure_ascii=False)
+                                output.flush()
+                                # Keep an unchanged copy until the cache entry is ready for readers.
+                                os.link(output.name, cache)
+                        except OSError:
+                            pass
+
+            with ThreadPoolExecutor(max_workers=4) as workers:
+                list(workers.map(ocr_page, missing_text))
+
+    if visual_check and ocr_error and missing_text:
+        def locate_marks(item):
+            path, page, _ = item
+            try:
+                with tempfile.TemporaryDirectory(prefix='vnpt-pdf-marks-', dir='/tmp') as temporary:
+                    image = render_pdf_page(path, page['page'], Path(temporary) / 'page')
+                    marks = pdf_mark_boxes(image)
+            except (OSError, ReadError, subprocess.TimeoutExpired):
+                return
+            if marks:
+                page['visual_marks'] = marks
+
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            list(workers.map(locate_marks, missing_text))
+
+    summary = []
+    needles = tuple(normalized_search_text(term) for term in terms)
+    for name, document in documents.items():
+        hits = []
+        for page in document['pages']:
+            lines = [line.strip() for line in page['text'].splitlines() if line.strip()]
+            matches = [line for line in lines if any(term in normalized_search_text(line) for term in needles)]
+            if matches:
+                hits.append({'page': page['page'], 'lines': [line[:140] for line in matches[:2]]})
+        first = document['pages'][0]['text'].splitlines()
+        first = [line.strip() for line in first if sum(char.isalpha() for char in line) >= 6]
+        document.update(hits=hits, sample=' '.join(first[:2])[:150],
+                        unread=[page['page'] for page in document['pages'] if page['source'] == 'unread'])
+        if marked := [{'page': page['page'], 'rows': page['marked_rows']} for page in document['pages']
+                      if page.get('marked_rows')]:
+            document['marked_pages'] = marked
+        summary.append({'file': name, **{key: document[key] for key in ('page_count', 'hits', 'sample', 'unread', 'marked_pages')
+                                          if key in document}})
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir='/tmp', suffix='.json',
+                                     prefix='pdf-index-', delete=False) as output:
+        json.dump({'directory': str(directory), 'documents': documents, 'duplicates': duplicates}, output,
+                  ensure_ascii=False)
+    result = {'index_path': output.name, 'total_files': len(files), 'max_pages': max_pages,
+              'documents': summary, 'duplicates': duplicates, 'ocr_error': ocr_error,
+              'index_format': (
+                  'Trong tệp index_path, dùng index["documents"].items() để lấy tên và dữ liệu PDF. '
+                  'Trong cả phản hồi và tệp, marked_pages lưu số trang và các dòng đã ghép dấu. '
+                  'Trong tệp, pages lưu toàn văn, mỗi trang có page, text và có thể có marked_rows. '
+                  'Chọn các dòng có mark=selected cho điều kiện dấu tích.'
+              )}
+    if any(document['page_count'] > max_pages for document in documents.values()):
+        total_pages = max(document['page_count'] for document in documents.values())
+        result['unindexed_files'] = [name for name, document in documents.items() if document['page_count'] > max_pages]
+        if max_pages < 6:
+            result['next_max_pages'] = min(total_pages, 6)
+    marked_files = sum('marked_pages' in entry for entry in summary)
+    if marked_files:
+        result['marked_files'] = marked_files
+    if visual_check and terms and not ocr_error and marked_files < len(documents):
+        contact_sheets = pdf_index_contact_sheets(Path(output.name), documents, terms)
+        if contact_sheets:
+            result['matches_term'], result['checkpoints'] = contact_sheets
+    if visual_check and ocr_error:
+        candidates = [name for name, document in documents.items()
+                      if sum(bool(page.get('visual_marks')) for page in document['pages']) == 1]
+        if candidates:
+            result['visual_match_files'] = len(candidates)
+            result['index_format'] += (
+                ' Nếu OCR lỗi nhưng có visual_match_files, dùng view_pdf_matches với term="*" và đi tiếp bằng next_start. '
+                'Các khung có dấu được định vị theo hình và cần đọc trực tiếp từ ảnh.'
+            )
+            try:
+                sheet = view_pdf_matches(Path(output.name), term='*')
+            except (OSError, ReadError, subprocess.TimeoutExpired):
+                pass
+            else:
+                if sheet.get('image_base64'):
+                    result['checkpoints'] = [sheet]
+                    result['next_visual_start'] = sheet.get('next_start')
+    return result
+
+
+def view_pdf_matches(path, *, term, files=None, start=0):
+    if path.parent != Path('/tmp') or not path.name.startswith('pdf-index-'):
+        raise ReadError('invalid_path', 'Dùng index_path trả từ index_pdfs.')
+    index = json.loads(path.read_text(encoding='utf-8'))
+    next_start = None
+    if files is None:
+        names = list(index['documents'])
+        if term == '*':
+            names = [name for name in names if sum(bool(page.get('visual_marks'))
+                                                  for page in index['documents'][name]['pages']) == 1]
+        files = names[start:start + 8]
+        if not files:
+            raise ReadError('invalid_arguments', 'Không còn PDF tại vị trí start.')
+        if start + len(files) < len(names):
+            next_start = start + len(files)
+    target = normalized_search_text(term)
+    converter = shutil.which('magick') or shutil.which('convert')
+    if not converter:
+        raise ReadError('dependency_unavailable', 'Cần ImageMagick để ghép ảnh.')
+    panels = []
+    skipped = []
+    with tempfile.TemporaryDirectory(prefix='vnpt-pdf-matches-', dir='/tmp') as temporary:
+        folder = Path(temporary)
+        tiles = []
+        for name in dict.fromkeys(files):
+            document = index['documents'].get(name, {})
+            if term == '*':
+                matches = [(page['page'], [{'top': mark['box'][1], 'bottom': mark['box'][1] + mark['box'][3]}
+                                          for mark in page.get('visual_marks', ())])
+                           for page in document.get('pages', ())]
+            else:
+                matches = [(page['page'], [line for line in page.get('lines', ())
+                                           if target in normalized_search_text(line['text'])])
+                           for page in document.get('pages', ())]
+            matches = [(number, lines) for number, lines in matches if lines]
+            if len(matches) != 1:
+                skipped.append({'file': name, 'candidate_pages': [number for number, _ in matches]})
+                continue
+            number, lines = matches[0]
+            source = safe_path(str(Path(index['directory']) / name))
+            label = len(tiles) + 1
+            image = render_pdf_page(source, number, folder / f'page-{label}')
+            width, height = map(int, execute(['identify', '-format', '%w %h', str(image)]).split())
+            top = max(0, min(line['top'] for line in lines) - 16)
+            bottom = min(height, max(line['bottom'] for line in lines) + 16)
+            tile = folder / f'tile-{label}.png'
+            execute([converter, str(image), '-crop', f'{width}x{bottom - top}+0+{top}', '+repage',
+                     '-resize', '1300x', '-background', 'white', '-alpha', 'remove', '-splice', '0x28',
+                     '-font', 'DejaVu-Sans', '-pointsize', '19', '-fill', 'black',
+                     '-annotate', '+10+20', str(label), str(tile)], timeout=10)
+            tiles.append(str(tile))
+            panels.append({'label': label, 'file': name, 'page': number})
+        if not tiles:
+            return {'panels': panels, 'skipped': skipped, 'next_start': next_start}
+        sheet = folder / 'matches.png'
+        execute([converter, *tiles, '-append', str(sheet)], timeout=15)
+        return {'path': str(path), 'panels': panels, 'skipped': skipped, 'next_start': next_start, **view_image(sheet)}
+
+
+def pdf_index_contact_sheets(path, documents, terms):
+    by_term = {}
+    for term in terms:
+        needle = normalized_search_text(term)
+        by_term[term] = [name for name, document in documents.items() if sum(
+            any(needle in normalized_search_text(line['text']) for line in page.get('lines', ()))
+            for page in document['pages']
+        ) == 1]
+    term, files = max(by_term.items(), key=lambda item: len(item[1]))
+    if len(files) < 2 or len(files) * 2 < len(documents):
+        return None
+    sheets = []
+    for offset in range(0, len(files), 8):
+        try:
+            sheet = view_pdf_matches(path, term=term, files=files[offset:offset + 8])
+        except (OSError, ReadError, subprocess.TimeoutExpired):
+            continue
+        if sheet.get('image_base64'):
+            sheets.append({'path': str(path), **sheet})
+    if sheets:
+        return term, sheets
+    return None
+
+
 READERS = {'read_text': read_text, 'read_table': read_table,
-           'read_document': read_document, 'ocr_image': ocr_image, 'view_image': view_image}
+           'read_document': read_document, 'ocr_image': ocr_image, 'view_image': view_image,
+           'index_pdfs': index_pdfs, 'view_pdf_matches': view_pdf_matches}
 
 
 def main(tool, arguments):
@@ -751,7 +1223,7 @@ def main(tool, arguments):
         if tool == 'view_screen':
             result = {'ok': True, 'path': 'màn hình ' + arguments['display'], **view_screen(**arguments)}
         else:
-            path = safe_path(arguments.pop('path'))
+            path = safe_path(arguments.pop('path'), directory=tool == 'index_pdfs')
             result = {'ok': True, 'path': str(path), **READERS[tool](path, **arguments)}
     except ReadError as error:
         result = {'ok': False, 'error': error.code, 'message': str(error)}

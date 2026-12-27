@@ -1,4 +1,6 @@
+import asyncio
 import json
+import shlex
 import sys
 import tempfile
 import unittest
@@ -10,12 +12,574 @@ import httpx
 from harbor.models.agent.context import AgentContext
 from openai import APITimeoutError, RateLimitError
 
-from personal_harness.minimal_harness import MinimalAgent, bounded_messages, solving_messages
-from personal_harness.tool_runtime import BUILD_JSON, json_output_requirements, json_tool_for, output_paths, run_shell, run_tool
+from personal_harness.minimal_harness import (MinimalAgent, align_wall_deadline, bounded_messages, compact_prefetched_inbox,
+                                              declared_mail_labels, initial_reads, named_web_links, needs_web_plan, observed_post_forms,
+                                              reads_web_attachments, requested_inbox_day, solving_messages,
+                                              watch_wall_deadline, web_ocr_visual_source)
+from personal_harness.tool_runtime import (BUILD_JSON, CHECK_OUTPUTS, UPDATE_WEB_STATE, document_package_catalog, json_output_requirements,
+                                           json_tool_for, output_paths, package_output_path, package_report_code_fields,
+                                           run_shell, run_tool)
 from personal_harness.trajectory import record_usage, redact_secrets
 
 
 class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_wall_budget_shrinks_monotonic_deadline_and_ends_pending_work(self):
+        clock = asyncio.get_running_loop().time
+        timeout = asyncio.timeout_at(clock() + 20)
+        with self.assertRaises(TimeoutError):
+            async with timeout:
+                original = timeout.when()
+                with patch('personal_harness.minimal_harness.time', return_value=70):
+                    self.assertEqual(align_wall_deadline(timeout, 100), original)
+                with patch('personal_harness.minimal_harness.time', return_value=101):
+                    watcher = asyncio.create_task(watch_wall_deadline(timeout, 100))
+                    try:
+                        await asyncio.sleep(4)
+                    finally:
+                        watcher.cancel()
+                        await asyncio.gather(watcher, return_exceptions=True)
+        self.assertTrue(timeout.expired())
+
+    async def test_web_plan_blocks_observed_post_paths_and_still_allows_reads_and_output(self):
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='saved', stderr='',
+        )))
+        blocked = [
+            ('submit_web_json', {'url': 'http://app.test/save', 'body': {'amount': 10}}),
+            ('submit_web_form', {'page_url': 'http://app.test/', 'form_url': '/save', 'fields': {'amount': '10'}}),
+            ('run_shell', {'command': 'curl -X POST http://app.test/save -d \'{"amount":10}\''}),
+            ('write_outputs', {'command': 'curl --json \'{"amount":10}\' http://app.test/save'}),
+            ('build_json', {'script': 'result = fetch_json(url, method="POST", body=payload)'}),
+            ('run_shell', {'command': "python3 - <<'PY'\nfrom task_web import fetch_json\nfetch_json(\n"
+                                      "    url,\n    cookie_file=cookie,\n    method='POST',\n    body=payload,\n)\nPY"}),
+        ]
+        for name, payload in blocked:
+            call = SimpleNamespace(name=name, arguments=json.dumps(payload))
+            _, result = await run_tool(environment, call, web_plan_required=True)
+            self.assertEqual(result['error'], 'web_plan_required', result)
+        environment.exec.assert_not_awaited()
+
+        call = SimpleNamespace(name='run_shell', arguments=json.dumps({'command': 'curl http://app.test/records'}))
+        _, result = await run_tool(environment, call, web_plan_required=True)
+        self.assertTrue(result['ok'])
+
+        call = SimpleNamespace(name='build_json', arguments=json.dumps({'script': 'result = {"total": 10}'}))
+        _, result = await run_tool(environment, call, web_plan_required=True, json_outputs=['/app/output/report.json'])
+        self.assertTrue(result['ok'])
+        self.assertEqual(environment.exec.await_count, 2)
+
+    async def test_web_plan_persists_a_unique_source_and_action_for_each_change(self):
+        record = {'source_key': 'source-1', 'action': 'create', 'values': {'amount': 10},
+                  'basis': 'policy, datestamp and invoice confirmed. ' * 21}
+        payload = {'changes': [record, record], 'checks': ['verified amount and total']}
+        call = SimpleNamespace(name='record_web_plan', arguments=json.dumps(payload))
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='{"ok":true,"path":"/tmp/web-plan-example.json"}', stderr='',
+        )))
+        _, result = await run_tool(environment, call, web_plan_required=True)
+        self.assertEqual(result['error'], 'invalid_arguments')
+        environment.exec.assert_not_awaited()
+
+        payload['changes'] = [record, {**record, 'action': 'send'}]
+        call.arguments = json.dumps({**payload, 'changes': [{**record, 'values': {}}],
+                                    'pending': ['Verify the source amount for source-1.']})
+        _, incomplete = await run_tool(environment, call, web_plan_required=True)
+        self.assertEqual(incomplete['error'], 'plan_incomplete')
+        environment.exec.assert_not_awaited()
+        call.arguments = json.dumps(payload)
+        _, result = await run_tool(environment, call, web_plan_required=True)
+        self.assertEqual(result, {'ok': True, 'path': '/tmp/web-plan-example.json', 'change_count': 2})
+        payload_argument, prefix = shlex.split(environment.exec.await_args.args[0])[-2:]
+        self.assertEqual(json.loads(payload_argument), payload)
+        self.assertEqual(prefix, 'web-plan-')
+
+    async def test_web_plan_requires_the_declared_mail_label_on_its_own_line(self):
+        values = {'to': 'reply@example.test', 'inReplyTo': 'm1', 'body': 'Đã kiểm, Tổng cộng: 2000 đ'}
+        payload = {'changes': [{'source_key': 'source-1', 'action': 'reply', 'values': values,
+                               'basis': 'The latest request requires a total.'}], 'checks': ['Line items verified.']}
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='{"ok":true,"path":"/tmp/web-plan-example.json"}', stderr='',
+        )))
+        call = SimpleNamespace(name='record_web_plan', arguments=json.dumps(payload))
+        _, result = await run_tool(environment, call, web_plan_required=True, mail_labels=('Tổng cộng',))
+        self.assertEqual(result['error'], 'invalid_mail_fields')
+        self.assertEqual(result['changes'], [{'source_key': 'source-1', 'labels': ['Tổng cộng']}])
+        environment.exec.assert_not_awaited()
+        values['body'] = 'Đã kiểm. Tổng cộng: 2000 đ'
+        call.arguments = json.dumps(payload)
+        _, result = await run_tool(environment, call, web_plan_required=True, mail_labels=('Tổng cộng',))
+        self.assertTrue(result['ok'])
+        saved = json.loads(shlex.split(environment.exec.await_args.args[0])[-2])
+        self.assertEqual(saved['changes'][0]['values']['body'], 'Đã kiểm.\nTổng cộng: 2000 đ')
+
+    async def test_web_plan_reports_a_later_observed_mail_before_saving(self):
+        args = {'changes': [{
+            'source_key': 'reply-1', 'action': 'reply', 'basis': 'Invoice request.',
+            'values': {'MAIL[DEN]': 'reply@example.test', 'MAIL[TRA_LOI]': 'm1', 'MAIL[NOI_DUNG]': 'Total: 2000'},
+        }], 'checks': ['Read the mail thread.']}
+        outdated = [{'source_key': 'reply-1', 'reply_to': 'm1', 'later_messages': ['m2']}]
+        env = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout=json.dumps(outdated), stderr='',
+        )))
+        call = SimpleNamespace(name='record_web_plan', arguments=json.dumps(args))
+        _, result = await run_tool(env, call, web_plan_required=True, mail_labels=('Total',),
+                                   mail_plan_day='2026-06-05', web_helper='/tmp/web',
+                                   web_sources={'http://mail.local/inbox': {'json_path': '/tmp/web/mail.json'}})
+        self.assertEqual(result['error'], 'outdated_mail_reply')
+        self.assertEqual(result['changes'], outdated)
+        env.exec.assert_awaited_once()
+        params = json.loads(shlex.split(env.exec.await_args.args[0])[-1])
+        self.assertEqual(params, ['2026-06-05', ['/tmp/web/mail.json'], [
+            {'source_key': 'reply-1', 'recipient': 'reply@example.test', 'reply_to': 'm1'},
+        ]])
+
+    async def test_mail_plan_accounts_for_all_observed_senders(self):
+        scope = {
+            'buyer@example.test': {'id': 'M-41', 'subject': 'Order details in the email'},
+            'staff@example.test': {'id': 'M-4', 'subject': 'Internal update'},
+        }
+        batch = {'result': {'inbox_batch': {'attachment_index': {'mail_timeline': {'latest_by_sender': scope}}}}}
+        plan = {
+            'changes': [{'source_key': 'order-7', 'action': 'reply', 'basis': 'Confirmed in the message.',
+                         'values': {'to': 'BUYER@example.test', 'in_reply_to': 'M-41', 'body': 'Total: 2000'}}],
+            'checks': ['Verified prices for M-41.'],
+        }
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='{"ok":true,"path":"/tmp/web-plan-scope.json"}', stderr='',
+        )))
+        call = SimpleNamespace(name='record_web_plan', arguments=json.dumps(plan))
+        _, incomplete = await run_tool(environment, call, mail_plan_day='2026-06-05', prefetched_web_batch=batch)
+        self.assertEqual(incomplete['error'], 'mail_scope_incomplete')
+        self.assertEqual(incomplete['missing'], [{'sender': 'staff@example.test', **scope['staff@example.test']}])
+        environment.exec.assert_not_awaited()
+
+        plan['changes'][0]['values']['in_reply_to'] = 'M-40'
+        call.arguments = json.dumps(plan)
+        _, old_reply = await run_tool(environment, call, mail_plan_day='2026-06-05', prefetched_web_batch=batch)
+        self.assertEqual(old_reply['outdated_replies'][0]['later_messages'], ['M-41'])
+        environment.exec.assert_not_awaited()
+
+        plan['changes'][0]['values']['in_reply_to'] = 'M-41'
+
+        plan['checks'].append('M-4 is an internal update and requires no reply.')
+        call.arguments = json.dumps(plan)
+        _, complete = await run_tool(environment, call, mail_plan_day='2026-06-05', prefetched_web_batch=batch)
+        self.assertEqual(complete, {'ok': True, 'path': '/tmp/web-plan-scope.json', 'change_count': 1})
+        environment.exec.assert_awaited_once()
+
+    def test_web_plan_distinguishes_document_comparison_from_simple_updates(self):
+        self.assertTrue(needs_web_plan('Đối chiếu số tiền theo tài liệu. Không thực hiện thao tác nào khác.'))
+        self.assertFalse(needs_web_plan('Đánh dấu bản ghi đã đọc. Không thực hiện thao tác nào khác.'))
+        self.assertFalse(needs_web_plan('Tính theo số lượng. Ghi kết quả.'))
+
+    def test_post_form_reminder_keeps_distinct_actions_at_the_same_endpoint(self):
+        root = 'http://app.local'
+        action = f'{root}/save'
+
+        def ticket(key):
+            return {'url': action, 'method': 'POST', 'fields': [
+                {'name': 'id', 'type': 'hidden', 'value': 'internal'},
+                {'name': f'status[{key}]', 'type': 'select'},
+            ]}
+
+        inbox = {'url': action, 'method': 'POST', 'fields': [
+            {'name': 'mail[recipient]', 'type': 'input'}, {'name': 'mail[body]', 'type': 'textarea'},
+        ]}
+        reading = {'url': action, 'method': 'GET', 'fields': []}
+        forms = observed_post_forms({
+            f'{root}/ticket/1': {'forms': [ticket('case-1')]},
+            f'{root}/mailbox': {'forms': [inbox, reading]},
+            f'{root}/ticket/2': {'forms': [ticket('case-2')]},
+        })
+        self.assertEqual(forms, [
+            {'page_url': f'{root}/ticket/2', 'form_url': action, 'fields': ['status[case-2]']},
+            {'page_url': f'{root}/mailbox', 'form_url': action, 'fields': ['mail[recipient]', 'mail[body]']},
+        ])
+
+    def test_web_start_indexes_an_explicit_document_folder_and_skips_output_and_forbidden_folders(self):
+        instruction = (
+            'Mở https://docs.local/ với cookie `/app/.session`.\n'
+            'Không đọc tài liệu trong `/app/older/`.\n'
+            'Xem tài liệu trong `/app/output/`.\n'
+            'Đối chiếu với các tài liệu nguồn nằm trong `/app/source bundle/`.\n'
+            'Ghi `/app/output/report.json`.\n'
+        )
+        reads = initial_reads(instruction, web_workflow=True)
+        self.assertEqual([read.name for read in reads], ['read_web', 'index_pdfs'])
+        self.assertEqual(json.loads(reads[-1].arguments), {'path': '/app/source bundle/', 'max_pages': 3})
+        self.assertFalse(any(read.name == 'index_pdfs' for read in initial_reads(instruction)))
+
+    def test_web_source_listing_includes_optional_policy_in_input_root(self):
+        instruction = ('Đọc http://example.local/ với cookie `/app/.session`.\n'
+                       'Đối chiếu chính sách bổ sung trong `/app/files/` nếu có.\n'
+                       'Ghi `/app/output/report.json`.')
+        reads = initial_reads(instruction, web_workflow=True)
+        self.assertEqual([read.name for read in reads], ['read_web', 'run_shell'])
+        listing = shlex.split(json.loads(reads[-1].arguments)['command'])
+        self.assertEqual(json.loads(listing[-1]), ['/app/files/'])
+
+    def test_web_start_requests_small_workbook_snapshot_from_named_input(self):
+        source = '/app/in/lookup.xlsx'
+        instruction = f'Mở https://app.local với cookie `/app/.session`, đối chiếu `{source}`. Ghi `/app/output/a.json`.'
+        workbook = next(read for read in initial_reads(instruction, web_workflow=True) if read.name == 'read_table')
+        self.assertEqual(json.loads(workbook.arguments), {'path': source, 'overview': True, 'snapshot': True})
+
+    def test_web_attachment_default_requires_source_instruction_and_respects_exclusions(self):
+        self.assertTrue(reads_web_attachments('Đọc thư và các tệp đính kèm.'))
+        self.assertTrue(reads_web_attachments('Dữ liệu nằm trong tệp đính kèm, mở từ thư.'))
+        self.assertTrue(reads_web_attachments('Số nguồn nằm trên tem thiết bị đính kèm, mở từ thư.'))
+        self.assertFalse(reads_web_attachments('Đọc nội dung thư. Không mở các tệp đính kèm.'))
+        self.assertFalse(reads_web_attachments('Ghi danh sách tên tệp đính kèm.'))
+
+    def test_mail_prefetch_requires_one_explicit_received_day(self):
+        self.assertEqual(str(requested_inbox_day('Đọc các thư nhận được trong ngày 5/6/2026.')), '2026-06-05')
+        self.assertIsNone(requested_inbox_day('Gửi báo cáo ngày 05/06/2026.'))
+        self.assertIsNone(requested_inbox_day('Đọc thư nhận trong ngày 05/06/2026 đến 06/06/2026.'))
+        self.assertIsNone(requested_inbox_day('Đọc thư nhận trong ngày 45/06/2026.'))
+
+    def test_package_catalog_uses_required_filenames_from_the_original_text_layer(self):
+        path = package_output_path('Sao chép vào `/app/output/bundle/<tên tệp nộp bắt buộc>`.')
+        self.assertEqual(path, '/app/output/bundle')
+        self.assertIsNone(package_output_path('Sao chép vào `/app/output/../source/<tên đích>`.'))
+        read = {'format': 'pdf', 'lines': [
+            'Loại   Mô tả      Tên tệp nộp bắt buộc', 'G01    Giấy phép    01_business.pdf',
+            '', 'F03    Báo cáo    02_finance.xlsx', 'ngoài danh mục',
+        ]}
+        self.assertEqual(document_package_catalog(read), {'G01': '01_business.pdf', 'F03': '02_finance.xlsx'})
+        self.assertEqual(document_package_catalog({**read, 'ocr': True}), {})
+        self.assertEqual(document_package_catalog({**read, 'next_page': 2}), {})
+
+    def test_package_report_uses_empty_code_list_and_keeps_duplicate_filenames_separate(self):
+        name = '/app/output/result.json'
+        instruction = (f'Ghi `{name}` theo mẫu.\n\n```json\n'
+                       '{"included": ["<mã>", ...], "expired": ["<mã loại>", ...], '
+                       '"duplicate_files": [["<tên tệp A>", "<tên tệp B>"], ...]}\n```')
+        fields = package_report_code_fields(instruction, name)
+        self.assertEqual(fields, ['included', 'expired'])
+        ns = {}
+        exec(CHECK_OUTPUTS.split('import json', 1)[0], ns)
+        shape = {'root_keys': ['included', 'expired', 'duplicate_files'], 'catalog_fields': fields,
+                 'catalog_codes': ['A01', 'B01']}
+        report = {'included': ['A01'], 'expired': [], 'duplicate_files': [['a.pdf', 'b.pdf']]}
+        self.assertEqual(ns['output_shape'](report, shape)['status'], 'ok')
+        failure = ns['output_shape']({**report, 'expired': ['Không']}, shape)
+        self.assertEqual(failure, {'status': 'invalid_catalog_codes', 'fields': ['expired'],
+                                   'catalog_codes': ['A01', 'B01']})
+        scanned_catalog = {**shape, 'catalog_codes': []}
+        self.assertEqual(ns['output_shape'](report, scanned_catalog)['status'], 'ok')
+        failure = ns['output_shape']({**report, 'included': ['a.pdf'], 'expired': ['Không']}, scanned_catalog)
+        self.assertEqual(failure, {'status': 'invalid_catalog_codes', 'fields': ['included', 'expired'],
+                                   'catalog_codes': []})
+
+    def test_package_review_accepts_a_subset_of_catalog_names_and_reports_an_original_filename(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            declared = {'allowed_filenames': ['01_business.pdf', '02_finance.xlsx']}
+            command_args = ['check', json.dumps({folder: declared}), folder]
+            (root / '01_business.pdf').write_bytes(b'pdf')
+            with patch.object(sys, 'argv', command_args), patch('builtins.print') as printer:
+                exec(CHECK_OUTPUTS, {})
+            check, = json.loads(printer.call_args.args[0])
+            self.assertEqual(check['status'], 'ok')
+
+            (root / 'incoming.pdf').write_bytes(b'pdf')
+            with patch.object(sys, 'argv', command_args), patch('builtins.print') as printer:
+                exec(CHECK_OUTPUTS, {})
+            check, = json.loads(printer.call_args.args[0])
+            self.assertEqual(check['status'], 'unexpected_filenames')
+            self.assertEqual(check['unexpected_filenames'], ['incoming.pdf'])
+
+            command_args[1] = json.dumps({folder: {'unique_contents': True}})
+            with patch.object(sys, 'argv', command_args), patch('builtins.print') as printer:
+                exec(CHECK_OUTPUTS, {})
+            check, = json.loads(printer.call_args.args[0])
+            self.assertEqual(check['status'], 'duplicate_contents')
+            self.assertEqual(check['duplicate_contents'], [['01_business.pdf', 'incoming.pdf']])
+
+    async def test_mail_submission_checks_declared_labels_before_sending(self):
+        url = 'http://mail.local:8080/inbox'
+        sources = {url: {'cookie_file': '/app/.session', 'data_path': '/tmp/page.json'}}
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='{"ok": true, "url": "http://mail.local:8080/inbox"}', stderr='',
+        )))
+        labels = ('Kết quả', 'Số lượng')
+        call = SimpleNamespace(name='submit_web_form')
+        fields = {'MAIL[DEN]': 'example@test.invalid', 'MAIL[NOI_DUNG]': 'Ket qua: Đã kiểm\nSố lượng: 3'}
+        args = {'page_url': url, 'form_url': '/send', 'fields': fields, 'captured_page': ''}
+        for body in ('Ket qua: Đã kiểm\nSố lượng: 3', 'Kết quả: Đã kiểm\nKết quả:\nSố lượng: 3'):
+            fields['MAIL[NOI_DUNG]'] = body
+            call.arguments = json.dumps(args)
+            _, result = await run_tool(environment, call, web_helper='/tmp/web', web_sources=sources, mail_labels=labels)
+            self.assertEqual(result['error'], 'invalid_mail_fields')
+            self.assertEqual(result['labels'], ['Kết quả'])
+        environment.exec.assert_not_awaited()
+
+        fields['MAIL[NOI_DUNG]'] = 'Chào bạn\nKết quả: Đã kiểm\nSố lượng: 3'
+        fields['MAIL[DEN]'] = 'Bộ phận tiếp nhận'
+        call.arguments = json.dumps(args)
+        _, result = await run_tool(environment, call, web_helper='/tmp/web', web_sources=sources, mail_labels=labels)
+        self.assertEqual(result['error'], 'invalid_mail_fields')
+        self.assertIn('recipient', result)
+        environment.exec.assert_not_awaited()
+
+        fields['MAIL[DEN]'] = 'example@test.invalid'
+        call.arguments = json.dumps(args)
+        _, result = await run_tool(environment, call, web_helper='/tmp/web', web_sources=sources, mail_labels=labels)
+        self.assertTrue(result['ok'])
+        environment.exec.assert_awaited_once()
+
+    def test_declared_mail_labels_use_literal_templates_in_the_task(self):
+        instruction = ('Gửi đúng một thư, gồm hai dòng `Số kiện: <số nguyên>` và '
+                       '`Kết quả: ACCEPTED | REFUSED`. Sau cùng lưu `/app/output/report.json`.')
+        self.assertEqual(declared_mail_labels(instruction), ('Số kiện', 'Kết quả'))
+        self.assertEqual(declared_mail_labels('Ghi báo cáo với dòng `Số kiện: <số nguyên>`.'), ())
+
+    def test_pdf_ocr_opens_the_actual_page_when_it_contains_a_filename_table(self):
+        source = {'path': '/tmp/sample.pdf'}
+        report = {'ok': True, 'ocr': True, 'page': 3, 'lines': ['A 01_don . pdf', 'B 02_bang.XLSX']}
+        self.assertEqual(web_ocr_visual_source('read_document', source, report), {**source, 'page': 3})
+        self.assertEqual(web_ocr_visual_source('ocr_image', source, {**report, 'ocr': False}), {**source, 'page': 3})
+        self.assertIsNone(web_ocr_visual_source('read_document', source, {**report, 'ocr': False}))
+        self.assertIsNone(web_ocr_visual_source('read_document', source, {**report, 'lines': ['Mẫu.pdf']}))
+        self.assertIsNone(web_ocr_visual_source('ocr_image', source, {**report, 'lines': ['Mẫu.pdf']}))
+
+    async def test_read_web_rows_uses_only_saved_page_paths_and_reuses_cookie(self):
+        path = '/tmp/web/page-1.json'
+        sources = {'http://mail.local/': {'data_path': path, 'cookie_file': '/app/.session'}}
+        args = {'data_path': path, 'table_index': 1, 'row_indices': [0, 3], 'download_attachments': True}
+        call = SimpleNamespace(name='read_web_rows', arguments=json.dumps(args))
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='{"ok": true, "helper_dir": "/tmp/web-2", "pages": []}')))
+        _, result = await run_tool(environment, call, web_sources=sources)
+        self.assertEqual(result['cookie_file'], '/app/.session')
+
+        payload = json.loads(shlex.split(environment.exec.await_args.args[0])[-1])
+        self.assertEqual(payload, {'table': {'path': path, 'table_index': 1, 'row_indices': [0, 3]},
+                                   'download_attachments': True, 'cookie_file': '/app/.session'})
+        call.arguments = json.dumps({**args, 'data_path': '/tmp/web/unknown.json'})
+        _, result = await run_tool(environment, call, web_sources=sources)
+        self.assertEqual(result['error'], 'unobserved_page')
+        self.assertEqual(environment.exec.await_count, 1)
+        prefix = {'column': 2, 'value': '2026-05-03'}
+        call.arguments = json.dumps({**args, 'cell_prefix': prefix})
+        _, result = await run_tool(environment, call, web_sources=sources)
+        self.assertEqual(result['error'], 'invalid_arguments')
+        self.assertEqual(environment.exec.await_count, 1)
+        call.arguments = json.dumps({**args, 'row_indices': None, 'cell_prefix': prefix})
+        _, result = await run_tool(environment, call, web_sources=sources)
+        self.assertTrue(result['ok'])
+        payload = json.loads(shlex.split(environment.exec.await_args.args[0])[-1])
+        self.assertEqual(payload['table']['cell_prefix'], prefix)
+
+    async def test_read_web_rows_accepts_positions_in_the_prefetched_mail_index(self):
+        index = '/tmp/batch/pages-index.json'
+        pages = [{'url': f'https://mail.example.test/{row}', 'data_path': f'/tmp/batch/page-{row}.json'}
+                 for row in range(3)]
+        failed = {'url': 'https://mail.example.test/unavailable', 'error': 'HTTPError'}
+        prefetched = {'arguments': {'data_path': '/tmp/inbox/page-1.json', 'table_index': 0,
+                                    'download_attachments': True},
+                      'result': {'ok': True, 'pages': [pages[0], failed, *pages[1:]],
+                                 'batch_index': {'path': index, 'count': 3}}}
+        environment = SimpleNamespace(exec=AsyncMock())
+        arguments = {'data_path': index, 'table_index': 0, 'row_indices': [2, 0, 2],
+                     'download_attachments': True}
+        call = SimpleNamespace(name='read_web_rows', arguments=json.dumps(arguments))
+        _, selected = await run_tool(environment, call, prefetched_web_batch=prefetched)
+        self.assertEqual(selected['pages'], [pages[2], pages[0]])
+        self.assertTrue(selected['reused_prefetch'])
+        call.arguments = json.dumps({**arguments, 'row_indices': None})
+        _, all_saved = await run_tool(environment, call, prefetched_web_batch=prefetched)
+        self.assertEqual(all_saved['pages'], pages)
+        call.arguments = json.dumps({**arguments, 'row_indices': [3]})
+        _, invalid = await run_tool(environment, call, prefetched_web_batch=prefetched)
+        self.assertEqual(invalid['error'], 'invalid_arguments')
+        environment.exec.assert_not_awaited()
+
+    async def test_prefetched_mail_rows_return_evidence_for_the_requested_pages(self):
+        data_path = '/tmp/inbox/page-1.json'
+        index = '/tmp/inbox/pages-index.json'
+        evidence_path = '/tmp/inbox/mail-evidence.jsonl'
+        record = {'id': 'M-1', 'data_path': data_path, 'body': 'Approved', 'attachments': []}
+        batch = {
+            'arguments': {'data_path': '/tmp/listing.json', 'table_index': 0},
+            'result': {'ok': True, 'helper_dir': '/tmp/inbox', 'pages': [{'data_path': data_path}],
+                       'batch_index': {'path': index, 'count': 1},
+                       'inbox_batch': {'attachment_index': {'mail_timeline': {'evidence_path': evidence_path}}}},
+        }
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout=json.dumps([record]),
+        )))
+        call = SimpleNamespace(name='read_web_rows', arguments=json.dumps({
+            'data_path': index, 'table_index': 0, 'row_indices': [0],
+        }))
+        _, result = await run_tool(environment, call, prefetched_web_batch=batch)
+        self.assertEqual(result['mail_evidence'], [record])
+        environment.exec.assert_awaited_once()
+        command = shlex.split(environment.exec.await_args.args[0])
+        self.assertEqual(command[-3:-1], ['/tmp/inbox', evidence_path])
+        self.assertEqual(json.loads(command[-1]), [data_path])
+
+    async def test_web_rows_reuse_an_observed_batch_from_a_regular_read(self):
+        index = '/tmp/records/pages-index.json'
+        page = {'url': 'http://app.local/records/1', 'data_path': '/tmp/records/page-1.json'}
+        batch = {index: {'arguments': {'urls': [page['url']]}, 'result': {
+            'ok': True, 'helper_dir': '/tmp/records', 'pages': [page], 'batch_index': {'path': index, 'count': 1},
+        }}}
+        args = {'data_path': index, 'table_index': 0, 'row_indices': [0]}
+        environment = SimpleNamespace(exec=AsyncMock())
+        call = SimpleNamespace(name='read_web_rows', arguments=json.dumps(args))
+        _, saved = await run_tool(environment, call, observed_web_batches=batch)
+        self.assertEqual(saved['pages'], [page])
+        self.assertTrue(saved['reused_prefetch'])
+        call.arguments = json.dumps({**args, 'download_attachments': True})
+        _, not_downloaded = await run_tool(environment, call, observed_web_batches=batch)
+        self.assertEqual(not_downloaded['error'], 'attachments_not_downloaded')
+        call.arguments = json.dumps({**args, 'data_path': '/tmp/unknown/pages-index.json'})
+        _, unknown = await run_tool(environment, call, observed_web_batches=batch)
+        self.assertEqual(unknown['error'], 'unobserved_page')
+        environment.exec.assert_not_awaited()
+
+    async def test_read_web_allows_large_page_batches_with_one_origin(self):
+        urls = [f'http://mail.local/message/{index}' for index in range(25)]
+        call = SimpleNamespace(name='read_web', arguments=json.dumps({'urls': urls}))
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='{"ok": true, "helper_dir": "/tmp/web", "pages": []}')))
+        _, result = await run_tool(environment, call)
+        self.assertTrue(result['ok'])
+        self.assertEqual(json.loads(shlex.split(environment.exec.await_args.args[0])[-1])['urls'], urls)
+        call.arguments = json.dumps({'urls': [*urls, 'http://other.local/']})
+        _, result = await run_tool(environment, call)
+        self.assertEqual(result['error'], 'mixed_origins')
+        call.arguments = json.dumps({'urls': urls, 'download': True})
+        _, result = await run_tool(environment, call)
+        self.assertEqual(result['error'], 'invalid_arguments')
+        self.assertEqual(environment.exec.await_count, 1)
+        call.arguments = json.dumps({'urls': urls, 'download_attachments': True})
+        _, result = await run_tool(environment, call)
+        self.assertTrue(result['ok'])
+        self.assertEqual(json.loads(shlex.split(environment.exec.await_args.args[0])[-1])['urls'], urls)
+
+    async def test_read_web_passes_an_attachment_template_only_with_downloads_enabled(self):
+        args = {'urls': ['http://mail.local/message/1'], 'attachment_template': '/files/{filename}'}
+        call = SimpleNamespace(name='read_web', arguments=json.dumps(args))
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='{"ok": true, "helper_dir": "/tmp/web", "pages": []}')))
+        _, result = await run_tool(environment, call)
+        self.assertEqual(result['error'], 'invalid_arguments')
+        environment.exec.assert_not_awaited()
+        call.arguments = json.dumps({**args, 'download_attachments': True})
+        _, result = await run_tool(environment, call)
+        self.assertTrue(result['ok'])
+        payload = json.loads(shlex.split(environment.exec.await_args.args[0])[-1])
+        self.assertEqual(payload['attachment_template'], args['attachment_template'])
+
+    async def test_read_web_decodes_nested_json_without_passing_a_cookie_to_another_origin(self):
+        root = 'http://mail.local/'
+        urls = [f'{root}message/{index}' for index in range(25)]
+        sources = {root: {'cookie_file': '/app/.session'}, 'http://another.local/': {'cookie_file': '/app/.alt'}}
+        call = SimpleNamespace(name='read_web', arguments=json.dumps({'urls': json.dumps(urls)}))
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='{"ok": true, "helper_dir": "/tmp/web", "pages": []}')))
+        arguments, result = await run_tool(environment, call, web_sources=sources)
+        self.assertTrue(result['ok'])
+        self.assertEqual(arguments, {'urls': urls, 'cookie_file': '/app/.session'})
+        call.arguments = json.dumps({'urls': json.dumps([*urls, 'http://another.local/'])})
+        arguments, result = await run_tool(environment, call, web_sources=sources)
+        self.assertEqual(result['error'], 'mixed_origins')
+        self.assertNotIn('cookie_file', arguments)
+        environment.exec.assert_awaited_once()
+
+    async def test_web_form_reuses_cookie_path_from_previously_read_page(self):
+        url = 'http://mail.local:8080/inbox'
+        sources = {url: {'data_path': '/tmp/web/page.json', 'cookie_file': '/app/.session'}}
+        fields = {'body': 'Thư trả lời\nĐã nhận'}
+        args = {'page_url': url, 'form_url': '/send', 'fields': fields}
+        call = SimpleNamespace(name='submit_web_form', arguments=json.dumps(args))
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='HARNESS_WEB_WRITE=POST /send HTTP 200\n'
+                                  '{"ok": true, "captured_page": "/tmp/web-response-abc.json"}', stderr='')))
+        _, result = await run_tool(environment, call, web_helper='/tmp/web', web_sources=sources)
+        self.assertEqual(result['captured_page'], '/tmp/web-response-abc.json')
+        self.assertEqual(result['http_write_responses'], {'total': 1, 'sample': ['POST /send HTTP 200']})
+        _, helper, payload = shlex.split(environment.exec.await_args.args[0])[-3:]
+        self.assertEqual(helper, '/tmp/web/task_web.py')
+        self.assertEqual(json.loads(payload), {**args, 'cookie_file': '/app/.session'})
+
+        call.arguments = json.dumps({**args, 'page_url': 'http://other.local/inbox'})
+        _, result = await run_tool(environment, call, web_helper='/tmp/web', web_sources=sources)
+        self.assertEqual(result['error'], 'unobserved_form')
+        self.assertEqual(environment.exec.await_count, 1)
+
+    async def test_web_form_finds_the_observed_form_when_the_record_page_has_no_form(self):
+        inbox = 'http://mail.local:8080/inbox'
+        letter = 'http://mail.local:8080/inbox/12'
+        action = 'http://mail.local:8080/send'
+        sources = {letter: {'data_path': '/tmp/letter.json'}, inbox: {'cookie_file': '/app/.session', 'forms': [
+            {'url': action, 'method': 'POST', 'fields': [{'name': 'body'}]},
+        ]}}
+        args = {'page_url': letter, 'form_url': action, 'fields': {'body': 'Reply'}, 'operation_key': 'reply 12'}
+        call = SimpleNamespace(name='submit_web_form', arguments=json.dumps(args))
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='{"ok":true}')))
+        _, result = await run_tool(environment, call, web_helper='/tmp/web', web_sources=sources)
+        self.assertTrue(result['ok'])
+        payload = json.loads(shlex.split(environment.exec.await_args.args[0])[-1])
+        self.assertEqual(payload, {**args, 'page_url': inbox, 'cookie_file': '/app/.session'})
+
+    async def test_form_returned_after_post_can_be_used_for_the_next_observed_write(self):
+        root = 'http://app.local'
+        listing = f'{root}/records'
+        record = f'{listing}/42'
+        add_line = f'{record}/lines'
+        sources = {listing: {'cookie_file': '/app/.session', 'data_path': '/tmp/list.json'}}
+        response_form = {'url': add_line, 'method': 'POST', 'fields': [{'name': 'amount'}]}
+        responses = [
+            {'ok': True, 'url': record, 'forms': [response_form]},
+            {'ok': True, 'url': record},
+            {'ok': True, 'url': 'http://other.local/records', 'forms': [response_form]},
+        ]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result), stderr='') for result in responses
+        ]))
+        call = SimpleNamespace(name='submit_web_form')
+        for page_url, form_url, fields in (
+            (listing, '/create', {'target': 'customer'}), (record, add_line, {'amount': '21'}),
+            (listing, '/create', {'target': 'other'}),
+        ):
+            call.arguments = json.dumps({'page_url': page_url, 'form_url': form_url, 'fields': fields})
+            _, result = await run_tool(environment, call, web_helper='/tmp/web', web_sources=sources)
+            self.assertTrue(result['ok'])
+        self.assertEqual(sources[record], {'cookie_file': '/app/.session', 'forms': [response_form]})
+        self.assertNotIn('http://other.local/records', sources)
+
+    async def test_web_json_post_requires_a_known_origin_and_receives_the_new_record_id(self):
+        endpoint = 'http://shop.local:8080/api/records'
+        sources = {'http://shop.local:8080/': {'data_path': '/tmp/web/start.json', 'cookie_file': '/app/.session'}}
+        args = {'url': endpoint, 'body': {'code': 'A', 'amount': 12}}
+        call = SimpleNamespace(name='submit_web_json', arguments=json.dumps(args))
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='{"ok": true, "response": {"id": "new-record"}}')))
+        _, result = await run_tool(environment, call, web_helper='/tmp/web', web_sources=sources)
+        self.assertEqual(result['response']['id'], 'new-record')
+        self.assertEqual(json.loads(shlex.split(environment.exec.await_args.args[0])[-1]),
+                         {**args, 'cookie_file': '/app/.session'})
+        call.arguments = json.dumps({**args, 'url': 'http://other.local/api/records'})
+        _, result = await run_tool(environment, call, web_helper='/tmp/web', web_sources=sources)
+        self.assertEqual(result['error'], 'unobserved_form')
+        self.assertEqual(environment.exec.await_count, 1)
+
+    async def test_x11_rejects_invalid_batches_before_executing(self):
+        environment = SimpleNamespace(exec=AsyncMock())
+        for arguments in ({'clicks': [[12, 14], [17]]}, {'keys': ['bad key']}, {'fill': ['line\nbreak']},
+                          {'click': [12, 14], 'clicks': [[12, 14]]}, {'option': 'KEEP'},
+                          {'option': 'KEEP', 'click': [12, 14], 'keys': ['Return']},
+                          {'option_region': [0, 0, 300, 200]}):
+            with self.subTest(arguments=arguments):
+                call = SimpleNamespace(name='view_screen', arguments=json.dumps({'display': ':99', **arguments}))
+                _, result = await run_tool(environment, call)
+                self.assertEqual(result['error'], 'invalid_arguments')
+        environment.exec.assert_not_awaited()
+
     async def test_image_transcription_requires_a_seen_source_when_tracking_is_enabled(self):
         path = '/app/files/form.png'
         notes = SimpleNamespace(return_code=0, stdout='{"path":"/tmp/notes.json"}', stderr='')
@@ -33,12 +597,15 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         environment.exec.assert_awaited_once()
 
     async def test_failed_script_preserves_prior_web_write_responses(self):
-        script_result = SimpleNamespace(return_code=1, stdout='',
+        script_result = SimpleNamespace(return_code=1, stdout='HARNESS_WEB_WRITE=POST /prepare HTTP 200\ncalculated\n',
                                         stderr='HARNESS_WEB_WRITE=POST /records HTTP 201\nNameError: bad name\n')
         environment = SimpleNamespace(exec=AsyncMock(return_value=script_result))
         result = await run_shell(environment, {'command': 'update rows'})
         self.assertFalse(result['ok'])
-        self.assertEqual(result['http_write_responses'], {'total': 1, 'sample': ['POST /records HTTP 201']})
+        self.assertEqual(result['http_write_responses'], {
+            'total': 2, 'sample': ['POST /prepare HTTP 200', 'POST /records HTTP 201'],
+        })
+        self.assertEqual(result['stdout'], 'calculated\n')
         self.assertEqual(result['stderr'], 'NameError: bad name\n')
 
     async def test_harbor_docker_timeout_is_available_as_a_tool_result(self):
@@ -75,25 +642,65 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(accepted["ok"])
         self.assertIn("result = {}", environment.exec.await_args.args[0])
         self.assertEqual(json_tool_for((path,))["function"]["parameters"]["required"], ["script"])
+        for seconds in (0, 91, True):
+            call.arguments = json.dumps({"script": "result = {}", "timeout_sec": seconds})
+            _, rejected = await run_tool(environment, call, json_outputs=(path,))
+            self.assertFalse(rejected["ok"])
+        self.assertEqual(environment.exec.await_count, 1)
+        call.arguments = json.dumps({"script": "result = {}", "timeout_sec": 2})
+        _, accepted = await run_tool(environment, call, json_outputs=(path,))
+        self.assertTrue(accepted["ok"])
+        self.assertEqual(environment.exec.await_args.kwargs["timeout_sec"], 2)
 
     def test_json_builder_preserves_the_saved_data_and_can_read_live_state(self):
         url = 'https://example.test/rows'
         fetch = MagicMock(return_value={'amount': 6})
-        helper = SimpleNamespace(fetch_json=fetch, fetch_json_pages=MagicMock(), fetch_page=MagicMock(), submit_form=MagicMock(),
+        load_batch = MagicMock(return_value={url: {'amount': 4}})
+        load_records = MagicMock(return_value={url: {'fields': {'Record ID': 'R-4'}}})
+        expiry = MagicMock(return_value='2026-01-31')
+        helper = SimpleNamespace(fetch_json=fetch, fetch_json_pages=MagicMock(), fetch_page=MagicMock(),
+                                 submit_form=MagicMock(), load_web_batch=load_batch, load_web_records=load_records,
+                                 calendar_expiry=expiry,
                                  origin=lambda url: 'example.test')
         with tempfile.TemporaryDirectory() as directory:
             output_root = Path(directory)
             source = output_root / 'source.json'
             output = output_root / 'report.json'
+            saved_plan = output_root / 'plan.json'
+            index = str(output_root / 'pages-index.json')
             source.write_text('{"amount": 4}', encoding='utf-8')
+            saved_plan.write_text('{"checks": ["Matched source number."]}', encoding='utf-8')
             sources = {url: {'json_path': str(source), 'cookie_file': '/app/.session'}}
-            script = f'result = {{"before": load_json({url!r})["amount"], "after": fetch_json({url!r})["amount"]}}'
-            args = ['build_json', str(output), directory, script, json.dumps(sources), '["before", "after"]']
+            script = (f'result = {{"before": load_json({url!r})["amount"], "after": fetch_json({url!r})["amount"], '
+                      f'"batch": load_web_batch({index!r})[{url!r}]["amount"], '
+                      f'"record": load_web_records({index!r})[{url!r}]["fields"]["Record ID"], '
+                      '"expiry": calendar_expiry("2025-01-31", 12), "checks": plan["checks"]}')
+            args = ['build_json', str(output), directory, script, json.dumps(sources),
+                    '["before", "after", "batch", "record", "expiry", "checks"]', str(saved_plan)]
             program = BUILD_JSON.replace("Path('/app/output')", f"Path({directory!r})")
             with patch.dict(sys.modules, {'task_web': helper}), patch.object(sys, 'argv', args), patch.object(sys, 'path', sys.path.copy()):
                 exec(program, {})
-            self.assertEqual(json.loads(output.read_bytes()), {'before': 4, 'after': 6})
+            self.assertEqual(json.loads(output.read_bytes()),
+                             {'before': 4, 'after': 6, 'batch': 4, 'record': 'R-4', 'expiry': '2026-01-31',
+                              'checks': ['Matched source number.']})
         fetch.assert_called_once_with(url, cookie_file='/app/.session', method='GET', body=None, allow_repeat=False)
+        load_batch.assert_called_once_with(index)
+        load_records.assert_called_once_with(index)
+        expiry.assert_called_once_with('2025-01-31', 12)
+
+    async def test_failed_json_builder_reports_the_saved_python_for_repair(self):
+        path = '/app/output/report.json'
+        script = '/tmp/harness-python-checkpoint.py'
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=1, stdout=f'HARNESS_PYTHON_SCRIPT={script}\n',
+            stderr=f'  File "{script}", line 2\nNameError: name \'value\' is not defined\n',
+        )))
+        call = SimpleNamespace(name='build_json', arguments=json.dumps({'script': 'result = value'}))
+        _, result = await run_tool(environment, call, json_outputs=(path,))
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['script_path'], script)
+        self.assertEqual(result['stdout'], '')
+        self.assertIn('NameError', result['stderr'])
 
     def test_paths_are_taken_from_the_instruction(self):
         instruction = (
@@ -101,6 +708,48 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
             "Kiểm tra `/app/output/`, /app/output/*.csv, /app/input.json và `/app/output/../input.json`."
         )
         self.assertEqual(output_paths(instruction), ["/app/output/báo cáo.json", "/app/output/table.csv"])
+
+    def test_web_update_reads_the_validated_report_and_leaves_it_intact(self):
+        url = 'https://example.test/records'
+        submit = MagicMock()
+        helper = SimpleNamespace(fetch_json=MagicMock(), fetch_json_pages=MagicMock(), fetch_page=MagicMock(),
+                                 submit_form=submit, load_web_batch=MagicMock(), load_web_records=MagicMock(),
+                                 calendar_expiry=MagicMock(), origin=lambda url: 'example.test')
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'report.json'
+            sources = {url: {'cookie_file': '/app/.session'}}
+            script = f'submit_form({url!r}, report["fields"], operation_key="record-adjustment")'
+            args = ['update_web_state', str(output), directory, script, json.dumps(sources), '["fields"]']
+            program = UPDATE_WEB_STATE.replace("Path('/app/output')", f"Path({directory!r})")
+            with patch.dict(sys.modules, {'task_web': helper}), patch.object(sys, 'argv', args), patch.object(sys, 'path', sys.path.copy()):
+                output.write_text('{}', encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'missing_keys'):
+                    exec(program, {})
+                submit.assert_not_called()
+                content = '{"fields": {"amount": 4}}'
+                output.write_text(content, encoding='utf-8')
+                exec(program, {})
+                self.assertEqual(output.read_text(encoding='utf-8'), content)
+        submit.assert_called_once_with(url, {'amount': 4}, form_url=None, cookie_file='/app/.session',
+                                       allow_repeat=False, operation_key='record-adjustment')
+
+    async def test_web_update_uses_the_saved_report_when_the_model_also_sends_a_report(self):
+        path = '/app/output/report.json'
+        script = 'print(report["amount"])'
+        injected = {'amount': 87654321}
+        call = SimpleNamespace(name='update_web_state', arguments=json.dumps({
+            'script': script, 'report': injected, 'timeout_sec': 120,
+        }))
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='4', stderr='',
+        )))
+        _, result = await run_tool(environment, call, web_helper='/tmp/web', json_outputs=(path,))
+        self.assertTrue(result['ok'])
+        command = shlex.split(environment.exec.await_args.args[0])
+        self.assertIn(path, command)
+        self.assertIn(script, command)
+        self.assertNotIn('87654321', environment.exec.await_args.args[0])
+        self.assertEqual(environment.exec.await_args.kwargs['timeout_sec'], 90)
 
     def test_json_key_contract_comes_from_the_output_paragraph(self):
         path = "/app/output/report.json"
@@ -116,6 +765,107 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(json_output_requirements(prompt, [path]), {path: ('items', 'total')})
 
+    def test_json_contract_handles_alternatives_and_abbreviated_lists(self):
+        path = '/app/output/result.json'
+        prefix = f'Ghi `{path}` theo định dạng.\n\n```json\n'
+        prompt = prefix + '{"status":"DONE" | "REFUSED", "items":["<mã>", ...], "reason":<mã hoặc null>}\n```'
+        self.assertEqual(json_output_requirements(prompt, [path]), {path: ('status', 'items', 'reason')})
+        dynamic_keys = prefix + '{"ID-...":{"done":true | false}}\n```'
+        self.assertEqual(json_output_requirements(dynamic_keys, [path]), {})
+        self.assertEqual(json_output_requirements(dynamic_keys, [path], dynamic_maps=True), {
+            path: {'key_prefix': 'ID-', 'entry_fields': ['done'], 'entry_enums': {'done': [True, False]}},
+        })
+        dynamic_states = prefix + '{"ID-...":{"status":"DONE" | "REFUSED","reason":<mã hoặc null>}}\n```'
+        self.assertEqual(json_output_requirements(dynamic_states, [path], dynamic_maps=True), {
+            path: {'key_prefix': 'ID-', 'entry_fields': ['status', 'reason'],
+                   'entry_enums': {'status': ['DONE', 'REFUSED']}},
+        })
+        nested_entries = prefix + '{"items":{"ID-...":{"done":true | false}}}\n```'
+        self.assertEqual(json_output_requirements(nested_entries, [path], dynamic_maps=True), {
+            path: {'container_key': 'items', 'key_prefix': 'ID-', 'entry_fields': ['done'],
+                   'entry_enums': {'done': [True, False]}},
+        })
+        dates = prefix + '{"items":{"ID-...":{"expiry":"YYYY-MM-DD" | null}}}\n```'
+        self.assertEqual(json_output_requirements(dates, [path], dynamic_maps=True), {
+            path: {'container_key': 'items', 'key_prefix': 'ID-', 'entry_fields': ['expiry'],
+                   'entry_dates': {'expiry': True}},
+        })
+
+    def test_web_report_shape_checks_dynamic_keys_and_record_fields_before_commit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'answer.json'
+            shape = {'key_prefix': 'CASE-', 'entry_fields': ['done', 'reason'], 'entry_enums': {'done': [True, False]}}
+            report_args = ['check', json.dumps({str(output): shape}), str(output)]
+            builder = BUILD_JSON.replace("Path('/app/output')", f'Path({directory!r})')
+            good = {'CASE-12': {'done': False, 'reason': 'RULE'}}
+            builder_args = ['build', str(output), '', f'result = {good!r}', '{}', json.dumps(shape)]
+            with patch.object(sys, 'argv', builder_args), patch('builtins.print'):
+                exec(builder, {})
+            self.assertEqual(json.loads(output.read_bytes()), good)
+
+            invalid = (
+                {'ORDER-12': {'done': False, 'reason': 'RULE'}},
+                {'CASE-12': {'done': False}},
+                {'CASE-12': {'done': 0, 'reason': 'RULE'}},
+                {'CASE-12': {'done': 'TODO', 'reason': 'RULE'}},
+            )
+            for bad in invalid:
+                builder_args[3] = f'result = {bad!r}'
+                with patch.object(sys, 'argv', builder_args), self.assertRaisesRegex(ValueError, 'invalid_entries'):
+                    exec(builder, {})
+                self.assertEqual(json.loads(output.read_bytes()), good)
+                output.write_text(json.dumps(bad), encoding='utf-8')
+                with patch.object(sys, 'argv', report_args), patch('builtins.print') as printer:
+                    exec(CHECK_OUTPUTS, {})
+                check, = json.loads(printer.call_args.args[0])
+                self.assertEqual(check['status'], 'invalid_entries')
+                output.write_text(json.dumps(good), encoding='utf-8')
+
+            nested = {**shape, 'container_key': 'items'}
+            report_args[1] = json.dumps({str(output): nested})
+            for body, expected_status, expected_count in (
+                ({'items': good}, 'ok', 1),
+                ({'items': {}}, 'ok', 0),
+                ({'items': invalid[0]}, 'invalid_entries', None),
+                ({'items': []}, 'invalid_entries', None),
+            ):
+                output.write_text(json.dumps(body), encoding='utf-8')
+                with patch.object(sys, 'argv', report_args), patch('builtins.print') as printer:
+                    exec(CHECK_OUTPUTS, {})
+                check, = json.loads(printer.call_args.args[0])
+                self.assertEqual((check['status'], check.get('entry_count')), (expected_status, expected_count))
+
+            date_shape = {'container_key': 'items', 'key_prefix': 'CASE-', 'entry_fields': ['expiry'],
+                          'entry_dates': {'expiry': True}}
+            report_args[1] = json.dumps({str(output): date_shape})
+            builder_args[-1] = json.dumps(date_shape)
+            for value, status in (('2024-02-29', 'ok'), (None, 'ok'), ('YYYY-MM-DD', 'invalid_entries'),
+                                  ('2025-02-29', 'invalid_entries'), ('29/02/2024', 'invalid_entries')):
+                body = {'items': {'CASE-12': {'expiry': value}}}
+                output.write_text(json.dumps(body), encoding='utf-8')
+                with patch.object(sys, 'argv', report_args), patch('builtins.print') as printer:
+                    exec(CHECK_OUTPUTS, {})
+                self.assertEqual(json.loads(printer.call_args.args[0])[0]['status'], status)
+                if status == 'ok':
+                    builder_args[3] = f'result = {body!r}'
+                    with patch.object(sys, 'argv', builder_args), patch('builtins.print'):
+                        exec(builder, {})
+                    self.assertEqual(json.loads(output.read_bytes()), body)
+
+    def test_web_prefetch_only_uses_same_origin_navigation_requested_in_the_task(self):
+        base = 'http://example.local:8080'
+        pages = [{'url': base + '/', 'links': [
+            {'url': base + '/sales', 'text': 'Đơn hàng'},
+            {'url': 'https://another.local/mail', 'text': 'Hộp thư'},
+            {'url': base + '/settings', 'text': 'Cấu hình'},
+            {'url': base + '/logout', 'text': 'Đăng xuất'},
+            {'url': base + '/mail', 'text': 'Hộp thư'},
+            {'url': base + '/mail', 'text': 'Hộp thư'},
+        ]}]
+        self.assertEqual(named_web_links('Kiểm hộp thư và đơn hàng. Đọc trước khi đăng xuất.', pages),
+                         [base + '/sales', base + '/mail'])
+        self.assertEqual(named_web_links('Kiểm đơn hàng. Không truy cập hộp thư.', pages), [base + '/sales'])
+
     def test_context_preserves_call_ids_and_recent_messages(self):
         messages = [{"role": "system", "content": "instructions"}]
         for number in range(8):
@@ -130,6 +880,74 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(compacted[-6:], messages[-6:])
         self.assertEqual(compacted[2]["tool_call_id"], "0")
         self.assertEqual(len(messages[2]["content"]), 5000)
+
+    def test_web_context_keeps_download_and_page_paths_when_removing_old_previews(self):
+        url = 'http://mail.local:8080/message'
+        result = {'pages': [{'url': url, 'data_path': '/tmp/page.json', 'text': 'large preview ' * 1000,
+                             'forms': [{'url': url + '/send', 'method': 'POST', 'fields': [{'name': 'body'}]}],
+                             'tables': [{'index': 0, 'headers': ['Id'], 'row_count': 22, 'sample_rows': [['one']]}],
+                             'attachments': [{'file_path': '/tmp/appendix.pdf', 'filename': 'appendix.pdf'}]}]}
+        messages = [{'role': 'system', 'content': 'instructions'}]
+        for number, name in enumerate(('read_web', 'read_text', 'read_text', 'read_text')):
+            call = {'id': str(number), 'function': {'name': name}}
+            messages.extend([{'role': 'assistant', 'tool_calls': [call]}, {'role': 'tool', 'tool_call_id': str(number),
+                             'content': json.dumps(result) if not number else 'policy'}])
+        compacted, count, size = bounded_messages(messages, tool_char_limit=1000, web=True)
+        self.assertEqual(count, 1)
+        self.assertLess(size, 1000)
+        self.assertEqual(compacted[2]['tool_call_id'], '0')
+        page = json.loads(compacted[2]['content'])['pages'][0]
+        self.assertEqual(page['data_path'], '/tmp/page.json')
+        self.assertEqual(page['attachments'][0]['file_path'], '/tmp/appendix.pdf')
+        self.assertEqual(page['forms'][0]['fields'], [{'name': 'body'}])
+        self.assertEqual(page['tables'], [{'index': 0, 'headers': ['Id'], 'row_count': 22}])
+
+    def test_web_context_reduces_bursts_of_document_results_below_the_budget(self):
+        messages = []
+        for number in range(18):
+            call = {'id': str(number), 'function': {'name': 'read_document'}}
+            messages.extend([{'role': 'assistant', 'tool_calls': [call]}, {'role': 'tool', 'tool_call_id': str(number),
+                             'content': 'proof ' * 900}])
+        compacted, _, size = bounded_messages(messages, tool_char_limit=16_000, web=True)
+        self.assertLessEqual(size, 16_000)
+        self.assertEqual(len(compacted), len(messages))
+        self.assertEqual(compacted[-1]['content'], messages[-1]['content'])
+
+    def test_web_inbox_preview_retains_source_pages_and_the_complete_saved_index(self):
+        listing = {'data_path': '/tmp/list/page.json', 'tables': [{'index': 0}]}
+        details = [{'url': f'https://app.local/{index}', 'data_path': f'/tmp/batch/page-{index}.json'}
+                   for index in range(10)]
+        index = {'path': '/tmp/batch/pages-index.json', 'count': len(details)}
+        batch = {'ok': True, 'pages': len(details), 'batch_index': index, 'pdf_index': {'index_path': '/tmp/pdf.json'}}
+        observed = {'pages': [listing, *details], 'inbox_batch': batch}
+
+        compacted = compact_prefetched_inbox(observed)
+
+        self.assertEqual(compacted['pages'], [listing, details[0]])
+        self.assertEqual(compacted['inbox_batch'], {**batch, 'preview_pages': 1})
+        self.assertEqual(observed['pages'], [listing, *details])
+        incomplete = {**observed, 'inbox_batch': {**batch, 'batch_index': {**index, 'count': len(details) - 1}}}
+        self.assertIs(compact_prefetched_inbox(incomplete), incomplete)
+
+    def test_web_context_reduces_old_scripts_and_keeps_recent_scripts_and_tool_pairs(self):
+        messages = [{'role': 'system', 'content': 'instructions'}]
+        for number in range(7):
+            code = f'# Pass {number}\n' + 'data = collect_rows()\n' * 120 + 'print("/tmp/rows.json")'
+            call = {'id': str(number), 'function': {'name': 'run_shell', 'arguments': json.dumps({'command': code})}}
+            messages.extend([
+                {'role': 'assistant', 'tool_calls': [call]},
+                {'role': 'tool', 'tool_call_id': str(number), 'content': '{"path": "/tmp/rows.json"}'},
+            ])
+        compacted, _, _ = bounded_messages(messages, web=True)
+        self.assertEqual(compacted[-6:], messages[-6:])
+        for index in range(1, len(messages), 2):
+            self.assertEqual(compacted[index]['tool_calls'][0]['id'], compacted[index + 1]['tool_call_id'])
+        first = json.loads(compacted[1]['tool_calls'][0]['function']['arguments'])['command']
+        original = json.loads(messages[1]['tool_calls'][0]['function']['arguments'])['command']
+        self.assertLess(len(first), len(original))
+        self.assertIn('/tmp/rows.json', first)
+        self.assertIn('collect_rows()', original)
+        self.assertEqual(bounded_messages(messages)[0], messages)
 
     def test_context_keeps_short_policy_document_before_large_shell_output(self):
         messages = [{"role": "system", "content": "instructions"}]
@@ -231,6 +1049,20 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
+    def test_gateway_connection_uses_the_endpoint_passed_by_harbor(self):
+        endpoint = 'https://gateway.example.test/v1'
+        model_name = 'openai/vnptai-hackathon-2026/v-swift'
+
+        def credentials(*names):
+            return ('OPENAI_API_KEY', 'fixture') if 'OPENAI_API_KEY' in names else None
+
+        gateway = MinimalAgent.resolve_model_connection_for_execution(model_name, credentials, base_url=endpoint)
+        self.assertEqual(gateway.resolved_base_url, endpoint)
+        self.assertEqual(gateway.model_id, model_name.removeprefix('openai/'))
+        self.assertEqual(gateway.api_key, 'fixture')
+        absent = MinimalAgent.resolve_model_connection_for_execution(model_name, credentials)
+        self.assertIsNone(absent.resolved_base_url)
+
     def test_harbor_accepts_the_requested_turn_limit(self):
         self.assertEqual(MinimalAgent.parse_options({"max_turns": 3}).max_turns, 3)
         self.assertEqual(MinimalAgent.parse_options().max_turns, 16)
@@ -278,6 +1110,422 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(requests.await_args.kwargs["reasoning_effort"], "medium")
         self.assertEqual(trace["extra"]["run_metadata"]["requests_by_model"],
                          {"vnptai-hackathon-2026/v-flash": 1, "vnptai-hackathon-2026/v-pro": 1})
+
+    async def test_web_entry_reads_the_named_section_with_the_same_session(self):
+        root = 'http://app.local:8080'
+        entry = f'{root}/admin'
+        inbox = f'{root}/inbox'
+
+        def response(pages):
+            return SimpleNamespace(return_code=0, stdout=json.dumps({
+                'ok': True, 'pages': pages, 'helper_dir': '/tmp/web',
+            }))
+
+        result_path = '/app/output/report.json'
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            response([{'url': entry, 'links': [{'text': 'Hộp thư', 'url': inbox}]}]),
+            response([{'url': inbox, 'data_path': '/tmp/web/page-1.json', 'tables': [{'index': 0}]}]),
+            SimpleNamespace(return_code=0, stdout=json.dumps([{'path': result_path, 'status': 'ok'}])),
+        ]))
+        requests, trace = await self.run_agent(
+            [self.response(), self.response()], environment, turns=8,
+            instruction=f'Đọc hộp thư tại {entry} với cookie `/app/.session`. Ghi `{result_path}`.',
+        )
+        initial_reads = [step['extra']['initial_read'] for step in trace['steps']
+                         if 'initial_read' in step.get('extra', {})]
+        self.assertEqual([step['arguments']['urls'] for step in initial_reads], [[entry], [inbox]])
+        self.assertTrue(all(step['arguments']['cookie_file'] == '/app/.session' for step in initial_reads))
+        self.assertIn('/tmp/web/page-1.json', requests.await_args_list[0].kwargs['messages'][1]['content'])
+
+    async def test_web_row_reads_default_to_downloading_only_when_the_task_requests_attachments(self):
+        url, page, report = 'http://app.local:8080/', '/tmp/page.json', '/app/output/result.json'
+        response = {'ok': True, 'helper_dir': '/tmp/web', 'pages': [{'url': url, 'data_path': page, 'tables': [
+            {'index': 0, 'headers': ['Số thư', 'Người gửi', 'Tiêu đề', 'Tệp kèm']},
+            {'index': 1, 'headers': ['Record', 'Status']},
+        ]}]}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result), stderr='')
+            for result in (response, [{'path': report, 'status': 'ok'}], response, response, response)
+        ]))
+        calls = []
+        for marker, args in enumerate(({}, {'download_attachments': False}, {'table_index': 1})):
+            function = {'name': 'read_web_rows', 'arguments': json.dumps({'data_path': page, 'table_index': 0, **args})}
+            call = MagicMock(id=f'rows-{marker}', type='function', function=SimpleNamespace(**function))
+            call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
+            calls.append(call)
+        _, trace = await self.run_agent(
+            [self.response(tool_calls=calls), self.response()], environment, turns=2,
+            instruction=f'Đọc thư và các tệp đính kèm ở {url} với cookie `/app/.session`. Ghi `{report}`.',
+        )
+        args = [call['arguments'] for step in trace['steps'] for call in step.get('tool_calls', [])]
+        self.assertEqual([a.get('download_attachments') for a in args], [True, False, None])
+
+    async def test_inbox_prefetch_uses_the_observed_received_column_and_keeps_the_artifact_links(self):
+        report = '/app/output/report.json'
+        inbox = 'http://app.local:8080/inbox'
+        page = '/tmp/inbox/page-1.json'
+        response = {'ok': True, 'helper_dir': '/tmp/inbox', 'pages': [
+            {'url': inbox, 'data_path': page, 'tables': [
+                {'index': 1, 'headers': ['Người gửi', 'Tiêu đề', 'Nhận lúc'],
+                 'sample_rows': [['user@example.test', 'Example', '2026-06-04 12:00']]},
+            ]},
+        ]}
+        attachment = '/tmp/batch/notice.png'
+        documents = {'ok': True, 'helper_dir': '/tmp/batch', 'batch_index': {'path': '/tmp/batch/pages-index.json'},
+                     'pdf_batch': {'directory': '/tmp/batch', 'count': 3},
+                     'pages': [{'url': f'{inbox}/message', 'data_path': '/tmp/batch/page-1.json',
+                                'attachments': [{'file_path': attachment}]}]}
+        pdf_index = {'ok': True, 'index_path': '/tmp/pdf-index-example.json', 'total_files': 3,
+                     'documents': [{'file': 'source.pdf'}]}
+        joined = {'path': '/tmp/batch/pages-with-pdfs.json', 'pages': 1, 'indexed_attachments': 3,
+                  'recognized_images': 1}
+        shell = {'ok': True, 'summary': 'Inspection only'}
+        marked = [{'mark': 'selected', 'text': 'Nhóm mới', 'box': [100, 50, 20, 20]}]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result), stderr='')
+            for result in (response, documents, pdf_index,
+                           {'ok': True, 'lines': ['Nhóm mới', 'Có hiệu lực'], 'marked_rows': marked},
+                           joined, [{'path': report, 'status': 'ok'}], shell, [{'path': report, 'status': 'ok'}])
+        ]))
+        same_scope = {
+            'name': 'read_web_rows',
+            'arguments': json.dumps({
+                'data_path': page, 'table_index': 1, 'cell_prefix': {'column': 2, 'value': '2026-06-05'},
+                'download_attachments': True,
+            }),
+        }
+        reread = MagicMock(id='reread', type='function', function=SimpleNamespace(**same_scope))
+        reread.model_dump.return_value = {'id': reread.id, 'type': 'function', 'function': same_scope}
+        command = {'name': 'run_shell', 'arguments': '{"command":"ls /tmp/batch"}'}
+        inspect = MagicMock(id='inspect', type='function', function=SimpleNamespace(**command))
+        inspect.model_dump.return_value = {'id': inspect.id, 'type': 'function', 'function': command}
+        requests, trace = await self.run_agent(
+            [self.response(tool_calls=[inspect]), self.response(tool_calls=[reread]), self.response()], environment, turns=3,
+            instruction=f'Xử lý các thư nhận được trong ngày 05/06/2026 ở {inbox} với cookie `/app/.session`. '
+                        f'Đọc các tệp đính kèm. Ghi `{report}`.',
+        )
+        command = json.loads(shlex.split(environment.exec.await_args_list[1].args[0])[-1])
+        self.assertEqual(command['table'], {'path': page, 'table_index': 1,
+                                           'cell_prefix': {'column': 2, 'value': '2026-06-05'}})
+        self.assertEqual(command['cookie_file'], '/app/.session')
+        self.assertTrue(command['download_attachments'])
+        indexed = shlex.split(environment.exec.await_args_list[2].args[0])
+        self.assertEqual(indexed[-2], 'index_pdfs')
+        self.assertEqual(json.loads(indexed[-1]), {'path': '/tmp/batch', 'max_pages': 6, 'visual_check': True})
+        image = shlex.split(environment.exec.await_args_list[3].args[0])
+        self.assertEqual(image[-2], 'ocr_image')
+        self.assertEqual(json.loads(image[-1]), {'path': attachment, 'visual_check': True})
+        join = shlex.split(environment.exec.await_args_list[4].args[0])
+        self.assertEqual(json.loads(join[-2]), {
+            attachment: {'source': 'ocr', 'text': 'Nhóm mới\nCó hiệu lực', 'marked_rows': marked},
+        })
+        self.assertEqual(join[-1], page)
+        self.assertIn('/tmp/batch/pages-index.json', requests.await_args_list[0].kwargs['messages'][1]['content'])
+        read = next(entry['extra']['initial_read'] for entry in trace['steps'] if 'initial_read' in entry.get('extra', {}))
+        self.assertEqual(read['result']['inbox_batch']['pages'], 1)
+        self.assertEqual(read['result']['inbox_batch']['pdf_index']['index_path'], pdf_index['index_path'])
+        self.assertNotIn('documents', read['result']['inbox_batch']['pdf_index'])
+        self.assertEqual(read['result']['inbox_batch']['attachment_index'], joined)
+        self.assertIn(joined['path'], requests.await_args_list[0].kwargs['messages'][1]['content'])
+        reused = json.loads(requests.await_args_list[2].kwargs['messages'][-1]['content'])
+        self.assertTrue(reused['reused_prefetch'])
+        self.assertEqual(reused['inbox_batch']['attachment_index'], joined)
+        self.assertEqual(environment.exec.await_count, 8)
+
+    async def test_package_json_builder_and_final_review_use_the_same_code_fields(self):
+        url = 'http://app.local:8080/inbox'
+        report = '/app/output/report.json'
+        response = {'ok': True, 'helper_dir': '/tmp/web', 'pages': [{'url': url, 'data_path': '/tmp/web/page.json'}]}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result), stderr='')
+            for result in (response, [{'path': report, 'status': 'missing'}], {'path': report},
+                           [{'path': report, 'status': 'ok'}])
+        ]))
+        function = {'name': 'build_json', 'arguments': json.dumps({'script': 'result = {"included": ["A01"]}'})}
+        call = MagicMock(id='build-report', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
+        await self.run_agent(
+            [self.response(tool_calls=[call]), self.response()], environment, turns=2,
+            instruction=f'Đọc tệp từ {url} với cookie `/app/.session`. '
+                        f'Sao chép vào `/app/output/bundle/<tên tệp nộp bắt buộc>`. Ghi `{report}` theo mẫu.\n\n'
+                        '```json\n{"included": ["<mã>", ...]}\n```',
+        )
+        build = shlex.split(environment.exec.await_args_list[2].args[0])
+        check = shlex.split(environment.exec.await_args_list[3].args[0])
+        fields = {'root_keys': ['included'], 'catalog_fields': ['included'], 'catalog_codes': []}
+        self.assertEqual(json.loads(build[-1]), fields)
+        self.assertEqual(json.loads(check[-2])[report], fields)
+
+    async def test_scoped_mail_prioritizes_planning_before_the_write_reserve(self):
+        url = 'http://app.local:8080/inbox'
+        page_path = '/tmp/inbox/page-1.json'
+        output = '/app/output/report.json'
+        initial = {'ok': True, 'helper_dir': '/tmp/inbox', 'pages': [
+            {'url': url, 'data_path': page_path, 'tables': [
+                {'index': 0, 'headers': ['Người gửi', 'Tiêu đề', 'Nhận lúc'],
+                 'sample_rows': [['buyer@example.test', 'Order', '2026-06-05 09:00']]},
+            ]},
+        ]}
+        fetched = {'ok': True, 'helper_dir': '/tmp/web', 'pages': [
+            {'url': f'{url}/message', 'data_path': '/tmp/web/page-1.json'},
+        ]}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(value), stderr='')
+            for value in (initial, fetched, [{'path': output, 'status': 'ok'}])
+        ]))
+        instruction = (
+            f'Xử lý các thư nhận được trong ngày 05/06/2026 tại {url} với cookie `/app/.session`. '
+            f'Đối chiếu số tiền theo bảng rồi gửi thư trả lời, dùng mã thư mới nhất của khách. '
+            f'Không thực hiện thao tác nào khác. Ghi `{output}`.'
+        )
+        with patch('personal_harness.minimal_harness.TIME_BUDGET_SECONDS', 212):
+            requests, trace = await self.run_agent([self.response(), self.response()], environment,
+                                                   turns=8, instruction=instruction,
+                                                   model='vnptai-hackathon-2026/v-swift')
+        request = requests.await_args_list[0].kwargs
+        self.assertEqual(request['tool_choice'], {'type': 'function', 'function': {'name': 'record_web_plan'}})
+        self.assertNotIn('extra_body', request)
+        self.assertTrue(trace['extra']['run_metadata']['mail_plan_requested_before_reserve'])
+
+    async def test_blocked_web_write_keeps_the_mail_scope_for_the_plan(self):
+        url = 'http://app.local:8080/inbox'
+        page = '/tmp/inbox/page-1.json'
+        report = '/app/output/report.json'
+        initial = {'ok': True, 'helper_dir': '/tmp/inbox', 'pages': [
+            {'url': url, 'data_path': page, 'tables': [
+                {'index': 0, 'headers': ['Người gửi', 'Tiêu đề', 'Nhận lúc'],
+                 'sample_rows': [['buyer@example.test', 'Order', '2026-06-05 09:00']]},
+            ]},
+        ]}
+        scope = {'buyer@example.test': {'id': 'M-40', 'subject': 'Order'}}
+        fetched = {'result': {'inbox_batch': {'attachment_index': {'mail_timeline': {'latest_by_sender': scope}}}}}
+        plan = {'changes': [{'source_key': 'other', 'action': 'adjust', 'values': {'amount': 1},
+                             'basis': 'Approved list'}], 'checks': ['Verified prices.']}
+
+        def call(name, args):
+            tool = {'name': name, 'arguments': json.dumps(args)}
+            value = MagicMock(id=name, type='function', function=SimpleNamespace(**tool))
+            value.model_dump.return_value = {'id': value.id, 'type': 'function', 'function': tool}
+            return value
+
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(value), stderr='')
+            for value in (initial, [{'path': report, 'status': 'ok'}])
+        ]))
+        with patch('personal_harness.minimal_harness.prefetch_inbox_day', AsyncMock(return_value=fetched)):
+            requests, trace = await self.run_agent(
+                [self.response(tool_calls=[call('run_shell', {'command': f'curl -d "amount=1" {url}'})]),
+                 self.response(tool_calls=[call('record_web_plan', plan)]), self.response()],
+                environment, turns=8,
+                instruction=f'Xử lý các thư nhận được trong ngày 05/06/2026 tại {url} dùng cookie `/app/.session`. '
+                            'Đối chiếu số tiền rồi gửi thư trả lời, dùng mã thư mới nhất của khách. '
+                            f'Không thực hiện thao tác nào khác. Ghi `{report}`.',
+            )
+        second = requests.await_args_list[1].kwargs
+        self.assertEqual(second['tool_choice']['function']['name'], 'record_web_plan')
+        repair = requests.await_args_list[2].kwargs
+        self.assertEqual(repair['tool_choice']['function']['name'], 'record_web_plan')
+        self.assertTrue(trace['extra']['run_metadata']['mail_plan_repair_requested'])
+        results = {item['source_call_id']: json.loads(item['content'])
+                   for step in trace['steps'] for item in step.get('observation', {}).get('results', [])}
+        self.assertEqual(results['run_shell']['error'], 'web_plan_required')
+        self.assertEqual(results['record_web_plan']['missing'], [{'sender': 'buyer@example.test', **scope['buyer@example.test']}])
+        self.assertEqual(environment.exec.await_count, 2)
+
+    async def test_web_record_workflow_requests_a_report_from_saved_batches(self):
+        url = 'http://app.local:8080/'
+        output = '/app/output/report.json'
+
+        def loaded(section, labels):
+            directory = f'/tmp/{section}'
+            return {'ok': True, 'helper_dir': directory, 'batch_index': {
+                'path': f'{directory}/pages-index.json', 'count': 2, 'definition_labels': labels,
+            }, 'pages': [{'url': url + section, 'data_path': f'{directory}/page-1.json'}]}
+
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(value), stderr='')
+            for value in (loaded('claims', ['Claim number']), {'ok': True, 'path': '/app/files/source.png',
+                          'image_base64': 'test-image', 'media_type': 'image/png', 'region': None},
+                          loaded('orders', ['Order number', 'Delivered']),
+                          [{'path': output, 'status': 'ok'}])
+        ]))
+        tool = {'name': 'read_web', 'arguments': json.dumps({'urls': [url + 'orders']})}
+        call = MagicMock(id='read-orders', type='function', function=SimpleNamespace(**tool))
+        call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': tool}
+        instruction = f'Cập nhật hồ sơ tại {url} dùng cookie `/app/.session`. Đọc `/app/files/source.png`. Ghi `{output}`.'
+        with patch('personal_harness.minimal_harness.TIME_BUDGET_SECONDS', 240):
+            requests, trace = await self.run_agent(
+                [self.response(tool_calls=[call]), self.response(),
+                 self.response(content='', finish_reason='length'), self.response()], environment,
+                turns=8, instruction=instruction,
+            )
+        request = requests.await_args_list[1].kwargs
+        self.assertEqual(request['tool_choice'], {'type': 'function', 'function': {'name': 'build_json'}})
+        self.assertIn('/tmp/claims/pages-index.json', request['messages'][0]['content'])
+        self.assertIn('Delivered', request['messages'][0]['content'])
+        self.assertTrue(trace['extra']['run_metadata']['web_record_build_requested'])
+        update = requests.await_args_list[2].kwargs
+        self.assertEqual(update['tool_choice'], {'type': 'function', 'function': {'name': 'update_web_state'}})
+        self.assertTrue({'update_web_state', 'record_image_text'} <= {tool['function']['name'] for tool in update['tools']})
+        self.assertIn('report đã nạp sẵn', update['messages'][0]['content'])
+        self.assertEqual(requests.await_args_list[3].kwargs['tool_choice'], update['tool_choice'])
+        state_step = next(s for s in trace['steps'] if s.get('extra', {}).get('app_state_pending'))
+        self.assertTrue(state_step['extra']['execution_without_reasoning'])
+
+    async def test_scoped_web_workflow_sends_only_after_the_plan_has_been_returned(self):
+        url, report_path = 'http://app.local:8080/', '/app/output/report.json'
+        plan = {'changes': [{'source_key': 'R1', 'action': 'adjust', 'values': {'amount': 12},
+                             'basis': 'approved list'}], 'checks': ['Only the record in the request']}
+        write = {'url': f'{url}records/R1', 'body': {'amount': 12}, 'operation_key': 'R1/adjust'}
+
+        def make_call(call_id, name, args):
+            function = {'name': name, 'arguments': json.dumps(args)}
+            call = MagicMock(id=call_id, type='function', function=SimpleNamespace(**function))
+            call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
+            return call
+
+        responses = [
+            {'ok': True, 'helper_dir': '/tmp/web', 'pages': [{'url': url, 'data_path': '/tmp/web/page.json'}]},
+            [{'path': report_path, 'status': 'ok'}],
+            {'ok': True, 'path': '/tmp/web-plan-example.json'},
+            {'ok': True, 'response': {'id': 'R1'}},
+        ]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result), stderr='') for result in responses
+        ]))
+        requests, trajectory = await self.run_agent(
+            [self.response(tool_calls=[make_call('plan', 'record_web_plan', plan),
+                                       make_call('early-post', 'submit_web_json', write)]),
+             self.response(tool_calls=[make_call('second-post', 'submit_web_json', write)])],
+            environment, turns=2,
+            instruction=f'Cập nhật số tiền tại {url} với cookie `/app/.session` sau khi đối chiếu bảng. '
+                        f'Không thực hiện thao tác nào khác. Ghi `{report_path}`.',
+        )
+        self.assertIn('record_web_plan', [tool['function']['name'] for tool in requests.await_args_list[0].kwargs['tools']])
+        self.assertIn('/tmp/web-plan-example.json', requests.await_args_list[1].kwargs['messages'][0]['content'])
+        results = {item['source_call_id']: json.loads(item['content'])
+                   for step in trajectory['steps'] for item in step.get('observation', {}).get('results', [])}
+        self.assertEqual(results['early-post']['error'], 'web_plan_required')
+        self.assertEqual(results['second-post']['response']['id'], 'R1')
+        self.assertEqual(environment.exec.await_count, 4)
+
+    async def test_approved_web_plan_passes_to_the_json_builder_on_the_next_turn(self):
+        url = 'http://app.local:8080/'
+        report = '/app/output/report.json'
+        plan_path = '/tmp/web-plan-stored.json'
+        plan = {'changes': [{'source_key': 'record', 'action': 'adjust', 'values': {'amount': 12},
+                             'basis': 'Approved value'}], 'checks': ['Only the record in scope']}
+
+        def call(name, args):
+            tool = {'name': name, 'arguments': json.dumps(args)}
+            value = MagicMock(id=name, type='function', function=SimpleNamespace(**tool))
+            value.model_dump.return_value = {'id': value.id, 'type': 'function', 'function': tool}
+            return value
+
+        initial = {'ok': True, 'helper_dir': '/tmp/web', 'pages': [{'url': url, 'data_path': '/tmp/web/page.json'}]}
+        checks = [{'path': report, 'status': 'missing_file'}]
+        complete = [{'path': report, 'status': 'ok'}]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(value), stderr='')
+            for value in (initial, checks, {'path': plan_path}, {'ok': True}, complete)
+        ]))
+        requests, trace = await self.run_agent(
+            [self.response(tool_calls=[call('record_web_plan', plan)]),
+             self.response(tool_calls=[call('build_json', {'script': 'result = plan["checks"]'})]),
+             self.response()],
+            environment, turns=5,
+            instruction=f'Cập nhật số tiền tại {url} với cookie `/app/.session` sau khi đối chiếu bảng. '
+                        f'Không thực hiện thao tác nào khác. Ghi `{report}`.',
+        )
+        second = requests.await_args_list[1].kwargs
+        self.assertEqual(second['tool_choice']['function']['name'], 'build_json')
+        self.assertIn('Biến plan', second['messages'][0]['content'])
+        self.assertEqual(shlex.split(environment.exec.await_args_list[-2].args[0])[-1], plan_path)
+        self.assertTrue(trace['extra']['run_metadata']['planned_web_build_requested'])
+
+    async def test_web_output_review_reports_package_names_learned_during_the_run(self):
+        url = 'http://app.local:8080/'
+        report = '/app/output/report.json'
+        package = '/app/output/bundle'
+        catalog = {'A01': '01_a.pdf', 'B01': '02_b.pdf'}
+        function = {'name': 'read_document', 'arguments': json.dumps({'path': '/tmp/catalog.pdf'})}
+        call = MagicMock(id='catalog', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
+        read = {'ok': True, 'format': 'pdf', 'ocr': False, 'lines': [
+            'Mã   Mô tả      Tên tệp nộp bắt buộc', 'A01    A document    01_a.pdf', 'B01    B document    02_b.pdf',
+        ]}
+        answers = [
+            {'ok': True, 'helper_dir': '/tmp/web', 'pages': [{'url': url, 'data_path': '/tmp/web/page.json'}]},
+            [{'path': report, 'status': 'ok'}],
+            read,
+            [{'path': report, 'status': 'ok'}, {'path': package, 'status': 'unexpected_filenames',
+                                                'unexpected_filenames': ['incoming.pdf']}],
+        ]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result), stderr='') for result in answers
+        ]))
+        requests, trajectory = await self.run_agent(
+            [self.response(tool_calls=[call]), self.response()], environment, turns=2,
+            instruction=f'Đọc trang {url} với cookie `/app/.session`. '
+                        f'Sao chép tệp vào `{package}/<tên tệp nộp bắt buộc>` và ghi `{report}`.',
+        )
+        check_command = shlex.split(environment.exec.await_args.args[0])
+        self.assertEqual(json.loads(check_command[-3]), {package: {'allowed_filenames': sorted(catalog.values())}})
+        self.assertEqual(check_command[-2:], [report, package])
+        prompt = requests.await_args_list[1].kwargs['messages'][0]['content']
+        self.assertIn('A01 → 01_a.pdf', prompt)
+        self.assertIn('incoming.pdf', prompt)
+        self.assertEqual(trajectory['extra']['run_metadata']['stop_reason'], 'output_incomplete')
+
+    async def test_x11_prefetches_declared_pdf_and_recovers_once_from_empty_stop(self):
+        rules = SimpleNamespace(return_code=0, stdout=json.dumps({'ok': True, 'lines': ['Read the policy first']}))
+        screenshot = SimpleNamespace(return_code=0, stdout=json.dumps({
+            'ok': True, 'path': 'màn hình :99', 'size': [1280, 800], 'region': None,
+            'image_base64': 'screen', 'media_type': 'image/png',
+        }))
+        function = {'name': 'record_desktop_progress', 'arguments': json.dumps({'items': [
+            {'item': 'Trang đầu', 'observed': 'Giá trị đã đọc 024'},
+        ]})}
+        call = MagicMock(id='progress', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': 'progress', 'type': 'function', 'function': function}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[rules, screenshot]))
+        requests, trace = await self.run_agent(
+            [self.response(content=''), self.response(tool_calls=[call]), self.response(content='')],
+            environment, turns=4, instruction='Dùng DISPLAY=:99 và đọc `/app/files/policy.pdf`.',
+        )
+
+        first, recovery, finish = (request.kwargs for request in requests.await_args_list)
+        self.assertIn('Read the policy first', first['messages'][1]['content'])
+        self.assertIn('data:image/png;base64,screen', str(first['messages'][-1]['content']))
+        tools = {tool['function']['name'] for tool in first['tools']}
+        self.assertTrue({'view_screen', 'record_desktop_progress'} <= tools)
+        self.assertNotIn('read_web', tools)
+        self.assertEqual(recovery['tool_choice'], 'required')
+        self.assertEqual(recovery['model'], first['model'])
+        self.assertIn('Giá trị đã đọc 024', finish['messages'][2]['content'])
+        self.assertNotIn('tool_choice', finish)
+        self.assertEqual(trace['extra']['run_metadata']['model_requests'], 3)
+
+    async def test_x11_does_not_repeat_a_click_that_left_the_screen_unchanged(self):
+        screenshot = SimpleNamespace(return_code=0, stdout=json.dumps({
+            'ok': True, 'path': 'màn hình :99', 'size': [1280, 800], 'region': None,
+            'image_base64': 'screen', 'media_type': 'image/png', 'frame_sha256': 'a' * 64,
+        }))
+        function = {'name': 'view_screen', 'arguments': '{"display":":99","click":[140,321]}'}
+        calls = [MagicMock(id=call_id, type='function', function=SimpleNamespace(**function))
+                 for call_id in ('click-once', 'click-again')]
+        for call in calls:
+            call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[screenshot, screenshot]))
+        _, trace = await self.run_agent(
+            [self.response(tool_calls=[call]) for call in calls] + [self.response()],
+            environment, turns=3, instruction='Dùng DISPLAY=:99.',
+        )
+        self.assertEqual(environment.exec.await_count, 2)
+        results = [json.loads(item['content']) for step in trace['steps']
+                   for item in step.get('observation', {}).get('results', [])]
+        self.assertIn('screen_notice', results[0])
+        self.assertEqual(results[1]['error'], 'unchanged_screen')
 
     async def test_swift_requests_use_the_gateway_thinking_option(self):
         requests, trace = await self.run_agent(
@@ -457,7 +1705,7 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request["model"], "vnptai-hackathon-2026/v-pro")
         self.assertEqual(request["messages"][-1]["content"][-1]["image_url"]["url"], f"data:image/png;base64,{image}")
         self.assertEqual(trace["extra"]["run_metadata"]["initial_model_reason"], "desktop_visual_workflow")
-        self.assertTrue(trace["steps"][1]["extra"]["initial_read"]["arguments"]["coordinates"])
+        self.assertFalse(trace["steps"][1]["extra"]["initial_read"]["arguments"]["coordinates"])
         self.assertNotIn(image, json.dumps(trace))
 
     async def test_remote_desktop_replay_requires_a_changed_screen_or_a_different_action(self):
@@ -741,6 +1989,202 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('/tmp/image-text-test.json', requests.await_args_list[3].kwargs['messages'][0]['content'])
         self.assertNotIn('data:image/png;base64,test-image', json.dumps(requests.await_args_list[4].kwargs['messages']))
 
+    async def test_web_workflow_sends_pdf_match_image_with_panel_provenance(self):
+        url = 'http://mail.local:8080/'
+        target = '/app/output/report.json'
+        index = '/tmp/pdf-index-example.json'
+        call = MagicMock(id='read-matches', type='function')
+        call.function.name = 'view_pdf_matches'
+        call.function.arguments = json.dumps({'path': index, 'term': 'identifier', 'files': ['source.pdf']})
+        call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': {
+            'name': call.function.name, 'arguments': call.function.arguments,
+        }}
+        panels = [{'label': 1, 'file': 'source.pdf', 'page': 2}]
+        page = {'ok': True, 'pages': [{'url': url, 'data_path': '/tmp/page.json'}], 'helper_dir': '/tmp'}
+        image = {'ok': True, 'path': index, 'panels': panels, 'region': None,
+                 'media_type': 'image/png', 'image_base64': 'test-contact-sheet'}
+        check = [{'path': target, 'status': 'ok'}]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result)) for result in (page, check, image)
+        ]))
+        requests, trace = await self.run_agent([self.response(tool_calls=[call]), self.response()], environment,
+                                               turns=2, instruction=f'Đọc thư tại {url} với cookie `/app/.session`. '
+                                               f'Ghi báo cáo `{target}`.')
+        initial = requests.await_args_list[0].kwargs
+        self.assertIn('view_pdf_matches', [tool['function']['name'] for tool in initial['tools']])
+        messages = requests.await_args_list[1].kwargs['messages']
+        self.assertEqual(messages[-1]['content'][-1]['image_url']['url'], 'data:image/png;base64,test-contact-sheet')
+        self.assertNotIn('test-contact-sheet', json.dumps(trace))
+        observations = [json.loads(obj['content']) for step in trace['steps']
+                        for obj in step.get('observation', {}).get('results', [])]
+        self.assertEqual(observations[0]['panels'], panels)
+
+    async def test_web_workflow_keeps_download_directory_evidence_after_an_empty_pdf_index(self):
+        url = 'http://mail.local:8080/'
+        output = '/app/output/report.json'
+        downloaded = '/tmp/with-pdfs'
+        turns = [
+            ('read_web', {'urls': [url], 'cookie_file': '/app/.session', 'download_attachments': True}),
+            ('index_pdfs', {'path': '/tmp/html-only', 'terms': ['Số hồ sơ']}),
+            ('index_pdfs', {'path': downloaded, 'terms': ['Số hồ sơ']}),
+        ]
+        calls = []
+        for number, (name, args) in enumerate(turns):
+            function = {'name': name, 'arguments': json.dumps(args)}
+            call = MagicMock(id=f'tool-{number}', type='function', function=SimpleNamespace(**function))
+            call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
+            calls.append(call)
+        batch = {'directory': downloaded, 'count': 9}
+        linked = {'path': f'{downloaded}/pages-with-pdfs.json', 'pages': 3, 'indexed_attachments': 9}
+        replies = [
+            {'ok': True, 'pages': [{'url': url, 'data_path': '/tmp/start/page.json'}], 'helper_dir': '/tmp/start'},
+            [{'path': output, 'status': 'ok'}],
+            {'ok': True, 'pages': [{'url': url, 'data_path': f'{downloaded}/page.json'}],
+             'helper_dir': downloaded, 'pdf_batch': batch, 'batch_index': {'path': f'{downloaded}/pages-index.json'}},
+            {'ok': False, 'error': 'invalid_arguments', 'message': 'No documents'},
+            {'ok': True, 'path': downloaded, 'index_path': '/tmp/pdf-index-saved.json', 'total_files': 9},
+            linked,
+        ]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result), stderr='') for result in replies
+        ]))
+        requests, trace = await self.run_agent(
+            [*(self.response(tool_calls=[call]) for call in calls), self.response()], environment, turns=4,
+            instruction=f'Đọc thư tại {url} với cookie `/app/.session`. Ghi báo cáo `{output}`.',
+        )
+        last_observation = json.loads(requests.await_args_list[2].kwargs['messages'][-1]['content'])
+        self.assertEqual(last_observation['downloaded_pdf_batches'], [batch])
+        indexed_observation = json.loads(requests.await_args_list[3].kwargs['messages'][-1]['content'])
+        self.assertEqual(indexed_observation['attachment_index'], linked)
+        self.assertIn(downloaded, json.dumps(trace))
+
+    async def test_web_ocr_shows_the_original_raster_before_the_next_model_request(self):
+        url, source = 'http://mail.local:8080/', '/tmp/attachment.png'
+        target = '/app/output/report.json'
+        function = {'name': 'ocr_image', 'arguments': json.dumps({'path': source})}
+        call = MagicMock(id='read-attachment', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
+        replies = [
+            {'ok': True, 'pages': [{'url': url, 'data_path': '/tmp/page.json'}], 'helper_dir': '/tmp'},
+            [{'path': target, 'status': 'ok'}],
+            {'ok': True, 'lines': ['Visible text']},
+            {'ok': True, 'path': source, 'region': None, 'media_type': 'image/png', 'image_base64': 'raster-data'},
+        ]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result)) for result in replies
+        ]))
+        requests, trace = await self.run_agent(
+            [self.response(tool_calls=[call]), self.response()], environment, turns=2,
+            instruction=f'Đọc thư tại {url} với cookie `/app/.session`. Ghi báo cáo `{target}`.',
+        )
+        payload = requests.await_args_list[1].kwargs['messages'][-1]['content']
+        self.assertEqual(payload[-1]['image_url']['url'], 'data:image/png;base64,raster-data')
+        self.assertIn(source, payload[0]['text'])
+        self.assertNotIn('raster-data', json.dumps(trace))
+        observations = [json.loads(obj['content']) for step in trace['steps']
+                        for obj in step.get('observation', {}).get('results', [])]
+        self.assertEqual(observations[0]['visual']['path'], source)
+
+    async def test_visual_web_task_receives_numbered_pdf_matches_with_the_index(self):
+        url = 'http://mail.local:8080/'
+        output = '/app/output/report.json'
+        index = '/tmp/pdf-index-scan.json'
+        arguments = {'path': '/tmp/batch', 'terms': ['identifier']}
+        function = {'name': 'index_pdfs', 'arguments': json.dumps(arguments)}
+        call = MagicMock(id='index', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
+        page = {'ok': True, 'pages': [{'url': url, 'data_path': '/tmp/page.json'}], 'helper_dir': '/tmp'}
+        read = {'ok': True, 'index_path': index, 'checkpoints': [
+                {'panels': [{'label': 1, 'file': 'source.pdf', 'page': 2}], 'media_type': 'image/png',
+                'image_base64': 'test-image'}]}
+        replies = [page, [{'path': output, 'status': 'ok'}], read]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(reply)) for reply in replies
+        ]))
+        requests, trace = await self.run_agent([self.response(tool_calls=[call]), self.response()], environment,
+                                               turns=2, instruction=f'Đọc thư tại {url} dùng `/app/.session`. '
+                                               f'Đọc dòng ✓ và bỏ dòng ✗. Ghi `{output}`.')
+        command = environment.exec.await_args_list[-1].args[0]
+        self.assertEqual(json.loads(shlex.split(command)[-1]), {**arguments, 'visual_check': True})
+        parts = requests.await_args_list[1].kwargs['messages'][-1]['content']
+        self.assertIn(index, parts[-2]['text'])
+        self.assertIn('panels', parts[-2]['text'])
+        self.assertEqual(parts[-1]['image_url']['url'], 'data:image/png;base64,test-image')
+        self.assertNotIn('test-image', json.dumps(trace))
+
+    async def test_web_write_review_uses_an_executable_state_check_even_when_report_exists(self):
+        url = 'http://shop.local:8080/'
+        target = '/app/output/report.json'
+        page = {'ok': True, 'pages': [{'url': url, 'data_path': '/tmp/page.json'}], 'helper_dir': '/tmp'}
+        check = [{'path': target, 'status': 'ok'}]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result)) for result in (page, check)
+        ]))
+        requests, trace = await self.run_agent(
+            [self.response()], environment, turns=1,
+            instruction=f'Trả lời đúng một thư trên {url} với cookie `/app/.session`. Ghi `{target}`.',
+        )
+        request = requests.await_args.kwargs
+        self.assertEqual(request['tool_choice'], 'required')
+        self.assertIn('trạng thái thật', request['messages'][0]['content'])
+        self.assertTrue(request['messages'][0]['content'].startswith('Báo cáo đã lưu và đúng cấu trúc.'))
+        self.assertEqual(trace['extra']['run_metadata']['initial_model_reason'], 'gateway_default')
+
+    async def test_web_write_reserves_the_penultimate_request_for_missing_json(self):
+        url = 'http://shop.local:8080/'
+        path = '/app/output/answer.json'
+        page = {'ok': True, 'pages': [{'url': url, 'data_path': '/tmp/page.json'}], 'helper_dir': '/tmp'}
+        check = [{'path': path, 'status': 'missing_file'}]
+        build = MagicMock(id='save', type='function')
+        build.function.name = 'build_json'
+        build.function.arguments = json.dumps({'script': 'result = {"done": True}'})
+        build.model_dump.return_value = {'id': 'save', 'type': 'function', 'function': {
+            'name': build.function.name, 'arguments': build.function.arguments,
+        }}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(page)),
+            SimpleNamespace(return_code=0, stdout=json.dumps(check)),
+            SimpleNamespace(return_code=0, stdout='JSON saved', stderr=''),
+            SimpleNamespace(return_code=0, stdout=json.dumps([{'path': path, 'status': 'ok'}])),
+        ]))
+        instructions = f'Cập nhật hồ sơ trên {url} dùng cookie `/app/.session`. Ghi `{path}`.'
+        requests, _ = await self.run_agent([self.response(tool_calls=[build]), self.response()], environment,
+                                           turns=2, instruction=instructions)
+        first = requests.await_args_list[0].kwargs
+        self.assertEqual(first['tool_choice']['function']['name'], 'build_json')
+        self.assertIn('Lưu ngay JSON', first['messages'][0]['content'])
+
+    async def test_web_report_reserve_points_to_the_latest_json_saved_by_a_script(self):
+        url = 'http://shop.local:8080/'
+        path = '/app/output/answer.json'
+        saved = '/tmp/computed-results.json'
+        page = {'ok': True, 'pages': [{'url': url, 'data_path': '/tmp/page.json'}], 'helper_dir': '/tmp'}
+        check = [{'path': path, 'status': 'missing_file'}]
+        shell = MagicMock(id='calculate', type='function')
+        shell.function.name = 'run_shell'
+        shell.function.arguments = json.dumps({'command': (
+            "python3 - <<'PY'\nimport json\n"
+            f"with open({saved!r}, 'w') as result:\n    json.dump({{'done': True}}, result)\n"
+            "print('Đã xử lý xong')\n"
+            "with open('/tmp/source.json', 'r') as source:\n    json.load(source)\nPY"
+        )})
+        shell.model_dump.return_value = {'id': shell.id, 'type': 'function', 'function': {
+            'name': shell.function.name, 'arguments': shell.function.arguments,
+        }}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(page)),
+            SimpleNamespace(return_code=0, stdout=json.dumps(check)),
+            SimpleNamespace(return_code=0, stdout='Đã xử lý xong\n', stderr=''),
+            SimpleNamespace(return_code=0, stdout=json.dumps(check)),
+        ]))
+        instructions = f'Cập nhật hồ sơ trên {url} dùng cookie `/app/.session`. Ghi `{path}`.'
+        requests, _ = await self.run_agent([self.response(tool_calls=[shell]), self.response()], environment,
+                                           turns=2, instruction=instructions)
+        reminder = requests.await_args_list[1].kwargs['messages'][0]['content']
+        self.assertIn(f'Kiểm tra JSON tạm tại {saved}', reminder)
+        self.assertNotIn('Kiểm tra JSON tạm tại /tmp/source.json', reminder)
+        self.assertIn('đối chiếu tập mã', reminder)
+
     async def test_agent_gets_one_chance_to_repair_missing_output(self):
         path = "/app/output/report.json"
 
@@ -803,6 +2247,41 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(request.kwargs["max_tokens"], 8192)
         self.assertEqual(trace["extra"]["run_metadata"]["gateway_retries"], 1)
 
+    async def test_web_write_keeps_execution_mode_after_late_length_and_returns_on_final_timeout(self):
+        url = 'http://shop.local:8080/'
+        path = '/app/output/report.json'
+        page = {'ok': True, 'pages': [{'url': url, 'data_path': '/tmp/page.json'}], 'helper_dir': '/tmp'}
+        missing = [{'path': path, 'status': 'missing_file'}]
+        peek = MagicMock(id='peek', type='function')
+        peek.function.name = 'run_shell'
+        peek.function.arguments = '{"command":"true"}'
+        peek.model_dump.return_value = {'id': peek.id, 'type': 'function', 'function': {
+            'name': peek.function.name, 'arguments': peek.function.arguments,
+        }}
+
+        async def exec_command(command, **_):
+            if 'true' in shlex.split(command):
+                return SimpleNamespace(return_code=0, stdout='', stderr='')
+            result = missing if 'missing_file' in command else page
+            return SimpleNamespace(return_code=0, stdout=json.dumps(result))
+
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=exec_command))
+        timeout = APITimeoutError(request=httpx.Request('POST', 'https://example.invalid'))
+        with patch('personal_harness.minimal_harness.TIME_BUDGET_SECONDS', 180):
+            requests, trace = await self.run_agent(
+                [self.response('', finish_reason='length'), self.response(tool_calls=[peek]), timeout],
+                environment, turns=3,
+                instruction=f'Cập nhật hồ sơ trên {url} dùng cookie `/app/.session`. Ghi `{path}`.',
+            )
+
+        self.assertEqual(requests.await_args_list[0].kwargs['extra_body'],
+                         {'chat_template_kwargs': {'enable_thinking': True}})
+        for request in requests.await_args_list[1:]:
+            self.assertNotIn('extra_body', request.kwargs)
+            self.assertEqual(request.kwargs['max_tokens'], 8192)
+        self.assertEqual(trace['extra']['run_metadata']['stop_reason'], 'gateway_error')
+        self.assertEqual(trace['extra']['run_metadata']['output_checks'], missing)
+
     async def test_timeout_recovery_uses_the_other_configured_model(self):
         error = APITimeoutError(request=httpx.Request("POST", "https://example.invalid"))
         with patch("personal_harness.minimal_harness.retry_delay", return_value=0):
@@ -851,6 +2330,18 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(requests.await_count, 1)
         self.assertEqual(trace['extra']['run_metadata']['stop_reason'], 'gateway_error')
         self.assertEqual(trace['extra']['run_metadata']['output_checks'], missing)
+        self.assertEqual(trace['steps'][-1]['extra']['error_type'], 'APITimeoutError')
+
+    async def test_last_x11_timeout_preserves_application_artifacts_for_harbor(self):
+        screenshot = {'ok': True, 'path': 'màn hình :99', 'size': [1280, 720], 'region': None,
+                      'image_base64': 'screen', 'media_type': 'image/png'}
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout=json.dumps(screenshot),
+        )))
+        error = APITimeoutError(request=httpx.Request('POST', 'https://example.invalid'))
+        requests, trace = await self.run_agent([error], environment, turns=1, instruction='Dùng DISPLAY=:99.')
+        self.assertEqual(requests.await_count, 1)
+        self.assertEqual(trace['extra']['run_metadata']['stop_reason'], 'gateway_error')
         self.assertEqual(trace['steps'][-1]['extra']['error_type'], 'APITimeoutError')
 
     async def test_repeated_local_probe_moves_to_output_writer(self):

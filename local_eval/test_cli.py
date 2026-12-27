@@ -34,10 +34,16 @@ class LocalRunTests(unittest.TestCase):
         cli = runpy.run_path(str(Path(__file__).with_name('track2')))
         parser = cli['configure']()
         for name, count in (('inventory', 16), ('payments', 15), ('desktop', 8),
-                            ('spreadsheets', 10), ('documents', 8), ('all', 57)):
+                            ('spreadsheets', 10), ('documents', 8), ('x11', 8), ('web', 18), ('all', 83)):
             args = parser.parse_args(['score', '--group', name, '--job', 'public'])
             self.assertEqual(len(cli['GROUPS'][args.group]), count)
         self.assertEqual(parser.parse_args(['run']).group, 'inventory')
+
+    def test_repeated_task_selects_x11_variants(self):
+        cli = runpy.run_path(str(Path(__file__).with_name('track2')))
+        tasks = ['d4.xem-bao-cao.s0100', 'd2.duyet-don-nghi-phep.s0106']
+        args = cli['configure']().parse_args(['run', '--task', tasks[0], '--task', tasks[1]])
+        self.assertEqual(args.task, tasks)
 
     def test_default_runs_two_trials_and_writes_progress_for_an_existing_result(self):
         cli = runpy.run_path(str(Path(__file__).with_name('track2')))

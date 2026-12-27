@@ -6,6 +6,8 @@ Chạy từ gốc repo bằng Python của môi trường Track 2. Trên Windows
 python local_eval/track2 local run --group inventory --name inventory-final
 python local_eval/track2 local run --group payments --ak max_turns=32 -n 2 --name payments-baseline
 python local_eval/track2 local run --group desktop --ak max_turns=32 -n 2 --name desktop-baseline
+python local_eval/track2 local run --group x11 -n 2 --name x11-baseline
+python local_eval/track2 local run --group web -n 2 --name web-baseline
 python local_eval/track2 local run --group spreadsheets -n 2 --name spreadsheets-check
 python local_eval/track2 local run --group documents -n 2 --name documents-check
 python local_eval/track2 local run --group all --ak max_turns=32 -n 2 --name public-final
@@ -36,6 +38,10 @@ Runner sao chép task đã chọn, giữ cấu hình và checksum phát hành, r
 Nhóm `payments` đối chiếu quyết định, mã lý do, số tiền, báo cáo, nhật ký desktop và thư gửi theo artifact yêu cầu của từng họ. CSV yêu cầu đúng tiêu đề, đủ một dòng cho mỗi mã và số tiền dạng số nguyên. Thư gửi được đối chiếu theo người nhận, mã thư gốc và ba dòng nhãn. Bộ chấm giữ số lần gửi và chấp nhận thứ tự gửi, ID tự sinh và thời điểm gửi khác nhau. Với task yêu cầu giữ nguồn, bộ chấm so SHA-256 của toàn bộ cây tệp đã thu.
 
 Nhóm `desktop` kiểm tra báo cáo JSON, toàn bộ diff ứng dụng và nhật ký desktop đã thu đủ. Điểm dựa trên quyết định và mã lý do, biến động quỹ phép, yêu cầu hỗ trợ đã đóng, thư gửi đúng người nhận và mã thư gốc, tiêu đề có nội dung và các dòng nhãn tiếng Việt theo đề. Bộ chấm chấp nhận thứ tự danh sách, thứ tự gửi và các ID, thời điểm tự sinh khác nhau. Các thư trùng và thay đổi bản ghi ngoài phạm vi đều làm mất điểm.
+
+Nhóm `x11` chấm 8 task K14–K17 từ diff hoàn chỉnh do dịch vụ `gui` xuất. Form phải có đủ các trường đã lưu. Tỷ suất chấp nhận dấu phẩy hoặc dấu chấm với hai chữ số thập phân. Số tiền hợp đồng chấp nhận dấu chấm ngăn nghìn và hậu tố `đ`. Tên cửa hàng hóa đơn chấp nhận cách viết hoa khác nhau. Với đơn nghỉ phép, bộ chấm đối chiếu từng quyết định, mã lý do, hai số đếm JSON và toàn bộ diff để phát hiện thay đổi bảng công hoặc đơn ngoài phạm vi. Diff cung cấp trạng thái trước và sau. Thao tác lật trang và điều khiển được xem lại qua trajectory khi phân tích lượt chạy.
+
+Nhóm `web` chấm 18 task K18–K22 từ báo cáo JSON và diff hoàn chỉnh của dịch vụ `shop` hoặc `mail`. Bộ chấm nối các dòng hàng, phiếu hoàn và thư với bản ghi nghiệp vụ để chấp nhận ID tự sinh, thứ tự thao tác và thời gian ghi khác nhau. Thư phải đúng người nhận, mã thư gốc, số lần gửi và các dòng nhãn đề yêu cầu. Task giảm giá có thể đóng yêu cầu trong phạm vi khi diff và nhật ký khớp. Với đơn B2B và bảo hành, bộ chấm đối chiếu checksum bảng tính gốc. Với hồ sơ dự thầu, bộ chấm kiểm đúng tên và checksum từng tệp trong gói nộp cùng toàn bộ cây hồ sơ gốc.
 
 Nhóm `spreadsheets` chấm 10 task K23–K27. Cài thư viện đọc XLSX vào môi trường Python trên host.
 

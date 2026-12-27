@@ -64,7 +64,7 @@ from .web_promotions import (
 from .web_refunds import REFUND_PROMPT, REFUND_TOOL, refund_policy, refund_scope, run_refunds
 from .web_warranties import WARRANTY_PROMPT, WARRANTY_TOOL, run_warranties, warranty_scope
 from .web_tenders import TENDER_PROMPT, TENDER_TOOL, prepare_tender, run_tenders, tender_scope
-from .tree_index import copy_command, copy_tool, prepare_tree, source_roots
+from .tree_index import check_report_overlap, config_review, copy_command, copy_tool, prepare_tree, source_roots
 from .version_selection import version_tool
 from .tree_classification import classification_complete, classification_tool
 from .log_events import log_tool, log_command
@@ -1912,6 +1912,7 @@ class MinimalAgent(BaseAgent):
                 plan_writer = None
                 plan_saved = False
                 classification_covered = False
+                config_note = ""
                 contact_sheets = {}
                 roots = source_roots(instruction) if tree_workflow else []
                 if roots:
@@ -1991,6 +1992,8 @@ class MinimalAgent(BaseAgent):
                                 "khớp bản chép, kiểm lại ảnh trước khi từ chối vì có thể chép nhầm tên."
                             )
                         if index.get("text_files") and directories and not copy_index:
+                            config_note = config_review(index, documents)
+                            system_prompt += config_note
                             system_prompt += (
                                 " Xác nhận danh sách tệp hiện có bằng text_files và ls -a. Nếu đồng bộ chỉ khi "
                                 "tệp tồn tại thì không yêu cầu quyền trên tệp vắng mặt. Không tạo tệp đó. "
@@ -2051,6 +2054,8 @@ class MinimalAgent(BaseAgent):
                                     "Kiểm review_unparsed và sửa quy tắc khi cần. Dấu bị gạch hoặc đánh chéo "
                                     "không có hiệu lực dù OCR đọc được chữ. Không đưa vào omit hay danh sách "
                                     "giữ lại chỉ vì có dòng bị gạch. Soát dấu được chọn từng ảnh theo đường dẫn."
+                                    " Phân biệt bản được sao chép và ngoại lệ chỉ giữ ở nguồn. Xác định ý nghĩa "
+                                    "mỗi khóa JSON từ quy định trước khi lập danh sách, không suy từ tên khóa."
                                 )
                             else:
                                 system_prompt += (
@@ -2833,6 +2838,13 @@ class MinimalAgent(BaseAgent):
                         )
                     general_review = review_now and not review_labels and plan_writer != "summarize_logs" and not archive_manifest
                     if tree_workflow and general_review:
+                        if config_note:
+                            reminders.append(config_note)
+                        if plan_writer == "select_versions" and seconds_left > 45:
+                            overlap = await check_report_overlap(environment, copy_index, roots, directories[0], json_outputs[0])
+                            if overlap:
+                                reminders.append(overlap)
+                                add_step(trajectory, "system", overlap)
                         reminders.append(
                             "Kiểm tra độc lập trên đĩa: so tập đường dẫn thực với kế hoạch theo cả hai chiều, "
                             "đối soát số liệu trong JSON với từng nguồn và kiểm tra các ngoại lệ theo phụ lục."

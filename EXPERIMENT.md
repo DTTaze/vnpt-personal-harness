@@ -51,6 +51,17 @@ K34 đạt 3/3, giảm từ 30 xuống 21 request. K34 s0100 giảm từ 579,870
 
 Một job gồm 17 trial, không retry task hay request. SHA-256 `ac07e092f11e7dd6878b17efc0a6d6e3a3b3ae47c678640ca12f6c038324dcd7`. Đã qua 150 test harness và 39 test local.
 
+### 0.65.0 đối chiếu báo cáo với cây đích và tệp cấu hình
+
+Khi rà soát việc chọn phiên bản, harness đếm đường dẫn trong từng danh sách phẳng có SHA-256 trùng tệp đích và nhắc model kiểm tra ý nghĩa của khóa nếu có giao nhau. Khi rà soát cấu hình, harness nhận diện cả tên có khoảng trắng quanh dấu chấm do OCR và nêu các tên chưa thấy trong chỉ mục để kiểm tra điều kiện tồn tại.
+
+K36 s0101 đã đạt. Hai ca sai trong job mới cho thấy cần kiểm tra cả quyết định sau khi công cụ đã ghi tệp.
+
+- K33 s0102 đã đúng JSON. `select_versions` chọn đúng PDF được duyệt ngày 06/11/2025, trùng với kết quả cuối ở 0.63.0. Script sau đó ghi đè bằng bản 27/11/2025, quá mốc 18/11/2025. Kiểm tra giao nhau giữa các danh sách không phát hiện lỗi ngày.
+- K34 s0106 sao chép đúng cây nhưng thêm nhãn SDT vào hai PDF và một PNG so với 0.64.0. Cả hai lần gọi `classify_tree` đều báo đủ đường dẫn và ghi cùng nội dung. Độ phủ tệp không chứng minh từng nhãn đúng.
+
+Một job gồm 17 trial, không retry task hay request. SHA-256 `d3e1a2a688cc5ac35dd25236883ff0fa67c3746ce9f333190c7e17ccfdca6692`. Đã qua 152 test harness và 39 test local. So với 0.63.0, số token giảm 19,2% nhưng điểm giảm hai. Giữ 0.63.0 làm mốc tốt nhất đã quan sát trên một job.
+
 | Bản và score.json | K33 | K34 | K35 | K36 | K37 | Tổng | Giây Harbor | Request | Token | 429 / timeout |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | [0.60.0](.harness-runs/local/operations-v060-single/score.json) | 3/4 | 2/3 | 3/3 | 2/3 | 2/4 | 12/17 | 2124 | 218 | 4237225 | 0 / 0 |
@@ -58,6 +69,7 @@ Một job gồm 17 trial, không retry task hay request. SHA-256 `ac07e092f11e7d
 | [0.62.0](.harness-runs/local/operations-v062-single/score.json) | 4/4 | 2/3 | 1/3 | 2/3 | 4/4 | 13/17 | 1697 | 182 | 3372205 | 1 / 0 |
 | [0.63.0](.harness-runs/local/operations-v063-single/score.json) | 4/4 | 3/3 | 3/3 | 3/3 | 4/4 | 17/17 | 1413 | 153 | 2692038 | 1 / 0 |
 | [0.64.0](.harness-runs/local/operations-v064-single/score.json) | 3/4 | 3/3 | 3/3 | 2/3 | 4/4 | 15/17 | 1203 | 150 | 2249136 | 0 / 0 |
+| [0.65.0](.harness-runs/local/operations-v065-single/score.json) | 3/4 | 2/3 | 3/3 | 3/3 | 4/4 | 15/17 | 1224 | 136 | 2174852 | 0 / 0 |
 
 Các job đều chạy -n 2. Bản 0.62.0 có đúng 17 trial cho 17 task, không gộp lịch sử. Gateway thử lại một request sau lỗi 429 bên trong trial. Thời gian agent tối đa 580,407 giây. SHA-256 snapshot kèm observer là `51b5631d85e23f53b184de4ac43bda4f20dd7c542a821ec59e00cb00bd0d42e3`. Đã chạy 146 test harness và 39 test local. Kiểm tra mới gồm định dạng log, đổi ngày, bàn giao, lịch miễn trừ, ô đánh dấu, số trên nhiều cột, suy ra quan hệ cha từ bảng kê và cờ single-pass. Chưa kiểm tra trên Harbor ngoài nhóm này. Kết quả chỉ dùng đánh giá local.
 

@@ -14,11 +14,36 @@ from unittest.mock import Mock, patch
 from personal_harness.tree_index import COPY_PROGRAM, INDEX_PROGRAM, READER_PROGRAM, copy_command, source_roots
 from personal_harness.version_selection import VERSION_PROGRAM
 from personal_harness.tree_classification import CLASSIFY_PROGRAM, classification_complete
-from personal_harness.tree_index import copy_tool
+from personal_harness.tree_index import OVERLAP_PROGRAM, config_review, copy_tool
 from personal_harness.table_marks import MARK_PROGRAM
 
 
 class TreeIndexTests(unittest.TestCase):
+    def test_config_review_resolves_ocr_spaces_and_ignores_partial_inventory(self):
+        docs = {"policy": "Dùng api .env và extra. json nếu có."}
+        index = {"text_files": ["/x/api.env"]}
+        note = config_review(index, docs)
+        self.assertIn("extra.json", note)
+        self.assertNotIn("api.env", note)
+        self.assertFalse(config_review(dict(index, partial=True), docs))
+        self.assertFalse(config_review({"text_files": ["a.ini"] * 80}, docs))
+
+    def test_overlap_uses_content_not_names_and_skips_nested_lists(self):
+        scope = {}
+        exec(OVERLAP_PROGRAM, scope)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "out"
+            folder.mkdir()
+            (folder / "renamed").write_bytes(b"original")
+            index, report = root / "index", root / "report"
+            paths = {str(Path("in") / name): {"sha256": hashlib.sha256(value).hexdigest()}
+                     for name, value in [("one", b"original"), ("renamed", b"different")]}
+            index.write_text(json.dumps(paths))
+            report.write_text(json.dumps({"flat": ["one", "renamed"], "groups": [["one", "two"]]}))
+            self.assertEqual(scope["report_overlap"](index, ["in"], folder, report), {"flat": 1})
+            self.assertEqual(scope["report_overlap"](index, ["other"], folder, report), {})
+
     def test_classification_review_requires_full_coverage_and_successful_write(self):
         audit = dict(unclassified=[], unmatched_visual_files=[], report={"selected": ["a"]})
         result = dict(ok=True, stdout=json.dumps(audit) + '\n{"verified":["a"]}')

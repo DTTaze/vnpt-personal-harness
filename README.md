@@ -1,5 +1,7 @@
 # VNPT Personal Harness
 
+**Public Test đạt 63,7/100** trên bộ 100 task với harness `0.66.0`. [Chi tiết batch nộp](EXPERIMENT.md#public-test-100-task)
+
 Harness cá nhân cho VNPT AI Hackathon 2026 Track 2. `MinimalAgent` đọc dữ liệu, thực thi script và kiểm tra đầu ra trong container của task. Mỗi task mặc định có tối đa 16 lượt gọi model. Pha agent có giới hạn 10 phút, gồm 5 giây dự phòng để đóng kết nối.
 
 | Công cụ | Vai trò |

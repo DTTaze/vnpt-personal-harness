@@ -1,5 +1,13 @@
 # Thử nghiệm harness
 
+## Public Test 100 task
+
+Đội ghi nhận **63,7/100 điểm** trên cổng Public Test cho batch `v066-1228a`, bộ đề `public-100`. Gói nộp dùng harness `0.66.0` tại commit `3a368e4`. Điểm này do đội cung cấp sau khi nộp và được ghi riêng với các phép đo local trên từng nhóm.
+
+Batch có 100 task khác nhau, mỗi task một trial và một trajectory. Sau sự cố Docker trước khi agent khởi chạy, đội dùng `track2 batch resume` để tiếp tục cùng batch. Cấu hình chạy song song hai task, tối đa 24 lượt gọi model mỗi task, tắt retry ở Harbor và gateway. Một trial ghi nhận `RateLimitError`.
+
+Tệp `batch_v066-1228a.zip` có dung lượng 19.293.546 byte. Đã kiểm tra 1.372 tệp theo manifest. SHA-256 của ZIP là `dc58be9beb0a94986919d8a589fcf4ce6dad2813422cf4d1661ada1f82c15e69`.
+
 ## 2026-12-27 · K33–K37 · Đo độc lập trong một job
 
 Mỗi dòng kết quả dưới đây chỉ lấy từ một job Harbor mới đủ 17 task. Mỗi task có một trial, giữ nguyên điểm lỗi. CLI `local_eval/track2 local run --single-pass` dùng callback của Track 2 để đặt `--max-retries 0` ở Harbor. Bản 0.60.0 chưa có cờ này, nhưng log xác nhận không có lần chạy lại. Cả nhóm dùng V Swift ban đầu, V Pro bổ trợ, có V Flash theo chính sách hiện hành, 24 lượt, 600 giây mỗi task. Giữ nguyên observer, rubric và manifest ground truth như phần 0.60.0 bên dưới. Không cộng điểm giữa các bản.

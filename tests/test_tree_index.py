@@ -18,6 +18,39 @@ from personal_harness.table_marks import MARK_PROGRAM
 
 
 class TreeIndexTests(unittest.TestCase):
+    def test_prefix_evidence_is_inferred_and_does_not_decide_exceptions(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + INDEX_PROGRAM, scope)
+        data = {"rules.txt": {"text": "- `REF`: gồm 8 chữ số, bắt đầu bằng mã `10` đến `16`."},
+                "pool/scan": {"marks": {"1": [["tick", "16.123.456"], ["plain", "17000000"],
+                                              ["tick", "161234567"], ["cross", ""]]}}}
+        evidence = scope["classification_evidence"](data, ["rules.txt"])
+        self.assertEqual(evidence["pool/scan"].count("REF?"), 1)
+        self.assertIn("10<=16<=16", evidence["pool/scan"])
+
+    def test_snapshot_blocks_descendants_not_their_ancestors(self):
+        scope = {}
+        exec(COPY_PROGRAM, scope)
+        manifest = ["store/list.csv", [
+            ["2025-02-01", "next.tar", None],
+            ["2025-01-14", "child.tar", "patch.tar"],
+            ["2025-01-13", "patch.tar", "base.tar"],
+            ["2025-01-12", "base.tar", None],
+            ["2025-01-11", "old.tar", None],
+        ], ["store/old.tar", "store/next.tar"]]
+        plan = dict(cutoff="2025-01-31", directories=["x"], blocked=["patch.tar"],
+                    checksum_key="bad", report={})
+        scope["resolve_layers"](plan, manifest)
+        self.assertEqual(Path(plan["base"]).name, "base.tar")
+        self.assertEqual(plan["increments"], [])
+        self.assertEqual(plan["report"]["bad"], ["old.tar"])
+        plan["blocked"] = []
+        scope["resolve_layers"](plan, manifest)
+        self.assertEqual([Path(p).name for p in plan["increments"]], ["patch.tar", "child.tar"])
+        plan["blocked"] = ["typo.tar"]
+        with self.assertRaises(ValueError):
+            scope["resolve_layers"](plan, manifest)
+
     def test_timeline_resolves_references_and_distinguishes_orphans(self):
         scope = {"__name__": "reader"}
         exec(READER_PROGRAM + INDEX_PROGRAM, scope)

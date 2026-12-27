@@ -24,7 +24,7 @@ Harness cá nhân cho VNPT AI Hackathon 2026 Track 2. `MinimalAgent` đọc dữ
 | `select_versions` | Chọn phiên bản theo nhóm, nhãn ngày và mốc thời gian do model xác định từ đề. |
 | `classify_tree` | Kết hợp nhãn đọc từ ảnh với dữ liệu tra cứu để phân loại tệp và ghi báo cáo cùng các bản sao. |
 | `save_copies` | Sao chép theo danh sách đường dẫn, ghi báo cáo và đối chiếu nội dung bằng SHA-256. |
-| `restore_layers` | Dựng cây đích theo thứ tự bản sao toàn phần và các bản gia tăng, xử lý dấu xóa. |
+| `restore_layers` | Dựng cây đích từ bản toàn phần và các bản gia tăng, xử lý dấu xóa và kiểm tra hash. Khi chỉ mục đầy đủ có một bảng kê phù hợp, công cụ chọn chuỗi theo ngày `cutoff`, danh sách đình chỉ `blocked` và kết quả kiểm tra SHA-256. Nếu có nhiều nhánh hợp lệ, công cụ báo lỗi để kiểm tra lại. |
 | `summarize_logs` | Tổng hợp nhật ký ISO, JSON Lines, ngoặc vuông và khóa–giá trị. Model cung cấp múi giờ, ánh xạ, thời điểm bàn giao, mức độ, ngoại lệ, lịch miễn trừ và các trường báo cáo. |
 | `run_shell` | Chạy lệnh và script trong container. Kết quả trả mã thoát, thời lượng và mẫu đầu ra có giới hạn kích thước. |
 

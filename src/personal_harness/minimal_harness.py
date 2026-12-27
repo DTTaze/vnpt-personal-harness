@@ -1907,6 +1907,8 @@ class MinimalAgent(BaseAgent):
                 wall_watcher = asyncio.create_task(watch_wall_deadline(timeout, wall_deadline))
                 prepared = []
                 copy_index = None
+                archive_manifest = None
+                detail_images = []
                 plan_writer = None
                 plan_saved = False
                 contact_sheets = {}
@@ -1978,10 +1980,14 @@ class MinimalAgent(BaseAgent):
                                 "Không tự viết lại parser. events trong chỉ mục gồm [ISO,level,service,code,line]."
                             )
                         if index.get("matrices"):
+                            detail_images = [name for name, rows in index["matrices"].items()
+                                             if name in instruction and rows and len(rows[0]) > 1]
                             system_prompt += (
                                 " matrices ghi dấu từng hàng từ hình học bảng, mỗi chuỗi tương ứng một hàng "
                                 "từ trên xuống, + là tích và - là chéo, chỉ gồm các cột ô chọn từ trái sang phải. "
-                                "Dùng để đối chiếu tất cả cột liên đới theo đúng hàng, ngày, trạng thái và phụ lục."
+                                "Dùng để đối chiếu tất cả cột liên đới theo đúng hàng, ngày, trạng thái và phụ lục. "
+                                "Đối chiếu tên đầy đủ theo từng hàng trên ảnh gốc. Nếu tên trong phiếu không "
+                                "khớp bản chép, kiểm lại ảnh trước khi từ chối vì có thể chép nhầm tên."
                             )
                         if index.get("text_files") and directories and not copy_index:
                             system_prompt += (
@@ -2002,7 +2008,12 @@ class MinimalAgent(BaseAgent):
                             elif versioned:
                                 tool = version_tool(directories[0], planned_keys)
                             else:
-                                tool = copy_tool(directories[0], json_outputs[0], planned_keys, archive=layered_tar)
+                                tables = index.get("archive_timeline", {})
+                                if layered_tar and len(tables) == 1 and not index.get("partial"):
+                                    table, rows = next(iter(tables.items()))
+                                    archive_manifest = [table, rows, index.get("sha256_mismatch", [])]
+                                tool = copy_tool(directories[0], json_outputs[0], planned_keys, archive=layered_tar,
+                                                 manifest=bool(archive_manifest))
                             plan_writer = tool["function"]["name"]
                             available_tools.append(tool)
                             if classify:
@@ -2017,7 +2028,8 @@ class MinimalAgent(BaseAgent):
                                     " Dùng classify_tree ngay để gán visual_labels cho mọi đường dẫn từ ảnh ghép "
                                     "và bảng chữ, cả [] khi loại. Có thể bỏ script. Chú ý từng hàng, nhãn, "
                                     "dấu gạch, dấu chọn và ngoại lệ. Kiểm tra lại unclassified và ảnh còn lại."
-                                    " Dãy số có chú thích digits là độ dài toàn bộ sau chuẩn hóa. Đối chiếu "
+                                    " Chú thích digits ghi độ dài toàn bộ sau chuẩn hóa. Nhãn có dấu ? là "
+                                    "ứng viên đúng độ dài và tiền tố, vẫn cần kiểm ngoại lệ. Kiểm "
                                     "cả độ dài lẫn tiền tố và nhãn nghiệp vụ, không khớp một phần dãy dài. "
                                     "Phân biệt số của tổ chức (thuế, tổng đài) với số cá nhân theo quy định. "
                                     "So mã đã chuẩn hóa với danh sách miễn trừ trước khi quyết định. "
@@ -2047,15 +2059,17 @@ class MinimalAgent(BaseAgent):
                                     " Khi đã phân loại xong, dùng save_copies để ghi ngay báo cáo và mọi bản sao "
                                     "bằng danh sách source, target. Không cần viết lệnh sao chép từng tệp."
                                 )
-                                if layered_tar and index.get("archive_timeline"):
+                                if archive_manifest:
                                     system_prompt += (
                                         " archive_timeline sắp GIẢM dần [ngày ISO,tệp,cha] từ bảng kê. null là "
                                         "không có cha, ? là cha không có trong bảng. Xác định mốc yêu cầu, "
                                         "chọn bản toàn phần mới nhất hợp lệ không sau mốc. Đình chỉ hoặc lỗi "
                                         "ở một bản gia tăng chỉ chặn chính nó và hậu duệ, KHÔNG làm mất hiệu "
                                         "lực bản cha. Bản toàn phần đứng một mình vẫn khôi phục được với "
-                                        "increments=[]. Xét sha256_mismatch độc lập trên mọi chuỗi thuộc phạm vi "
-                                        "kiểm, kể cả chuỗi cũ. Tách danh sách thư mục bị từ chối khỏi directories."
+                                        "không có bản gia tăng. Xét sha256_mismatch độc lập trên mọi chuỗi thuộc phạm vi "
+                                        "kiểm, kể cả chuỗi cũ. Tách danh sách thư mục bị từ chối khỏi directories. "
+                                        "Dùng restore_layers với cutoff và blocked theo ảnh. Công cụ tự chọn "
+                                        "chuỗi, tính tên tệp sai checksum tới mốc và xác minh cây. Không giải nén tay."
                                     )
                 messages[0]["content"] = system_prompt
                 source_images = []
@@ -2070,6 +2084,8 @@ class MinimalAgent(BaseAgent):
                 if contact_sheets:
                     reads = [SimpleNamespace(name="view_image", arguments=json.dumps({"path": name}))
                              for name in contact_sheets]
+                    for name in detail_images[:max(0, 4 - len(reads))]:
+                        reads.append(SimpleNamespace(name="view_image", arguments=json.dumps({"path": name})))
                 single_pdf = document_workflow and len(reads) == 1 and reads[0].name == "read_document"
                 source_names = {json.loads(read.arguments)["path"] for read in reads
                                 if read.name in ("read_document", "view_image")}
@@ -2601,6 +2617,8 @@ class MinimalAgent(BaseAgent):
                     planned_web_build = (web_plan_path and len(expected_outputs) == len(json_outputs) == 1
                                          and not verified_outputs and not planned_web_build_requested)
                     write_due = service_report_due or restore_due or (
+                        archive_manifest is not None and not plan_saved and turn in (3, 5)
+                    ) or (
                         plan_writer == "summarize_logs" and not plan_saved and turn in (2, 4)
                     ) or (
                         plan_writer == "classify_tree" and (turn == 1 or recovering_length and turn <= 3)
@@ -2778,6 +2796,13 @@ class MinimalAgent(BaseAgent):
                         if (base_limit := credit_profile_limits.get(credit_calculation_for)) is not None:
                             reminders.append(f"Hạn mức đọc trên hồ sơ khách là {base_limit} đồng. "
                                              "Dùng mức đã đọc hoặc trích điều khoản cho phép điều chỉnh.")
+                    if archive_manifest and (plan_saved or turn <= 5):
+                        request_tools = [tool for tool in request_tools if tool["function"]["name"] not in
+                                         ("run_shell", "write_outputs")]
+                    if archive_manifest and plan_saved and verified_outputs:
+                        reminders.append("Đã kiểm hash toàn cây sau khi khôi phục. Đối chiếu cutoff, blocked, "
+                                         "directories và report. Nếu đúng thì kết thúc, chỉ gọi lại restore_layers "
+                                         "khi có bằng chứng tham số sai.")
                     if plan_writer == "summarize_logs" and plan_saved and verified_outputs:
                         request_tools = [tool for tool in available_tools if tool["function"]["name"] == plan_writer]
                         reminders.append(
@@ -2797,7 +2822,7 @@ class MinimalAgent(BaseAgent):
                             "Ghi ngay phần đã xác minh vào đích, in số lượng theo định dạng và danh sách "
                             "chưa xử lý để bổ sung. Dành lượt xem ảnh cho dấu và dòng không đọc chắc."
                         )
-                    if tree_workflow and review_now and plan_writer != "summarize_logs":
+                    if tree_workflow and review_now and plan_writer != "summarize_logs" and not archive_manifest:
                         reminders.append(
                             "Kiểm tra độc lập trên đĩa: so tập đường dẫn thực với kế hoạch theo cả hai chiều, "
                             "đối soát số liệu trong JSON với từng nguồn và kiểm tra các ngoại lệ theo phụ lục."
@@ -2960,7 +2985,7 @@ class MinimalAgent(BaseAgent):
                             "Dùng mã loại khi báo cáo cần mã và tên nộp đúng chính tả khi sao chép. "
                             "Đối chiếu thời hạn và tiêu chuẩn trước khi chọn tệp nguồn cho từng mục."
                         )
-                    if review_now and plan_writer != "summarize_logs":
+                    if review_now and plan_writer != "summarize_logs" and not archive_manifest:
                         reminders.append(WORKBOOK_REVIEW if workbook_reads else
                                          DOCUMENT_REVIEW if document_workflow else OUTPUT_REVIEW)
                         if web_write_review:
@@ -3064,6 +3089,10 @@ class MinimalAgent(BaseAgent):
                             "Gọi select_versions ngay với quy tắc chọn bản. Không dùng tên tệp làm tiêu chí. "
                             "Đưa mã nhóm và mã loại vào template theo đúng quy định, {ext} gồm dấu chấm."
                         )
+                    elif archive_manifest and write_due:
+                        reminders.append("Gọi restore_layers. Đọc mốc trong phiếu, blocked gồm đúng các tên gói "
+                                         "có dấu chéo ở cột trạng thái. Chỉ cho phép các thư mục được yêu cầu "
+                                         "và đủ quyền sau khi áp dụng phụ lục. Đặt checksum_key theo mẫu.")
                     elif plan_writer == "restore_layers" and write_due:
                         reminders.append(
                             "Dùng restore_layers. Chỉ chọn một bản gốc mới nhất còn hợp lệ, theo các liên kết "
@@ -3907,7 +3936,7 @@ class MinimalAgent(BaseAgent):
                                     command = log_command(copy_index, json_outputs[0], arguments, planned_keys)
                                 else:
                                     command = copy_command(copy_index, directories[0], json_outputs[0], arguments,
-                                                           planned_keys, operation=plan_writer)
+                                                           planned_keys, operation=plan_writer, manifest=archive_manifest)
                             except (ValueError, TypeError):
                                 arguments = {}
                                 result = {"ok": False, "error": "invalid_copy_plan"}

@@ -22,11 +22,22 @@ So [job 12/17](.harness-runs/local/operations-v060-single/score.json) với [cá
 - 0.62.0 giới hạn công cụ sau khi báo cáo nhật ký đã lưu và kiểm tra, cung cấp thứ tự ngày và quan hệ cha–con suy ra từ bảng kê, nhắc kiểm tệp thực tế và phân biệt tiền tố ngoại lệ với tên nhãn.
 - 0.62.0 đạt **13/17 (76,47%)**. Cả năm ca sai ban đầu đã đạt. Bốn ca khác bị sai nên chưa đạt mục tiêu 17/17 một lượt. K34 s0100 thiếu một PNG. K35 s0100 đưa bản gia tăng bị đình chỉ vào kế hoạch rồi trộn thêm chuỗi cũ, thừa 14 tệp. K35 s0105 có đầu ra đúng nhưng phát sinh bốn tệp trong cây nguồn. K36 s0102 từ chối nhầm một phiếu nên sai `portal.service`. Dừng tại bản này theo yêu cầu.
 
+### 0.63.0 đạt 17/17 trong một job local
+
+Đối chiếu với 0.62.0, cả bốn ca trượt đều đạt và 13 ca còn lại giữ điểm. Các thay đổi theo nhóm gồm
+
+- K34 s0100 từng thiếu một PNG. Khi quy định nêu độ dài và khoảng tiền tố, chỉ mục hiển thị nhãn ứng viên cạnh số đã chuẩn hóa, kèm trạng thái đánh dấu của hàng. Model vẫn đối chiếu ngoại lệ trước khi phân loại.
+- K35 s0100 và s0105 đều dùng `restore_layers`. Khi chỉ mục đầy đủ có một bảng kê phù hợp, công cụ chọn bản toàn phần mới nhất hợp lệ đến mốc yêu cầu, chỉ nối các bản gia tăng theo quan hệ cha–con duy nhất và kiểm tra hash cây đích. Bản bị đình chỉ không làm mất hiệu lực bản cha. Công cụ báo lỗi khi chuỗi mơ hồ. Ở s0105, model gọi công cụ hai lần trong cùng trial để sửa tham số `checksum_key`.
+- K36 s0102 từng chép nhầm tên người ký nên từ chối phiếu. Khi còn chỗ trong lượt đọc ảnh, harness gửi thêm ảnh gốc của ma trận nhiều cột được nêu tên trong đề và nhắc đối chiếu tên theo hàng trước khi từ chối.
+
+Đã xác minh một job, 17 task khác nhau, một trial mỗi task, `n_attempts=1`, `max_retries=0`, không gộp lịch sử. Gateway gửi lại một request sau lỗi HTTP 429 trong trial K36 s0101. Thời gian agent tối đa 580,249 giây trên giới hạn 600 giây. SHA-256 snapshot kèm observer là `463bf09e2bfad66d633587ad230bde01ddc24e4192027bea016a2666bb6968ef`. Cả 148 test harness và 39 test local đều đạt. Một lượt đo trên K33–K37 chưa cho biết độ ổn định ở các lượt khác.
+
 | Bản và score.json | K33 | K34 | K35 | K36 | K37 | Tổng | Giây Harbor | Request | Token | 429 / timeout |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | [0.60.0](.harness-runs/local/operations-v060-single/score.json) | 3/4 | 2/3 | 3/3 | 2/3 | 2/4 | 12/17 | 2124 | 218 | 4237225 | 0 / 0 |
 | [0.61.0](.harness-runs/local/operations-v061-single/score.json) | 4/4 | 2/3 | 2/3 | 2/3 | 3/4 | 13/17 | 1638 | 185 | 3272921 | 0 / 0 |
 | [0.62.0](.harness-runs/local/operations-v062-single/score.json) | 4/4 | 2/3 | 1/3 | 2/3 | 4/4 | 13/17 | 1697 | 182 | 3372205 | 1 / 0 |
+| [0.63.0](.harness-runs/local/operations-v063-single/score.json) | 4/4 | 3/3 | 3/3 | 3/3 | 4/4 | 17/17 | 1413 | 153 | 2692038 | 1 / 0 |
 
 Các job đều chạy -n 2. Bản 0.62.0 có đúng 17 trial cho 17 task, không gộp lịch sử. Gateway thử lại một request sau lỗi 429 bên trong trial. Thời gian agent tối đa 580,407 giây. SHA-256 snapshot kèm observer là `51b5631d85e23f53b184de4ac43bda4f20dd7c542a821ec59e00cb00bd0d42e3`. Đã chạy 146 test harness và 39 test local. Kiểm tra mới gồm định dạng log, đổi ngày, bàn giao, lịch miễn trừ, ô đánh dấu, số trên nhiều cột, suy ra quan hệ cha từ bảng kê và cờ single-pass. Chưa kiểm tra trên Harbor ngoài nhóm này. Kết quả chỉ dùng đánh giá local.
 

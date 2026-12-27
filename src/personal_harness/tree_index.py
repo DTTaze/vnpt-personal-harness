@@ -17,9 +17,23 @@ def source_roots(instruction):
     return sorted({root for root in roots if root not in ("/app/output", "/app/.", "/app/..")})
 
 
-def copy_tool(folder, report, keys, *, archive=False):
+def copy_tool(folder, report, keys, *, archive=False, manifest=False):
     if archive:
         names = {"type": "array", "items": {"type": "string"}}
+        if manifest:
+            fields = {
+                "cutoff": {"type": "string", "description": "Mốc khôi phục trên phiếu, YYYY-MM-DD, tính hết ngày."},
+                "blocked": {**names, "description": "Tên các gói bị đình chỉ (✗ hoặc x ở cột lưu hành), không gồm cha của chúng."},
+                "directories": {**names, "description": "Tên thư mục vừa được yêu cầu vừa được phép sau điều chỉnh."},
+                "exclude_suffixes": {**names, "description": "Đuôi tệp tạm bỏ qua theo quy định."},
+                "checksum_key": {"type": "string", "description": "Khóa liệt kê tên tệp sai SHA-256, rỗng nếu không có."},
+                "report": {"type": "object", "description": f"Báo cáo theo {list(keys)} gồm mọi từ chối. Công cụ tính checksum_key."},
+            }
+            return {"type": "function", "function": {
+                "name": "restore_layers",
+                "description": f"Khôi phục {folder} và ghi {report}. Tự chọn bản đầy đủ mới nhất rồi theo liên kết "
+                               "cha con tới mốc, bỏ nhánh bị đình chỉ hoặc lỗi SHA-256, kiểm tra đầu ra.",
+                "parameters": {"type": "object", "properties": fields, "required": list(fields)}}}
         return {"type": "function", "function": {
             "name": "restore_layers",
             "description": (
@@ -55,6 +69,41 @@ def copy_tool(folder, report, keys, *, archive=False):
 COPY_PROGRAM = r'''
 import hashlib, json, os, shutil, sys, tarfile, tempfile
 from pathlib import Path
+
+
+def resolve_layers(plan, manifest):
+    from datetime import date
+    cutoff = date.fromisoformat(plan['cutoff']).isoformat()
+    path, rows, mismatches = manifest
+    folder = Path(path).parent
+    invalid = {Path(name).name for name in plan['blocked']}
+    if invalid.difference(name for _,name,_ in rows):
+        raise ValueError('Unknown blocked archive, check spelling against manifest')
+    corrupt = {Path(name).name for name in mismatches if Path(name).parent == folder}
+    eligible = [(day,name,parent) for day,name,parent in rows if day <= cutoff]
+    roots = [(day,name) for day,name,parent in eligible if parent is None and name not in invalid|corrupt]
+    if not roots:
+        raise ValueError('No eligible full archive')
+    day, base = max(roots)
+    if sum(stamp == day for stamp,_ in roots) > 1:
+        raise ValueError('Ambiguous full archive, check tie-breaking policy')
+    chain = [base]
+    while True:
+        children = [(stamp,name) for stamp,name,parent in eligible if parent == chain[-1]
+                    and stamp >= day and name not in invalid|corrupt]
+        if not children:
+            break
+        if len(children) != 1 or children[0][1] in chain:
+            raise ValueError('Ambiguous branch, inspect manifest')
+        day, name = children[0]
+        chain.append(name)
+    plan['base'] = str(folder / base)
+    plan['increments'] = [str(folder / name) for name in chain[1:]]
+    if isinstance(plan['report'], str):
+        plan['report'] = json.loads(plan['report'])
+    if plan['checksum_key']:
+        plan['report'][plan['checksum_key']] = sorted(name for _,name,_ in eligible if name in corrupt)
+    print(json.dumps(dict(chain=chain, report=plan['report'], directories=plan['directories']), ensure_ascii=False))
 
 
 def restore_layers(plan, source_data, new):
@@ -99,13 +148,15 @@ def restore_layers(plan, source_data, new):
     return hashes
 
 
-def materialize(index, folder, report, plan, keys, operation=None):
+def materialize(index, folder, report, plan, keys, operation=None, manifest=None):
     folder, report = Path(folder), Path(report)
     source_data = json.loads(Path(index).read_text(encoding='utf-8'))
     if operation == "select_versions":
         select_versions(plan, source_data)
     elif operation == "classify_tree":
         classify_tree(plan, source_data)
+    elif operation == "restore_layers" and manifest:
+        resolve_layers(plan, manifest)
     files, data = plan.get('files', []), plan['report']
     if not isinstance(data, dict) or (keys and set(data) != set(keys)):
         raise ValueError('Check report keys: ' + repr(keys))
@@ -160,13 +211,13 @@ def materialize(index, folder, report, plan, keys, operation=None):
 '''
 
 
-def copy_command(index, folder, report, plan, keys, *, operation=None):
+def copy_command(index, folder, report, plan, keys, *, operation=None, manifest=None):
     from pathlib import PurePosixPath
     for name in (folder, report):
         path = PurePosixPath(name)
         if PurePosixPath('/app/output') not in path.parents or '..' in path.parts:
             raise ValueError('Invalid output path')
-    payload = json.dumps([index, folder, report, plan, keys, operation], ensure_ascii=True)
+    payload = json.dumps([index, folder, report, plan, keys, operation, manifest], ensure_ascii=True)
     return ("python3 -I -B - " + shlex.quote(payload) + " <<'PY'\n" + COPY_PROGRAM
             + {"select_versions": VERSION_PROGRAM, "classify_tree": CLASSIFY_PROGRAM}.get(operation, "")
             + "\nmaterialize(*json.loads(sys.argv[1]))\nPY")
@@ -492,10 +543,23 @@ def document_context(data, named, limit=8000):
     return context
 
 
-def number_evidence(text):
+def prefix_ranges(data, named):
+    """Find explicit numeric prefix intervals in labelled rule descriptions."""
+    pattern = (r'^[ \t*-]*\x60([\w.-]+)\x60\s*:[^\n]{0,180}?\b(\d{1,2})\s+(?:chữ số|digits)\b'
+               r'[^\n]{0,180}?(?:bắt đầu|đầu số|tiền tố|prefix|starting)[^\n]{0,60}?'
+               r'\x60?(\d+)\x60?\s+(?:đến|to|through)\s+\x60?(\d+)\b')
+    return [(label, int(size), lo, hi) for path in named
+            for label, size, lo, hi in re.findall(pattern, data.get(path, {}).get('text',''), re.M | re.I)
+            if len(lo) == len(hi) and len(lo) <= int(size) and lo <= hi]
+
+
+def number_evidence(text, ranges=()):
     def expand(match):
         digits = re.sub(r'\D', '', match.group())
-        return match.group() + ' [' + str(len(digits)) + ' digits: ' + digits + ']'
+        hits = [f'{label}? {lo}<={digits[:len(lo)]}<={hi}' for label,size,lo,hi in ranges
+                if len(digits) == size and lo <= digits[:len(lo)] <= hi]
+        note = ', ' + ', '.join(hits) if hits else ''
+        return match.group() + ' [' + str(len(digits)) + ' digits: ' + digits + note + ']'
     return re.sub(r'(?<!\w)\+?\d(?:[ .-]?\d){6,17}(?!\w)', expand, text)
 
 
@@ -508,10 +572,11 @@ def compact_numbers(text):
 def classification_evidence(data, named, limit=16000):
     # Preserve table headers and alignment while keeping repeated dictionary keys out of the prompt.
     refs = {Path(path).parent for path in named}
+    ranges = prefix_ranges(data, named)
     result = {}
     for path, entry in data.items():
         if entry.get('marks'):
-            text = json.dumps({page: [[flag, number_evidence(value)] for flag, value in rows]
+            text = json.dumps({page: [[flag, number_evidence(value, ranges)] for flag, value in rows]
                                for page, rows in entry['marks'].items()}, ensure_ascii=False)
             if limit > 0:
                 result[path] = text[:limit]
@@ -526,7 +591,7 @@ def classification_evidence(data, named, limit=16000):
             text = '\n'.join(line for line in entry['text'].splitlines()
                              if sum(c.isdigit() for c in line) >= 5)[:450]
         if not entry.get('joins'):
-            text = number_evidence(text)
+            text = number_evidence(text, ranges)
         for table, rows in entry.get('joins', {}).items():
             candidates = list({tuple(m.items()): m for r in rows for m in r['matches']}.values())
             if candidates:

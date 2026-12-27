@@ -8,6 +8,25 @@ from unittest.mock import MagicMock, patch
 
 
 class LocalRunTests(unittest.TestCase):
+    def test_single_pass_changes_only_infrastructure_retries(self):
+        cli = runpy.run_path(str(Path(__file__).with_name('track2')))
+        args = cli['configure']().parse_args(['run', '--single-pass'])
+        with TemporaryDirectory() as root:
+            local = Path(root)
+            with patch.object(cli['subprocess'], 'Popen') as popen, patch.dict(
+                cli['collect'].__globals__, {'stage_run': MagicMock(return_value=(local, local))},
+            ):
+                popen.return_value.__enter__.return_value.wait.return_value = 0
+                cli['collect'](local, args, ('one',))
+            command = popen.call_args.args[0]
+            runner = MagicMock()
+            runner.cli.main.side_effect = lambda exec_harbor: exec_harbor(
+                ['run', '-k', '1', '--max-retries', '2', '-n', '1'], local, {})
+            with patch.dict('sys.modules', {'track2': runner}), self.assertRaises(SystemExit):
+                exec(command[command.index('-c') + 1], {})
+            runner.cli.run_harbor.assert_called_once_with(
+                ['run', '-k', '1', '--max-retries', '0', '-n', '1'], local, {})
+
     def test_latest_completed_rejects_different_gateway_or_fallback_models(self):
         cli = runpy.run_path(str(Path(__file__).with_name('track2')))
         config = {'agents': [{'model_name': 'v-flash', 'base_url': 'https://one.example/v1', 'kwargs': {'max_turns': 12}}]}
@@ -61,7 +80,7 @@ class LocalRunTests(unittest.TestCase):
         cli = runpy.run_path(str(Path(__file__).with_name('track2')))
         parser = cli['configure']()
         for name, count in (('inventory', 16), ('payments', 15), ('desktop', 8),
-                            ('spreadsheets', 10), ('documents', 8), ('x11', 8), ('web', 18), ('all', 83)):
+                            ('spreadsheets', 10), ('documents', 8), ('x11', 8), ('web', 18), ('operations', 17), ('all', 100)):
             args = parser.parse_args(['score', '--group', name, '--job', 'public'])
             self.assertEqual(len(cli['GROUPS'][args.group]), count)
         self.assertEqual(parser.parse_args(['run']).group, 'inventory')

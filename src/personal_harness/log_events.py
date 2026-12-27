@@ -1,0 +1,159 @@
+"""Mixed-format log parsing and model-configured daily aggregation, executed in the task."""
+
+import json
+import shlex
+from pathlib import PurePosixPath
+
+
+def log_tool(keys):
+    strings = {"type": "array", "items": {"type": "string"}}
+    props = {
+        "date": {"type": "string", "description": "Ngày báo cáo YYYY-MM-DD theo giờ đích."},
+        "offset": {"type": "string", "description": "Độ lệch UTC đích dạng ±HH:MM."},
+        "aliases": {"type": "object", "description": "Tên phụ → tên chuẩn ở đầu ngày, theo tất cả bảng có hiệu lực."},
+        "changes": {"type": "array", "items": {"type": "object", "properties": {
+            k: {"type": "string"} for k in ("alias", "target", "from_time")},
+            "required": ["alias", "target", "from_time"]},
+            "description": "Chỉ bàn giao đã duyệt trong ngày, from_time là HH:MM:SS ở giờ đích. Không có dùng []."},
+        "exempt": {"type": "object", "description": "Tên chuẩn → list giờ nguyên 0..23 sau mọi gia hạn và hủy. "
+                   "Các giờ này miễn cả lỗi và khoảng trống."},
+        "levels": {**strings, "description": "Mức chính cần đếm chính xác."},
+        "ignore": {**strings, "description": "Chuỗi con nguyên văn trong thông điệp phải loại khi đếm lỗi, giữ cả ngoặc."},
+        "gap_hours": {"type": "integer", "minimum": 1, "description": "Số giờ trống liên tiếp tối thiểu."},
+        "fields": {**strings, "description": f"5 khóa theo thứ tự ngày, tổng, theo nhóm, sự cố, khoảng trống từ {list(keys)}."},
+        "event_fields": {**strings, "description": "3 khóa của sự cố theo thứ tự dịch vụ, mã, thời điểm."},
+        "gap_fields": {**strings, "description": "3 khóa theo thứ tự dịch vụ, giờ trống đầu, giờ trống cuối (tính cả hai)."},
+    }
+    return {"type": "function", "function": {
+        "name": "summarize_logs",
+        "description": "Tổng hợp ngày từ toàn bộ log đã parse, mỗi bản ghi đúng mức tính một lần. "
+                       "Mọi mức đều tính hoạt động. Tự ghi và kiểm JSON. Không cần script.",
+        "parameters": {"type": "object", "properties": props, "required": list(props)}}}
+
+
+LOG_PROGRAM = r'''
+import json, re
+from datetime import datetime, timezone, timedelta
+from collections import Counter, defaultdict
+
+
+def offset_zone(value):
+    if value in ('UTC', 'Z', 'GMT'):
+        return timezone.utc
+    return datetime.strptime(value, '%z').tzinfo
+
+
+def parse_event(line):
+    if line.startswith('{'):
+        obj = json.loads(line)
+    elif line.startswith('ts='):
+        obj = {key: quoted or value for key, quoted, value in
+               re.findall(r'(\w+)=(?:"([^"]*)"|(\S+))', line)}
+    else:
+        m = re.fullmatch(r'(?:\[([^]]+)\]|(\S+))\s+(\w+)\s+(?:svc=)?([^\s\[\]()]+)'
+                         r'(?:\s+[\[(]([\w.-]+)[\])])?(?:\s+.*)?', line)
+        if not m:
+            raise ValueError('Unknown log record')
+        bracket, iso, level, service, code = m.groups()
+        stamp = (datetime.strptime(bracket, '%d/%m/%Y %H:%M:%S %z') if bracket
+                 else datetime.fromisoformat(iso.replace('Z', '+00:00')))
+        obj = None
+    if obj is not None:
+        raw = obj.get('timestamp') or obj['ts']
+        if re.match(r'\d\d[/-]\d\d[/-]', raw):
+            stamp = datetime.strptime(raw.replace('/', '-'), '%d-%m-%Y %H:%M:%S')
+        else:
+            stamp = datetime.fromisoformat(raw.replace('Z', '+00:00'))
+        if not stamp.tzinfo:
+            stamp = stamp.replace(tzinfo=offset_zone(obj['tz']))
+        level = obj.get('severity') or obj['level']
+        service = obj.get('service') or obj['svc']
+        code = obj.get('err_code') or obj.get('err')
+    if not stamp.tzinfo or not level or not service:
+        raise ValueError('Incomplete event')
+    return [stamp.isoformat(), level, service, code, line]
+
+
+def index_events(data):
+    counts, failed = Counter(), {}
+    for name, entry in data.items():
+        if '.log' not in Path(name).suffixes:
+            continue
+        events = []
+        for number, line in enumerate(entry.get('text', '').splitlines(), 1):
+            if not line.strip() or line[0].isspace() or line.startswith('Caused by:'):
+                continue
+            try:
+                event = parse_event(line)
+                counts[event[2]] += 1
+                events.append(event)
+            except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
+                failed.setdefault(name, []).append(number)
+        if entry.get('error'):
+            failed.setdefault(name, []).append('read error')
+        entry['events'] = events
+    return {'services': counts, 'unparsed': failed} if counts else {}
+
+
+def aggregate(data, plan):
+    zone = offset_zone(plan['offset'])
+    day = plan['date']
+    changes = sorted(plan['changes'], key=lambda c: c['from_time'])
+    covered, counts = defaultdict(set), Counter()
+    incidents, gaps, excluded = [], [], Counter()
+    exempt = {k: {int(h) for h in hours} for k, hours in plan['exempt'].items()}
+    for entry in data.values():
+        for stamp, level, raw, code, line in entry.get('events', []):
+            local = datetime.fromisoformat(stamp).astimezone(zone)
+            if local.date().isoformat() != day:
+                continue
+            name = plan['aliases'].get(raw, raw)
+            for change in changes:
+                if raw == change['alias'] and local.strftime('%H:%M:%S') >= change['from_time']:
+                    name = change['target']
+            covered[name].add(local.hour)
+            if level not in plan['levels']:
+                continue
+            if any(label and label in line for label in plan['ignore']):
+                excluded['ignored'] += 1
+            elif local.hour in exempt.get(name, ()):
+                excluded['exempt'] += 1
+            else:
+                counts[name] += 1
+                incidents.append((local.strftime('%Y-%m-%d %H:%M:%S'), name, code))
+    if not covered:
+        raise ValueError('No events on requested day, check date and offset')
+    for name, hours in sorted(covered.items()):
+        start = 0
+        for h in sorted(hours | exempt.get(name, set()) | {24}):
+            if h - start >= plan['gap_hours']:
+                gaps.append(dict(zip(plan['gap_fields'], [name, f'{day} {start:02}:00', f'{day} {h-1:02}:00'], strict=True)))
+            start = h + 1
+    events = [dict(zip(plan['event_fields'], [name, code, stamp], strict=True))
+              for stamp, name, code in sorted(incidents, key=lambda event: event[0])]
+    audit = {'excluded': excluded, 'hours_without_records': {
+        name: sorted(set(range(24)) - hours) for name, hours in covered.items()}}
+    return dict(zip(plan['fields'], [day, len(events), counts, events, gaps], strict=True)), audit
+'''
+
+
+def log_command(index, report, plan, keys):
+    path = PurePosixPath(report)
+    if PurePosixPath('/app/output') not in path.parents or '..' in path.parts or set(plan.get('fields', [])) != set(keys):
+        raise ValueError('Invalid report')
+    payload = shlex.quote(json.dumps([index, report, plan]))
+    return "python3 -I -B - " + payload + " <<'PY'\n" + LOG_PROGRAM + r'''
+import sys
+from pathlib import Path
+index, report, plan = json.loads(sys.argv[1])
+result, audit = aggregate(json.loads(Path(index).read_text()), plan)
+dest = Path(report)
+if dest.resolve() != dest:
+    raise ValueError('Unexpected output link')
+dest.parent.mkdir(parents=True, exist_ok=True)
+dest.write_text(json.dumps(result, ensure_ascii=False))
+saved = json.loads(dest.read_text())
+if saved != result:
+    raise ValueError('Report readback differs')
+print(json.dumps(dict(saved=saved, audit=audit), ensure_ascii=False))
+PY'''

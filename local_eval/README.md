@@ -10,6 +10,8 @@ python local_eval/track2 local run --group x11 -n 2 --name x11-baseline
 python local_eval/track2 local run --group web -n 2 --name web-baseline
 python local_eval/track2 local run --group spreadsheets -n 2 --name spreadsheets-check
 python local_eval/track2 local run --group documents -n 2 --name documents-check
+python local_eval/track2 local run --group operations -n 2 --name operations-check
+python local_eval/track2 local run --group operations --single-pass -n 2 --name operations-single
 python local_eval/track2 local run --group all --ak max_turns=32 -n 2 --name public-final
 python local_eval/track2 local run --task d1.cap-nhat-gia-hang-loat.s0100 --name price-check
 python local_eval/track2 local score --group inventory \
@@ -24,6 +26,10 @@ track2() { python "$TRACK2_LOCAL" "$@"; }
 ```
 
 `local run` mặc định chạy hai task đồng thời trong Harbor, tối đa 24 yêu cầu model mỗi task và có V Pro bổ trợ. Dùng `-n 1` để chạy tuần tự khi đối chiếu hạn mức gateway. Harness chọn model theo dạng nhiệm vụ từ `VNPTAI_MODELS`. Dùng `--model v-flash`, `--model v-swift` hoặc `--model v-pro` để thử nghiệm một model duy nhất. Có thể dùng `--kit`, `--env-file` và `--ak K=V`. Khi truyền `--ak`, hãy truyền cả các tùy chọn agent cần giữ cho lần chạy đó.
+
+`--single-pass` chạy một trial cho mỗi task và đặt `--max-retries 0` khi gọi Harbor qua callback của Track 2. Đọc trực tiếp `score.json` của job mới. Tùy chọn này không thay đổi cơ chế xử lý lỗi request trong một trial của agent.
+
+Nhóm `operations` gồm 17 task K33–K37. Dùng `--agent-source` trỏ đến thư mục `personal_harness` của snapshot cũ để chạy lại baseline. Job có task thuộc nhóm này dùng thêm `local_observer.py` trong snapshot local. Với K36–K37, bộ chấm cần hai dấu SHA-256 của cây `/app/files` trước và sau khi agent chạy trong `agent/local-files.json`. Nếu đầu ra đúng mà thiếu bằng chứng này, chạy lại task trong job mới.
 
 Chạy các lượt đối chứng model lần lượt trên cùng key. Dùng `-n` bên trong mỗi job để các trial cùng dùng một bộ điều phối hạn mức gateway.
 

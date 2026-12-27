@@ -1,0 +1,256 @@
+import tempfile
+import gzip
+import hashlib
+import errno
+import os
+import json
+import io
+import tarfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from personal_harness.tree_index import COPY_PROGRAM, INDEX_PROGRAM, READER_PROGRAM, copy_command, source_roots
+from personal_harness.version_selection import VERSION_PROGRAM
+from personal_harness.tree_classification import CLASSIFY_PROGRAM
+from personal_harness.table_marks import MARK_PROGRAM
+
+
+class TreeIndexTests(unittest.TestCase):
+    def test_timeline_resolves_references_and_distinguishes_orphans(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + INDEX_PROGRAM, scope)
+        data = {"manifest.csv": {"text": "id;source;previous;date\n"
+                                 "u;u.tar;;31/12/2024\nv;v.tar;u;01/01/2025\nw;w.tar;absent;02/01/2025"},
+                "u.tar": {}, "v.tar": {}, "w.tar": {}}
+        self.assertEqual(scope["archive_timeline"](data)["manifest.csv"], [
+            ["2025-01-02", "w.tar", "?"], ["2025-01-01", "v.tar", "u.tar"],
+            ["2024-12-31", "u.tar", None]])
+
+    def test_number_normalization_does_not_join_columns(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + INDEX_PROGRAM, scope)
+        entry = {"text": "+49 12.345.6789\t1234-5678\n99"}
+        scope["classification_evidence"]({"src/a.csv": entry}, [])
+        self.assertEqual(entry["compact_text"], "+49123456789\t12345678\n99")
+
+    def test_matrix_reads_each_column_in_its_own_row(self):
+        scope = {"re": __import__("re")}
+        exec(MARK_PROGRAM, scope)
+        rows = [bytearray([255] * 140) for _ in range(100)]
+        for dx, dy in ((10,10),(70,10),(10,50),(70,50)):
+            for i in range(20):
+                rows[dy][dx+i] = rows[dy+19][dx+i] = 0
+                rows[dy+i][dx] = rows[dy+i][dx+19] = 0
+                if 4 <= i < 16:
+                    rows[dy+19-i][dx+i] = 0
+                    if dx == dy:
+                        rows[dy+i][dx+i] = 0
+        self.assertEqual(scope["mark_matrix"](rows), ["-+", "++"])
+
+    def test_normalized_length_covers_the_whole_grouped_value(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + INDEX_PROGRAM, scope)
+        self.assertEqual(scope["number_evidence"]("Ref 123 456 789 012"),
+                         "Ref 123 456 789 012 [12 digits: 123456789012]")
+
+    def test_square_mark_distinguishes_cross_and_check(self):
+        scope = {"re": __import__("re")}
+        exec(MARK_PROGRAM, scope)
+        img = [bytearray([255] * 250) for _ in range(84)]
+        for y in (1, 41, 81):
+            img[y][10:240] = bytes(230)
+        for y in range(1, 82):
+            img[y][185] = img[y][239] = 0
+        for offset in (10, 50):
+            for i in range(20):
+                img[offset][202+i] = img[offset+19][202+i] = 0
+                img[offset+i][202] = img[offset+i][221] = 0
+                if 4 <= i < 16:
+                    img[offset+19-i][202+i] = 0
+                    if offset == 10:
+                        img[offset+i][202+i] = 0
+        self.assertEqual([m[-1] for m in scope["checkbox_rows"](img)], ["cross", "tick"])
+
+    def test_interval_join_uses_state_and_specificity_before_exclusion(self):
+        scope = {}
+        exec(CLASSIFY_PROGRAM, scope)
+        rule = dict(date="day", value="value", start="start", end="end", label="label",
+                    status="state", active="yes", ignore="none")
+        def match(first, last, label, state="yes"):
+            return dict(start=f"2024-02-{first:02}", end=f"2024-02-{last:02}", label=label, state=state)
+        matches = [match(1, 28, "A"), match(4, 16, "B"), match(4, 7, "none"), match(5, 27, "C", "no")]
+        rows = [{"row": {"day": f"2024-02-{day:02}", "value": value}, "matches": matches}
+                for day, value in [(1, ""), (7, "x"), (16, "y")]]
+        self.assertEqual(scope["interval_labels"]({"t": rows}, rule), ["B"])
+    def test_partition_by_user_labels_and_model_callback(self):
+        scope = {"Path": Path, "json": json}
+        exec(CLASSIFY_PROGRAM, scope)
+        data = {"x/note": {"text": "green"}, "x/scan": {}, "x/other": {}, "y/note": {}}
+        plan = dict(root="x", selected_key="take", excluded_key="stay", path_key="path", labels_key="tags",
+                    script="def classify(path, entry, data): return [entry['text']] if entry else []",
+                    visual_labels={"scan": ["blue"]})
+        scope["classify_tree"](plan, data)
+        self.assertEqual(plan["report"], {"take": [{"path": "note", "tags": ["green"]},
+                                                   {"path": "scan", "tags": ["blue"]}], "stay": ["other"]})
+        self.assertEqual([row["target"] for row in plan["files"]], ["note", "scan"])
+        del plan["script"]
+        plan["visual_labels"] = {"x/note": ["orange"], "other": [], "scan": []}
+        scope["classify_tree"](plan, data)
+        self.assertEqual(plan["report"]["take"], [{"path": "note", "tags": ["orange"]}])
+    def test_select_versions_uses_label_cutoff_and_relative_duplicate_groups(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + INDEX_PROGRAM + COPY_PROGRAM + VERSION_PROGRAM, scope)
+        plan = dict(root="pool", group_regex=r"AC-\d+", date_label="Ký ngày",
+                    categories={"Biểu mẫu": "form"}, cutoffs={"AC-5": "2025-03-31"},
+                    omit=["hold.pdf"], exclude_phrases=["Bị hủy"], template="{group}/{category}{ext}",
+                    duplicates_key="duplicates", report={})
+        data = {}
+        for name, day in [("a", 2), ("b", 7), ("copy", 7), ("hold", 9), ("c", 10), ("d", 8)]:
+            text = f"AC-5 Biểu mẫu. Nháp 29/03/2025. Ký ngày {day}/03/2025"
+            if name == "c":
+                text += " Bị hủy"
+            if name == "d":
+                text = text.replace("8/03", "8/04")
+            data["pool/" + name + ".pdf"] = dict(text=text, dates=scope["labelled_dates"](text),
+                                                  sha256=hashlib.sha256(text.encode()).hexdigest())
+        scope["select_versions"](plan, data)
+        self.assertEqual(plan["files"], [{"source": "pool/b.pdf", "target": "AC-5/form.pdf"}])
+        self.assertEqual(plan["report"]["duplicates"], [["b.pdf", "copy.pdf"]])
+        plan["omit"] = ["nonexistent.txt"]
+        with self.assertRaisesRegex(ValueError, "Unknown exclusions"):
+            scope["select_versions"](plan, data)
+    def test_related_tables_keep_all_versions_and_unmatched_rows(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + INDEX_PROGRAM, scope)
+        data = {"events.csv": {"text": "org,key,day\na,1,Mon\nb,2,Tue"},
+                "catalog.csv": {"text": "key;org;version\n1;a;1\n1;a;2\n1;b;3"}}
+        self.assertEqual(scope["related_tables"](data), [["events.csv", "catalog.csv", ["key", "org"]]])
+        rows = data["events.csv"]["joins"]["catalog.csv"]
+        self.assertEqual([item["version"] for item in rows[0]["matches"]], ["1", "2"])
+        self.assertEqual(rows[1]["matches"], [])
+
+    def test_context_only_includes_named_documents_within_budget(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + INDEX_PROGRAM, scope)
+        data = {"a": {"text": "first"}, "b": {"text": "second"}, "c": {"text": "other"}}
+        self.assertEqual(scope["document_context"](data, ["a", "b"], limit=7),
+                         {"a": "first", "b": "se [truncated]"})
+
+    def test_checksum_comparison_only_uses_unambiguous_matches(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + INDEX_PROGRAM, scope)
+        wrong = "a" * 64
+        actual = "b" * 64
+        data = {"m.csv": {"text": f"x;{wrong}\ny;{actual}\nz;x;{wrong}\nunknown;{wrong}"},
+                "x": {"sha256": actual}, "y": {"sha256": actual}, "z": {"sha256": actual}}
+        self.assertEqual(scope["checksum_discrepancies"](data), ["x"])
+
+    def test_date_evidence_keeps_labels_across_line_breaks(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + INDEX_PROGRAM, scope)
+        dates = scope["labelled_dates"]("Nháp 25/10/2025. Ký ngày 11 tháng\n9 năm 2025. 31/02/2024")
+        self.assertEqual([d["iso"] for d in dates], ["2025-10-25", "2025-09-11"])
+        self.assertTrue(dates[-1]["before"].endswith("Ký ngày"))
+
+    def test_restore_preserves_nested_paths_and_applies_only_permitted_layers(self):
+        scope = {}
+        exec(COPY_PROGRAM, scope)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            index = {}
+            def layer(name, members):
+                path = root / name
+                with tarfile.open(path, "w:gz") as tar:
+                    for item in members:
+                        info = tarfile.TarInfo(item)
+                        info.size = len(name)
+                        tar.addfile(info, io.BytesIO(name.encode()))
+                index[str(path)] = {"sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                return str(path)
+            base = layer("base.tar.gz", ["a/n/f", "a/n/g", "a/f", "b/h", "a/tmp.bak"])
+            inc = layer("inc.tar.gz", ["a/n/.wh.f", "a/n/g"])
+            plan = dict(base=base, increments=[inc], directories=["a"], exclude_suffixes=[".bak"])
+            dest = root / "out"
+            scope["restore_layers"](plan, index, dest)
+            self.assertEqual((dest / "a/n/g").read_bytes(), b"inc.tar.gz")
+            self.assertEqual((dest / "a/f").read_bytes(), b"base.tar.gz")
+            self.assertEqual(len(list(p for p in dest.rglob("*") if p.is_file())), 2)
+            plan["increments"] = [layer("unsafe.tar.gz", ["a/../../escape"])]
+            with self.assertRaises(ValueError):
+                scope["restore_layers"](plan, index, dest)
+            self.assertFalse((root / "escape").exists())
+
+    def test_copy_plan_verifies_before_replacing_and_rejects_escapes(self):
+        scope = {}
+        exec(COPY_PROGRAM, scope)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            src, folder, report, index = (root / name for name in ('source', 'dst', 'report.json', 'index'))
+            src.write_bytes(b'original')
+            index.write_text(json.dumps({str(src): {'sha256': hashlib.sha256(b'original').hexdigest()}}))
+            item = {'source': str(src), 'target': 'sub/copy'}
+            plan = {'files': [item], 'report': {'items': ['sub/copy']}}
+            def save():
+                scope['materialize'](index, folder, report, plan, ['items'])
+            folder.mkdir()
+            rename = os.rename
+            def overlay_rename(old, new):
+                if Path(old) == folder:
+                    raise OSError(errno.EXDEV, 'cross-device link')
+                return rename(old, new)
+            with patch('os.rename', side_effect=overlay_rename), patch('tempfile.tempdir', directory):
+                save()
+            self.assertEqual((folder / 'sub/copy').read_bytes(), b'original')
+            self.assertEqual(json.loads(report.read_text()), plan['report'])
+            for bad in ('../escape', 'sub/copy'):
+                plan['files'] = [item, dict(item, target=bad)]
+                with self.assertRaises(ValueError):
+                    save()
+            plan['files'] = [item]
+            src.write_bytes(b'changed')
+            with self.assertRaises(ValueError):
+                save()
+            self.assertEqual((folder / 'sub/copy').read_bytes(), b'original')
+            self.assertFalse((root / 'escape').exists())
+            with self.assertRaises(ValueError):
+                copy_command('index', '/app/output/../bad', '/app/output/report.json', plan, [])
+
+    def test_only_explicit_input_roots(self):
+        self.assertEqual(source_roots("`/app/a/` `/app/output/` `/app/../` `/app/a/` `/tmp/cache/`"), ["/app/a"])
+
+    def test_inventory_preserves_duplicates_scans_missing_pages_and_skips_private_paths(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + INDEX_PROGRAM, scope)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            scope.update(ROOTS=(root,), TEMP_DIR=directory, ensure_ocr=Mock(), table_preview=Mock(return_value=None),
+                         render_pdf_page=Mock(return_value=root / "temp.png"),
+                         execute=Mock(side_effect=["text\f\f", "scan"]))
+            (root / "test").mkdir()
+            (root / "test" / "ignore.txt").write_bytes(b"ignore")
+            (root / "a.pdf").write_bytes(b"pdf fixture")
+            for name in ("a.txt", "b.txt"):
+                (root / name).write_bytes(b"hello")
+            with gzip.open(root / "events.log.1.gz", "wb") as stream:
+                stream.write(b"rotated")
+            entries, partial, sheets = scope["inventory"]([root], time.monotonic() + 5)
+            self.assertFalse(partial)
+            self.assertEqual(entries[str(root / "events.log.1.gz")]["text"], "rotated")
+            self.assertEqual(sheets, [])
+            self.assertEqual(len(entries), 4)
+            self.assertEqual(entries[str(root / "a.txt")], entries[str(root / "b.txt")])
+            self.assertEqual(entries[str(root / "a.pdf")]["text"], "text\fscan")
+            self.assertEqual(entries[str(root / "a.pdf")]["ocr_pages"], [2])
+            self.assertEqual(scope["execute"].call_args_list[0].args[0][-1], "-")
+            self.assertEqual(len(list(root.iterdir())), 5)
+
+    def test_tables_require_more_than_page_borders(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + INDEX_PROGRAM, scope)
+        rows = [b"\xff" * 300] * 200
+        rows[60] = rows[140] = b"\x80" * 300
+        self.assertIsNone(scope["table_bounds"](rows, 300))
+        rows[85] = b"\xc0" * 200 + b"\xff" * 100
+        self.assertEqual(scope["table_bounds"](rows, 300), (10, 152))

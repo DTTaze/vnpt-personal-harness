@@ -1,11 +1,41 @@
 """Self-contained reader sent to Harbor's Linux container through environment.exec."""
 
+import base64
+from uuid import uuid4
+
 EXCEL_DEPENDENCIES = "/tmp/vnpt-file-tools"
+_WIN_CMD_CHUNK = 16_000
+
+
+async def _exec_chunked(environment, command, timeout_sec):
+    encoded = base64.b64encode(command.encode("utf-8")).decode("ascii")
+    staging = f"/tmp/.vnpt-cmd-{uuid4().hex}.b64"
+    try:
+        for offset in range(0, len(encoded), _WIN_CMD_CHUNK):
+            chunk = encoded[offset:offset + _WIN_CMD_CHUNK]
+            op = ">" if offset == 0 else ">>"
+            await environment.exec(f"printf '%s' '{chunk}' {op} {staging}", timeout_sec=15)
+        runner = (
+            f's=$(mktemp /tmp/.vnpt-run-XXXXXXXX.sh) && base64 -d {staging} > "$s" && rm -f {staging} '
+            '&& trap \'rm -f "$s"\' EXIT && bash "$s"'
+        )
+        return await environment.exec(runner, timeout_sec=timeout_sec)
+    except Exception:
+        try:
+            await environment.exec(f"rm -f {staging}", timeout_sec=5)
+        except Exception:
+            pass
+        raise
 
 
 async def exec_in_container(environment, command, timeout_sec):
     try:
-        return await environment.exec(command, timeout_sec=timeout_sec)
+        try:
+            return await environment.exec(command, timeout_sec=timeout_sec)
+        except FileNotFoundError as error:
+            if getattr(error, "winerror", None) != 206:
+                raise
+            return await _exec_chunked(environment, command, timeout_sec)
     except RuntimeError as error:
         message = str(error)
         if message.startswith("Command timed out after ") and message.endswith(" seconds"):
@@ -38,6 +68,7 @@ from zipfile import BadZipFile, ZipFile
 
 
 ROOTS = (Path('/app'), Path('/tmp'))
+TEMP_DIR = '/tmp' if os.path.isdir('/tmp') else None
 PRIVATE_PARTS = {'tests', 'test', 'solution', 'solutions', 'verifier', 'grader', 'oracle', '.git'}
 MAX_FILE_BYTES = 32 * 1024 * 1024
 RESPONSE_CHARS = 6000
@@ -151,7 +182,7 @@ def open_excel(path, formulas):
     if DEPENDENCIES.is_dir():
         sys.path.insert(0, str(DEPENDENCIES))
     if importlib.util.find_spec('openpyxl') is None:
-        with tempfile.TemporaryDirectory(prefix='vnpt-excel-', dir='/tmp') as temporary:
+        with tempfile.TemporaryDirectory(prefix='vnpt-excel-', dir=TEMP_DIR) as temporary:
             package_dir = Path(temporary) / 'packages'
             execute([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check',
                      '--no-input', '--retries', '0', '--timeout', '8', '--target', str(package_dir),
@@ -367,7 +398,7 @@ def image_text(path, language, psm, region=None, *, adaptive=False, characters=N
         command.extend(['-c', f'tessedit_char_whitelist={characters}'])
     if region is None and not adaptive:
         return execute(command, timeout=timeout)
-    with tempfile.TemporaryDirectory(prefix='vnpt-ocr-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vnpt-ocr-', dir=TEMP_DIR) as temporary:
         crop = Path(temporary) / 'crop.png'
         render = ['convert', f'{image_format}:-[0]']
         if region:
@@ -430,7 +461,7 @@ def render_pdf_page(path, page, prefix):
 
 def view_image(path, *, region=None, enhance=False, adaptive=False, page=1, coordinates=False, section=None):
     if path.suffix.lower() == '.pdf':
-        with tempfile.TemporaryDirectory(prefix='vnpt-render-', dir='/tmp') as temporary:
+        with tempfile.TemporaryDirectory(prefix='vnpt-render-', dir=TEMP_DIR) as temporary:
             image = render_pdf_page(path, page, Path(temporary) / 'page')
             return {'page': page, **view_image(image, region=region, enhance=enhance, adaptive=adaptive,
                                                coordinates=coordinates, **({'section': section} if section else {}))}
@@ -931,7 +962,7 @@ def view_screen(display, *, region=None, coordinates=False, labels=True, prepare
             ensure_ocr('eng')
         except (ReadError, OSError, subprocess.TimeoutExpired) as error:
             label_error = str(error)
-    with tempfile.TemporaryDirectory(prefix='vnpt-screen-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vnpt-screen-', dir=TEMP_DIR) as temporary:
         path = Path(temporary) / 'screen.png'
         capture = ['import', '-display', display, '-window', 'root', str(path)]
         x11 = ['env', f'DISPLAY={display}']
@@ -1266,7 +1297,7 @@ def read_document(path, *, page=1, max_pages=1, start_line=1, max_lines=100, ocr
         raise ReadError('page_out_of_range', f'PDF có {pages} trang.')
     end_page = page if ocr else min(pages, page + max_pages - 1)
     if ocr:
-        with tempfile.TemporaryDirectory(prefix='vnpt-pdf-', dir='/tmp') as temporary:
+        with tempfile.TemporaryDirectory(prefix='vnpt-pdf-', dir=TEMP_DIR) as temporary:
             image = render_pdf_page(path, page, Path(temporary) / 'page')
             text = image_text(image, language, 3)
     else:

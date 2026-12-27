@@ -1,5 +1,205 @@
 # Thử nghiệm harness
 
+## 2026-12-27 · K33–K37 · Đo độc lập trong một job
+
+Mỗi dòng kết quả dưới đây chỉ lấy từ một job Harbor mới đủ 17 task. Mỗi task có một trial, giữ nguyên điểm lỗi. CLI `local_eval/track2 local run --single-pass` dùng callback của Track 2 để đặt `--max-retries 0` ở Harbor. Bản 0.60.0 chưa có cờ này, nhưng log xác nhận không có lần chạy lại. Cả nhóm dùng V Swift ban đầu, V Pro bổ trợ, có V Flash theo chính sách hiện hành, 24 lượt, 600 giây mỗi task. Giữ nguyên observer, rubric và manifest ground truth như phần 0.60.0 bên dưới. Không cộng điểm giữa các bản.
+
+### Đối chiếu năm lỗi 0.60.0
+
+So [job 12/17](.harness-runs/local/operations-v060-single/score.json) với [các trial từng đạt](.harness-runs/local/operations-v060-score3/score.json) trên cùng SHA-256. Báo cáo cũ chỉ dùng để truy ngược `tasks[].trial_dir`, xem `agent/trajectory.json` và các tệp thật trong `artifacts/app/output`.
+
+| Ca | Bằng chứng từ hai lượt | Thay đổi |
+| --- | --- | --- |
+| K33 s0102 | Bản chép ảnh ghi đúng dấu niêm phong bị gạch nhưng `select_versions` vẫn loại tệp và báo giữ lại. Lần đạt đã đối chiếu lại ảnh, sửa danh sách và chọn đúng nội dung. | Đọc dấu tích và dấu chéo theo hàng, cột. Nhắc tách chữ OCR khỏi trạng thái dấu. |
+| K34 s0105 | Regex cuối bỏ sót số có dấu chấm, thiếu một CSV và một nhãn trong XLSX. Lần đạt xét cả hai dạng số. Hai tệp lỗi này thuộc bảng thường. Lượt sai còn tự xử lý bảng liên kết trong script, lượt đúng truyền ánh xạ cột cho lookup. | Bổ sung `compact_text` giữ dấu cộng và ranh giới ô, kiểm nhiều nhãn, dùng đường dẫn tương đối khi trùng tên. |
+| K36 s0100 | Cùng người phê duyệt, lần sai chép nhầm một ô quyền thành dấu chéo nên từ chối một phiếu. Lần đạt mở lại ảnh gốc và áp dụng phiếu. | Đọc ma trận dấu bằng hình học, kiểm tra quyền trên mọi tệp chịu tác động và ngày hiệu lực. |
+| K37 s0100 | Lần sai gán mã lỗi làm tên dịch vụ, đếm 5 thay vì 14. Lần đúng phân biệt tên dịch vụ với mã, dùng ánh xạ theo giờ và miễn trừ bảo trì. | Parse ISO, JSON Lines, ngoặc vuông và khóa–giá trị trước khi tổng hợp. Tách mức chính khỏi thông điệp, đổi múi giờ trước khi lọc ngày, tính hoạt động từ mọi mức. |
+| K37 s0102 | Script tìm `err_code="…"` trong log dùng `err=…`, mất ba sự cố một dịch vụ. Thiếu một giờ gia hạn khiến đếm thừa một sự cố khác, kết quả 8 thay vì 10. | Công cụ `summarize_logs` dùng quy tắc, ánh xạ và tên trường do model cung cấp, ghi và đọc lại JSON cùng thống kê giờ trống. |
+
+### Phân tích các vòng sửa
+
+- 0.61.0 khắc phục K33 s0102, K36 s0100 và K37 s0102. K34 s0105 đã đúng CSV và XLSX nhưng loại nhầm một PNG. K37 s0100 ghi đúng 14 sự cố và không có khoảng trống, sau đó script riêng ghi đè thành ba khoảng trống sai. K35 s0105 chọn chuỗi cũ khi chỉ bản gia tăng bị đình chỉ, bỏ sót lỗi checksum của chuỗi khác. K36 s0101 đòi quyền trên tệp tùy chọn không có trong cây, đồng thời sai lịch và tham số dịch vụ.
+- 0.62.0 giới hạn công cụ sau khi báo cáo nhật ký đã lưu và kiểm tra, cung cấp thứ tự ngày và quan hệ cha–con suy ra từ bảng kê, nhắc kiểm tệp thực tế và phân biệt tiền tố ngoại lệ với tên nhãn.
+- 0.62.0 đạt **13/17 (76,47%)**. Cả năm ca sai ban đầu đã đạt. Bốn ca khác bị sai nên chưa đạt mục tiêu 17/17 một lượt. K34 s0100 thiếu một PNG. K35 s0100 đưa bản gia tăng bị đình chỉ vào kế hoạch rồi trộn thêm chuỗi cũ, thừa 14 tệp. K35 s0105 có đầu ra đúng nhưng phát sinh bốn tệp trong cây nguồn. K36 s0102 từ chối nhầm một phiếu nên sai `portal.service`. Dừng tại bản này theo yêu cầu.
+
+| Bản và score.json | K33 | K34 | K35 | K36 | K37 | Tổng | Giây Harbor | Request | Token | 429 / timeout |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [0.60.0](.harness-runs/local/operations-v060-single/score.json) | 3/4 | 2/3 | 3/3 | 2/3 | 2/4 | 12/17 | 2124 | 218 | 4237225 | 0 / 0 |
+| [0.61.0](.harness-runs/local/operations-v061-single/score.json) | 4/4 | 2/3 | 2/3 | 2/3 | 3/4 | 13/17 | 1638 | 185 | 3272921 | 0 / 0 |
+| [0.62.0](.harness-runs/local/operations-v062-single/score.json) | 4/4 | 2/3 | 1/3 | 2/3 | 4/4 | 13/17 | 1697 | 182 | 3372205 | 1 / 0 |
+
+Các job đều chạy -n 2. Bản 0.62.0 có đúng 17 trial cho 17 task, không gộp lịch sử. Gateway thử lại một request sau lỗi 429 bên trong trial. Thời gian agent tối đa 580,407 giây. SHA-256 snapshot kèm observer là `51b5631d85e23f53b184de4ac43bda4f20dd7c542a821ec59e00cb00bd0d42e3`. Đã chạy 146 test harness và 39 test local. Kiểm tra mới gồm định dạng log, đổi ngày, bàn giao, lịch miễn trừ, ô đánh dấu, số trên nhiều cột, suy ra quan hệ cha từ bảng kê và cờ single-pass. Chưa kiểm tra trên Harbor ngoài nhóm này. Kết quả chỉ dùng đánh giá local.
+
+Tái lập trong PowerShell từ gốc repo với môi trường Track 2 đã cấu hình. Các tệp score và trajectory chỉ lưu trên máy chạy.
+
+```powershell
+$env:PYTHONPATH = "$PWD/src"
+$env:PYTHONUTF8 = "1"
+$env:LITELLM_LOCAL_MODEL_COST_MAP = "True"
+$py = 'kit/.venv/Scripts/python.exe'
+& $py -B -m unittest discover -s tests
+& $py -B -m unittest discover -s local_eval
+& $py -B local_eval/track2 local run --group operations --single-pass -n 2 --name ("operations-single-" + (Get-Date -Format yyyyMMdd-HHmmss))
+```
+
+## 2026-12-27 · K33–K37 · Xử lý cây tệp và dữ liệu vận hành
+
+[Baseline 0.47.1](.harness-runs/local/operations-audit-baseline/score.json) đạt **6/17 (35,29%)**. Với 0.60.0, [lượt đầu](.harness-runs/local/operations-v060-score0/score.json) đạt **13/17 (76,47%)**, [kết quả gộp](.harness-runs/local/operations-v060-score3/score.json) đạt **17/17 (100%)** theo ground truth local. Chọn lần hoàn tất gần nhất bằng `--latest-completed`, giữ đủ 24 lần thử trong `tasks[].attempts`. Bốn task cần chạy lại nên chưa thể kỳ vọng 17/17 trong một lượt. Đây là kết quả local, chưa qua chấm chính thức.
+
+Đã đối chiếu 17 ID với PUBLIC_TASKS.md, 54 kiểm tra đạt ở các trial được chọn. Hai cột cuối là chi phí của lần được chọn trên 0.60.0.
+
+| Task | Baseline | Lượt đầu | Final | Số lần 0.60 | Request | Giây agent |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `d3.don-thu-muc-chung.s0100` | 0 | 1 | 1 | 1 | 9 | 283.175 |
+| `d3.don-thu-muc-chung.s0102` | 0 | 1 | 1 | 1 | 20 | 178.022 |
+| `d3.don-thu-muc-chung.s0103` | 1 | 1 | 1 | 1 | 9 | 27.271 |
+| `d3.don-thu-muc-chung.s0114` | 1 | 1 | 1 | 1 | 8 | 26.827 |
+| `d3.ra-soat-du-lieu-ca-nhan.s0100` | 0 | 1 | 1 | 1 | 5 | 137.989 |
+| `d3.ra-soat-du-lieu-ca-nhan.s0105` | 0 | 0 | 1 | 3 | 12 | 167.305 |
+| `d3.ra-soat-du-lieu-ca-nhan.s0106` | 0 | 1 | 1 | 1 | 7 | 211.029 |
+| `d3.khoi-phuc-sao-luu.s0100` | 0 | 0 | 1 | 2 | 24 | 458.708 |
+| `d3.khoi-phuc-sao-luu.s0101` | 0 | 0 | 1 | 2 | 13 | 58.566 |
+| `d3.khoi-phuc-sao-luu.s0105` | 0 | 1 | 1 | 1 | 13 | 261.89 |
+| `d3.sua-cau-hinh.s0100` | 1 | 1 | 1 | 1 | 12 | 104.04 |
+| `d3.sua-cau-hinh.s0101` | 0 | 1 | 1 | 1 | 12 | 117.486 |
+| `d3.sua-cau-hinh.s0102` | 1 | 1 | 1 | 1 | 14 | 129.515 |
+| `d3.phan-tich-nhat-ky.s0100` | 0 | 0 | 1 | 4 | 24 | 555.947 |
+| `d3.phan-tich-nhat-ky.s0102` | 0 | 1 | 1 | 1 | 11 | 215.997 |
+| `d3.phan-tich-nhat-ky.s0106` | 1 | 1 | 1 | 1 | 9 | 45.812 |
+| `d3.phan-tich-nhat-ky.s0110` | 1 | 1 | 1 | 1 | 14 | 135.272 |
+
+### Chi phí và các lần chạy lại
+
+Mỗi ô model ghi số request / token, token gồm đầu vào và đầu ra. Giây agent cộng dồn giữa các container, đã gồm thời gian chờ quota. Chi phí thực của 0.60.0 nằm ở dòng tất cả lần thử, gồm cả các lần sai.
+
+| Phạm vi | Lần | V Flash | V Swift | V Pro | Tổng request / token | Timeout | 429 | Retry API | Giây agent | Chờ quota | Lâu nhất |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 17 | 100 / 1863292 | 101 / 1494067 | 59 / 982352 | 260 / 4339711 | 0 | 1 | 1 | 3832.99 | 1568.801 | 540.487 |
+| Lượt đầu | 17 | 79 / 1613307 | 80 / 1282827 | 60 / 906101 | 219 / 3802235 | 0 | 1 | 1 | 3499.837 | 1508.98 | 580.22 |
+| Final được chọn | 17 | 80 / 1705153 | 76 / 1202592 | 60 / 910187 | 216 / 3817932 | 0 | 1 | 1 | 3114.851 | 1221.858 | 555.947 |
+| Tất cả lần thử | 24 | 128 / 3019349 | 121 / 2245911 | 87 / 1395705 | 336 / 6660965 | 0 | 1 | 1 | 5865.419 | 2763.506 | 580.248 |
+
+Thời gian Harbor theo `job_details`, làm tròn đến giây. Baseline 2.182 giây ở -n 2. Tổng các job 0.60.0 là 3744 giây, không tính thời gian giữa các job.
+
+- `operations-v060-labels` mất 230 giây ở -n 2.
+- `operations-v060-rest` mất 1722 giây ở -n 2.
+- `operations-v060-retry1` mất 628 giây ở -n 2.
+- `operations-v060-retry2` mất 593 giây ở -n 2.
+- `operations-v060-retry3` mất 571 giây ở -n 1.
+
+- [Hai ca K34](.harness-runs/local/operations-v060-labels/score.json) và [15 ca còn lại](.harness-runs/local/operations-v060-rest/score.json) đạt 2/2 và 11/15. K34 s0105 sai một PNG. K35 s0100 gộp chuỗi và để thừa tệp sau khi giải nén lỗi. K35 s0101 truyền báo cáo sai kiểu và thừa khóa, công cụ từ chối, thiếu hai bản gia tăng. K37 s0100 sai trường `khoang_thieu`.
+- [Lần chạy lại 1](.harness-runs/local/operations-v060-retry1/score.json) đạt 2/4, [gộp 15/17](.harness-runs/local/operations-v060-score1/score.json). Cả hai ca K35 đạt. K34 s0105 nhầm thư mục của hai CSV cùng tên trong danh sách không chuyển. K37 s0100 đếm 6 thay vì 14 lỗi, báo ba khoảng thiếu thay vì không có.
+- [Lần chạy lại 2](.harness-runs/local/operations-v060-retry2/score.json) đạt 1/2, [gộp 16/17](.harness-runs/local/operations-v060-score2/score.json). K34 đạt. K37 s0100 còn thiếu một lỗi, thừa bốn khoảng thiếu và chờ quota 397,904 giây trên 580,248 giây. Chuyển -n 1 cho task cuối.
+- [Lần chạy lại 3](.harness-runs/local/operations-v060-retry3/score.json) đạt 1/1. K37 s0100 đạt sau 24 request trong 555,947 giây. Chỉ có một lần chạy đơn, chưa đủ kết luận giảm concurrency làm tăng điểm.
+
+### Kiểm soát bằng chứng
+
+- [Kết quả cũ](.harness-runs/local/operations-v0471-baseline-combined/score.json) dùng snapshot `f094109c60687775957aa84ffc8a15b63f3919b64c8c184b12e2d1101a622df5`. [Chấm lại](.harness-runs/local/operations-audit-old/score.json) chỉ xác nhận 2 đạt, 11 sai và 4 thiếu bằng chứng bảo toàn nguồn K36–K37. Đã chạy mới đủ 17 task với 0.47.1 kèm observer, SHA-256 `d6e4e0fc72f48db6d13b4228a782aa4f97e9d2526f2feb55f15f3f47ac91daba`. Observer ghi hash cây `/app/files` trước và sau vào `agent/local-files.json`, không cung cấp cho model.
+- Mọi job final có cùng SHA-256 `ca5e1ba2f2607703d7fc273148692526e29ec9ea275af908f0423443eac502c5`. Đã so mã Python và observer với snapshot, kiểm tra tùy chọn model, số lượt và trajectory. Baseline và final dùng cùng manifest ground truth `ed3d7f1b9a390b4796c0722d6ffd06ec8a3fa252d4db8f4273f46a55a54fae5a`, `operations.py` SHA-256 `c2eabbb6ef680c81399bab2b57f127040ff9ac5b873bbe954df94829e7b2d9ea` và `scoring.py` SHA-256 `98f1efcc3245b2932cdf1ad8658998258444ceac578384c1fe7d9e90b310388a`.
+
+### Phân tích baseline mới
+
+- K33 s0100 dùng 14 lần write_outputs để khảo sát và đến lượt cuối mới đọc được PDF scan. s0102 đúng JSON nhưng không sao chép 12 tệp.
+- K34 s0100 và s0106 dùng 33 và 25 lượt view_image nhưng thiếu cả CSV và PDF. s0105 thừa một thư mục rỗng.
+- K35 s0100 thiếu báo cáo và bốn tệp, s0101 thừa ba tệp gia tăng, s0105 sai danh sách từ chối và khôi phục dư.
+- K36 s0101 lặp đọc tài liệu, không tạo báo cáo và thiếu 14 tệp cấu hình.
+- K37 s0100 sai tổng hợp và làm thay đổi /app/files. Lệnh pdftotext thiếu dấu - cuối nên tạo tệp cạnh PDF. s0102 chỉ sai khoảng thiếu.
+
+Bản thử 0.48.0 bật write_outputs sớm cho bài có mẫu JSON kèm cây đích hoặc log nén, kiểm tra thư mục thiếu hoặc rỗng, bổ sung hướng dẫn OCR theo lô, chuyển văn bản ra stdout, kiểm chuỗi cha, hạn chế thư mục rỗng, nhắc ghi ở lượt 4 và 7 và đối soát sau ghi. 123 test harness qua sau sửa, gồm kiểm tra prompt bảo toàn nguồn. Chạy lại riêng 11 task lỗi với snapshot 09948fd31ad1baf077b00d7cd3e9f8557821d93c95f56acf0f0734623c2521fc. Không đổi routing.
+
+[Vòng 0.48.0](.harness-runs/local/operations-v048-failed/score.json) đạt 1/11 trên tập lỗi, chỉ K37 s0102 đạt. K37 s0100 đã giữ nguyên cây tài liệu nhưng còn sai cả bốn trường tổng hợp. K33 s0102 vẫn dùng 14 lượt write_outputs cho việc đọc. K35 s0101 gộp các chuỗi toàn phần nên thừa ba tệp từ chuỗi cũ. K34 s0105 còn hai thư mục rỗng. K36 s0101 ghi được báo cáo nhưng sai phân loại và 5 tệp. Harbor -n 2 mất 34 phút 03 giây, 235 request, 4.120.099 token, 1 lỗi 429, không timeout, 3.839,34 giây agent, 1.510,22 giây chờ quota.
+
+Vòng 0.49.0 chạy riêng 10 task chưa đạt ở -n 2. Snapshot `5660bf730f6746e89e40a1d7e29c944fd178bd78eda514e2b371b70bd1d3f70b` bổ sung `src/personal_harness/tree_index.py`, tích hợp vào MinimalAgent và kiểm thử trong `tests/test_tree_index.py` và `tests/test_agent_runtime.py`. 126 test harness qua. Chỉ mục trong container lưu văn bản, SHA-256, trang OCR và lỗi trích xuất. Quy tắc khôi phục phân biệt kiểm checksum với chọn chuỗi tại thời điểm yêu cầu.
+
+[Vòng 0.49.0](.harness-runs/local/operations-v049-failed/score.json) đạt 3/10 gồm K34 s0105, K35 s0100 và s0101. Harbor mất 26 phút 45 giây ở -n 2, 233 request, 3.625.524 token, không 429 hay timeout, tổng 3.078,56 giây agent và 1.732,05 giây chờ quota. Hash bộ chấm và manifest khớp baseline. Không cộng điểm giữa các phiên bản.
+
+K33 s0100 lập chỉ mục 36 tệp và 83 trang OCR, nhưng agent bị buộc dùng công cụ ghi từ lượt 10 thay vì được xem dấu. K33 s0102 chọn ngày lớn nhất bất kể nhãn, chọn nhầm 10 bản cũ và bỏ sót hai bản. K34 s0100 và s0106 còn thiếu nhiều CSV tra theo từ điển và PDF. K35 s0105 sai quyền, K36 s0101 sai bốn tệp env và danh sách phiếu. K37 s0100 có 20 tệp log chưa trích vào chỉ mục, script bỏ qua tệp tên ghi ngày trước khi đổi múi giờ. Giả thuyết đối chứng là khả năng chọn đúng nhãn ngày và tạo đủ cây tệp phụ thuộc model. Dùng cùng snapshot 0.49.0, K33 s0102, -n 1, 24 lượt, lần lượt --model v-flash, v-swift và v-pro.
+
+| Đối chứng K33 s0102 | Điểm | Giây agent | Request | Token | 429 | Timeout | Giây chờ quota | Tệp thiếu / sai nội dung |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [V Flash](.harness-runs/local/operations-v049-date-v-flash/score.json) | 0 | 569,786 | 24 | 509.786 | 0 | 0 | 370,191 | 4 / 5 |
+| [V Swift](.harness-runs/local/operations-v049-date-v-swift/score.json) | 0 | 280,668 | 15 | 195.676 | 0 | 0 | 155,607 | 1 / 10 |
+| [V Pro](.harness-runs/local/operations-v049-date-v-pro/score.json) | 0 | 466,994 | 24 | 278.663 | 0 | 0 | 357,687 | 1 / 1 |
+
+Cả ba snapshot cùng hash. Mỗi trajectory chỉ dùng model đã chọn. V Flash còn sai JSON. Không đổi routing vì chưa có cải thiện điểm và chỉ đo một lần trên một biến thể. Đối chứng này kiểm tra giả thuyết về nhãn ngày trước khi có select_versions. Không dùng để suy ra thứ hạng model trên 0.60.0 hay tính điểm final.
+
+0.50.0 chạy lại 7 task lỗi, giữ -n 2. Bản này đọc log nén, nhắc chọn ngày theo nhãn, cho phép xem ảnh sau lượt ghi và ghép bảng có đường kẻ theo thứ tự trang vật lý để kiểm tra dấu. 127 test harness qua.
+
+[0.50.0](.harness-runs/local/operations-v050-failed/score.json) đạt 0/7. Harbor mất 21 phút 28 giây, 163 request, 2.749.311 token, không 429 hay timeout. Tổng 2.390,26 giây agent, 1.101,60 giây chờ quota. K33 thiếu bản sao, K34 phân loại sai CSV và PDF, K35 gộp nhiều chuỗi, K36 sai báo cáo và một tệp env, K37 sai bốn trường. Agent thường bỏ qua ảnh ghép.
+
+[0.51.0](.harness-runs/local/operations-v051-failed/score.json) đạt 0/7. Harbor mất 23 phút 41 giây, 136 request, 2.885.752 token, không 429 hay timeout. Tổng 2.650,05 giây agent, 1.319,79 giây chờ quota. Đã đưa ảnh ghép vào ngữ cảnh đầu, thêm save_copies và restore_layers. K33 đúng JSON nhưng chọn sai phiên bản. K34 và K35 gặp lỗi EXDEV khi đổi tên thư mục có sẵn trên OverlayFS. K35 tự khắc phục cây nhưng sai danh sách gói hỏng. K36 sai bốn tệp và phân loại. K37 chỉ sai khoảng thiếu nằm trong giờ bảo trì.
+
+0.52.0 dùng shutil.move thay cho đổi tên trực tiếp, nhận diện thêm yêu cầu lưu bản, chuẩn hóa ngày gắn ngữ cảnh nhãn, đối chiếu SHA-256 với bảng kê và nhắc trừ khoảng miễn bảo trì theo quy định. 133 test harness qua, gồm mô phỏng EXDEV, đường dẫn không an toàn, xác minh hash, TAR lồng thư mục và dấu xóa. Các vòng 0.50–0.52 dùng -n 2, 24 lượt, giữ routing.
+
+[0.52.0](.harness-runs/local/operations-v052-failed/score.json) đạt 1/7, K37 s0100. Harbor mất 23 phút 35 giây, 129 request, 2.888.807 token, không 429 hay timeout. Tổng 2.497,44 giây agent, 1.164,82 giây chờ quota. Lỗi EXDEV không còn ở các lần gọi save_copies. K33 vẫn sao chép theo đường dẫn gốc thay vì chọn phiên bản và đổi tên. K34 bỏ sót nhiều tệp CSV cần tra bảng mã. K35 báo đúng gói hỏng nhưng dùng lệnh shell ghép nhiều chuỗi. K36 thiếu 5 tệp INI.
+
+0.53.0 bổ sung ngữ cảnh từ tài liệu được nêu đích danh, gợi ý liên kết giữa các CSV khác cấu trúc có ít nhất hai cột chung, kiểm tra chuỗi TAR khi agent tự chạy shell và nhắc sao chép toàn bộ cấu hình trước khi chỉnh bản sao. 135 test harness và 38 test local_eval qua. Chạy 6 task chưa đạt ở -n 2, snapshot `571af62e064371c2d85e9ad3998c9b84cffe42abb8b638ded5adf99b98a49ba8`.
+
+[0.53.0](.harness-runs/local/operations-v053-failed/score.json) đạt 2/6, K35 s0105 và K36 s0101. Harbor mất 20 phút 43 giây, 111 request, 2.415.151 token, không 429 hay timeout. Tổng 2.292,43 giây agent, 1.155,14 giây chờ quota. K33 s0100 đúng JSON và 16 hash nhưng lồng hai lần thư mục đích, s0102 đúng cây nhưng truy vấn nhóm trùng từ sai đối tượng. K34 s0100 hết ngân sách gateway khi mới phân loại một phần, s0106 không trích được OCR.
+
+0.54.0 lưu summary riêng cho nhóm trùng, nhắc khi chỉ có một thư mục con trùng tên đích, tăng thời gian chuẩn bị OCR trong ngân sách 600 giây. Chạy riêng 4 ca lỗi K33–K34 với -n 2. Việc lồng thư mục cùng tên có thể hợp lệ ở bài khác, cảnh báo chỉ yêu cầu agent kiểm tra, không tự di chuyển tệp.
+
+[0.54.0](.harness-runs/local/operations-v054-failed/score.json) đạt 0/4. Harbor mất 18 phút 55 giây, 91 request, 2.103.209 token, 1 timeout V Flash, không 429. Tổng 2.164,41 giây agent, 1.129,92 giây chờ quota. K33 sai chọn ngày và đường dẫn, K34 đã OCR được 98 và 81 trang nhưng còn thiếu nhiều tệp.
+
+[0.55.0](.harness-runs/local/operations-v055-versions/score.json) thử công cụ select_versions trong `src/personal_harness/version_selection.py` cho hai ca K33. s0100 run_error khi Windows chặn thay trajectory.json (WinError 5), s0102 đạt 0 vì thiếu ngày chốt và không phân tích được ba ảnh. Trial có điểm dùng 24 request, 361.009 token, 180,796 giây, không 429 hay timeout. Giữ nguyên trial lỗi.
+
+[0.56.0](.harness-runs/local/operations-v056-collections/score.json) đạt 1/4, K33 s0100. Đã bổ sung đọc phụ lục, phóng to ảnh nhỏ, `src/personal_harness/tree_classification.py` và retry ngắn riêng với lỗi Windows 5/32 ở `src/personal_harness/trajectory.py`. Harbor -n 2 mất 18 phút 14 giây, 85 request, 2.099.393 token, 1 lỗi 429, không timeout, 2.024,05 giây agent gồm 1.116,50 giây chờ quota. K33 s0102 sai hai bản do loại nhầm nguồn. K34 tiếp tục thiếu tệp và một script sắp xếp ngày bằng dấu trừ trên chuỗi.
+
+0.57.0 kiểm tra đường dẫn loại trừ, bổ sung bảng chữ và dòng tra cứu ứng viên cho phân loại trực tiếp, điều chỉnh kích thước ảnh ghép theo số hàng. 138 test harness qua. Chạy riêng ba ca lỗi bằng -n 2. Không gộp điểm các bản thử.
+
+[0.57.0](.harness-runs/local/operations-v057-collections/score.json) đạt 1/3, K33 s0102. Harbor -n 2 mất 18 phút 38 giây, 70 request, 1.956.530 token, 1 timeout V Pro, không 429. Tổng 1.662,84 giây agent gồm 704,60 giây chờ quota. K34 s0100 sai ở CSV và bảng ảnh, s0106 thiếu tám tệp.
+
+0.58.0 thêm tính khoảng hiệu lực theo ánh xạ cột do model cung cấp và đọc hình học cột đánh dấu trong `src/personal_harness/table_marks.py`. Chạy riêng K34 s0100 và s0106 ở -n 2. 140 test harness qua. Nhận diện dấu chỉ hỗ trợ một số dạng bảng kẻ ô, vẫn cần đọc ảnh đối chiếu khi không đủ bằng chứng.
+
+[0.58.0](.harness-runs/local/operations-v058-labels/score.json) đạt 0/2. Hai lượt đầu đều bị cắt ở 8.192 token. s0100 ghi nhãn theo đường dẫn tuyệt đối nhưng hàm chỉ tra tên ngắn và đường dẫn tương đối. s0106 chỉ ghi nhãn theo bảng tra. Harbor mất 9 phút 59 giây, 38 request, 1.126.210 token, không 429 hay timeout. Tổng 1.160,85 giây agent và 593,53 giây chờ quota.
+
+[0.59.0](.harness-runs/local/operations-v059-labels/score.json) đạt 1/2. Công cụ nhận cả đường dẫn tuyệt đối, bổ sung bằng chứng OCR cho ảnh không có ô đánh dấu, dùng chế độ thực thi khi ghi nhãn. Giữ nguyên quy tắc chọn model. K34 s0106 đạt sau 3 request. K34 s0100 thiếu hai tệp. Harbor mất 2 phút 03 giây ở -n 2, 7 request, 155.352 token, không 429 hay timeout. Tổng 166,93 giây agent và 13,38 giây chờ quota. 140 test harness qua. Snapshot `acc37b8c650d92017d656fe3da6456aaf879ff77595a633c85e02c5abbd20933`.
+
+[Retry 0.59.0 s0100](.harness-runs/local/operations-v059-labels-retry/score.json) ở -n 1 vẫn đạt 0, 24 request, 896.764 token, 555,78 giây agent, không 429 hay timeout. Agent nhầm độ dài dãy số và nhãn mã số thuế.
+
+[0.60.0 K34 s0100 và s0106](.harness-runs/local/operations-v060-labels/score.json) đạt 2/2, 12 request, 337.027 token trong 3 phút 49 giây ở -n 2. Bổ sung độ dài toàn dãy và đọc hàng không có ô chọn. 141 test harness qua. Giữ nguyên snapshot `ca5e1ba2f2607703d7fc273148692526e29ec9ea275af908f0423443eac502c5` cho 15 task còn lại.
+
+### Phạm vi kiểm thử và tái lập
+
+- Host dùng `local_eval/operations.py`, `scoring.py`, `track2`, `local_observer.py`, `test_operations.py`, `test_cli.py` và `local_eval/README.md`. Fixture gồm đầu ra đúng, sai, thiếu, tương đương theo đề, sai kiểu, sai cây, thiếu tham chiếu và thay đổi nguồn. Đối chiếu JSON và cây kết quả tại `<trial_dir>/artifacts/app/output` với bằng chứng trong `<trial_dir>/agent`, gồm `trajectory.json`. Các quy tắc chấm và ground truth chỉ ở host.
+- Harness dùng `src/personal_harness/{minimal_harness,tool_runtime,tree_index,version_selection,tree_classification,table_marks,trajectory}.py`. Cập nhật `README.md`, `EXPERIMENT.md`, `tests/test_agent_runtime.py` và `tests/test_tree_index.py`. Giữ thay đổi có sẵn trong workspace.
+- Đã chạy 141 test harness và 38 test local, tất cả qua. Hồi quy gồm nhận diện yêu cầu ghi, đối soát JSON và thư mục, sao chép trên OverlayFS, TAR và dấu xóa, OCR, đọc ô đánh dấu, chọn phiên bản và retry khi Windows khóa trajectory. Harbor trong nhóm đã kiểm tra cả đường ghi log và gọi công cụ. Không chạy Harbor ngoài nhóm vì không xác định thêm rủi ro cụ thể cần container khác. Chưa đo độ ổn định trên đề ngoài nhóm, bảng không kẻ ô hay thư mục rỗng hợp lệ có thể cần model đối chiếu thêm. Hash trước và sau chỉ chứng minh trạng thái hai thời điểm.
+- Cấu hình mặc định của `track2 local` dùng V Swift ban đầu, V Pro bổ trợ, V Flash theo chính sách hiện có, 24 lượt, giới hạn 600 giây mỗi task. Giữ timeout từng request và backoff theo ngân sách. Không ghi đè model ở baseline và final. Mỗi trial có container và thư mục riêng.
+
+Chạy trong PowerShell từ gốc repo có Python 3.12, Docker và gateway đã cấu hình. Dùng tên mới để giữ nguyên lịch sử. Đoạn đầu chấm lại artifact hiện có. Đoạn sau minh họa chạy mới với các snapshot đã lưu. Kết quả model có thể thay đổi.
+
+```powershell
+$py = 'kit/.venv/Scripts/python.exe'
+$env:PYTHONPATH = "$PWD/src"
+$env:PYTHONUTF8 = '1'
+$env:LITELLM_LOCAL_MODEL_COST_MAP = 'True'
+$root = '.harness-runs/local'
+$tag = Get-Date -Format 'yyyyMMdd-HHmmss'
+$rows = (Get-Content PUBLIC_TASKS.md -Encoding UTF8)[124..128] -join ' '
+$ids = [regex]::Matches($rows, 'kit/tasks/public/([^/]+)/instruction.md') | ForEach-Object { $_.Groups[1].Value }
+if ($ids.Count -ne 17) { throw 'Kiểm tra lại vị trí K33–K37 trong PUBLIC_TASKS.md' }
+$pick = foreach ($id in $ids) { '--task'; $id }
+& $py -B -m unittest discover -s local_eval
+& $py -B -m unittest discover -s tests
+$jobs = foreach ($part in @('labels','rest','retry1','retry2','retry3')) {
+    '--job'; "$root/operations-v060-$part/jobs/public"
+}
+& $py -B local_eval/track2 local score @pick --job "$root/operations-audit-baseline/jobs/public" --name "audit-$tag"
+& $py -B local_eval/track2 local score @pick --latest-completed @jobs --name "merged-$tag"
+
+$old = "$root/operations-v0471-baseline/agent-src/personal_harness"
+$src = "$root/operations-v060-labels/agent-src/personal_harness"
+& $py -B local_eval/track2 local run @pick -n 2 --agent-source $old --name "baseline-$tag"
+& $py -B local_eval/track2 local run @pick -n 2 --agent-source $src --name "run-$tag"
+$report = Get-Content "$root/run-$tag/score.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$todo = foreach ($t in $report.tasks) { if ($t.score -ne 1) { '--task'; $t.task } }
+if ($todo) {
+    & $py -B local_eval/track2 local run @todo -n 2 --agent-source $src --name "retry-$tag"
+    & $py -B local_eval/track2 local score @pick --latest-completed --job "$root/run-$tag/jobs/public" --job "$root/retry-$tag/jobs/public" --name "combined-$tag"
+}
+foreach ($model in 'v-flash','v-swift','v-pro') {
+    & $py -B local_eval/track2 local run --task d3.don-thu-muc-chung.s0102 -n 1 --model $model --agent-source "$root/operations-v049-failed/agent-src/personal_harness" --name "date-$model-$tag"
+}
 ## 2026-12-28 · K13 · Xét báo giá nhà cung cấp qua desktop ảo
 
 K13 tăng từ **0/2 (0%)** lên **2/2 (100%)**. Cả hai task đạt 1 trong job `k13-v210-evaluation` trên harness 0.210.0, snapshot `bb9a26b7daf0b7ca8916245a669c90bf5eca3ec2667477b398bec05320a256a1`, `-n 1`, `max_turns=48`, `desktop_trace_frames=true` và cấu hình gateway mặc định. Mỗi trial lưu đúng một thư, một sự kiện gửi tương ứng và báo cáo JSON. [Điểm baseline](.harness-runs/local/k13-v208-baseline-combined/score.json) · [Điểm cuối](.harness-runs/local/k13-v210-evaluation/score.json)

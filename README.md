@@ -21,7 +21,14 @@ Harness cá nhân cho VNPT AI Hackathon 2026 Track 2. `MinimalAgent` đọc dữ
 | `record_rules` | Ghi quy tắc tính cho từng khóa JSON khi đề liệt kê rõ các khóa. |
 | `build_json` | Chạy script Python do model viết và lưu biến `result` vào tệp JSON theo đề. Kiểm tra các khóa được khai báo rõ trước khi ghi. |
 | `write_outputs` | Chạy script ghi các tệp đích và kiểm tra ngay trong container khi bài xử lý tệp cần chuyển từ khảo sát sang ghi kết quả. |
+| `select_versions` | Chọn phiên bản theo nhóm, nhãn ngày và mốc thời gian do model xác định từ đề. |
+| `classify_tree` | Kết hợp nhãn đọc từ ảnh với dữ liệu tra cứu để phân loại tệp và ghi báo cáo cùng các bản sao. |
+| `save_copies` | Sao chép theo danh sách đường dẫn, ghi báo cáo và đối chiếu nội dung bằng SHA-256. |
+| `restore_layers` | Dựng cây đích theo thứ tự bản sao toàn phần và các bản gia tăng, xử lý dấu xóa. |
+| `summarize_logs` | Tổng hợp nhật ký ISO, JSON Lines, ngoặc vuông và khóa–giá trị. Model cung cấp múi giờ, ánh xạ, thời điểm bàn giao, mức độ, ngoại lệ, lịch miễn trừ và các trường báo cáo. |
 | `run_shell` | Chạy lệnh và script trong container. Kết quả trả mã thoát, thời lượng và mẫu đầu ra có giới hạn kích thước. |
+
+Với bài xử lý nhiều tệp, agent có thể lập chỉ mục tạm trong container và bật công cụ phù hợp với yêu cầu đầu ra. Khi chạy thử bằng [track2 local](local_eval/README.md), CLI mặc định truyền `max_turns=24` và dùng V Pro bổ trợ. Giới hạn 600 giây vẫn áp dụng cho mỗi task.
 
 Các công cụ đọc tệp trong `/app` hoặc `/tmp` của container. PDF dùng Poppler và `view_image` dùng ImageMagick. Khi thiếu `openpyxl` hoặc Tesseract, công cụ tương ứng thử cài trong container nếu môi trường cho phép. `run_shell` và `build_json` dùng lại bản `openpyxl` do `read_table` đã cài.
 

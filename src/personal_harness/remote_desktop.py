@@ -549,7 +549,7 @@ def compose_form_anchor(labels):
 
 def capture_frame(opener, origin, headers, language, region, timeout=8, *, max_labels=72, compose_fields=False):
     png = fetch_screen(opener, origin, headers, timeout)
-    path = Path(tempfile.mkdtemp(prefix='vnpt-remote-screen-', dir='/tmp')) / 'screen.png'
+    path = Path(tempfile.mkdtemp(prefix='vnpt-remote-screen-', dir='/tmp' if os.path.isdir('/tmp') else None)) / 'screen.png'
     path.write_bytes(png)
     try:
         view = screen_image(path, region=region, coordinates=False, labels=True,
@@ -654,7 +654,7 @@ def browser_location(frame, *, verify=True, deadline=None):
 def visible_task_browser(png, deadline):
     if len(png) < 24:
         return False
-    with tempfile.TemporaryDirectory(prefix='vnpt-browser-check-', dir='/tmp') as directory:
+    with tempfile.TemporaryDirectory(prefix='vnpt-browser-check-', dir='/tmp' if os.path.isdir('/tmp') else None) as directory:
         path = Path(directory) / 'screen.png'
         path.write_bytes(png)
         frame = {'size': unpack('!II', png[16:24]), 'path': path}
@@ -722,7 +722,7 @@ def find_screen_labels(png, text, language, search_region, deadline, *, link_onl
     if not converter:
         return []
 
-    with tempfile.TemporaryDirectory(prefix='vnpt-label-search-', dir='/tmp') as directory:
+    with tempfile.TemporaryDirectory(prefix='vnpt-label-search-', dir='/tmp' if os.path.isdir('/tmp') else None) as directory:
         crop = Path(directory) / 'labels.png'
         execute([converter, 'png:-', '-crop', f'{clip_width}x{clip_height}+{x}+{y}', '+repage',
                  '-resize', '200%', str(crop)], timeout=2, stdin=png)

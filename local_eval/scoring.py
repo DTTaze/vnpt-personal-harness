@@ -4,10 +4,12 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 import hashlib
+import re
 from pathlib import Path
 
 import desktop
 import documents
+import operations
 import payments
 import spreadsheets
 import web
@@ -107,6 +109,9 @@ class Reference:
     attendance_sha256: str | None = None
     document_output: dict | None = None
     document_source_sha256: str | None = None
+    operation_answer: dict | None = None
+    operation_tree: dict | None = None
+    operation_sources: dict | None = None
     source_root: Path = SOURCE_FILES
     web_source_workbook_sha256: str | None = None
     tender_package: dict | None = None
@@ -181,6 +186,31 @@ def load_reference(root, checksums, task, trial):
 
     verify(artifacts_path(trial, Path('manifest.json')))
     manifest = manifest_for(trial)
+    if task in operations.TASKS:
+        if not collected(manifest, operations.OUTPUT):
+            raise ValueError('Manifest tham chiếu không xác nhận đã thu /app/output.')
+        output_dir = artifacts_path(trial, operations.OUTPUT)
+        prefix = output_dir.relative_to(root).as_posix() + '/'
+        expected_files = {name.removeprefix(prefix): digest for name, digest in checksums.items()
+                          if name.startswith(prefix)}
+        if not expected_files or operations.tree_hashes(output_dir) != expected_files:
+            raise ValueError('Cây đầu ra tham chiếu thiếu, thừa hoặc sai checksum.')
+        answer_file = artifacts_path(trial, operations.ANSWER)
+        expected_answer = operations.read_answer(answer_file, task)
+        expected_tree = operations.read_output_tree(output_dir, task)
+        sources = {}
+        for rel_dir in operations.source_trees(task):
+            if not collected(manifest, rel_dir):
+                raise ValueError(f'Manifest tham chiếu không xác nhận đã thu /{rel_dir.as_posix()}.')
+            src_dir = artifacts_path(trial, rel_dir)
+            prefix = src_dir.relative_to(root).as_posix() + '/'
+            expected_hashes = {name.removeprefix(prefix): digest for name, digest in checksums.items()
+                               if name.startswith(prefix)}
+            if not expected_hashes or operations.tree_hashes(src_dir) != expected_hashes:
+                raise ValueError(f'Snapshot /{rel_dir.as_posix()} tham chiếu thiếu hoặc có tệp sai checksum.')
+            sources[rel_dir] = expected_hashes
+        return Reference(checksum, None, None, None,
+                         operation_answer=expected_answer, operation_tree=expected_tree, operation_sources=sources)
     if task in web.TASKS:
         if not collected(manifest, STATE, state_service(task)) or not collected(manifest, ANSWER.parent):
             raise ValueError('Manifest tham chiếu thiếu xác nhận thu báo cáo hoặc trạng thái ứng dụng web.')
@@ -375,6 +405,30 @@ def compare_tree(trial, relative, expected):
     return {'files': files} if files else {}
 
 
+def compare_policy_files(path):
+    try:
+        evidence = load_json(path)
+        if not isinstance(evidence, dict) or not all(
+            isinstance(evidence.get(key), str) and re.fullmatch('[0-9a-f]{64}', evidence[key])
+            for key in ('before', 'after')
+        ):
+            raise ValueError
+    except BAD_DATA as error:
+        raise SnapshotError('Thiếu SHA-256 trước hoặc sau của /app/files.') from error
+    return {} if evidence['before'] == evidence['after'] else {'changed': '/app/files'}
+
+
+def compare_operation_sources(trial, sources):
+    differences = {}
+    for rel_dir, expected_hashes in sources.items():
+        actual = operations.tree_hashes(artifacts_path(trial, rel_dir))
+        files = sorted(name for name in actual.keys() | expected_hashes.keys()
+                       if actual.get(name) != expected_hashes.get(name))
+        if files:
+            differences[rel_dir.as_posix()] = files
+    return {'files': differences} if differences else {}
+
+
 def compare_actions(path):
     return {} if payments.desktop_actions(path) else {'detail': 'Nhật ký desktop thiếu thao tác thành công.'}
 
@@ -454,6 +508,22 @@ def grade_trial(task, reference, trial):
         source = documents.source_path(task)
         checks.append(grade_check('unchanged_source_pdf', collected(manifest, source.parent),
                                   lambda: compare_source_file(trial, source, reference.document_source_sha256)))
+    if reference.operation_answer is not None:
+        checks.append(grade_check('answer_json', collected(manifest, operations.OUTPUT),
+                                  lambda: operations.compare_answer(artifacts_path(trial, operations.ANSWER), task,
+                                                                    reference.operation_answer)))
+    if reference.operation_tree is not None:
+        checks.append(grade_check('output_tree', collected(manifest, operations.OUTPUT),
+                                  lambda: operations.compare_output_tree(artifacts_path(trial, operations.OUTPUT), task,
+                                                                         reference.operation_tree)))
+    if operations.TASKS.get(task) in (operations.CONFIG_CHANGE, operations.LOG_ANALYSIS):
+        evidence = trial / 'agent/local-files.json'
+        checks.append(grade_check('unchanged_policy_files', evidence.is_file() and not evidence.is_symlink(),
+                                  lambda: compare_policy_files(evidence)))
+    if reference.operation_sources is not None:
+        checks.append(grade_check('unchanged_source_files',
+                                  all(collected(manifest, rel_dir) for rel_dir in reference.operation_sources),
+                                  lambda: compare_operation_sources(trial, reference.operation_sources)))
     if needs_desktop_actions(task):
         checks.append(grade_check('desktop_actions', collected(manifest, payments.ACTION_LOG, 'desktop'),
                                   lambda: compare_actions(artifacts_path(trial, payments.ACTION_LOG))))
@@ -513,6 +583,7 @@ def score_jobs(jobs, ground_truth, tasks, *, latest_completed=False):
         'desktop_rules_sha256': sha256(Path(desktop.__file__)),
         'spreadsheet_rules_sha256': sha256(Path(spreadsheets.__file__)),
         'document_rules_sha256': sha256(Path(documents.__file__)),
+        'operations_rules_sha256': sha256(Path(operations.__file__)),
         'x11_rules_sha256': sha256(Path(x11.__file__)),
         'web_rules_sha256': sha256(Path(web.__file__)),
         'ground_truth_manifest_sha256': manifest_hash,

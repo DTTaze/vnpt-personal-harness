@@ -1,5 +1,7 @@
 import asyncio
+import base64
 import json
+import re
 import shlex
 import sys
 import tempfile
@@ -12,6 +14,7 @@ import httpx
 from harbor.models.agent.context import AgentContext
 from openai import APITimeoutError, RateLimitError
 
+from personal_harness.container_reader import exec_in_container
 from personal_harness.desktop_progress import (
     decision_panel, invalid_decision_control, rejected_document_marks, required_document_field, uses_decision_panel,
 )
@@ -26,12 +29,60 @@ from personal_harness.minimal_harness import (MinimalAgent, align_wall_deadline,
                                               watch_wall_deadline, web_ocr_visual_source)
 from personal_harness.tool_runtime import (BUILD_JSON, CHECK_OUTPUTS, JSON_OUTPUT_CHECK, RECONCILIATION_FACTS, UPDATE_WEB_STATE,
                                            document_package_catalog, json_output_requirements,
-                                           json_tool_for, output_paths, package_output_path, package_report_code_fields,
+                                           json_tool_for, output_directories, output_paths, package_output_path, package_report_code_fields,
                                            run_shell, run_tool)
-from personal_harness.trajectory import record_usage, redact_secrets
+from personal_harness.trajectory import record_usage, redact_secrets, write_trajectory
 
 
 class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    def test_trajectory_retries_a_transient_windows_sharing_error(self):
+        path = MagicMock()
+        replace = path.with_suffix.return_value.replace
+        locked = PermissionError("busy")
+        locked.winerror = 5
+        replace.side_effect = [locked, None]
+        with patch("personal_harness.trajectory.time.sleep") as sleep:
+            write_trajectory(path, {"steps": []}, AgentContext(), "secret")
+        self.assertEqual(replace.call_count, 2)
+        sleep.assert_called_once_with(0.01)
+        replace.side_effect = PermissionError("unrelated")
+        with self.assertRaises(PermissionError):
+            write_trajectory(path, {"steps": []}, AgentContext(), "secret")
+    def test_tree_destinations_and_nested_json_examples(self):
+        report = "/app/output/summary.json"
+        prompt = (
+            "Ghi `/app/output/archive/<relative path>/...`, `/app/output/archive/` "
+            "và `/app/output/export/`.\n\n"
+            f"Ghi `{report}`\n\n"
+            '```json\n{"rows":[{"kind":["a" | "b", ...]}, ...], "ids":{"x...": <number>, ...}}\n```'
+        )
+        self.assertEqual(output_paths(prompt), [report])
+        self.assertEqual(output_directories(prompt), ["/app/output/archive/", "/app/output/export/"])
+        self.assertEqual(output_directories("`/app/output/../bad/` `/app/output/`"), [])
+        self.assertEqual(json_output_requirements(prompt, [report]), {})
+        self.assertEqual(json_output_requirements(prompt, [report], allow_examples=True),
+                         {report: ("rows", "ids")})
+
+    def test_saved_json_alone_does_not_confirm_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "export"
+            report = Path(tmp) / "summary.json"
+            report.write_text('{"count": 1}', encoding="utf-8")
+            args = ["check", json.dumps({str(report): ["count"]}), str(report), str(folder) + "/"]
+            for status in ("missing_directory", "empty_directory", "ok"):
+                if status == "empty_directory":
+                    folder.mkdir()
+                if status == "ok":
+                    (folder / "record").write_bytes(b"data")
+                with patch.object(sys, "argv", args), patch("builtins.print") as printed:
+                    exec(CHECK_OUTPUTS, {})
+                self.assertEqual([r["status"] for r in json.loads(printed.call_args.args[0])], ["ok", status])
+            nested = folder / folder.name
+            nested.mkdir()
+            (folder / "record").rename(nested / "record")
+            with patch.object(sys, "argv", args), patch("builtins.print") as printed:
+                exec(CHECK_OUTPUTS, {})
+            self.assertEqual(json.loads(printed.call_args.args[0])[1]["status"], "possible_repeated_directory")
     async def test_web_reconciliation_waits_for_a_checked_report_before_writing(self):
         environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
             return_code=0, stdout='done', stderr='')))
@@ -798,6 +849,47 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         result = await run_shell(environment, {'command': 'probe'})
         self.assertEqual(result['error'], 'timeout')
         self.assertIn('kiểm tra trạng thái', result['message'])
+
+    async def test_exec_in_container_chunks_long_commands_on_winerror_206(self):
+        ok = SimpleNamespace(return_code=0, stdout='ok', stderr='')
+        direct_env = SimpleNamespace(exec=AsyncMock(return_value=ok))
+        self.assertIs(await exec_in_container(direct_env, 'echo hi', 10), ok)
+        direct_env.exec.assert_awaited_once_with('echo hi', timeout_sec=10)
+
+        long_cmd = 'echo "' + ('tiếng Việt ' * 3650) + '"'
+        self.assertGreater(len(long_cmd), 40_000)
+        too_long = FileNotFoundError('The filename or extension is too long')
+        too_long.winerror = 206
+        calls = []
+        staged = {}
+
+        async def fake_exec(cmd, timeout_sec=None):
+            calls.append((cmd, timeout_sec))
+            if len(calls) == 1:
+                raise too_long
+            match = re.fullmatch(r"printf '%s' '([A-Za-z0-9+/=]+)' (>>?) (/tmp/\.vnpt-cmd-[0-9a-f]+\.b64)", cmd)
+            if match:
+                chunk, op, path = match.groups()
+                self.assertLessEqual(len(chunk), 16_000)
+                staged[path] = chunk if op == '>' else staged[path] + chunk
+                return ok
+            return ok
+
+        chunk_env = SimpleNamespace(exec=AsyncMock(side_effect=fake_exec))
+        result = await exec_in_container(chunk_env, long_cmd, 45)
+        self.assertIs(result, ok)
+        self.assertEqual(len(staged), 1)
+        staging_path, b64_payload = next(iter(staged.items()))
+        self.assertEqual(base64.b64decode(b64_payload).decode('utf-8'), long_cmd)
+        self.assertIn(f'base64 -d {staging_path} > "$s"', calls[-1][0])
+        self.assertIn('bash "$s"', calls[-1][0])
+        self.assertEqual(calls[-1][1], 45)
+
+        timeout_env = SimpleNamespace(exec=AsyncMock(side_effect=[
+            too_long, ok, ok, ok, ok, RuntimeError('Command timed out after 45 seconds'), ok,
+        ]))
+        with self.assertRaises(TimeoutError):
+            await exec_in_container(timeout_env, long_cmd, 45)
 
     async def test_large_shell_result_preserves_samples_and_error(self):
         stdout = "head" + "x" * 10_000 + "tail"
@@ -2406,6 +2498,66 @@ Ghi báo cáo `{report}`:
         self.assertEqual(requests.await_args.kwargs["extra_body"], {"chat_template_kwargs": {"enable_thinking": True}})
         self.assertEqual(requests.await_args.kwargs["max_tokens"], 8192)
         self.assertTrue(trace["extra"]["run_metadata"]["enable_thinking"])
+
+    async def test_report_with_missing_tree_forces_one_writer_in_reserve(self):
+        folder = "/app/output/archive/"
+        report = "/app/output/result.json"
+        check = SimpleNamespace(return_code=0, stdout=json.dumps([
+            {"path": report, "status": "ok"}, {"path": folder, "status": "missing_directory"},
+        ]))
+        requests, _ = await self.run_agent(
+            [self.response()], SimpleNamespace(exec=AsyncMock(return_value=check)), turns=1,
+            instruction=f"Xuất vào `{folder}` và ghi `{report}`.",
+        )
+        kwargs = requests.await_args.kwargs
+        self.assertEqual(kwargs["tool_choice"]["function"]["name"], "write_outputs")
+        self.assertEqual([t["function"]["name"] for t in kwargs["tools"]].count("write_outputs"), 1)
+        self.assertIn(folder, kwargs["messages"][0]["content"])
+        prompt = " ".join(message["content"] for message in kwargs["messages"])
+        self.assertIn("pdftotext -layout input.pdf -", prompt)
+        self.assertIn("GHI vào /app/output", prompt)
+
+    async def test_indexed_sources_reach_model_and_trace(self):
+        check = SimpleNamespace(return_code=0, stdout='[]')
+        with patch("personal_harness.minimal_harness.prepare_tree",
+                   return_value={"index": "/tmp/table.json"}) as prepare:
+            requests, trace = await self.run_agent(
+                [self.response()], SimpleNamespace(exec=AsyncMock(return_value=check)), turns=1,
+                instruction="Đọc `/app/source/`, ghi `/app/output/data/` và `/app/output/result.json`.",
+            )
+        self.assertEqual(prepare.await_args.args[1], ["/app/source"])
+        self.assertEqual(trace["steps"][1]["extra"]["inventory"]["index"], "/tmp/table.json")
+        kwargs = requests.await_args.kwargs
+        self.assertIn("/tmp/table.json", kwargs["messages"][1]["content"])
+        self.assertEqual({t["function"]["name"] for t in kwargs["tools"]},
+                         {"run_shell", "view_image", "write_outputs"})
+
+    async def test_copy_workflow_requests_a_structured_plan(self):
+        check = SimpleNamespace(return_code=0, stdout='[{"path":"/app/output/data/","status":"missing_directory"}]')
+        with patch("personal_harness.minimal_harness.prepare_tree", return_value={"index": "/tmp/data.json"}):
+            requests, _ = await self.run_agent(
+                [self.response()], SimpleNamespace(exec=AsyncMock(return_value=check)), turns=1,
+                instruction="Sao chép từ `/app/source/` vào `/app/output/data/`, ghi `/app/output/result.json`.",
+            )
+        kwargs = requests.await_args.kwargs
+        self.assertEqual(kwargs["tool_choice"]["function"]["name"], "save_copies")
+        self.assertIn("save_copies", [t["function"]["name"] for t in kwargs["tools"]])
+
+    async def test_contact_sheet_keeps_index_and_source_mapping(self):
+        sheet = {"path": "/tmp/board.png", "top_to_bottom": [["/app/files/a.pdf", 3]]}
+        picture = {"ok": True, "path": sheet["path"], "image_base64": "QUJD", "media_type": "image/png"}
+        check = SimpleNamespace(return_code=0, stdout='[]')
+        with patch("personal_harness.minimal_harness.prepare_tree",
+                   return_value={"index": "/tmp/index.json", "sheets": [sheet]}), patch(
+                "personal_harness.minimal_harness.run_tool", return_value=({"path": sheet["path"]}, picture)):
+            requests, trace = await self.run_agent(
+                [self.response()], SimpleNamespace(exec=AsyncMock(return_value=check)), turns=1,
+                instruction="Đọc `/app/files/`, ghi `/app/output/data/` và `/app/output/result.json`.",
+            )
+        messages = requests.await_args.kwargs["messages"]
+        self.assertIn("/tmp/index.json", messages[1]["content"])
+        self.assertIn("/app/files/a.pdf", messages[2]["content"][0]["text"])
+        self.assertNotIn("QUJD", json.dumps(trace))
 
     async def test_workbook_sources_and_saved_writer_are_available_before_first_model_request(self):
         output = '/app/output/result.xlsx'

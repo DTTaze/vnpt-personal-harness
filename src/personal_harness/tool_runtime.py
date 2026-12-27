@@ -861,7 +861,14 @@ for name in sys.argv[2:]:
     record = {'path': name, 'status': 'ok'}
     shape = requirements.get(name, [])
     try:
-        if isinstance(shape, dict) and ('allowed_filenames' in shape or shape.get('unique_contents')):
+        if name.endswith('/'):
+            if path.is_symlink() or not path.is_dir():
+                record['status'] = 'missing_directory'
+            elif not any(path.iterdir()):
+                record['status'] = 'empty_directory'
+            elif (path / path.name).is_dir() and all(item.name == path.name for item in path.iterdir()):
+                record['status'] = 'possible_repeated_directory'
+        elif isinstance(shape, dict) and ('allowed_filenames' in shape or shape.get('unique_contents')):
             if path.exists() and not path.is_dir():
                 record['status'] = 'invalid_directory'
             elif path.is_dir():
@@ -1706,6 +1713,19 @@ def output_paths(instruction):
     return list(dict.fromkeys(files))
 
 
+def output_directories(instruction):
+    """Only explicit, quoted destinations, including relative path templates."""
+    directories = []
+    for name in re.findall(r"`(/app/output/[^`\r\n]+)`", instruction):
+        prefix, marker, _ = name.partition("/<")
+        if not marker and not prefix.endswith("/"):
+            continue
+        path = PurePosixPath(prefix)
+        if len(path.parts) > 3 and ".." not in path.parts and not re.search(r"[<>*?{}\[\]\\\x00]", prefix):
+            directories.append(str(path) + "/")
+    return list(dict.fromkeys(directories))
+
+
 def package_output_path(instruction):
     paths = {str(PurePosixPath(match[1])) for match in PACKAGE_PATH.finditer(instruction)
              if not set(PurePosixPath(match[1]).parts) & {'..', '.'}}
@@ -1792,7 +1812,7 @@ def dynamic_record_requirement(schema, template):
     return candidates[0] if len(candidates) == 1 else None
 
 
-def json_output_requirements(instruction, outputs, *, dynamic_maps=False):
+def json_output_requirements(instruction, outputs, *, allow_examples=False, dynamic_maps=False):
     """Recognize an explicit key list or an adjacent fenced JSON template."""
     requirements = {}
     for paragraph in re.split(r"\r?\n\s*\r?\n", instruction):
@@ -1807,10 +1827,18 @@ def json_output_requirements(instruction, outputs, *, dynamic_maps=False):
             continue
         def json_token(token):
             if token['ellipsis']:
+                if not (allow_examples or dynamic_maps) and output_directories(instruction):
+                    return token[0]
                 return ''
             return 'null' if token['choices'] or token['value'].startswith('<') else token['value']
 
         template = JSON_TEMPLATE_TOKEN.sub(json_token, match[1])
+        if allow_examples:
+            # Ignore collection continuation and alternative string values outside quoted text.
+            template = re.sub(
+                r'"(?:\\.|[^"\\])*"|,\s*\.\.\.(?=\s*[\]}])|\|\s*"(?:\\.|[^"\\])*"',
+                lambda m: m[0] if m[0].startswith('"') else "", template,
+            )
         try:
             schema = json.loads(template)
         except ValueError:

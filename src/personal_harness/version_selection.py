@@ -1,0 +1,97 @@
+"""A model-configured operation over an indexed collection of dated documents."""
+
+
+def version_tool(folder, keys):
+    fields = {
+        "root": "Thư mục nguồn tuyệt đối chứa các bản, không chứa quy định.",
+        "group_regex": "Regex Python lấy mã nhóm trong văn bản, ví dụ ABC-\\d+, không dùng tên tệp.",
+        "date_label": "Nhãn đứng ngay trước ngày cần so sánh, không gồm giá trị ngày.",
+        "template": "Đường dẫn tương đối, dùng {group}, {category}, {ext} (đã có chấm), {name} (tên gốc).",
+        "duplicates_key": "Khóa báo cáo liệt kê nhóm đường dẫn tương đối giống byte, chuỗi rỗng nếu không cần.",
+    }
+    props = {name: {"type": "string", "description": desc} for name, desc in fields.items()}
+    props.update({
+        "categories": {"type": "object", "description": "Ánh xạ cụm từ nguyên văn trong tài liệu sang mã loại đích."},
+        "cutoffs": {"type": "object", "description": "Ánh xạ mã nhóm có ngày chốt sang YYYY-MM-DD, {} nếu không có."},
+        "exclude_phrases": {"type": "array", "items": {"type": "string"},
+                            "description": "Các cụm từ đủ để loại bản không hợp lệ. Không loại theo từ đơn mơ hồ."},
+        "omit": {"type": "array", "items": {"type": "string"}, "uniqueItems": True,
+                 "description": "Mặc định []. Chỉ liệt kê ngoại lệ có bằng chứng trực tiếp khác quy tắc chữ. "
+                 "Không liệt kê bản cũ hoặc trùng vì công cụ tự chọn phiên bản, không đoán tên tệp."},
+        "report": {"type": "object", "description": f"Báo cáo theo khóa {list(keys)}, công cụ điền duplicates_key."},
+    })
+    return {"type": "function", "function": {
+        "name": "select_versions",
+        "description": f"Chọn bản hợp lệ mới nhất từng nhóm và loại theo ngày có nhãn, sao chép vào {folder} "
+                       "và ghi báo cáo. Áp bộ quy tắc trên toàn bộ nguồn, không liệt kê tay từng bản sao.",
+        "parameters": {"type": "object", "properties": props, "required": list(props)},
+    }}
+
+
+VERSION_PROGRAM = r'''
+import re, unicodedata, difflib
+from datetime import date
+
+
+def fold(value):
+    text = unicodedata.normalize('NFD', value.casefold().replace('đ', 'd'))
+    return ' '.join(''.join(c for c in text if not unicodedata.combining(c)).split())
+
+
+def similarity(label, text):
+    label = fold(label)
+    if label in text:
+        return 1.0
+    words = text.split()
+    n = len(label.split())
+    return max((difflib.SequenceMatcher(None, label, ' '.join(words[i:i+n])).ratio()
+                for i in range(len(words))), default=0)
+
+
+def select_versions(plan, source_data):
+    root = Path(plan['root'])
+    pattern = re.compile(plan['group_regex'], re.I)
+    groups, hashes, skipped = {}, {}, []
+    omit = {str(Path(name)) for name in plan['omit']}
+    valid = {str(Path(name).relative_to(root)) for name in source_data if Path(name).is_relative_to(root)}
+    unknown = omit - valid - source_data.keys()
+    if unknown:
+        raise ValueError('Unknown exclusions, verify evidence or use []: ' + repr(sorted(unknown)[:4]))
+    for name, item in source_data.items():
+        path = Path(name)
+        if not path.is_relative_to(root):
+            continue
+        rel = str(path.relative_to(root))
+        if item.get('sha256'):
+            hashes.setdefault(item['sha256'], []).append(rel)
+        raw = item.get('text', '')
+        text = fold(raw)
+        if rel in omit or name in omit or any(fold(s) in text for s in plan['exclude_phrases'] if s.strip()):
+            continue
+        match = pattern.search(raw)
+        category_score, category = max(
+            ((similarity(label, text), code) for label, code in plan['categories'].items() if label),
+            default=(1.0, ''))
+        dates = item.get('dates', [])
+        if not match or category_score < .76 or not dates:
+            skipped.append(rel)
+            continue
+        group = match.group().upper()
+        scored = [(similarity(plan['date_label'], fold(d['before'])), d['iso']) for d in dates]
+        score, stamp = max(scored)
+        if len(dates) > 1 and score < .75:
+            skipped.append(rel)
+            continue
+        cutoff = plan['cutoffs'].get(group)
+        if cutoff and date.fromisoformat(stamp) > date.fromisoformat(cutoff):
+            continue
+        target = plan['template'].format(group=group, category=category, ext=path.suffix, name=path.name)
+        key = (group, category)
+        if key not in groups or stamp > groups[key][0]:
+            groups[key] = (stamp, name, target)
+    key = plan['duplicates_key']
+    if key:
+        plan['report'][key] = [paths for paths in hashes.values() if len(paths) > 1]
+    plan['files'] = [{'source': src, 'target': dest} for _, src, dest in groups.values()]
+    print(json.dumps({'review_unparsed': skipped, 'selection': list(groups.values())}, ensure_ascii=False))
+'''

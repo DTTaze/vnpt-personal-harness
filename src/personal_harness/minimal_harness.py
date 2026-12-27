@@ -52,7 +52,7 @@ from .tool_runtime import (
     IMAGE_TEXT_TOOL, TOOLS, WEB_FORM_TOOL, WEB_JSON_TOOL, WEB_PLAN_TOOL, WEB_ROWS_TOOL, WEB_STATE_TOOL, check_outputs,
     RECONCILIATION_RULES_TOOL,
     document_package_catalog, excerpt, is_web_write_attempt, json_output_requirements, json_tool_for,
-    observed_table_source, output_paths, output_writer_tool_for,
+    observed_table_source, output_directories, output_paths, output_writer_tool_for,
     package_output_path, package_report_code_fields, prefetch_reconciliation_json, read_web_rows, rules_tool_for, run_tool,
 )
 from .trajectory import add_step, record_usage, write_trajectory
@@ -64,6 +64,10 @@ from .web_promotions import (
 from .web_refunds import REFUND_PROMPT, REFUND_TOOL, refund_policy, refund_scope, run_refunds
 from .web_warranties import WARRANTY_PROMPT, WARRANTY_TOOL, run_warranties, warranty_scope
 from .web_tenders import TENDER_PROMPT, TENDER_TOOL, prepare_tender, run_tenders, tender_scope
+from .tree_index import copy_command, copy_tool, prepare_tree, source_roots
+from .version_selection import version_tool
+from .tree_classification import classification_tool
+from .log_events import log_tool, log_command
 
 
 MAX_TURNS = 16
@@ -1317,6 +1321,12 @@ class MinimalAgent(BaseAgent):
             r'\b(?:bản|tệp)\s+trùng\s+nội dung[^.\n]{0,100}\bchỉ\s+(?:nộp|sao chép|giữ)\s+một\b', instruction, re.I,
         ))
         package_output = (package_path, package_names, package_reports, unique_package_contents)
+        tree_workflow = False
+        if (not desktop and not app_write and not re.search(r"https?://", instruction, re.I)
+                and len(json_outputs) == len(expected_outputs) == 1):
+            directories = output_directories(instruction)
+            tree_workflow = bool(directories or re.search(r"\.gz\b", task_text))
+            expected_outputs.extend(directories)
         workbook_reads = []
         if not desktop and not app_write and expected_outputs and all(
             output.lower().endswith((".xlsx", ".xlsm")) for output in expected_outputs
@@ -1473,6 +1483,38 @@ class MinimalAgent(BaseAgent):
                     "không đủ điều kiện gửi nếu không có yêu cầu báo tổng tiền. "
                     "Lập phản hồi cho trường hợp cần gửi, và ghi mã thư mới nhất cùng lý do loại trong checks."
                 )
+        if tree_workflow:
+            system_prompt = (
+                "Thực hiện đề trong container. Không đọc bộ chấm, lời giải mẫu hay truy cập mạng. "
+                "Giữ nguyên mọi nguồn. Chỉ ghi ở /tmp và đích theo đề. "
+                "Dùng run_shell với python3 theo lô. Ưu tiên chỉ mục đã trích trong container nếu có. "
+                "Gọi công cụ cho đến khi tạo và kiểm đủ kết quả thực. Lưu script ở /tmp để sửa và chạy lại. "
+                "Tạo bản đầu bằng write_outputs trong 6 lượt đầu, sau đó đối soát. "
+                "Khi chọn phiên bản, trích ngày theo đúng NHÃN có hiệu lực, kể cả ngày viết bằng chữ "
+                "hay bị xuống dòng. Tuyệt đối tránh lấy max mọi ngày trong tệp vì ngày nháp có thể muộn hơn. "
+                "Với bảng tra, dùng csv.DictReader, kiểm tra cột, dấu phân cách, ngày và toàn bộ khóa ghép. "
+                "Đường dẫn cần kiểm: " + ", ".join(expected_outputs) + ". "
+                "Gom bản trùng theo hash trước khi đọc, giữ ánh xạ tới mọi đường dẫn. Trích chữ PDF theo lô "
+                "bằng pdftotext -layout input.pdf - (bắt buộc dấu - cuối để tránh tạo .txt cạnh nguồn). "
+                "Nếu thiếu chữ, render các trang scan bằng pdftoppm vào /tmp và OCR hàng loạt bằng "
+                "OMP_THREAD_LIMIT=1 tesseract page.png stdout -l vie+eng. Đọc mọi sheet và XML DOCX/XLSX để giữ "
+                "cả dấu gạch bỏ. Lưu chỉ mục đường dẫn → nội dung theo trang ở /tmp, "
+                "chỉ xem ảnh cho phần chưa rõ. Với gói nén, kiểm toàn vẹn và quyền trước khi ghi, "
+                "phân biệt phạm vi kiểm checksum với phạm vi khôi phục. Bản toàn phần thay thế toàn bộ "
+                "trạng thái cũ: chọn bản hợp lệ gần nhất tại mốc rồi chỉ nối các gói tăng dần thuộc chuỗi đó. "
+                "Kiểm tra điều kiện của từng gói cha trước khi áp gói con, giữ đường dẫn con và áp dấu xóa "
+                "đúng cấp. Tính trạng thái cuối trong bộ nhớ trước khi sao chép, tránh tệp sót từ lần trước. "
+                "Với log, đọc cả file nén và xoay vòng kể cả tên ghi ngày trước, đổi múi giờ trước khi lọc "
+                "ngày, kiểm dòng chưa parse theo định dạng. Tách giờ có hoạt động khỏi tập lỗi cần đếm. "
+                "Khi tìm khoảng thiếu, nếu quy chế miễn trừ bảo trì thì trừ các giờ được miễn theo từng "
+                "dịch vụ trước khi ghép giờ thiếu liên tiếp và xét độ dài tối thiểu. "
+                "Khi xuất toàn bộ cấu hình, dùng shutil.copytree(..., dirs_exist_ok=True) sao chép toàn bộ "
+                "cây gốc trước khi sửa bản sao, kể cả tệp ẩn và đuôi ngoài ví dụ. So diff từng khóa và kiểm "
+                "thứ tự trường cron (phút, giờ, ngày, tháng, thứ). "
+                "Dùng write_outputs sớm để ghi cả cây đích nếu có và báo cáo từ cùng kế hoạch. "
+                "Chỉ tạo thư mục cha khi có tệp cần ghi, trừ khi đề yêu cầu thư mục rỗng. "
+                "Mở lại JSON và so danh sách đường dẫn thực với kế hoạch, kiểm hash bản sao và sửa sai lệch."
+            )
         if document_workflow:
             system_prompt = DOCUMENT_PROMPT + (" " + HANDWRITTEN_FIELDS if handwritten else "")
         if screen_decisions:
@@ -1701,7 +1743,7 @@ class MinimalAgent(BaseAgent):
         }
         path = self.logs_dir / "trajectory.json"
         uses_reason_codes = "reason_code" in task_text or "mã lý do" in task_text
-        json_requirements = json_output_requirements(instruction, json_outputs, dynamic_maps=web_workflow)
+        json_requirements = json_output_requirements(instruction, json_outputs, allow_examples=tree_workflow, dynamic_maps=web_workflow)
         excluded_tools = set()
         if remote_only or local_desktop and not TASK_URL.search(instruction):
             excluded_tools.add('read_web')
@@ -1716,7 +1758,7 @@ class MinimalAgent(BaseAgent):
             available_tools.extend((WEB_ROWS_TOOL, WEB_FORM_TOOL, WEB_JSON_TOOL, PDF_INDEX_TOOL, PDF_MATCHES_TOOL))
         if verify_web_plan:
             available_tools.append(WEB_PLAN_TOOL)
-        if workbook_reads or document_workflow:
+        if workbook_reads or document_workflow or tree_workflow:
             available_tools.append(output_writer_tool_for(expected_outputs))
         if json_outputs:
             available_tools.append(json_tool_for(json_outputs, json_requirements))
@@ -1864,6 +1906,158 @@ class MinimalAgent(BaseAgent):
             ):
                 wall_watcher = asyncio.create_task(watch_wall_deadline(timeout, wall_deadline))
                 prepared = []
+                copy_index = None
+                plan_writer = None
+                plan_saved = False
+                contact_sheets = {}
+                roots = source_roots(instruction) if tree_workflow else []
+                if roots:
+                    classification_request = (len(planned_keys) == 2 and "đường dẫn tương đối" in task_text
+                                              and "phân loại" in task_text and "sao chép" in task_text)
+                    index = await prepare_tree(environment, roots, instruction=instruction, classify=classification_request)
+                    evidence = index.pop("evidence", {})
+                    add_step(trajectory, "system", "Lập chỉ mục cây nguồn trong container.",
+                             extra={"source_roots": roots, "inventory": index})
+                    write_trajectory(path, trajectory, context, api_key)
+                    if index.get("index"):
+                        documents = index.get("documents", {})
+                        index = {key: value for key, value in index.items() if key != "documents"}
+                        if index.get("summary"):
+                            system_prompt += (
+                                f" Dùng import json; meta=json.load(open({index['summary']!r})). "
+                                "meta['duplicates'] là các nhóm đường dẫn tuyệt đối giống byte, "
+                                "không có khóa này trong data. Chuyển sang đường dẫn tương đối nếu đề yêu cầu. "
+                            )
+                            if index.get("duplicates"):
+                                system_prompt += "Đã phát hiện nhóm trùng, đối chiếu báo cáo với meta['duplicates']. "
+                        if documents:
+                            messages[1]["content"] += "\n\nTài liệu dẫn chiếu trong đề (có thể lỗi OCR):\n" + "\n".join(
+                                f"{name}\n{text}" for name, text in documents.items()
+                            )
+                        if index.get("joins"):
+                            system_prompt += (
+                                " Đã tìm thấy CSV liên kết. Với mỗi tệp có joins trong chỉ mục, dùng Python "
+                                "duyệt data[path]['joins'][đường_dẫn_bảng_tra] gồm {row, matches}. Đây là "
+                                "ứng viên khớp cột chung. Kiểm lại khóa, điều kiện giá trị trống, trạng thái, "
+                                "ngày hiệu lực và ưu tiên theo quy chế trước khi tổng hợp. Xử lý riêng mã thay "
+                                "thế theo bảng tra dù không khớp regex. Kiểm cả dòng không khớp và bảng gốc."
+                            )
+                        messages[1]["content"] += (
+                            "\n\nĐÃ đọc hàng loạt trong container. Bắt đầu bằng run_shell Python dùng "
+                            f"import json; data=json.load(open({index['index']!r})). "
+                            "data là dict đường dẫn tuyệt đối → dict sha256, text (các trang ngăn bằng \\f, "
+                            "tệp tar chỉ liệt kê tên thành viên), ocr_pages và error nếu có. "
+                            "Mỗi dict có text còn chứa dates=[{before,iso},...] với ngữ cảnh ngay trước "
+                            "từng ngày và ngày ISO đã chuẩn hóa. Dùng dates để chọn mốc theo nhãn, soát "
+                            "các tệp thiếu mốc bằng ảnh gốc trước khi loại. "
+                            "sha256_mismatch là tệp có SHA-256 thực khác bảng CSV/TSV cùng thư mục, "
+                            "cần kiểm tra phạm vi báo cáo theo đề. Tách lỗi checksum khỏi lỗi quyền, trạng thái. "
+                            "Đọc các phụ lục còn lại và in bảng tóm tắt mỗi tệp một dòng trong cùng lượt. "
+                            "Dùng lại data trong write_outputs. Không đọc lại từng tệp. OCR có thể mất dấu "
+                            "gạch, tích hoặc cột, dùng view_image để xác minh riêng phần này. "
+                            "Nếu có sheets, gọi view_image cho các ảnh ghép bảng liên quan thay vì mở từng "
+                            "trang. top_to_bottom liệt kê [nguồn, số trang thực] từ trên xuống. Bảng ghép "
+                            "chỉ là gợi ý, vẫn đối chiếu quy định và các tệp khác từ data. "
+                            "Tổng quan: " + json.dumps(index, ensure_ascii=False)
+                        )
+                        contact_sheets = {sheet["path"]: sheet["top_to_bottom"] for sheet in index.get("sheets", [])[:4]}
+                        batch_tools = {"run_shell", "view_image", "write_outputs"}
+                        if index.get("errors"):
+                            batch_tools.update(("read_document", "ocr_image", "read_table"))
+                        available_tools = [t for t in available_tools if t["function"]["name"] in batch_tools]
+                        logs = index.get("logs")
+                        if logs and not logs["unparsed"] and not index.get("partial") and len(planned_keys) == 5 and not directories:
+                            copy_index = index["index"]
+                            plan_writer = "summarize_logs"
+                            available_tools.append(log_tool(planned_keys))
+                            system_prompt += (
+                                " Các tệp log đã được parse cả bản nén. Dùng summarize_logs ngay sau khi đọc ảnh. "
+                                "Đọc bảng gốc và phụ lục, chỉ dùng dòng được duyệt. Phân biệt ánh xạ đầu ngày "
+                                "với bàn giao theo giờ trong changes. Hủy lịch thì bỏ giờ cũ, gia hạn thì cộng "
+                                "giờ mới. Kiểm audit và báo cáo đã ghi, nếu cần sửa quy tắc thì gọi lại công cụ. "
+                                "Không tự viết lại parser. events trong chỉ mục gồm [ISO,level,service,code,line]."
+                            )
+                        if index.get("matrices"):
+                            system_prompt += (
+                                " matrices ghi dấu từng hàng từ hình học bảng, mỗi chuỗi tương ứng một hàng "
+                                "từ trên xuống, + là tích và - là chéo, chỉ gồm các cột ô chọn từ trái sang phải. "
+                                "Dùng để đối chiếu tất cả cột liên đới theo đúng hàng, ngày, trạng thái và phụ lục."
+                            )
+                        if index.get("text_files") and directories and not copy_index:
+                            system_prompt += (
+                                " Xác nhận danh sách tệp hiện có bằng text_files và ls -a. Nếu đồng bộ chỉ khi "
+                                "tệp tồn tại thì không yêu cầu quyền trên tệp vắng mặt. Không tạo tệp đó. "
+                                "Lập bảng phiếu → tệp bị tác động thực tế → quyền theo ngày. Đọc hết phụ lục, "
+                                "kể cả các yêu cầu bổ sung độc lập. Khi có bảng nhiều dòng phải đọc cả những "
+                                "dòng được tích, đừng dừng ở đề xuất bị gạch. Soát giờ và phút cron đã ghi."
+                            )
+                        layered_tar = ".tar.gz" in task_text and ".wh." in task_text
+                        copying = re.search(r"\b(sao chép|copy|lưu (?:các )?bản)\b", instruction, re.I)
+                        if len(directories) == 1 and (layered_tar or copying):
+                            copy_index = index["index"]
+                            versioned = not layered_tar and re.search(r"phiên bản|bản cũ|mới nhất", instruction, re.I)
+                            classify = not layered_tar and not versioned and classification_request
+                            if classify:
+                                tool = classification_tool(directories[0], planned_keys, joins=bool(index.get("joins")))
+                            elif versioned:
+                                tool = version_tool(directories[0], planned_keys)
+                            else:
+                                tool = copy_tool(directories[0], json_outputs[0], planned_keys, archive=layered_tar)
+                            plan_writer = tool["function"]["name"]
+                            available_tools.append(tool)
+                            if classify:
+                                messages[1]["content"] += (
+                                    "\nNội dung tệp chữ và hàng tra cứu ứng viên theo từng đường dẫn. "
+                                    "Với bảng ảnh đã nhận diện cột dấu: tick là dòng đánh dấu chọn, cross là "
+                                    "dòng gạch chéo, plain là hàng không có cột dấu rõ. Đối chiếu ảnh nếu OCR thiếu chữ. "
+                                    "Lọc giá trị trống, ngày và hiệu lực theo quy chế.\n" +
+                                    json.dumps(evidence, ensure_ascii=False)
+                                )
+                                system_prompt += (
+                                    " Dùng classify_tree ngay để gán visual_labels cho mọi đường dẫn từ ảnh ghép "
+                                    "và bảng chữ, cả [] khi loại. Có thể bỏ script. Chú ý từng hàng, nhãn, "
+                                    "dấu gạch, dấu chọn và ngoại lệ. Kiểm tra lại unclassified và ảnh còn lại."
+                                    " Dãy số có chú thích digits là độ dài toàn bộ sau chuẩn hóa. Đối chiếu "
+                                    "cả độ dài lẫn tiền tố và nhãn nghiệp vụ, không khớp một phần dãy dài. "
+                                    "Phân biệt số của tổ chức (thuế, tổng đài) với số cá nhân theo quy định. "
+                                    "So mã đã chuẩn hóa với danh sách miễn trừ trước khi quyết định. "
+                                    "Đọc đủ mọi cột trên một dòng, một tệp có thể có nhiều nhãn. Dùng compact_text "
+                                    "nếu có để đối soát số đã nối dấu chấm, dấu cách, gạch ngang. Chỉ xét cả dãy, "
+                                    "kể cả dạng quốc tế hoặc tách bởi dấu chấm. Không thay kết quả bằng regex "
+                                    "mới trên văn bản thô sau khi đã xác minh. Sửa qua classify_tree."
+                                    " Với ngoại lệ có điều kiện theo tiền tố hoặc độ dài, tên nhãn một mình "
+                                    "không đủ để loại. Kiểm từng giá trị trên dòng tick theo đúng khoảng đầu số "
+                                    "và bảng miễn trừ. Không loại cả dòng chỉ vì "
+                                    "tên trường giống ví dụ của ngoại lệ."
+                                )
+                            elif versioned:
+                                system_prompt += (
+                                    " Dùng select_versions để trích từng nhóm, loại và ngày có nhãn, loại bản "
+                                    "không hợp lệ và ghi cả cây đích cùng báo cáo. Lấy categories và template "
+                                    "từ quy định, cutoffs từ bảng mốc, kiểm tra các ngoại lệ bằng ảnh. "
+                                    "Kiểm review_unparsed và sửa quy tắc khi cần. Dấu bị gạch hoặc đánh chéo "
+                                    "không có hiệu lực dù OCR đọc được chữ. Không đưa vào omit hay danh sách "
+                                    "giữ lại chỉ vì có dòng bị gạch. Soát dấu được chọn từng ảnh theo đường dẫn."
+                                )
+                            else:
+                                system_prompt += (
+                                    " Dùng restore_layers để dựng cây từ đúng một bản toàn phần và chuỗi tăng dần. "
+                                    "Xem các ảnh ghép trong sheets để đối chiếu tình trạng từng gói trước khi chọn."
+                                    if layered_tar else
+                                    " Khi đã phân loại xong, dùng save_copies để ghi ngay báo cáo và mọi bản sao "
+                                    "bằng danh sách source, target. Không cần viết lệnh sao chép từng tệp."
+                                )
+                                if layered_tar and index.get("archive_timeline"):
+                                    system_prompt += (
+                                        " archive_timeline sắp GIẢM dần [ngày ISO,tệp,cha] từ bảng kê. null là "
+                                        "không có cha, ? là cha không có trong bảng. Xác định mốc yêu cầu, "
+                                        "chọn bản toàn phần mới nhất hợp lệ không sau mốc. Đình chỉ hoặc lỗi "
+                                        "ở một bản gia tăng chỉ chặn chính nó và hậu duệ, KHÔNG làm mất hiệu "
+                                        "lực bản cha. Bản toàn phần đứng một mình vẫn khôi phục được với "
+                                        "increments=[]. Xét sha256_mismatch độc lập trên mọi chuỗi thuộc phạm vi "
+                                        "kiểm, kể cả chuỗi cũ. Tách danh sách thư mục bị từ chối khỏi directories."
+                                    )
+                messages[0]["content"] = system_prompt
                 source_images = []
                 reconciliation_pdf_index = None
                 if local_desktop:
@@ -1872,6 +2066,10 @@ class MinimalAgent(BaseAgent):
                 else:
                     reads = (initial_reads(instruction, web_workflow=web_workflow) if app_write or web_workflow
                              else workbook_reads or document_reads)
+                reads = initial_reads(instruction) if app_write else workbook_reads or document_reads
+                if contact_sheets:
+                    reads = [SimpleNamespace(name="view_image", arguments=json.dumps({"path": name}))
+                             for name in contact_sheets]
                 single_pdf = document_workflow and len(reads) == 1 and reads[0].name == "read_document"
                 source_names = {json.loads(read.arguments)["path"] for read in reads
                                 if read.name in ("read_document", "view_image")}
@@ -1922,8 +2120,11 @@ class MinimalAgent(BaseAgent):
                         page_label = f", trang {frame['page']}" if "page" in frame else ""
                         if frame.get('panels'):
                             page_label += '. Số trên ảnh ứng với từng tệp và trang trong panels'
+                        caption = f"{result['path']}{page_label}."
+                        if result['path'] in contact_sheets:
+                            caption += ' [source, page]: ' + json.dumps(contact_sheets[result['path']], ensure_ascii=False)
                         source_images.extend([
-                            {"type": "text", "text": f"Ảnh nguồn được chỉ định trong đề: {result['path']}{page_label}."},
+                            {"type": "text", "text": caption},
                             {"type": "image_url", "image_url": {"url": f"data:{frame['media_type']};base64,{encoded}"}},
                         ])
                     step_data = {"tool": read.name, "arguments": arguments, "result": result}
@@ -2006,7 +2207,7 @@ class MinimalAgent(BaseAgent):
                                 pointers = json.loads(web_read_pointer(json.dumps(details, ensure_ascii=False)))
                                 prepared.append({'tool': 'read_web_rows', 'arguments': selection,
                                                  'result': pointers})
-                if prepared:
+                if prepared and not contact_sheets:
                     if xml_reconciliation and reconciliation_pdf_index and len(json_outputs) == 1 and web_helper:
                         shape = json_requirements.get(json_outputs[0])
                         for url, source in list(web_sources.items()):
@@ -2300,7 +2501,7 @@ class MinimalAgent(BaseAgent):
                         report_shape['invoice_indexes'] = invoice_batches
                         output_check_current = False
                         outputs_changed = True
-                    write_reserve_started = (service_write or document_workflow) and (
+                    write_reserve_started = (service_write or document_workflow or tree_workflow) and (
                         deadline - clock() <= SERVICE_OUTPUT_RESERVE_SECONDS
                     )
                     if (remaining <= 4 or outputs_changed or turn == 10 or write_reserve_started) and (
@@ -2327,6 +2528,8 @@ class MinimalAgent(BaseAgent):
                     web_state_update = (app_state_pending and len(expected_outputs) == len(json_outputs) == 1
                                         and web_helper and (not verify_web_plan or web_plan_path)
                                         and bool(web_record_batches))
+                    repeated_root = any(item["status"] == "possible_repeated_directory" for item in output_issues)
+                    restore_due = review_now and plan_writer == "restore_layers" and not plan_saved
                     seconds_left = max(0, int(deadline - clock()))
                     if seconds_left <= 15 and verified_outputs:
                         context.metadata["stop_reason"] = "time_budget"
@@ -2397,8 +2600,18 @@ class MinimalAgent(BaseAgent):
                                                 bool(batch['fields']) for batch in web_record_batches.values()) >= 2))
                     planned_web_build = (web_plan_path and len(expected_outputs) == len(json_outputs) == 1
                                          and not verified_outputs and not planned_web_build_requested)
-                    write_due = service_report_due or (
-                        local_build and bool(output_issues) and (repeat_blocked or turn >= 10)
+                    write_due = service_report_due or restore_due or (
+                        plan_writer == "summarize_logs" and not plan_saved and turn in (2, 4)
+                    ) or (
+                        plan_writer == "classify_tree" and (turn == 1 or recovering_length and turn <= 3)
+                        and bool(contact_sheets)
+                    ) or (
+                        tree_workflow and bool(output_issues) and not repeated_root and (
+                            turn == 10 or (plan_writer in ("select_versions", "classify_tree") and turn == 5)
+                            or (copy_index and turn in (14, 18)) or remaining <= 2 or write_reserve_started
+                        )
+                    ) or (
+                        local_build and not tree_workflow and bool(output_issues) and (repeat_blocked or turn >= 10)
                     ) or (
                         document_workflow and bool(output_issues) and (remaining <= 2 or seconds_left <= 90)
                     )
@@ -2447,7 +2660,8 @@ class MinimalAgent(BaseAgent):
                         or reconciliation_rules_due or approval_batch or order_batch or shop_batch
                     )
                     recovering_response = recovering_length or recovering_timeout
-                    execution_request = recovering_response or execution_mode or transcribe_now
+                    execution_request = (recovering_response or execution_mode or transcribe_now
+                                         or (write_due and plan_writer == "classify_tree"))
                     thinking_allowed = self.options.enable_thinking and not execution_request
                     request_history = solving_messages(messages) if build_now and rules_recorded else messages
                     has_saved_source_text = context.metadata.get("image_transcription_saved", False)
@@ -2564,6 +2778,30 @@ class MinimalAgent(BaseAgent):
                         if (base_limit := credit_profile_limits.get(credit_calculation_for)) is not None:
                             reminders.append(f"Hạn mức đọc trên hồ sơ khách là {base_limit} đồng. "
                                              "Dùng mức đã đọc hoặc trích điều khoản cho phép điều chỉnh.")
+                    if plan_writer == "summarize_logs" and plan_saved and verified_outputs:
+                        request_tools = [tool for tool in available_tools if tool["function"]["name"] == plan_writer]
+                        reminders.append(
+                            "Công cụ đã đối chiếu JSON trên đĩa. Kiểm lại tham số với tài liệu, audit liệt kê "
+                            "giờ trống thô trước miễn trừ. Nếu đúng thì kết thúc, chỉ gọi lại khi có bằng chứng "
+                            "cần đổi quy tắc. Không chạy parser khác."
+                        )
+                    if repeated_root:
+                        reminders.append(
+                            "Chỉ có một thư mục con trùng tên thư mục đích. Kiểm tra ngay bằng run_shell. "
+                            "Nếu lồng thừa một cấp, chuyển nội dung lên đúng cấp và bỏ thư mục con rỗng, "
+                            "giữ nguyên các bản đã chọn."
+                        )
+                    if tree_workflow and turn in (4, 7) and not verified_outputs:
+                        reminders.append(
+                            "Nếu còn nhiều tệp cùng mẫu, xử lý cả nhóm bằng một script Python lưu ở /tmp. "
+                            "Ghi ngay phần đã xác minh vào đích, in số lượng theo định dạng và danh sách "
+                            "chưa xử lý để bổ sung. Dành lượt xem ảnh cho dấu và dòng không đọc chắc."
+                        )
+                    if tree_workflow and review_now and plan_writer != "summarize_logs":
+                        reminders.append(
+                            "Kiểm tra độc lập trên đĩa: so tập đường dẫn thực với kế hoạch theo cả hai chiều, "
+                            "đối soát số liệu trong JSON với từng nguồn và kiểm tra các ngoại lệ theo phụ lục."
+                        )
                     if unread_handwritten:
                         reminders.append(
                             "Ảnh đã liệt kê và chưa xem: " + ", ".join(unread_handwritten) + ". "
@@ -2722,7 +2960,7 @@ class MinimalAgent(BaseAgent):
                             "Dùng mã loại khi báo cáo cần mã và tên nộp đúng chính tả khi sao chép. "
                             "Đối chiếu thời hạn và tiêu chuẩn trước khi chọn tệp nguồn cho từng mục."
                         )
-                    if review_now:
+                    if review_now and plan_writer != "summarize_logs":
                         reminders.append(WORKBOOK_REVIEW if workbook_reads else
                                          DOCUMENT_REVIEW if document_workflow else OUTPUT_REVIEW)
                         if web_write_review:
@@ -2809,6 +3047,40 @@ class MinimalAgent(BaseAgent):
                             "Lượt này phải tạo tệp đích bằng write_outputs. Thực hiện các thay đổi còn thiếu và ghi báo cáo "
                             "trong cùng script. Nếu các thao tác đã xong, viết tệp ngay từ kết quả đã đọc lại. "
                             "Không gửi lại thao tác đã thành công."
+                        )
+                    elif plan_writer == "summarize_logs" and write_due:
+                        reminders.append("Gọi summarize_logs với quy tắc từ tất cả bảng đã đọc. Kiểm mọi bí danh "
+                                         "và thay đổi có hiệu lực. Chỉ điền tên khóa theo mẫu, không tính tay.")
+                    elif plan_writer == "classify_tree" and write_due:
+                        reminders.append(
+                            "Gọi classify_tree ngay. Chỉ trả tham số, bỏ script. Dùng đường dẫn tương đối "
+                            "khi tên trùng, tên ngắn khi duy nhất. "
+                            "Nếu quy chế yêu cầu bảng tra theo khoảng ngày, điền đủ "
+                            "lookup để tự tính nhóm CSV liên kết. Gán visual_labels cho mọi tên tệp còn lại "
+                            "từ ảnh và bảng chữ, kể cả tệp không có nhãn dùng []."
+                        )
+                    elif plan_writer == "select_versions" and write_due:
+                        reminders.append(
+                            "Gọi select_versions ngay với quy tắc chọn bản. Không dùng tên tệp làm tiêu chí. "
+                            "Đưa mã nhóm và mã loại vào template theo đúng quy định, {ext} gồm dấu chấm."
+                        )
+                    elif plan_writer == "restore_layers" and write_due:
+                        reminders.append(
+                            "Dùng restore_layers. Chỉ chọn một bản gốc mới nhất còn hợp lệ, theo các liên kết "
+                            "cha con tới mốc yêu cầu, dừng trước lớp lỗi. report theo đề, không gộp chuỗi cũ."
+                        )
+                    elif copy_index and write_due:
+                        reminders.append(
+                            "Gọi save_copies ngay. report là JSON đầy đủ theo đề. files gồm mọi đường dẫn "
+                            f"nguồn tuyệt đối và đích tương đối dưới {directories[0]}. Sau đó kiểm và sửa nếu cần."
+                            " Đọc kỹ quy định đặt tên đích, nhóm phiên bản và loại trừ. Chỉ giữ cấu trúc nguồn "
+                            "khi được yêu cầu. Phân biệt tệp bắt buộc giữ ở nguồn với tệp được sao chép."
+                        )
+                    elif tree_workflow and write_due:
+                        reminders.append(
+                            "Dùng write_outputs chạy script GHI vào /app/output ngay trong lượt này. "
+                            "Không dùng lượt ghi chỉ để liệt kê hay đọc. Ghi cả báo cáo và cây đích nếu có. "
+                            "Trạng thái đã lưu " + json.dumps(output_issues, ensure_ascii=False)
                         )
                     elif document_workflow and write_due:
                         reminders.append(
@@ -3005,9 +3277,10 @@ class MinimalAgent(BaseAgent):
                     elif web_state_update and not web_state_update_requested:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "update_web_state"}}
                     elif write_due:
-                        if not workbook_reads and not document_workflow:
+                        if not workbook_reads and not document_workflow and not tree_workflow:
                             request_tools = [*request_tools, output_writer_tool_for(expected_outputs)]
-                        completion_options["tool_choice"] = {"type": "function", "function": {"name": "write_outputs"}}
+                        writer = plan_writer or "write_outputs"
+                        completion_options["tool_choice"] = {"type": "function", "function": {"name": writer}}
                     elif web_write_review:
                         completion_options["tool_choice"] = "required"
                     elif review_now and workbook_reads:
@@ -3399,7 +3672,7 @@ class MinimalAgent(BaseAgent):
                             assistant_call["function"] = function
                             call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
                         if call.function.name in {"build_json", "build_reconciliation_report", "run_shell", "write_outputs",
-                                                  "update_web_state"}:
+                                                  "update_web_state", plan_writer}:
                             output_check_current = False
                             outputs_changed = True
                         if ((prefetched_inbox or web_page_batches) and not (web_plan_required or web_report_required)
@@ -3627,6 +3900,22 @@ class MinimalAgent(BaseAgent):
                             if not isinstance(arguments, dict):
                                 arguments = {}
                             result = update_desktop_progress(desktop_progress, arguments)
+                        elif copy_index and call.function.name == plan_writer:
+                            try:
+                                arguments = json.loads(call.function.arguments)
+                                if plan_writer == "summarize_logs":
+                                    command = log_command(copy_index, json_outputs[0], arguments, planned_keys)
+                                else:
+                                    command = copy_command(copy_index, directories[0], json_outputs[0], arguments,
+                                                           planned_keys, operation=plan_writer)
+                            except (ValueError, TypeError):
+                                arguments = {}
+                                result = {"ok": False, "error": "invalid_copy_plan"}
+                            else:
+                                writer_call = SimpleNamespace(name="write_outputs", arguments=json.dumps({"command": command}))
+                                _, result = await run_tool(environment, writer_call, expected_outputs=expected_outputs,
+                                                           json_requirements=json_requirements)
+                                plan_saved = result.get("ok", False)
                         elif call.function.name in excluded_tools:
                             arguments = {}
                             if local_desktop:

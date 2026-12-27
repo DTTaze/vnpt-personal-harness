@@ -13,11 +13,31 @@ from unittest.mock import Mock, patch
 
 from personal_harness.tree_index import COPY_PROGRAM, INDEX_PROGRAM, READER_PROGRAM, copy_command, source_roots
 from personal_harness.version_selection import VERSION_PROGRAM
-from personal_harness.tree_classification import CLASSIFY_PROGRAM
+from personal_harness.tree_classification import CLASSIFY_PROGRAM, classification_complete
+from personal_harness.tree_index import copy_tool
 from personal_harness.table_marks import MARK_PROGRAM
 
 
 class TreeIndexTests(unittest.TestCase):
+    def test_classification_review_requires_full_coverage_and_successful_write(self):
+        audit = dict(unclassified=[], unmatched_visual_files=[], report={"selected": ["a"]})
+        result = dict(ok=True, stdout=json.dumps(audit) + '\n{"verified":["a"]}')
+        self.assertTrue(classification_complete({}, result))
+        for index in ({"partial": True}, {"errors": ["bad image"]}):
+            self.assertFalse(classification_complete(index, result))
+        self.assertFalse(classification_complete({}, dict(result, ok=False)))
+        for field in ("unclassified", "unmatched_visual_files"):
+            incomplete = json.dumps({**audit, field: ["missing"]})
+            self.assertFalse(classification_complete({}, dict(result, stdout=incomplete)))
+        for raw in ("", "{}", None, json.dumps(audit)[:-1]):
+            self.assertFalse(classification_complete({}, dict(result, stdout=raw)))
+
+    def test_checksum_field_is_a_report_key_when_schema_is_known(self):
+        for keys in (["bad", "denied"], []):
+            tool = copy_tool("out", "report", keys, archive=True, manifest=True)
+            field = tool["function"]["parameters"]["properties"]["checksum_key"]
+            self.assertEqual(field.get("enum"), ["", *keys] if keys else None)
+
     def test_prefix_evidence_is_inferred_and_does_not_decide_exceptions(self):
         scope = {"__name__": "reader"}
         exec(READER_PROGRAM + INDEX_PROGRAM, scope)

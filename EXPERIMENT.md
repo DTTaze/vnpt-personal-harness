@@ -4,6 +4,14 @@
 
 Mỗi dòng kết quả dưới đây chỉ lấy từ một job Harbor mới đủ 17 task. Mỗi task có một trial, giữ nguyên điểm lỗi. CLI `local_eval/track2 local run --single-pass` dùng callback của Track 2 để đặt `--max-retries 0` ở Harbor. Bản 0.60.0 chưa có cờ này, nhưng log xác nhận không có lần chạy lại. Cả nhóm dùng V Swift ban đầu, V Pro bổ trợ, có V Flash theo chính sách hiện hành, 24 lượt, 600 giây mỗi task. Giữ nguyên observer, rubric và manifest ground truth như phần 0.60.0 bên dưới. Không cộng điểm giữa các bản.
 
+### Vì sao 17/17 gộp của 0.60.0 khác điểm một job
+
+Ba báo cáo dùng cùng snapshot `ca5e1ba2f2607703d7fc273148692526e29ec9ea275af908f0423443eac502c5`. [Điểm ban đầu](.harness-runs/local/operations-v060-score0/score.json) là 13/17 từ 17 trial trong hai job. [Điểm gộp](.harness-runs/local/operations-v060-score3/score.json) là 17/17 sau 24 trial trong năm job, chọn lần hoàn tất gần nhất cho mỗi task. Bảy trial bổ sung chỉ tập trung vào bốn ca trượt, còn 13 ca đã đạt giữ nguyên điểm.
+
+Khi chạy mới cả nhóm trong [một job](.harness-runs/local/operations-v060-single/score.json), hai ca K35 s0100 và s0101 chuyển từ sai sang đúng. Ba ca K33 s0102, K36 s0100 và K37 s0102 chuyển từ đúng sang sai. K34 s0105 và K37 s0100 vẫn sai. Vì thế tổng điểm giảm một, dù hai ca đã tiến bộ trong lượt đó.
+
+Mỗi trial bắt đầu với ngữ cảnh riêng. Việc chọn kết quả trong báo cáo không cập nhật trọng số model hay đưa trajectory cũ vào lần chạy mới. Để tái sử dụng kinh nghiệm, chuyển thao tác có thể kiểm chứng thành công cụ và test tổng quát. Ví dụ, từ lỗi đọc sai tên trường log, parser chuẩn hóa sự kiện trước khi tổng hợp. Từ lỗi trộn hai chuỗi sao lưu, công cụ lần theo liên kết cha–con và kiểm tra hash. Các lần đo riêng lẻ chưa tách được ảnh hưởng của từng thay đổi khỏi biến động giữa các lần gọi model.
+
 ### Đối chiếu năm lỗi 0.60.0
 
 So [job 12/17](.harness-runs/local/operations-v060-single/score.json) với [các trial từng đạt](.harness-runs/local/operations-v060-score3/score.json) trên cùng SHA-256. Báo cáo cũ chỉ dùng để truy ngược `tasks[].trial_dir`, xem `agent/trajectory.json` và các tệp thật trong `artifacts/app/output`.
@@ -32,12 +40,24 @@ So [job 12/17](.harness-runs/local/operations-v060-single/score.json) với [cá
 
 Đã xác minh một job, 17 task khác nhau, một trial mỗi task, `n_attempts=1`, `max_retries=0`, không gộp lịch sử. Gateway gửi lại một request sau lỗi HTTP 429 trong trial K36 s0101. Thời gian agent tối đa 580,249 giây trên giới hạn 600 giây. SHA-256 snapshot kèm observer là `463bf09e2bfad66d633587ad230bde01ddc24e4192027bea016a2666bb6968ef`. Cả 148 test harness và 39 test local đều đạt. Một lượt đo trên K33–K37 chưa cho biết độ ổn định ở các lượt khác.
 
+### 0.64.0 kiểm tra độ phủ trước khi rà soát nhãn
+
+Trên 0.63.0, K34 s0100 ghi báo cáo đúng từ lần phân loại đầu nhưng tiếp tục chạy script tới gần hết giờ. Ngược lại, s0105 còn sáu tệp chưa xét ở lần đầu. Bản 0.64.0 giới hạn công cụ ghi ở lượt rà soát đầu sau khi phân loại thành công, chỉ khi chỉ mục đầy đủ và không có đường dẫn chưa xét hay không khớp. K35 giới hạn tên trường checksum theo khóa JSON đã biết để tránh truyền tên gói sao lưu.
+
+K34 đạt 3/3, giảm từ 30 xuống 21 request. K34 s0100 giảm từ 579,870 xuống 182,940 giây, nhưng s0105 tăng từ 80,056 lên 171,111 giây. K35 đạt 3/3. Hai lỗi ở nhóm khác làm tổng điểm giảm còn **15/17**. Chưa thể kết luận thay đổi ở K34 và K35 gây ra hai lỗi này.
+
+- K33 s0102 ghi đúng cây đích nhưng gộp danh sách bản được chọn với ngoại lệ chỉ giữ ở nguồn. Cả 12 đường dẫn báo cáo đều có hash ở đích. Bản 0.63.0 để danh sách ngoại lệ rỗng.
+- K36 s0101 từ chối YC-102 vì thiếu quyền trên `app.json`. Bản 0.63.0 kiểm tra sự tồn tại trước khi xét quyền. Tệp này vắng mặt nên chỉ cần sửa `portal.env`.
+
+Một job gồm 17 trial, không retry task hay request. SHA-256 `ac07e092f11e7dd6878b17efc0a6d6e3a3b3ae47c678640ca12f6c038324dcd7`. Đã qua 150 test harness và 39 test local.
+
 | Bản và score.json | K33 | K34 | K35 | K36 | K37 | Tổng | Giây Harbor | Request | Token | 429 / timeout |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | [0.60.0](.harness-runs/local/operations-v060-single/score.json) | 3/4 | 2/3 | 3/3 | 2/3 | 2/4 | 12/17 | 2124 | 218 | 4237225 | 0 / 0 |
 | [0.61.0](.harness-runs/local/operations-v061-single/score.json) | 4/4 | 2/3 | 2/3 | 2/3 | 3/4 | 13/17 | 1638 | 185 | 3272921 | 0 / 0 |
 | [0.62.0](.harness-runs/local/operations-v062-single/score.json) | 4/4 | 2/3 | 1/3 | 2/3 | 4/4 | 13/17 | 1697 | 182 | 3372205 | 1 / 0 |
 | [0.63.0](.harness-runs/local/operations-v063-single/score.json) | 4/4 | 3/3 | 3/3 | 3/3 | 4/4 | 17/17 | 1413 | 153 | 2692038 | 1 / 0 |
+| [0.64.0](.harness-runs/local/operations-v064-single/score.json) | 3/4 | 3/3 | 3/3 | 2/3 | 4/4 | 15/17 | 1203 | 150 | 2249136 | 0 / 0 |
 
 Các job đều chạy -n 2. Bản 0.62.0 có đúng 17 trial cho 17 task, không gộp lịch sử. Gateway thử lại một request sau lỗi 429 bên trong trial. Thời gian agent tối đa 580,407 giây. SHA-256 snapshot kèm observer là `51b5631d85e23f53b184de4ac43bda4f20dd7c542a821ec59e00cb00bd0d42e3`. Đã chạy 146 test harness và 39 test local. Kiểm tra mới gồm định dạng log, đổi ngày, bàn giao, lịch miễn trừ, ô đánh dấu, số trên nhiều cột, suy ra quan hệ cha từ bảng kê và cờ single-pass. Chưa kiểm tra trên Harbor ngoài nhóm này. Kết quả chỉ dùng đánh giá local.
 

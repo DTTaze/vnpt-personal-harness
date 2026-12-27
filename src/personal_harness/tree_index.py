@@ -26,8 +26,10 @@ def copy_tool(folder, report, keys, *, archive=False, manifest=False):
                 "blocked": {**names, "description": "Tên các gói bị đình chỉ (✗ hoặc x ở cột lưu hành), không gồm cha của chúng."},
                 "directories": {**names, "description": "Tên thư mục vừa được yêu cầu vừa được phép sau điều chỉnh."},
                 "exclude_suffixes": {**names, "description": "Đuôi tệp tạm bỏ qua theo quy định."},
-                "checksum_key": {"type": "string", "description": "Khóa liệt kê tên tệp sai SHA-256, rỗng nếu không có."},
-                "report": {"type": "object", "description": f"Báo cáo theo {list(keys)} gồm mọi từ chối. Công cụ tính checksum_key."},
+                "checksum_key": {"type": "string", **({"enum": ["", *keys]} if keys else {}),
+                                 "description": "Tên khóa JSON trong report chứa danh sách tệp sai SHA-256. "
+                                                "Không truyền tên tệp. Để rỗng nếu báo cáo không yêu cầu danh sách này."},
+                "report": {"type": "object", "description": f"Báo cáo theo {list(keys)} gồm mọi từ chối. Công cụ điền danh sách vào khóa đã chọn."},
             }
             return {"type": "function", "function": {
                 "name": "restore_layers",

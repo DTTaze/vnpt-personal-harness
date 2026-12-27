@@ -1,5 +1,22 @@
 """Container adapter for classifying a collection with a model-written function."""
 
+import json
+
+
+def classification_complete(index, result):
+    """Only trust a successful copy with explicit coverage of the indexed files."""
+    if index.get("partial") or index.get("errors") or not result.get("ok"):
+        return False
+    if not isinstance(result.get("stdout"), str):
+        return False
+    try:
+        audit = json.loads(result["stdout"].partition("\n")[0])
+    except ValueError:
+        return False
+    return (isinstance(audit, dict) and audit.get("unclassified") == []
+            and audit.get("unmatched_visual_files") == [] and isinstance(audit.get("report"), dict)
+            and bool(audit["report"]))
+
 
 def classification_tool(folder, keys, *, joins=False):
     fields = {

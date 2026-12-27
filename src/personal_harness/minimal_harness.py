@@ -66,7 +66,7 @@ from .web_warranties import WARRANTY_PROMPT, WARRANTY_TOOL, run_warranties, warr
 from .web_tenders import TENDER_PROMPT, TENDER_TOOL, prepare_tender, run_tenders, tender_scope
 from .tree_index import copy_command, copy_tool, prepare_tree, source_roots
 from .version_selection import version_tool
-from .tree_classification import classification_tool
+from .tree_classification import classification_complete, classification_tool
 from .log_events import log_tool, log_command
 
 
@@ -1911,6 +1911,7 @@ class MinimalAgent(BaseAgent):
                 detail_images = []
                 plan_writer = None
                 plan_saved = False
+                classification_covered = False
                 contact_sheets = {}
                 roots = source_roots(instruction) if tree_workflow else []
                 if roots:
@@ -2544,6 +2545,7 @@ class MinimalAgent(BaseAgent):
                     web_state_update = (app_state_pending and len(expected_outputs) == len(json_outputs) == 1
                                         and web_helper and (not verify_web_plan or web_plan_path)
                                         and bool(web_record_batches))
+                    review_labels = review_now and classification_covered
                     repeated_root = any(item["status"] == "possible_repeated_directory" for item in output_issues)
                     restore_due = review_now and plan_writer == "restore_layers" and not plan_saved
                     seconds_left = max(0, int(deadline - clock()))
@@ -2796,9 +2798,16 @@ class MinimalAgent(BaseAgent):
                         if (base_limit := credit_profile_limits.get(credit_calculation_for)) is not None:
                             reminders.append(f"Hạn mức đọc trên hồ sơ khách là {base_limit} đồng. "
                                              "Dùng mức đã đọc hoặc trích điều khoản cho phép điều chỉnh.")
-                    if archive_manifest and (plan_saved or turn <= 5):
+                    if review_labels or (archive_manifest and (plan_saved or turn <= 5)):
                         request_tools = [tool for tool in request_tools if tool["function"]["name"] not in
                                          ("run_shell", "write_outputs")]
+                    if review_labels:
+                        reminders.append(
+                            "Đã đối chiếu đường dẫn, hash và JSON trên đĩa. Mọi tệp đều được phân loại, "
+                            "nhưng nhãn có thể sai. Soát lại hàng được tích, tiền tố, ngoại lệ và lookup "
+                            "với bằng chứng nguồn. Nếu cần thì xem lại ảnh hoặc sửa bằng classify_tree. "
+                            "Nếu không có sai lệch thì kết thúc."
+                        )
                     if archive_manifest and plan_saved and verified_outputs:
                         reminders.append("Đã kiểm hash toàn cây sau khi khôi phục. Đối chiếu cutoff, blocked, "
                                          "directories và report. Nếu đúng thì kết thúc, chỉ gọi lại restore_layers "
@@ -2822,7 +2831,8 @@ class MinimalAgent(BaseAgent):
                             "Ghi ngay phần đã xác minh vào đích, in số lượng theo định dạng và danh sách "
                             "chưa xử lý để bổ sung. Dành lượt xem ảnh cho dấu và dòng không đọc chắc."
                         )
-                    if tree_workflow and review_now and plan_writer != "summarize_logs" and not archive_manifest:
+                    general_review = review_now and not review_labels and plan_writer != "summarize_logs" and not archive_manifest
+                    if tree_workflow and general_review:
                         reminders.append(
                             "Kiểm tra độc lập trên đĩa: so tập đường dẫn thực với kế hoạch theo cả hai chiều, "
                             "đối soát số liệu trong JSON với từng nguồn và kiểm tra các ngoại lệ theo phụ lục."
@@ -2985,7 +2995,7 @@ class MinimalAgent(BaseAgent):
                             "Dùng mã loại khi báo cáo cần mã và tên nộp đúng chính tả khi sao chép. "
                             "Đối chiếu thời hạn và tiêu chuẩn trước khi chọn tệp nguồn cho từng mục."
                         )
-                    if review_now and plan_writer != "summarize_logs" and not archive_manifest:
+                    if general_review:
                         reminders.append(WORKBOOK_REVIEW if workbook_reads else
                                          DOCUMENT_REVIEW if document_workflow else OUTPUT_REVIEW)
                         if web_write_review:
@@ -3702,6 +3712,7 @@ class MinimalAgent(BaseAgent):
                             call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
                         if call.function.name in {"build_json", "build_reconciliation_report", "run_shell", "write_outputs",
                                                   "update_web_state", plan_writer}:
+                            classification_covered = False
                             output_check_current = False
                             outputs_changed = True
                         if ((prefetched_inbox or web_page_batches) and not (web_plan_required or web_report_required)
@@ -3945,6 +3956,13 @@ class MinimalAgent(BaseAgent):
                                 _, result = await run_tool(environment, writer_call, expected_outputs=expected_outputs,
                                                            json_requirements=json_requirements)
                                 plan_saved = result.get("ok", False)
+                                if plan_writer == "classify_tree" and plan_saved:
+                                    classification_covered = classification_complete(index, result)
+                                    if not classification_covered:
+                                        pending_reminder = (
+                                            "Chưa xác nhận đủ tệp. Kiểm tra unclassified, unmatched_visual_files "
+                                            "và phần chỉ mục còn thiếu. Phân biệt tệp chưa xét với tệp loại có chủ ý."
+                                        )
                         elif call.function.name in excluded_tools:
                             arguments = {}
                             if local_desktop:

@@ -1,5 +1,141 @@
 # Thử nghiệm harness
 
+## 2026-12-27 · K02 · Duyệt chi quỹ qua X11
+
+K02 gồm hai biến thể `d2.duyet-chi-quy.s0100` và `d2.duyet-chi-quy.s0101`. Rubric `payments` đối chiếu toàn bộ diff của dịch vụ `gui`, kể cả thay đổi ngoài phạm vi, cùng hai giá trị trong `answer.json`. Cả hai artifact tham chiếu tự chấm đạt 1. Kiểm thử trên host chấp nhận thứ tự dòng diff, thứ tự khóa và khoảng trắng JSON tương đương. Các ca thiếu báo cáo, thiếu diff hoàn chỉnh, sai trạng thái, sai mã lý do và thay đổi ngoài phạm vi đều không đạt 1. [Tự kiểm ground truth](.harness-runs/local/k02-reference-check/score.json)
+
+Baseline 0.136.0 lấy từ workspace sạch ở commit `43c692b` và chạy hai task cùng job Harbor với `-n 2 --ak max_turns=32`. Dấu vân tay mã là `be241c0d6bd21b055fce590e2425949f49f0ddaceef86babf4676fb6758cc2f9`. Cả hai trial hoàn tất và đạt **0/2 (0%)**. [Điểm baseline](.harness-runs/local/k02-baseline-43c692b/score.json)
+
+| Task | Baseline 0.136.0 | Pha agent (giây) | Lượt gọi | Token | Chờ hạn mức (giây) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `d2.duyet-chi-quy.s0100` | 0 | 160,3 | 11 | 197.178 | 82,1 |
+| `d2.duyet-chi-quy.s0101` | 0 | 341,5 | 25 | 557.100 | 167,8 |
+
+Job baseline mất 372,0 giây. V Flash dùng 13 yêu cầu và 294.978 token, V Swift dùng 14 yêu cầu và 294.585 token, V Pro dùng 9 yêu cầu và 164.715 token. Không có lỗi 429, timeout API hoặc retry. Tùy chọn `max_turns=32` được giữ cho các lượt K02 tiếp theo. V Pro được chọn đầu tiên cho X11, các model khác được chọn theo hạn mức chia sẻ. Những lỗi quan sát được nằm ở cách đọc ảnh, xác định điều khiển và kiểm tra thao tác lưu. Các lượt thử giữ quy tắc định tuyến và chưa chạy đối chứng riêng từng model.
+
+- `s0100` lưu bốn quyết định, trong đó hai quyết định khác tham chiếu. Công cụ báo mơ hồ vì nhãn nút duyệt là một phần nhãn nút từ chối. Agent chọn tọa độ nút từ chối và dùng mã mặc định cho một phiếu thiếu chứng từ. Hai tổng trong báo cáo phản ánh các quyết định sai đã lưu. [Trajectory baseline s0100](.harness-runs/local/k02-baseline-43c692b/jobs/public/d2.duyet-chi-quy.s0100__Udmw64S/agent/trajectory.json)
+- `s0101` lưu năm quyết định, cả năm khác tham chiếu. OCR toàn cảnh chỉ nhận được phần cuối `c6)` của một trường chứng từ. Agent duyệt phiếu trước khi ảnh phóng cho thấy giá trị phủ định đầy đủ. Các lần gọi `option` trên menu đã mở bị từ chối bởi schema cũ. Sau đó agent bấm theo tọa độ và lưu quyết định với mã còn giữ từ thao tác trước. Trajectory cũng ghi một lần tìm tệp ứng dụng bằng shell khi agent gặp khó khăn đọc lại trạng thái. [Trajectory baseline s0101](.harness-runs/local/k02-baseline-43c692b/jobs/public/d2.duyet-chi-quy.s0101__tBTRAHQ/agent/trajectory.json)
+
+0.137.0 hướng dẫn đọc ảnh phóng trước khi ghi quyết định không thể sửa, ghi căn cứ theo mã và đọc lại cùng bản ghi trước khi chuyển hàng. `view_screen` hỗ trợ khớp cả dòng nhãn và trả phần chữ xung quanh khi khớp một đoạn. Công cụ có thể chọn mục từ menu đang mở nếu cung cấp vùng menu. Với tác vụ X11 yêu cầu đọc và sửa dữ liệu qua ứng dụng, có đầu ra JSON, agent dùng `view_screen` cho ứng dụng và `build_json` cho báo cáo. Nếu phản hồi dừng sớm khi báo cáo còn thiếu, lượt phục hồi yêu cầu gọi công cụ. Các ca kiểm thử bổ sung bao phủ nút đối nghĩa, menu đang mở, vùng bắt buộc và phục hồi đầu ra.
+
+0.137.0 tạo đúng cả hai báo cáo nhưng đạt **0/2**. `s0100` lưu ba trong bốn quyết định đúng và dùng mã cũ cho phiếu cuối. `s0101` đọc đúng trường chứng từ và dùng `option_region` để chọn và lưu mã cho phiếu đầu. OCR gắn thêm một ký tự trước một mã ngắn. Agent cũng chuyển hàng sau khi chọn mục mà chưa bấm nút ghi quyết định ở hai phiếu. Diff đầy đủ chỉ có ba trong năm quyết định. Job mất 499,0 giây với 47 yêu cầu, 1.020.037 token, 612,2 giây chờ hạn mức cộng qua hai trial, 0 lỗi 429, 0 timeout API và 0 retry. [Điểm 0.137.0](.harness-runs/local/k02-v137-candidate/score.json)
+
+0.138.0 ưu tiên nhãn đầy đủ trong các kết quả OCR và thử đọc vùng phóng khi thiếu nhãn trong vùng được chỉ định. `capture_each_click` tạo ảnh ở từng điểm trong lô đọc X11, giữ thứ tự ảnh và tọa độ gốc. Hướng dẫn thao tác nhắc chọn mã trong menu riêng trước khi bấm nút lưu quyết định. Fixture Xvfb/Tk trên image môi trường có sẵn, với mạng tắt, nhận được đủ ba ảnh phân biệt theo đúng thứ tự bấm. Kiểm thử mô phỏng OCR xác nhận chọn đúng tọa độ gốc sau khi đọc lại vùng phóng.
+
+Job 0.138.0 bị ngắt sau khi thu artifact `s0100`. Trial đó đạt 0 vì mã từ chối đã lưu sai dù báo cáo đúng. `s0101` có trajectory ghi thao tác chụp theo lô, nhưng thiếu trial hoàn tất và chưa có điểm. Chấm lại artifact trên host để lưu hai trạng thái. [Điểm lượt bị ngắt](.harness-runs/local/k02-v138-interrupted/score.json)
+
+0.139.0 thêm `commit_click` cho menu X11. Công cụ mở ô chọn, chọn mã, chụp lại và chỉ bấm nút ghi nếu đọc đúng mã trong vùng ô đã đóng. Khi OCR ban đầu bỏ sót mục, công cụ thử lại trong vùng lân cận điểm mở menu. Fixture Xvfb/Tk kiểm tra hai nhánh giữ nút lưu khi xác minh thất bại và lưu giá trị khi đã xác minh. Bộ kiểm thử harness có 226 ca, bộ chấm host có 44 ca. Lượt thử chuyển sang `-n 1` sau khi 0.137.0 chờ hạn mức hơn 300 giây mỗi trial với `-n 2`.
+
+0.139.0 đạt **0/2**. `s0100` dùng tọa độ nút để từ chối trước khi đổi mã của phiếu cuối. Báo cáo đạt nhưng diff sai một mã. `s0101` dùng các lô bấm tự do, gồm cả nút quyết định trong bước chụp ảnh. Diff sai cả năm quyết định và báo cáo sai hai trường. Pha agent lần lượt mất 243,0 và 472,8 giây. Job mất 752,1 giây và dùng 55 yêu cầu, 1.371.888 token, tổng chờ hạn mức 153,3 giây, 0 lỗi 429, 0 timeout API và 0 retry. [Điểm 0.139.0](.harness-runs/local/k02-v139-sequential/score.json)
+
+0.140.0 thêm `apply_screen_decisions` cho tác vụ X11 có báo cáo JSON và các mã lý do được khai báo. Tool nhận kế hoạch theo mã hàng đã đọc và tọa độ từ màn hình. Mỗi quyết định kiểm mã trên khung chi tiết, áp dụng thao tác và trả chữ OCR trên hàng trước và sau khi ghi. Tool dừng lô khi gặp lỗi và trả các mục đã xử lý để agent có thể xác định bước tiếp theo. Kiểm thử mock xác nhận từ chối điểm ngoài danh sách, dừng khi mã chi tiết không khớp và giữ bằng chứng đọc lại trong trajectory. Lượt `s0100` xác nhận công cụ lưu được quyết định đầu tiên trong lô. Cùng lượt đó, ảnh và OCR cho thấy một cú bấm trực tiếp đã duyệt nhầm phiếu còn được chọn sau lô đọc, và bộ kiểm menu dừng khi chữ trong ô đang có tiêu điểm bị OCR sai.
+
+0.140.0 đạt **0/2**. `s0100` sai một quyết định và hai giá trị báo cáo. `s0101` lưu hai quyết định đúng trong số năm và chưa tạo báo cáo. Trajectory `s0101` có kế hoạch theo mã và ghi nhận agent nhầm tọa độ dòng nhãn với ô mở menu. Hai pha agent mất 269,4 và 416,4 giây. Job tuần tự mất 731,5 giây với 51 yêu cầu, 1.256.254 token, tổng chờ hạn mức 112,6 giây, 0 lỗi 429, 0 timeout API và 0 retry. [Điểm 0.140.0](.harness-runs/local/k02-v140-sequential/score.json)
+
+0.141.0 dùng nhãn nút và mã lựa chọn đang hiện trên ảnh để xác định vị trí khung quyết định. Khi đủ bằng chứng nhận diện, thao tác ghi trong khung đi qua `apply_screen_decisions`. Công cụ dùng các tọa độ đã nhận diện ở nút và ô chọn, đồng thời kiểm các điểm bổ sung trước khi thao tác. Sau khi chọn mục, công cụ chuyển tiêu điểm khỏi ô rồi mới đọc lại mã. Fixture Tk với Tesseract thật tái hiện đường viền menu bị nhận thành ký tự đầu mã. Sau bản sửa, công cụ tìm đúng mục, đọc lại nguyên mã từ ô đã đóng và xác nhận hàng đổi từ `Pending` sang `Rejected`. Bộ kiểm thử harness có 231 ca và bộ chấm host có 44 ca.
+
+0.141.0 đạt **0/2**. Hai phiếu được duyệt ở `s0100` khớp diff tham chiếu. Cả hai trial giữ lại các quyết định từ chối vì OCR vùng ô chọn chưa xác nhận được mã và hết lượt trước khi ghi báo cáo. Pha agent lần lượt mất 404,2 và 457,6 giây. Job tuần tự mất 902,5 giây với 64 yêu cầu, 1.553.089 token, tổng chờ hạn mức 100,8 giây, 0 lỗi 429 và một timeout V Swift được thử lại. [Điểm 0.141.0](.harness-runs/local/k02-v141-sequential/score.json)
+
+0.142.0 xử lý trường hợp ô chọn giữ nền tô sáng sau khi menu đóng. Khi OCR cả vùng chưa đọc được mã, công cụ cắt một dải ngang theo tọa độ mục đã chọn, tăng tương phản, thêm lề sáng và nhận dạng một dòng. Nhánh này chỉ cho bấm lưu khi mã đọc lại khớp nguyên văn. Kiểm tra trên ảnh UI của hai biến thể xác nhận đọc được mã đang hiển thị. `view_screen` cũng có thao tác kéo thanh cuộn để xem phần tài liệu bị khuất ở mép. Bộ kiểm thử harness có 233 ca.
+
+Trial `s0100` của 0.142.0 đạt 1 sau 84,4 giây với 8 yêu cầu. Trajectory cho thấy mã của hai phiếu từ chối được đọc lại trước khi ghi và `answer.json` đã được lưu trong container. Hai lô dừng ở cảnh báo OCR từ lần đọc đầu dù fallback đã đọc đúng mã và nút ghi đã được bấm. Ở `s0101`, agent truyền vùng danh sách rộng đến tận khung chi tiết. Tool tìm thấy mã trên chi tiết nhưng dừng vì vẫn thuộc vùng danh sách đã khai báo. [Trajectory s0100](.harness-runs/local/k02-v142-sequential/jobs/public/d2.duyet-chi-quy.s0100__FepgthC/agent/trajectory.json)
+
+0.142.0 đạt **1/2 (50%)**. Sau khi thu hẹp vùng danh sách, `s0101` lưu đúng một quyết định. OCR đọc lại mã ngắn của phiếu tiếp theo chưa đạt nên lô dừng và trial hết 32 yêu cầu trước khi có báo cáo. Job tuần tự mất 590,9 giây, dùng 40 yêu cầu và 1.015.225 token, chờ hạn mức 41,0 giây, 0 lỗi 429 và 0 timeout API. [Điểm 0.142.0](.harness-runs/local/k02-v142-sequential/score.json) · [Trajectory s0101](.harness-runs/local/k02-v142-sequential/jobs/public/d2.duyet-chi-quy.s0101__yDoF7bj/agent/trajectory.json)
+
+0.143.0 bỏ cảnh báo OCR khi đã đọc lại thành công, giới hạn vùng danh sách ở mép khung chi tiết khi toàn bộ điểm chọn hàng nằm bên trái và kiểm số dư theo thứ tự trước khi ghi một lô có ràng buộc số dư. Với mã ngắn, OCR có thể đọc lại riêng vùng nền đang được tô. Fixture dùng ba ảnh UI của hai biến thể để kiểm mã dài, mã ngắn và trường hợp mã yêu cầu khác mã nhìn thấy. Ca kiểm thử xác nhận thao tác lưu được báo thành công sau OCR phục hồi, đọc lại mã bên ngoài danh sách và chặn cả duyệt vượt số dư lẫn từ chối vì thiếu số dư khi số tiền vừa đủ. Bộ kiểm thử harness có 235 ca.
+
+0.144.0 lấy cụm chữ của dấu từ điều kiện từ chối được trích dẫn trong quy chế. OCR tách mực đỏ trên ảnh chi tiết và thử các góc xoay để đọc dấu chéo. Khi phần nhìn thấy khớp điều kiện và dấu chạm mép vùng ảnh, công cụ báo dấu bị khuất để agent đối chiếu lại. `apply_screen_decisions` giữ thao tác ghi nếu quyết định mâu thuẫn với dấu vừa quan sát. Fixture ảnh từ Harbor xác nhận đọc được dấu bị khuất và phân biệt khung khác không có dấu. Bộ kiểm thử harness có 237 ca.
+
+0.143.0 đạt **1/2**. `s0100` đạt sau 120,3 giây và 13 yêu cầu. `s0101` duyệt nhầm phiếu có dấu hủy bị khuất, rồi gán sai lý do thiếu số dư cho phiếu khác do số dư đã giảm. Job 469,7 giây dùng 36 yêu cầu, 880.098 token và 42,5 giây chờ hạn mức. [Điểm 0.143.0](.harness-runs/local/k02-v143-sequential/score.json)
+
+0.144.0 đạt **1/2**. `s0101` đạt sau 156,6 giây và 12 yêu cầu. Trajectory ghi nhận dấu bị cắt, lưu đủ năm quyết định và báo cáo. `s0100` tạo báo cáo đúng nhưng dùng mã thiếu số dư cho một phiếu thiếu chứng từ. Job 316,7 giây dùng 20 yêu cầu, 412.488 token và 2,4 giây chờ hạn mức. Cả hai job có 0 lỗi 429, timeout API và retry. [Điểm 0.144.0](.harness-runs/local/k02-v144-sequential/score.json)
+
+0.145.0 lấy tên trường chứng từ, ngưỡng tiền và thứ tự ưu tiên từ quy chế. Khi ảnh đọc lại cho thấy trường có giá trị phủ định và số tiền vượt ngưỡng, công cụ giữ yêu cầu duyệt hoặc từ chối với mã có ưu tiên thấp hơn. Agent nhận bằng chứng OCR và có thể tiếp tục từ đúng bản ghi đó. Kiểm thử bao phủ đọc điều kiện từ văn bản quy chế và giữ thao tác khi lý do không phù hợp.
+
+0.145.0 đạt **0/2**. `s0100` giữ lại phiếu cuối vì sau khi cuộn ngang không còn thấy đủ mã trên chi tiết. `s0101` sai một quyết định và hai trường báo cáo. Trajectory ghi các cặp tọa độ bị đảo và vùng chụp chi tiết của một quyết định không chứa dấu hủy. Job tuần tự mất 860,4 giây, dùng 55 yêu cầu, 1.518.421 token và 200,1 giây chờ hạn mức, 0 lỗi 429, timeout API hoặc retry. [Điểm 0.145.0](.harness-runs/local/k02-v145-sequential/score.json)
+
+0.146.0 tìm lại tọa độ hàng theo mã đọc trong vùng danh sách trước khi chọn. Nếu mã khớp duy nhất, công cụ dùng tọa độ OCR và vẫn xác minh mã trong chi tiết trước khi ghi. OCR dấu dùng chiều cao đầy đủ trong phạm vi cột chi tiết khi lưu, vì một lượt Harbor chỉ phóng phần trên của chứng từ và bỏ sót dấu bên dưới. Nếu mã bị khuất do cuộn ngang, lỗi nhận diện trả hướng dẫn đưa thanh cuộn về mép trái để agent tiếp tục.
+
+Job đầu trên 0.146.0 đạt **1/2**. `s0100` áp dụng đủ bốn quyết định trong một lô và khớp báo cáo. `s0101` ghi đúng báo cáo sau khi chụp các phiếu nhưng không gọi công cụ lưu quyết định, nên diff thiếu cả năm bản ghi. Job mất 263,8 giây với 13 yêu cầu và 276.588 token, 0 lỗi 429, timeout API hoặc retry. [Điểm job đầu 0.146.0](.harness-runs/local/k02-v146-sequential/score.json)
+
+### Xác nhận K02 trên 0.146.0
+
+Baseline đạt **0/2 (0%)**. Bản cuối đạt **2/2 (100%)**, tính theo lượt hoàn tất mới nhất. Hai job cuối dùng cùng SHA-256 mã nguồn `129faeea108ed4e6c878301ff06efc1f46a13d5752b65ec9a74239ff04ec91e4`, cùng cấu hình model và `max_turns=32`. Cả hai trial được chọn đạt kiểm diff ứng dụng và `answer.json`. Baseline và bản cuối có cùng mã băm rubric và manifest ground truth. [Điểm baseline](.harness-runs/local/k02-baseline-43c692b/score.json) · [Điểm cuối gộp](.harness-runs/local/k02-v146-combined/score.json)
+
+| Task | Baseline | Final | Pha agent baseline → final (giây) | Yêu cầu baseline → final | Token baseline → final |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `d2.duyet-chi-quy.s0100` | 0 | 1 | 160,3 → 147,2 | 11 → 8 | 197.178 → 180.809 |
+| `d2.duyet-chi-quy.s0101` | 0 | 1 | 341,5 → 174,5 | 25 → 13 | 557.100 → 315.436 |
+
+`s0100` áp dụng cả bốn quyết định trong một lô và đọc lại đúng hai mã lý do. `s0101` được chạy lại riêng với đúng snapshot sau lượt chỉ tạo báo cáo. Lượt chạy lại lưu đủ năm quyết định, kể cả phiếu có dấu hủy và phiếu vượt số dư, rồi đọc lại báo cáo. Báo cáo gộp giữ cả hai lần thử của `s0101` trong `attempts`. [Trajectory s0100](.harness-runs/local/k02-v146-sequential/jobs/public/d2.duyet-chi-quy.s0100__wpYaaVm/agent/trajectory.json) · [Trajectory s0101 chạy lại](.harness-runs/local/k02-v146-retry/jobs/public/d2.duyet-chi-quy.s0101__NLUHpbE/agent/trajectory.json)
+
+| Model | Baseline · yêu cầu / token | Final theo trial được chọn · yêu cầu / token | Final tính cả hai lần s0101 · yêu cầu / token |
+| --- | ---: | ---: | ---: |
+| V Flash | 13 / 294.978 | 5 / 135.522 | 6 / 162.462 |
+| V Swift | 14 / 294.585 | 9 / 232.624 | 11 / 279.499 |
+| V Pro | 9 / 164.715 | 7 / 128.099 | 9 / 150.063 |
+| **Tổng** | **36 / 754.278** | **21 / 496.245** | **26 / 592.024** |
+
+Job baseline chạy `-n 2` trong 372,0 giây, với tổng chờ hạn mức 249,8 giây qua cả hai trial. Hai job 0.146.0 chạy `-n 1` trong 263,8 và 191,3 giây, tổng chờ hạn mức dưới 0,1 giây. Cả ba job có 0 lỗi 429, timeout API và retry gateway. Lượt thử giữ định tuyến theo loại tác vụ và hạn mức, cùng timeout từng request và ngân sách pha agent 600 giây. Các quan sát chỉ ra lỗi ở nhận diện UI, áp quy chế và thao tác ghi. Không có giả thuyết riêng về lợi ích đổi model để chạy đối chứng. Kết quả chưa định lượng tỷ lệ đạt qua nhiều lần độc lập, đặc biệt khi agent dừng sau khi mới ghi báo cáo.
+
+Mã harness đổi ở `container_reader.py`, `desktop_progress.py`, `file_tools.py` và `minimal_harness.py` trong `src/personal_harness/`. Các ca kiểm thử nằm ở `tests/test_agent_runtime.py`, `tests/test_approval_workflows.py` và `local_eval/test_payments.py`. Bộ kiểm thử 0.146.0 đạt 239 ca harness và 44 ca chấm trên host.
+
+Ca hồi quy Harbor `d2.duyet-don-nghi-phep.s0106` thuộc K14 từng đạt 1 trên 0.51.0. Trên 0.146.0, ca này đạt 0 sau 398,6 giây pha agent và 32 yêu cầu. Job mất 414,3 giây, dùng 788.889 token, chờ hạn mức 42,3 giây, 0 lỗi 429, timeout API hoặc retry. Trajectory cho thấy agent lặp nhiều lời gọi `apply_screen_decisions` ở giao diện nhiều tab, nơi mã chỉ hiện ở bảng thay vì trong một khung độc lập. 0.147.0 áp dụng công cụ đó khi đề mô tả khung chi tiết hoặc ảnh theo bản ghi, và dùng hướng dẫn thao tác X11 trực tiếp cho các giao diện còn lại. Nếu tác vụ có khung chi tiết đã ghi báo cáo mà chưa có bằng chứng lưu quyết định, harness yêu cầu một lượt ghi xác minh. Kiểm thử xác nhận cả hai nhánh. [Điểm K14 trước đó](.harness-runs/local/x11-v051-final/score.json) · [Điểm K14 trên 0.146.0](.harness-runs/local/k02-v146-k14-regression/score.json) · [Trajectory K14 trên 0.146.0](.harness-runs/local/k02-v146-k14-regression/jobs/public/d2.duyet-don-nghi-phep.s0106__GW6XfGu/agent/trajectory.json)
+
+### Xác nhận K02 trên 0.147.0
+
+**2/2 task đạt 1 (100%)**, từ baseline 0/2. Cả hai trial cùng job dùng mã nguồn SHA-256 `f6e768ea8b4be02d5cff12a0f0e3860e547bbd8965fbdac45df1a8f4782c673e`, `max_turns=32` và cấu hình gateway như baseline. Dấu vân tay rubric, bộ quy tắc `payments` và manifest ground truth trùng baseline. Cả hai trial đạt kiểm diff và báo cáo trong một lần chạy. [Điểm baseline](.harness-runs/local/k02-baseline-43c692b/score.json) · [Điểm 0.147.0](.harness-runs/local/k02-v147-sequential/score.json)
+
+| Task | Baseline | 0.147.0 | Pha agent baseline → final (giây) | Yêu cầu baseline → final | Token baseline → final |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `d2.duyet-chi-quy.s0100` | 0 | 1 | 160,3 → 92,1 | 11 → 7 | 197.178 → 152.491 |
+| `d2.duyet-chi-quy.s0101` | 0 | 1 | 341,5 → 112,8 | 25 → 6 | 557.100 → 133.181 |
+
+Job cuối chạy `-n 1` trong 245,2 giây, tổng 13 yêu cầu và 285.672 token. V Flash dùng 2 yêu cầu và 53.846 token, V Swift dùng 5 yêu cầu và 116.268 token, V Pro dùng 6 yêu cầu và 115.558 token. Tổng chờ hạn mức dưới 0,1 giây. Có 0 lỗi 429, timeout API và retry. `s0100` đọc đúng hai mã từ chối và lưu đủ bốn phiếu. `s0101` lưu đủ năm phiếu trong một lô, đọc lại bốn mã và ghi JSON. [Trajectory s0100](.harness-runs/local/k02-v147-sequential/jobs/public/d2.duyet-chi-quy.s0100__dcjLYCz/agent/trajectory.json) · [Trajectory s0101](.harness-runs/local/k02-v147-sequential/jobs/public/d2.duyet-chi-quy.s0101__mmP7jQG/agent/trajectory.json)
+
+Ca hồi quy K14 trở lại **1 điểm** trên cùng snapshot 0.147.0. Trajectory dùng `view_screen` để chuyển tab, chọn lý do, lưu và đọc lại quyết định. Diff xác nhận ba quyết định và báo cáo đạt. Job `-n 1` mất 200,4 giây, pha agent 183,3 giây, 17 yêu cầu, 338.641 token và 69,8 giây chờ hạn mức. Có 0 lỗi 429, timeout API và retry. [Điểm K14 trên 0.147.0](.harness-runs/local/k02-v147-k14-regression/score.json) · [Trajectory K14 trên 0.147.0](.harness-runs/local/k02-v147-k14-regression/jobs/public/d2.duyet-don-nghi-phep.s0106__C6gbZxN/agent/trajectory.json)
+
+241 kiểm thử harness và 44 kiểm thử bộ chấm đạt. Phạm vi xác nhận đầu cuối gồm K02 và ca hồi quy K14. Các màn hình X11 khác, tỷ lệ đạt qua nhiều lượt của 0.147.0 và hiệu năng bản cuối với `-n 2` chưa được đo. Cấu hình model giữ nguyên vì chẩn đoán xác định lỗi ở thao tác giao diện và quy tắc nghiệp vụ. Không dùng lại đối chứng model từ các nhóm khác. Bảng tiến độ K02 trong `PUBLIC_TASKS.md` trỏ đến điểm bản cuối.
+
+### Tái lập K02
+
+Chạy từ gốc repo trong WSL, với môi trường Python của Track 2 đã kích hoạt. Lệnh lấy cấu hình gateway từ `kit/.env.team`.
+
+```bash
+tasks=(--task d2.duyet-chi-quy.s0100 --task d2.duyet-chi-quy.s0101)
+runs=.harness-runs/local
+python local_eval/track2 local run -n 2 --ak max_turns=32 --name k02-baseline-repro \
+  --agent-source "$runs/k02-baseline-43c692b/agent-src/personal_harness" "${tasks[@]}"
+python local_eval/track2 local score --job "$runs/k02-baseline-43c692b/jobs/public" \
+  --name k02-baseline-rescore "${tasks[@]}"
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k02-v140-repro \
+  --agent-source "$runs/k02-v140-sequential/agent-src/personal_harness" "${tasks[@]}"
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k02-v141-repro \
+  --agent-source "$runs/k02-v141-sequential/agent-src/personal_harness" "${tasks[@]}"
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k02-v142-repro \
+  --agent-source "$runs/k02-v142-sequential/agent-src/personal_harness" "${tasks[@]}"
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k02-v143-repro \
+  --agent-source "$runs/k02-v143-sequential/agent-src/personal_harness" "${tasks[@]}"
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k02-v144-repro \
+  --agent-source "$runs/k02-v144-sequential/agent-src/personal_harness" "${tasks[@]}"
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k02-v145-repro \
+  --agent-source "$runs/k02-v145-sequential/agent-src/personal_harness" "${tasks[@]}"
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k02-v146-repro \
+  --agent-source "$runs/k02-v146-sequential/agent-src/personal_harness" "${tasks[@]}"
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k02-v146-retry-repro \
+  --agent-source "$runs/k02-v146-sequential/agent-src/personal_harness" --task d2.duyet-chi-quy.s0101
+python local_eval/track2 local score --latest-completed --name k02-v146-combined-rescore "${tasks[@]}" \
+  --job "$runs/k02-v146-sequential/jobs/public" --job "$runs/k02-v146-retry/jobs/public"
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k02-v146-k14-regression-repro \
+  --agent-source "$runs/k02-v146-sequential/agent-src/personal_harness" --task d2.duyet-don-nghi-phep.s0106
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k02-v147-repro \
+  --agent-source "$runs/k02-v147-sequential/agent-src/personal_harness" "${tasks[@]}"
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k02-v147-k14-regression-repro \
+  --agent-source "$runs/k02-v147-sequential/agent-src/personal_harness" --task d2.duyet-don-nghi-phep.s0106
+python -m unittest discover -s tests
+python -m unittest discover -s local_eval
+```
+
 ## 2026-12-26 · Thao tác trên ứng dụng web K18–K22
 
 <!-- web-v136-all18-summary:start -->

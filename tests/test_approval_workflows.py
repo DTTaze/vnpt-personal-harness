@@ -279,10 +279,96 @@ class DesktopProtocolTests(TestCase):
             clicked = scope['view_screen'](':99', click_label='Review queue')
             absent = scope['view_screen'](':99', click_label='Review queue', region=[0, 0, 300, 300], keys=['Return'])
         self.assertEqual(command.call_args_list[2].args[0][-5:], ['mousemove', '146', '695', 'click', '1'])
-        self.assertEqual(clicked['clicked_label'], {'text': 'Review queue', 'center': [146, 695]})
+        self.assertEqual(clicked['clicked_label'],
+                         {'text': 'Review queue', 'center': [146, 695], 'line_text': 'Schedule | Review queue'})
         self.assertEqual(clicked['frame_sha256'], signature)
         self.assertEqual(absent['action_error'], 'label_not_found')
         self.assertFalse(any('Return' in call.args[0] for call in command.call_args_list))
+
+    def test_x11_whole_label_distinguishes_opposite_actions(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        header = 'block_num\tpar_num\tline_num\tleft\ttop\twidth\theight\tconf\ttext\n'
+        positive = ('1\t1\t1\t80\t90\t45\t16\t93\tChấp\n'
+                    '1\t1\t1\t130\t90\t48\t16\t93\tthuận\n')
+        negative = ('2\t1\t1\t44\t170\t60\t16\t93\tKhông\n'
+                    '2\t1\t1\t110\t170\t45\t16\t93\tchấp\n'
+                    '2\t1\t1\t160\t170\t48\t16\t93\tthuận\n')
+
+        def execute(command, **kwargs):
+            return header + positive + negative if command[0] == 'tesseract' else ''
+
+        commands = Mock(side_effect=execute)
+        with patch('time.sleep'), patch('shutil.which', return_value='/usr/bin/tesseract'), patch.dict(
+            scope, execute=commands, screen_image=Mock(return_value={'size': [800, 720]}),
+        ):
+            ambiguous = scope['view_screen'](':99', click_label='thuận')
+            clicked = scope['view_screen'](':99', click_label='Chấp thuận')
+            absent = scope['view_screen'](':99', click_label='Chấp thuận', whole_label=True,
+                                          region=[0, 150, 300, 100])
+        self.assertEqual(ambiguous['action_error'], 'label_ambiguous')
+        self.assertEqual(ambiguous['label_candidates'][1]['line_text'], 'Không chấp thuận')
+        self.assertEqual(clicked['clicked_label'], {'text': 'Chấp thuận', 'center': [129, 98]})
+        self.assertEqual(absent['action_error'], 'label_not_found')
+        presses = [call.args[0][-5:] for call in commands.call_args_list if 'xdotool' in call.args[0]]
+        self.assertEqual(presses, [['mousemove', '129', '98', 'click', '1']])
+
+    def test_x11_captures_every_row_in_a_read_batch(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        commands = Mock(return_value='')
+        region = [220, 40, 320, 460]
+        images = Mock(side_effect=[{'image_base64': image} for image in ('one', 'two', 'three')])
+        with patch('time.sleep'), patch.dict(scope, execute=commands, screen_image=images):
+            result = scope['view_screen'](':99', clicks=[[100, 90], [100, 111], [100, 132]],
+                                          region=region, capture_each_click=True)
+        self.assertEqual([(frame['after_action'], frame['image_base64']) for frame in result['checkpoints']],
+                         [(1, 'one'), (2, 'two')])
+        self.assertEqual((result['after_action'], result['image_base64']), (3, 'three'))
+        self.assertTrue(all(call.kwargs['region'] == region for call in images.call_args_list))
+        actions = [call.args[0] for call in commands.call_args_list]
+        self.assertEqual([command[0] for command in actions], ['env', 'import'] * 3 + ['identify'])
+
+    def test_x11_drag_releases_the_scrollbar_before_capturing(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        commands = Mock(return_value='')
+        with patch('time.sleep'), patch.dict(
+            scope, execute=commands, screen_image=Mock(return_value={'size': [800, 720]}),
+        ):
+            scope['view_screen'](':99', drag=[[285, 680], [710, 680]])
+        actions = [call.args[0] for call in commands.call_args_list]
+        self.assertEqual(actions[0][-14:], ['mousemove', '285', '680', 'mousedown', '1', 'sleep', '0.15',
+                                            'mousemove', '710', '680', 'sleep', '0.15', 'mouseup', '1'])
+        self.assertEqual(actions[1][:3], ['import', '-display', ':99'])
+
+    def test_x11_rereads_a_missing_menu_label_at_larger_scale(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        header = 'block_num\tpar_num\tline_num\tleft\ttop\twidth\theight\tconf\ttext\n'
+        original = header + '1\t1\t1\t134\t96\t40\t16\t93\tIRETURN\n'
+        enlarged = header + '1\t1\t1\t102\t48\t120\t48\t93\tRETURN\n'
+        commands = Mock(side_effect=[original, enlarged])
+        region = [100, 80, 140, 100]
+        crop = Mock(return_value={'image_base64': 'Y3JvcA=='})
+        with patch('shutil.which', return_value='/usr/bin/tesseract'), patch.dict(
+            scope, execute=commands, view_image=crop,
+        ):
+            matches = scope['x11_label_matches'](Path('/tmp/example.png'), 'RETURN', region)
+        self.assertEqual(matches, [{'text': 'RETURN', 'center': [154, 104]}])
+        crop.assert_called_once_with(Path('/tmp/example.png'), region=region)
+        self.assertEqual(commands.call_args.kwargs['stdin'], b'crop')
+
+    def test_x11_menu_border_tolerance_is_limited_to_verified_selection(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        tsv = ('block_num\tpar_num\tline_num\tleft\ttop\twidth\theight\tconf\ttext\n'
+               '1\t1\t1\t134\t96\t40\t16\t93\tIRETURN_TO_QUEUE\n'
+               '2\t1\t1\t134\t120\t40\t16\t93\tXRETURN_TO_QUEUE')
+        parser = scope['screen_label_positions']
+        self.assertEqual(parser(tsv, 'RETURN_TO_QUEUE'), [])
+        self.assertEqual(parser(tsv, 'RETURN_TO_QUEUE', menu_edge=True),
+                         [{'text': 'IRETURN_TO_QUEUE', 'center': [154, 104]}])
 
     def test_x11_click_label_limits_ocr_install_recovery_to_one_attempt(self):
         scope = {'__name__': 'desktop_test'}
@@ -313,7 +399,8 @@ class DesktopProtocolTests(TestCase):
         option = {'text': 'KEEP', 'center': [180, 460]}
         with patch('time.sleep'), patch.dict(
             scope, execute=commands, screen_image=Mock(return_value={'size': [800, 720]}),
-            x11_label_matches=Mock(side_effect=[[current, option], [current]]),
+            x11_label_matches=Mock(side_effect=[[current, option], [current], [current]]),
+            x11_clip_region=Mock(return_value=[0, 200, 420, 400]),
         ):
             result = scope['view_screen'](':99', clicks=[[100, 82], [185, 413]], option='KEEP')
             missed = scope['view_screen'](':99', click=[185, 413], option='KEEP')
@@ -326,6 +413,160 @@ class DesktopProtocolTests(TestCase):
         self.assertEqual(args[3][-5:], ['mousemove', '180', '460', 'click', '1'])
         self.assertEqual(args[4][:3], ['import', '-display', ':99'])
         self.assertEqual(sum('click' in command for command in args), 4)
+
+    def test_x11_option_can_select_from_an_open_menu_in_a_specified_region(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        commands = Mock(return_value='')
+        option = {'text': 'RETURN', 'center': [180, 460]}
+        region = [110, 420, 110, 80]
+        matches = Mock(return_value=[option])
+        with patch('time.sleep'), patch.dict(
+            scope, execute=commands, screen_image=Mock(return_value={'size': [800, 720]}),
+            x11_label_matches=matches,
+        ):
+            result = scope['view_screen'](':99', option='RETURN', option_region=region)
+        self.assertEqual(result['selected_option'], option)
+        self.assertEqual(matches.call_args.args[2], region)
+        presses = [call.args[0][-5:] for call in commands.call_args_list if 'xdotool' in call.args[0]]
+        self.assertEqual(presses, [['mousemove', '180', '460', 'click', '1']])
+
+    def test_x11_commits_only_after_reading_back_the_selected_option(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        option = {'text': 'RETURN', 'center': [165, 460]}
+        verified = {'text': 'RETURN', 'center': [165, 413]}
+        anchor = [205, 413]
+        button = [180, 502]
+        commands = Mock(return_value='')
+        matches = Mock(side_effect=[[option], [verified], [option], []])
+        with patch('time.sleep'), patch.dict(
+            scope, execute=commands, screen_image=Mock(return_value={'size': [800, 720]}),
+            x11_label_matches=matches, x11_clip_region=Mock(return_value=[0, 401, 385, 26]),
+            x11_read_focused_code=Mock(return_value=None),
+        ):
+            applied = scope['view_screen'](':99', click=anchor, option='RETURN', commit_click=button)
+            withheld = scope['view_screen'](':99', click=anchor, option='RETURN', commit_click=button)
+        self.assertEqual(applied['option_read_back'], verified)
+        self.assertEqual(applied['commit_click'], button)
+        self.assertEqual(withheld['selected_option'], option)
+        self.assertEqual(withheld['action_error'], 'selected_option_unverified')
+        self.assertNotIn('commit_click', withheld)
+        ordered = [call.args[0] for call in commands.call_args_list]
+        self.assertEqual([command[0] for command in ordered[:7]], ['env', 'import', 'env', 'env', 'import', 'env', 'import'])
+        self.assertEqual(ordered[3][-3:], ['key', '--clearmodifiers', 'Tab'])
+        self.assertEqual(ordered[5][-5:], ['mousemove', '180', '502', 'click', '1'])
+        self.assertEqual(sum(command[-5:] == ordered[5][-5:] for command in ordered), 1)
+        self.assertTrue(matches.call_args_list[1].kwargs['whole_label'])
+        self.assertTrue(matches.call_args_list[0].kwargs['menu_edge'])
+        self.assertFalse(matches.call_args_list[1].kwargs['menu_edge'])
+
+    def test_x11_reads_highlighted_code_on_a_single_line_and_requires_an_exact_match(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        binary = Mock(return_value=SimpleNamespace(returncode=0, stdout=b'contrast'))
+        recognize = Mock(side_effect=['NEEDS_REVIEW\n', 'OTHER_REASON\n'])
+        with patch('shutil.which', return_value='/usr/bin/convert'), patch('subprocess.run', binary), patch.dict(
+            scope, execute=recognize, x11_clip_region=Mock(return_value=[440, 120, 180, 22]),
+        ):
+            read = scope['x11_read_focused_code']
+            self.assertEqual(read(Path('/tmp/example.png'), 'NEEDS_REVIEW', [650, 133], [530, 170]),
+                             {'text': 'NEEDS_REVIEW', 'center': [530, 133], 'read_mode': 'focused_field_line'})
+            self.assertIsNone(read(Path('/tmp/example.png'), 'NEEDS_REVIEW', [650, 133], [530, 170]))
+        self.assertIn('-negate', binary.call_args_list[0].args[0])
+        self.assertEqual(recognize.call_args.kwargs['stdin'], b'contrast')
+
+    def test_x11_recovered_read_back_reports_a_successful_commit(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        option = {'text': 'NEEDS_REVIEW', 'center': [160, 220]}
+        recovered = {'text': 'NEEDS_REVIEW', 'center': [160, 180], 'read_mode': 'focused_field_line'}
+        with patch('time.sleep'), patch.dict(
+            scope, execute=Mock(return_value=''), screen_image=Mock(return_value={'size': [800, 720]}),
+            x11_label_matches=Mock(side_effect=[[option], []]),
+            x11_clip_region=Mock(return_value=[20, 165, 360, 26]),
+            x11_read_focused_code=Mock(return_value=recovered),
+        ):
+            result = scope['view_screen'](':99', click=[250, 180], option='NEEDS_REVIEW', commit_click=[200, 275])
+        self.assertEqual(result['commit_click'], [200, 275])
+        self.assertEqual(result['option_read_back'], recovered)
+        self.assertNotIn('action_error', result)
+        self.assertNotIn('label_candidates', result)
+
+    def test_x11_batch_reads_back_a_commit_and_stops_at_the_wrong_record(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        detail_region = [200, 50, 350, 400]
+        list_region = [0, 50, 200, 300]
+        row = [60, 90]
+
+        def labels(text, point):
+            return {'labels': [{'text': text, 'center': point}]}
+
+        detail = labels('Record AB-1', [250, 160])
+        before = labels('AB-1 pending', row)
+        after = {**labels('AB-1 rejected', row), 'option_read_back': {'text': 'RETURN'}}
+        wrong = labels('Record AB-3', [250, 160])
+        screen = Mock(side_effect=[before, detail, before, after, before, wrong])
+        with patch.dict(scope, view_screen=screen):
+            result = scope['apply_screen_decisions'](
+                ':99', region=detail_region, list_region=list_region, approve=[520, 100],
+                reason_control=[520, 180], reject=[520, 220],
+                items=[{'id': 'AB-1', 'row': [90, 60], 'reason': 'RETURN'}, {'id': 'AB-2', 'row': [60, 110]}],
+            )
+        self.assertEqual(result['action_error'], 'record_unverified')
+        self.assertEqual(result['next_record'], 'AB-2')
+        self.assertEqual(result['outcomes'][0]['after_row'], ['AB-1 rejected'])
+        self.assertEqual(result['outcomes'][0]['option_read_back'], {'text': 'RETURN'})
+        self.assertEqual(screen.call_args_list[1].kwargs['click'], row)
+        self.assertEqual(screen.call_args_list[3].kwargs,
+                         {'click': [520, 180], 'option': 'RETURN', 'commit_click': [520, 220], 'region': list_region})
+        self.assertEqual(screen.call_count, 6)
+
+    def test_x11_approval_stops_at_a_possible_clipped_rejection_mark(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        rule = {'text': 'HỒ SƠ HẾT HẠN', 'reason': 'HO_SO_HET_HAN'}
+        match = scope['x11_mark_matches']
+        self.assertEqual(match('HO SO HET H', [rule], clipped=False), [])
+        self.assertEqual(match('HO SO HOP LE', [rule], clipped=True), [])
+        marks = match('HO SO HET H', [rule], clipped=True)
+        self.assertEqual(marks, [{**rule, 'ocr': 'HO SO HET H', 'clipped': True}])
+        screen = Mock(return_value={'labels': [{'text': 'Record AB-1', 'center': [250, 160]}],
+                                    'document_marks': marks})
+        with patch.dict(scope, view_screen=screen):
+            result = scope['apply_screen_decisions'](
+                ':99', region=[200, 50, 350, 400], list_region=[0, 50, 200, 300],
+                approve=[520, 100], reject_marks=[rule], items=[{'id': 'AB-1', 'row': [60, 90]}],
+            )
+        self.assertEqual(result['action_error'], 'record_mark_conflict')
+        self.assertEqual(result['next_record'], 'AB-1')
+        self.assertEqual(result['outcomes'], [])
+        self.assertEqual(screen.call_count, 2)
+        self.assertTrue(screen.call_args.kwargs['full_height_marks'])
+
+    def test_x11_batch_withholds_lower_priority_reason_if_required_document_is_missing(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        rule = {'field': 'Biên lai kèm theo', 'threshold': 4000, 'inclusive': False,
+                'reason': 'THIEU_BIEN_LAI', 'lower_priority': ['VUOT_SO_DU']}
+        detail = {'labels': [{'text': 'Record AB-1', 'center': [250, 160]},
+                             {'text': 'Bién lai kem theo:', 'center': [300, 180]},
+                             {'text': '(khéng cé)', 'center': [425, 181]}]}
+        before = {'labels': [{'text': 'Waiting', 'center': [90, 90]}]}
+        after = {'labels': [{'text': 'Rejected', 'center': [90, 90]}]}
+        screen = Mock(side_effect=[before, detail, before, detail, before, after])
+        options = {'region': [200, 50, 350, 400], 'list_region': [0, 50, 200, 300],
+                   'reason_control': [520, 180], 'reject': [520, 220], 'required_document_field': rule}
+        item = {'id': 'AB-1', 'row': [60, 90], 'amount': 4100}
+        with patch.dict(scope, view_screen=screen):
+            apply = scope['apply_screen_decisions']
+            conflict = apply(':99', **options, items=[{**item, 'reason': 'VUOT_SO_DU'}])
+            self.assertEqual(screen.call_count, 2)
+            accepted = apply(':99', **options, items=[{**item, 'reason': 'THIEU_BIEN_LAI'}])
+        self.assertEqual(conflict['action_error'], 'required_document_missing')
+        self.assertEqual(conflict['document_field']['reason'], 'THIEU_BIEN_LAI')
+        self.assertEqual(accepted['outcomes'][0]['after_row'], ['Rejected'])
 
     def test_observes_state_after_a_partial_sequence_without_resending(self):
         requests = []

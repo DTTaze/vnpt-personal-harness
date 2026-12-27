@@ -14,8 +14,8 @@ Mỗi dòng là phạm vi của một Goal. Các biến thể trong cùng dòng 
 
 | Trạng thái | Mã nhóm kỹ năng | Số nhóm | Số task |
 | --- | --- | ---: | ---: |
-| [Đạt điểm tối đa](#đạt-điểm-tối-đa-45-task) | K05–K09, K14–K17, K23–K32 | 19 | 45 |
-| [Đã chạy, chưa đạt tối đa](#đã-chạy-chưa-đạt-tối-đa-27-task) | K02–K04, K18–K22 | 8 | 27 |
+| [Đạt điểm tối đa](#đạt-điểm-tối-đa-47-task) | K02, K05–K09, K14–K17, K23–K32 | 20 | 47 |
+| [Đã chạy, chưa đạt tối đa](#đã-chạy-chưa-đạt-tối-đa-25-task) | K03–K04, K18–K22 | 7 | 25 |
 | [Chưa có điểm local](#chưa-có-điểm-local-17-task) | K33–K37 | 5 | 17 |
 | [Bỏ qua desktop ảo](#bỏ-qua-desktop-ảo-11-task) | K01, K10–K13 | 5 | 11 |
 
@@ -29,7 +29,15 @@ python local_eval/track2 local run -n 2 --ak max_turns=32 --name k02-baseline \
   --task d2.duyet-chi-quy.s0101
 ```
 
-## Đạt điểm tối đa (45 task)
+## Đạt điểm tối đa (47 task)
+
+### Duyệt chi quỹ qua X11 · `payments` (2/2)
+
+Đạt 2/2 trong cùng job Harbor trên harness 0.147.0. [Điểm K02](.harness-runs/local/k02-v147-sequential/score.json)
+
+| Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task | Đạt 1 |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| K02 | X11 | Chọn phiếu theo tuần, xét chứng từ và số dư, đọc lại mã từ chối đã lưu, xuất JSON tổng hợp. | `d2.duyet-chi-quy` | [s0100](kit/tasks/public/d2.duyet-chi-quy.s0100/instruction.md) · [s0101](kit/tasks/public/d2.duyet-chi-quy.s0101/instruction.md) | 2 | 2/2 |
 
 ### Duyệt thanh toán nhà cung cấp · `payments` (3/3)
 
@@ -94,17 +102,16 @@ Nhóm `documents` (K28–K32) đạt **8/8** trên cùng harness 0.47.0 theo rub
 
 Cả **6/6 tên được chấm** khớp ground truth. Tính cả hai ô được miễn, **7/8 tên** khớp. Sai khác ở phiếu `0319` được ghi lại để đối chiếu khi tối ưu nhận dạng tên. [Chi tiết đối chiếu tên](EXPERIMENT.md#lỗi-nhận-dạng-tên-để-xử-lý-riêng)
 
-## Đã chạy, chưa đạt tối đa (27 task)
+## Đã chạy, chưa đạt tối đa (25 task)
 
-Các mục dưới đây phân nhóm theo nghiệp vụ. Cột **Môi trường** cho biết task chạy trên Web hay X11. Trong 27 task ở phần này, 25 task có thao tác Web, gồm 7 task thanh toán (K03–K04) và 18 task thuộc các quy trình khác (K18–K22).
+Các task ở phần này có thao tác Web, gồm 7 task thanh toán (K03–K04) và 18 task thuộc các quy trình khác (K18–K22).
 
-### Duyệt chi và thanh toán · `payments` (9 task)
+### Duyệt chi và thanh toán · `payments` (7 task)
 
 Bảng dùng lượt chạy đủ biến thể trên 0.24.0. Lượt chẩn đoán 0.25.0 có thêm biến thể `s0102` của K04 đạt 1. Cả bốn biến thể K04 chưa được xác nhận trên cùng bản 0.25.0. [Baseline](.harness-runs/local/payments-v024-baseline-verified/score.json) · [Lượt chẩn đoán](.harness-runs/local/payments-v025-diagnosis/score.json)
 
 | Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task | Đạt 1 |
 | --- | --- | --- | --- | --- | ---: | ---: |
-| K02 | X11 | Chọn phiếu theo tuần, xét chứng từ và số dư, đọc lại mã từ chối đã lưu, xuất JSON tổng hợp. | `d2.duyet-chi-quy` | [s0100](kit/tasks/public/d2.duyet-chi-quy.s0100/instruction.md) · [s0101](kit/tasks/public/d2.duyet-chi-quy.s0101/instruction.md) | 2 | 0/2 |
 | K03 | Web | Nối đơn mua PDF, phiếu kho và hóa đơn XML; tính thực nhập và phần đã thanh toán, lưu quyết định và gửi thư từ chối. | `d5.doi-chieu-ba-ben` | [s0100](kit/tasks/public/d5.doi-chieu-ba-ben.s0100/instruction.md) · [s0101](kit/tasks/public/d5.doi-chieu-ba-ben.s0101/instruction.md) · [s0102](kit/tasks/public/d5.doi-chieu-ba-ben.s0102/instruction.md) | 3 | 0/3 |
 | K04 | Web | Đối chiếu PDF đính kèm với hồ sơ nhân sự, tính số tiền theo quy chế, lưu quyết định và JSON. | `d6.cong-tac-phi` | [s0100](kit/tasks/public/d6.cong-tac-phi.s0100/instruction.md) · [s0101](kit/tasks/public/d6.cong-tac-phi.s0101/instruction.md) · [s0102](kit/tasks/public/d6.cong-tac-phi.s0102/instruction.md) · [s0103](kit/tasks/public/d6.cong-tac-phi.s0103/instruction.md) | 4 | 2/4 |
 

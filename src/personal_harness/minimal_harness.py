@@ -20,10 +20,12 @@ from openai import APIConnectionError, APITimeoutError, AsyncOpenAI, InternalSer
 from pydantic import Field
 
 from .desktop_progress import (
-    DESKTOP_PROGRESS_TOOL, desktop_checkpoint_message, desktop_progress_message, remember_desktop_checkpoints,
+    DESKTOP_PROGRESS_TOOL, decision_panel, desktop_checkpoint_message, desktop_progress_message,
+    invalid_decision_control, rejected_document_marks, remember_desktop_checkpoints, required_document_field,
     update_desktop_progress,
+    uses_decision_panel,
 )
-from .file_tools import PDF_INDEX_TOOL, PDF_MATCHES_TOOL, SCREEN_TOOL
+from .file_tools import PDF_INDEX_TOOL, PDF_MATCHES_TOOL, SCREEN_DECISIONS_TOOL, SCREEN_TOOL
 from .gateway_budget import estimate_tokens, shared_budget
 from .remote_desktop import (
     INSPECT_LINKS_TOOL, REMOTE_SCREEN_TOOL, declared_body_enums, declared_desktop, desktop_action_arguments,
@@ -344,6 +346,13 @@ print(json.dumps(list(dict.fromkeys(sources))[:24], ensure_ascii=False))
 """
 COOKIE_PATH = re.compile(r"`(/app/[^`\r\n]*\.(?:session|cookie))`")
 LOCAL_DISPLAY = re.compile(r"\bDISPLAY\s*=\s*['\"]?(:[0-9]{1,4}(?:\.[0-9]{1,2})?)\b", re.IGNORECASE)
+X11_UI_ONLY = re.compile(
+    r"\b(?:dữ liệu|bản ghi)\s+chỉ\s+(?:có thể\s+)?xem\s+và\s+sửa\s+(?:được\s+)?"
+    r"(?:qua|trong)\s+(?:phần mềm|ứng dụng|giao diện)\b"
+)
+X11_RECORD_PREVIEW = re.compile(
+    r"\b(?:khung\s+chi tiết|ảnh\s+(?:của\s+)?từng|(?:ảnh|chi tiết)[^.\n]{0,140}\bkhi\s+chọn\s+(?:một\s+)?(?:dòng|hàng))\b"
+)
 SOLVE_CONTEXT_TOOLS = {
     "read_document", "read_web", "read_text", "read_table", "ocr_image", "view_image", "record_image_text",
     "record_rules", "build_json",
@@ -1026,7 +1035,7 @@ class MinimalAgent(BaseAgent):
         return "vnpt-personal-minimal"
 
     def version(self):
-        return "0.136.0"
+        return "0.147.0"
 
     async def setup(self, environment):
         self.logs_dir.mkdir(parents=True, exist_ok=True)
@@ -1066,6 +1075,15 @@ class MinimalAgent(BaseAgent):
         service_write = app_write or web_workflow and requires_web_write(instruction, include_form_actions=True)
         verify_web_plan = web_workflow and service_write and needs_web_plan(instruction)
         json_outputs = tuple(output for output in expected_outputs if output.lower().endswith(".json"))
+        x11_ui_report = local_desktop and len(json_outputs) == len(expected_outputs) and bool(
+            json_outputs and X11_UI_ONLY.search(task_text)
+        )
+        x11_reason_codes = set(re.findall(r'`([A-Z0-9]+(?:_[A-Z0-9]+)+)`', instruction)) if x11_ui_report else set()
+        screen_decisions = len(x11_reason_codes) >= 2 and bool(X11_RECORD_PREVIEW.search(task_text))
+        x11_decision_panel = None
+        x11_running_balance = False
+        x11_reject_marks = []
+        x11_document_field = None
         package_reports = {path: fields for path in json_outputs
                            if package_path and (fields := package_report_code_fields(instruction, path))}
         unique_package_contents = bool(package_path and re.search(
@@ -1156,7 +1174,58 @@ class MinimalAgent(BaseAgent):
                 )
         if document_workflow:
             system_prompt = DOCUMENT_PROMPT + (" " + HANDWRITTEN_FIELDS if handwritten else "")
-        if local_desktop:
+        if screen_decisions:
+            system_prompt = (
+                "Thao tác với ứng dụng X11 qua ảnh màn hình, chuột và bàn phím. Đọc các tệp nguồn được nêu trong đề. "
+                "Nút từ chối có thể lưu ngay mã mặc định hoặc mã của hàng trước. "
+                "Dùng view_screen theo DISPLAY trong đề. Gộp bấm nút và chụp ảnh sau bấm trong cùng lời gọi. "
+                "Ưu tiên click_label với nút hoặc tab có chữ. Công cụ tìm phần nhãn cần bấm trong cả dòng OCR. "
+                "Ảnh toàn màn hình mặc định giữ nguyên gốc pixel X11. Dùng tọa độ đó hoặc tâm nhãn OCR để bấm. "
+                "Nếu OCR chưa có hoặc ảnh chưa đổi, phóng vùng chứa điều khiển và tính tọa độ trên màn hình từ vùng gốc. "
+                "Với các tab đã thấy, có thể thử ctrl+Tab và đọc tiêu đề để xác nhận tab vừa đổi. "
+                "Để đọc nhiều hàng hoặc trang, truyền 2–4 điểm đã thấy vào clicks, region là khung nội dung "
+                "và capture_each_click=true để nhận đủ ảnh. Kiểm số trang hoặc mã hàng để phân biệt các ảnh. "
+                "Giữ thanh cuộn ngang của khung tài liệu ở vị trí ban đầu để thấy đầy đủ mã và các trường ở bên trái. "
+                "Chỉ kéo khi một dữ kiện thực sự bị khuất. Nếu đã kéo sang phải, kéo thanh cuộn về mép trái trước khi lưu. "
+                "Ghi mã, ngày và số liệu vừa đọc bằng record_desktop_progress, gộp lời gọi với bước điều hướng tiếp theo. "
+                "Với bảng nhiều tab, ghi đủ dữ kiện có quyết định ở cả hai tab. Đối chiếu bản ghi theo mã hoặc tên và ngày. "
+                "Khi quyết định không thể sửa lại, đọc hết danh sách trong phạm vi và lập kế hoạch trước lần bấm lưu đầu tiên. "
+                "Nếu dữ kiện chỉ có trên thẻ hoặc ảnh chi tiết, dùng region phóng khung chi tiết khi bấm từng hàng. "
+                "Chép chính xác giá trị từng trường làm căn cứ, gồm cả ô trống, chữ phủ định và dấu trên ảnh. "
+                "Nếu chữ bị thiếu hoặc mờ, phóng riêng cả dòng nhãn và giá trị trước khi quyết định. "
+                "Ghi dữ kiện và quyết định dự kiến theo mã trong record_desktop_progress. Nếu có thứ tự hoặc số dư chung, "
+                "tính số dư trước và sau mỗi quyết định theo quy chế, rồi thực hiện đúng thứ tự đó. "
+                "Với quyết định dùng menu, xác định vị trí riêng của ô mở menu và nút ghi từ ảnh màn hình. "
+                "Khi menu đã mở, dùng option với option_region bao riêng các mục, theo [x, y, chiều rộng, chiều cao], "
+                "hoặc bấm trực tiếp dòng có đủ mã trên ảnh phóng. Nếu option báo lỗi, xác minh lại menu trước khi lưu. "
+                "Chọn mục trong menu là bước điền lý do. Kiểm tra trạng thái chỉ sau khi đã bấm nút ghi quyết định. "
+                "Trước thao tác không thể hoàn tác, xác minh mã hàng đang chọn, nguyên văn nhãn nút và mã lý do nếu có. "
+                "Với các nút có nhãn chứa chữ giống nhau, dùng click_label với whole_label=true. "
+                "Nếu OCR mơ hồ, xem cả dòng nhãn và ảnh phóng nút. Sau mỗi quyết định, đọc lại trạng thái của cùng bản ghi "
+                "và ghi nhận bằng record_desktop_progress trước khi chuyển hàng. "
+                "Nếu cần báo cáo JSON, dùng build_json với các trạng thái đã xác minh và mở kiểm tra tệp đã ghi. "
+                "Với form một dòng mỗi ô, bấm vào vùng nhập của ô đầu rồi dùng fill với các giá trị nguyên văn theo thứ tự Tab. "
+                "fill dán Unicode và thay nội dung cũ. Giữ dấu tiếng Việt và định dạng theo đề. Kiểm ảnh form ngay sau khi điền, "
+                "dùng view_screen để bấm Lưu và xem lại trạng thái đã lưu. Dùng script để tính từ số liệu đã đọc khi cần."
+            )
+            if x11_ui_report:
+                system_prompt += (
+                    " Đọc dữ liệu và kiểm lại trạng thái ứng dụng trên màn hình. "
+                    "Dùng tệp nguồn được chỉ định cho quy tắc và build_json cho tính toán, ghi báo cáo."
+                )
+            if screen_decisions:
+                system_prompt = (
+                    "Với bảng có nút duyệt hoặc từ chối và ô chọn mã riêng, đọc và lập kế hoạch cho từng hàng rồi "
+                    "gọi apply_screen_decisions để thực hiện theo thứ tự. Truyền id đang hiện trong chi tiết, điểm "
+                    "chọn hàng và reason nếu từ chối. Truyền tọa độ ba điều khiển theo ảnh toàn màn hình, chú ý nút lưu "
+                    "và ô chọn ở các dòng khác nhau. Sau lô, đối chiếu before_row và after_row. "
+                    "Nếu một mục báo lỗi, xem trạng thái hiện tại rồi chỉ tiếp tục với mục còn thiếu. "
+                    "Dùng view_screen để điều hướng và quan sát. Khi thấy khu vực có nút quyết định và ô mã, "
+                    "dùng apply_screen_decisions cho cả một quyết định đơn lẻ. Kiểm tra dấu và chữ chéo trên ảnh gốc "
+                    "hoặc vùng phóng trước khi kết luận một bản ghi hợp lệ. "
+                    + system_prompt
+                )
+        elif local_desktop:
             system_prompt = (
                 "Thao tác với ứng dụng X11 qua ảnh màn hình, chuột và bàn phím. Đọc các tệp nguồn được nêu trong đề. "
                 "Dùng view_screen theo DISPLAY trong đề. Gộp bấm nút và chụp ảnh sau bấm trong cùng lời gọi. "
@@ -1267,6 +1336,8 @@ class MinimalAgent(BaseAgent):
             excluded_tools.add('run_shell')
             if not LOCAL_SOURCE_FILE.search(instruction):
                 excluded_tools.update(('read_document', 'read_table'))
+        if x11_ui_report:
+            excluded_tools.add('run_shell')
         available_tools = [tool for tool in TOOLS if tool["function"]["name"] not in excluded_tools]
         if web_workflow:
             available_tools.extend((WEB_ROWS_TOOL, WEB_FORM_TOOL, WEB_JSON_TOOL, PDF_INDEX_TOOL, PDF_MATCHES_TOOL))
@@ -1278,6 +1349,8 @@ class MinimalAgent(BaseAgent):
             available_tools.append(json_tool_for(json_outputs, json_requirements))
         if local_desktop:
             available_tools.extend((SCREEN_TOOL, DESKTOP_PROGRESS_TOOL))
+            if screen_decisions:
+                available_tools.insert(0, SCREEN_DECISIONS_TOOL)
         elif remote_desktop:
             available_tools[:0] = (REMOTE_SCREEN_TOOL, INSPECT_LINKS_TOOL)
             if remote_json_workflow:
@@ -1351,6 +1424,9 @@ class MinimalAgent(BaseAgent):
         recorded_desktop_documents = set()
         x11_require_action = False
         x11_empty_recovery_used = False
+        x11_plan_batch_requested = False
+        x11_saved_decision = False
+        x11_report_only_recovery = False
         try:
             async with (
                 timeout,
@@ -1426,6 +1502,16 @@ class MinimalAgent(BaseAgent):
                     write_trajectory(path, trajectory, context, api_key)
                     if not result.get("ok"):
                         continue
+                    if screen_decisions and read.name == "read_document":
+                        policy = " ".join(result.get("lines", ()))
+                        x11_running_balance |= all(term in policy.casefold() for term in ("số dư", "theo thứ tự", "còn lại"))
+                        x11_reject_marks.extend(
+                            mark for mark in rejected_document_marks(policy, x11_reason_codes)
+                            if mark not in x11_reject_marks
+                        )
+                        x11_reject_marks = x11_reject_marks[:4]
+                        if x11_document_field is None:
+                            x11_document_field = required_document_field(policy, x11_reason_codes)
                     model_result = compact_prefetched_inbox(result) if web_workflow and read.name == "read_web" else result
                     prepared.append({**step_data, 'result': model_result})
                     if read.name == "read_web":
@@ -1461,6 +1547,10 @@ class MinimalAgent(BaseAgent):
                     encoded = result.pop("image_base64", None)
                     if display and encoded:
                         x11_view = result
+                        if screen_decisions:
+                            x11_decision_panel = decision_panel(result, x11_reason_codes)
+                            if x11_decision_panel:
+                                result["decision_panel"] = x11_decision_panel
                     if remote_desktop and result.get("frame_sha256"):
                         remote_view = result
                         if start_url := visible_start_url(result.get("initial_browser_url")):
@@ -1628,6 +1718,33 @@ class MinimalAgent(BaseAgent):
                         request_messages.insert(2, saved_checkpoints)
                     if (remote_json_workflow or local_desktop) and (progress := desktop_progress_message(desktop_progress)):
                         request_messages.insert(2, progress)
+                    if x11_decision_panel:
+                        observations = json.dumps(x11_decision_panel["observed_controls"], ensure_ascii=False)
+                        reminders.append(
+                            "Tọa độ OCR thấy trong khung quyết định trước thao tác là " + observations
+                            + ". Kiểm lại các tọa độ từ ảnh và dùng apply_screen_decisions với mã bản ghi hiện trong chi tiết. "
+                            "Nếu một điều khiển chưa có tọa độ OCR, xem ảnh toàn màn hình hoặc phóng riêng khu vực đó."
+                        )
+                    if x11_running_balance:
+                        reminders.append(
+                            "Quy chế yêu cầu xét theo thứ tự với số dư còn lại. Trước khi lưu, dùng số nguyên "
+                            "và kiểm số dư ngay trước từng hàng theo thứ tự trong tài liệu. Đưa vào apply_screen_decisions "
+                            "balance={remaining: số dư đọc lại trước lô, insufficient_reason: mã quy chế nếu thiếu số dư}, "
+                            "và amount cho mọi mục. Mục từ chối giữ nguyên số dư. Chỉ dùng mã thiếu số dư khi tiền mục "
+                            "lớn hơn số dư ngay trước mục đó và các điều kiện ưu tiên cao hơn đều đạt."
+                        )
+                    if x11_reject_marks:
+                        reminders.append(
+                            "Đọc dấu trên từng ảnh trước khi kết luận hợp lệ. document_marks cho biết dấu màu "
+                            "đã nhận dạng, kèm clipped nếu mép ảnh khuất chữ. Đối chiếu ảnh và quy chế trước khi lưu. "
+                            + json.dumps(x11_reject_marks, ensure_ascii=False)
+                        )
+                    if x11_document_field:
+                        reminders.append(
+                            "Kiểm ô chứng từ của từng phiếu trên ảnh trước khi áp dụng lý do thiếu số dư. "
+                            "Khi nhiều điều kiện vi phạm cùng lúc, áp thứ tự ưu tiên trong quy chế. "
+                            + json.dumps(x11_document_field, ensure_ascii=False)
+                        )
                     request_tools = available_tools
                     if web_state_update:
                         request_tools = [*available_tools, WEB_STATE_TOOL]
@@ -1882,9 +1999,21 @@ class MinimalAgent(BaseAgent):
                     if service_report_due and seconds_left <= 75:
                         request_timeout = min(request_timeout, 22)
                     completion_options = {"timeout": min(request_timeout, max(1, seconds_left - 15))}
+                    x11_planned_records = [note for note in desktop_progress.values() if note.get("observed")
+                                           and note.get("to_do") and not note.get("read_back")]
+                    x11_batch_due = (
+                        x11_decision_panel and not x11_plan_batch_requested and len(x11_planned_records) >= 2
+                        and any(set(re.findall(r'\b[A-Z0-9_]+\b', note["to_do"])) & x11_reason_codes
+                                for note in x11_planned_records)
+                    )
                     if remote_desktop and turn == 1 and initial_picture:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "view_remote_screen"}}
-                    elif x11_require_action:
+                    elif x11_batch_due or (
+                        x11_decision_panel and verified_outputs and not x11_saved_decision and not x11_report_only_recovery
+                    ):
+                        completion_options["tool_choice"] = {"type": "function", "function": {"name": "apply_screen_decisions"}}
+                        x11_report_only_recovery |= verified_outputs
+                    elif x11_require_action or screen_decisions and not verified_outputs:
                         completion_options["tool_choice"] = "required"
                     elif transcribe_now:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "record_image_text"}}
@@ -2000,6 +2129,7 @@ class MinimalAgent(BaseAgent):
                     consecutive_gateway_errors = 0
                     pending_reminder = ""
                     x11_require_action = False
+                    x11_plan_batch_requested |= bool(x11_batch_due)
                     if review_now:
                         output_review_used = True
                         context.metadata["output_review_requested"] = True
@@ -2080,6 +2210,7 @@ class MinimalAgent(BaseAgent):
                             write_trajectory(path, trajectory, context, api_key)
                         if output_issues and remaining and not output_repair_used:
                             output_repair_used = True
+                            x11_require_action = local_desktop
                             messages.append({"role": "assistant", "content": content})
                             pending_reminder = (
                                 "Kiểm tra đầu ra trước khi dừng phát hiện " + json.dumps(output_issues, ensure_ascii=False)
@@ -2108,7 +2239,9 @@ class MinimalAgent(BaseAgent):
                     for call, assistant_call in zip(calls, assistant_calls, strict=True):
                         started = clock()
                         tool_defaults = None
-                        if web_visual_marks and call.function.name == 'index_pdfs':
+                        if x11_decision_panel and call.function.name == 'apply_screen_decisions':
+                            tool_defaults = x11_decision_panel["observed_controls"]
+                        elif web_visual_marks and call.function.name == 'index_pdfs':
                             tool_defaults = {'visual_check': True}
                         elif web_attachment_rows and call.function.name == 'read_web_rows':
                             try:
@@ -2117,13 +2250,24 @@ class MinimalAgent(BaseAgent):
                                 selected = None
                             if isinstance(selected, dict) and observed_mail_table(selected, web_sources):
                                 tool_defaults = {'download_attachments': True}
+                        screen_call_with_marks = x11_reject_marks and call.function.name in {"view_screen", "apply_screen_decisions"}
+                        if screen_call_with_marks:
+                            tool_defaults = {**(tool_defaults or {}), "reject_marks": x11_reject_marks}
+                        if x11_document_field and call.function.name == "apply_screen_decisions":
+                            tool_defaults = {**(tool_defaults or {}), "required_document_field": x11_document_field}
                         if tool_defaults:
                             try:
                                 requested = json.loads(call.function.arguments)
                             except (TypeError, ValueError):
                                 requested = None
-                            if isinstance(requested, dict) and not tool_defaults.keys() <= requested.keys():
-                                function = {'name': call.function.name, 'arguments': json.dumps({**tool_defaults, **requested})}
+                            if isinstance(requested, dict):
+                                resolved = ({**requested, **tool_defaults} if screen_call_with_marks
+                                            or call.function.name == 'apply_screen_decisions'
+                                            else {**tool_defaults, **requested})
+                            else:
+                                resolved = requested
+                            if resolved != requested:
+                                function = {'name': call.function.name, 'arguments': json.dumps(resolved)}
                                 assistant_call['function'] = function
                                 call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
                         if remote_desktop and (converted := desktop_action_arguments(
@@ -2147,8 +2291,10 @@ class MinimalAgent(BaseAgent):
                                 web_page_batches.clear()
                         shell_call = call.function.name == "run_shell"
                         remote_call = call.function.name == "view_remote_screen" and remote_desktop is not None
-                        x11_call = call.function.name == "view_screen" and local_desktop
+                        x11_call = call.function.name in {"view_screen", "apply_screen_decisions"} and local_desktop
+                        pointer = None
                         x11_click = None
+                        x11_write_blocked = False
                         replay = False
                         if remote_call and unchanged_remote_actions:
                             try:
@@ -2160,6 +2306,8 @@ class MinimalAgent(BaseAgent):
                         if x11_call:
                             try:
                                 pointer = json.loads(call.function.arguments)
+                                if isinstance(pointer, dict) and x11_decision_panel and call.function.name == "view_screen":
+                                    x11_write_blocked = uses_decision_panel(pointer, x11_decision_panel)
                                 if isinstance(pointer, dict) and pointer.keys() & {"click", "clicks", "click_label"} and not (
                                     pointer.keys() & {"fill", "keys"}
                                 ):
@@ -2186,6 +2334,23 @@ class MinimalAgent(BaseAgent):
                                 "ok": False, "error": "repeated_command",
                                 "message": "Lệnh này đã chạy thành công. Dùng kết quả đã có để tiến tới ghi và kiểm tra đầu ra.",
                             }
+                        elif x11_write_blocked:
+                            arguments = pointer
+                            result = {"ok": False, "error": "use_screen_decisions",
+                                      "observed_controls": x11_decision_panel["observed_controls"],
+                                      "message": "Dùng apply_screen_decisions cho các điều khiển này để xác minh mã hàng "
+                                                 "và lý do trước khi ghi. view_screen vẫn có thể chụp khung điều khiển."}
+                        elif (call.function.name == "apply_screen_decisions" and isinstance(pointer, dict)
+                              and x11_running_balance and not pointer.get("balance")):
+                            arguments = pointer
+                            result = {"ok": False, "error": "decision_balance_required",
+                                      "message": "Truyền balance và amount từng hàng để tính số dư trước khi lưu."}
+                        elif (call.function.name == "apply_screen_decisions" and isinstance(pointer, dict)
+                              and x11_decision_panel and (invalid_control := invalid_decision_control(pointer, x11_decision_panel))):
+                            arguments = pointer
+                            result = {"ok": False, "error": "decision_control_unverified", "control": invalid_control,
+                                      "observed_controls": x11_decision_panel["observed_controls"],
+                                      "message": "Đối chiếu lại tọa độ nút trên ảnh toàn màn hình."}
                         elif replay:
                             if x11_call:
                                 arguments = x11_click
@@ -2202,8 +2367,12 @@ class MinimalAgent(BaseAgent):
                             result = update_desktop_progress(desktop_progress, arguments)
                         elif call.function.name in excluded_tools:
                             arguments = {}
-                            result = {"ok": False, "error": "desktop_json_workflow",
-                                      "message": "Dùng view_remote_screen cho ứng dụng, ocr_image cho ảnh và build_json cho báo cáo."}
+                            if local_desktop:
+                                result = {"ok": False, "error": "desktop_ui_only",
+                                          "message": "Dùng view_screen để đọc và thao tác ứng dụng."}
+                            else:
+                                result = {"ok": False, "error": "desktop_json_workflow",
+                                          "message": "Dùng view_remote_screen cho ứng dụng, ocr_image cho ảnh và build_json cho báo cáo."}
                         else:
                             screen_connection = remote_desktop
                             if remote_call and remote_view and remote_view.get("size"):
@@ -2222,6 +2391,11 @@ class MinimalAgent(BaseAgent):
                             last_shell_arguments = call.function.arguments if shell_call and result.get("ok") else None
                         if result.get('error') == 'web_plan_required':
                             write_blocked_by_plan = True
+                        if call.function.name == "apply_screen_decisions":
+                            x11_saved_decision |= any(
+                                item.get("after_row") and item["after_row"] != item.get("before_row")
+                                and not item.get("action_error") for item in result.get("outcomes", ())
+                            )
                         if remote_call and result.get("frame_sha256"):
                             unchanged = same_screen(remote_view, result)
                             if remote_json_workflow:
@@ -2283,7 +2457,9 @@ class MinimalAgent(BaseAgent):
                                 and not result.get('captured_page') and not result.get('http_write_responses')):
                             context.metadata['service_write_responses'] = context.metadata.get('service_write_responses', 0) + 1
                         frames = []
-                        if call.function.name in {"view_image", "view_screen", "view_remote_screen", "view_pdf_matches", "index_pdfs"}:
+                        if x11_call or call.function.name in {
+                            "view_image", "view_screen", "view_remote_screen", "view_pdf_matches", "index_pdfs",
+                        }:
                             frames = [*result.get("checkpoints", []), result]
                         elif result.get('visual'):
                             frames = [result['visual']]

@@ -12,6 +12,10 @@ import httpx
 from harbor.models.agent.context import AgentContext
 from openai import APITimeoutError, RateLimitError
 
+from personal_harness.desktop_progress import (
+    decision_panel, invalid_decision_control, rejected_document_marks, required_document_field, uses_decision_panel,
+)
+from personal_harness.file_tools import run_file_tool
 from personal_harness.minimal_harness import (MinimalAgent, align_wall_deadline, bounded_messages, compact_prefetched_inbox,
                                               declared_mail_labels, initial_reads, named_web_links, needs_web_plan, observed_post_forms,
                                               reads_web_attachments, requested_inbox_day, solving_messages,
@@ -23,6 +27,98 @@ from personal_harness.trajectory import record_usage, redact_secrets
 
 
 class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    def test_x11_document_requirement_parses_amount_and_policy_priority(self):
+        codes = {"DA_HUY", "THIEU_BIEN_LAI", "VUOT_SO_DU"}
+        policy = ('Hồ sơ có số tiền trên 4.000.000 đ phải kèm biên lai (ghi ở ô "Biên lai kèm theo" trên phiếu). '
+                  'Ghi mã theo thứ tự ưu tiên DA_HUY, THIEU_BIEN_LAI, VUOT_SO_DU.')
+        self.assertEqual(required_document_field(policy, codes), {
+            'field': 'Biên lai kèm theo', 'threshold': 4000000, 'inclusive': False,
+            'reason': 'THIEU_BIEN_LAI', 'lower_priority': ['VUOT_SO_DU'],
+        })
+        self.assertIsNone(required_document_field(policy, codes - {'THIEU_BIEN_LAI'}))
+
+    def test_x11_mark_rule_uses_literal_policy_and_declared_code(self):
+        codes = {"GUI_HO_SO", "HO_SO_HET_HAN"}
+        policy = 'Giấy có dấu “HỒ SƠ HẾT HẠN” trên ảnh phải bị từ chối. Dấu “ĐÃ XEM” được ghi nhận.'
+        self.assertEqual(rejected_document_marks(policy, codes),
+                         [{"text": "HỒ SƠ HẾT HẠN", "reason": "HO_SO_HET_HAN"}])
+        self.assertEqual(rejected_document_marks('Dấu này có thể dùng để ghi chú.', codes), [])
+
+    def test_x11_decision_panel_uses_observed_labels_and_allows_row_navigation(self):
+        labels = [{"text": "Phê duyệt", "center": [540, 70]},
+                  {"text": "\\NEEDS_REVIEW", "center": [525, 138]},
+                  {"text": "Không chấp thuận", "center": [540, 176]}]
+        self.assertIsNone(decision_panel({"labels": labels}, {"OTHER_REASON"}))
+        panel = decision_panel({"labels": labels}, {"NEEDS_REVIEW", "OTHER_REASON"})
+        self.assertEqual(panel["observed_controls"],
+                         {"approve": [540, 70], "reason_control": [525, 138], "reject": [540, 176]})
+        self.assertTrue(uses_decision_panel({"clicks": [[30, 70], [540, 176]]}, panel))
+        self.assertTrue(uses_decision_panel({"click_label": "Chấp thuận"}, panel))
+        self.assertFalse(uses_decision_panel({"click": [50, 70]}, panel))
+        self.assertFalse(uses_decision_panel({"region": [450, 40, 150, 200]}, panel))
+        self.assertEqual(invalid_decision_control({"approve": [540, 176]}, panel), "approve")
+        self.assertIsNone(invalid_decision_control({"approve": [550, 72], "reason_control": [550, 140]}, panel))
+
+    async def test_x11_decision_batch_validates_controls_records_and_scope(self):
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='{"ok":true}',
+        )))
+        options = {"display": ":99", "region": [200, 40, 400, 300], "list_region": [0, 40, 190, 300],
+                   "approve": [650, 100], "reason_control": [650, 140], "reject": [650, 180]}
+        selection = {"id": "REC-1", "row": [80, 80], "reason": "RETURN"}
+        invalid = [{**options, "items": [{**selection, "row": [210, 80]}]},
+                   {**options, "items": [selection, {**selection, "row": [80, 95]}]},
+                   {**options, "reject": options["reason_control"], "items": [selection]},
+                   {**options, "items": [{**selection, "reason": None}]}]
+        for arguments in invalid:
+            result = json.loads(await run_file_tool(environment, "apply_screen_decisions", arguments))
+            self.assertEqual(result["error"], "invalid_arguments")
+        environment.exec.assert_not_awaited()
+        valid = {**options, "items": [selection]}
+        self.assertEqual(await run_file_tool(environment, "apply_screen_decisions", valid), '{"ok":true}')
+        self.assertEqual(json.loads(shlex.split(environment.exec.await_args.args[0])[-1]), valid)
+
+    async def test_x11_menu_and_batch_require_their_capture_regions(self):
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='{"ok":true}',
+        )))
+        for arguments in ({"display": ":99", "option": "RETURN"}, {"display": ":99", "whole_label": True},
+                          {"display": ":99", "clicks": [[10, 20], [10, 40]], "capture_each_click": True},
+                          {"display": ":99", "option": "RETURN", "option_region": [50, 75, 100, 125],
+                           "commit_click": [80, 201]}):
+            result = json.loads(await run_file_tool(environment, "view_screen", arguments))
+            self.assertEqual(result["error"], "invalid_arguments")
+        environment.exec.assert_not_awaited()
+        arguments = {"display": ":99", "option": "RETURN", "option_region": [50, 75, 100, 125]}
+        self.assertEqual(await run_file_tool(environment, "view_screen", arguments), '{"ok":true}')
+        self.assertEqual(json.loads(shlex.split(environment.exec.await_args.args[0])[-1]), arguments)
+
+    async def test_x11_budget_batch_checks_remaining_funds_before_clicking(self):
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='{"ok":true}',
+        )))
+        arguments = {"display": ":99", "region": [200, 40, 400, 300], "list_region": [0, 40, 600, 300],
+                     "approve": [650, 100], "reason_control": [650, 140], "reject": [650, 180],
+                     "balance": {"remaining": 9000, "insufficient_reason": "NO_FUNDS"},
+                     "items": [{"id": "REC-1", "row": [80, 80], "amount": 4000},
+                               {"id": "REC-2", "row": [80, 100], "amount": 5100}]}
+        grade = json.loads(await run_file_tool(environment, "apply_screen_decisions", arguments))
+        self.assertEqual((grade["error"], grade["record"], grade["remaining_before"]),
+                         ("decision_balance_conflict", "REC-2", 5000))
+        environment.exec.assert_not_awaited()
+
+        arguments["items"][1]["reason"] = "NO_FUNDS"
+        self.assertEqual(await run_file_tool(environment, "apply_screen_decisions", arguments), '{"ok":true}')
+        actual = json.loads(shlex.split(environment.exec.await_args.args[0])[-1])
+        self.assertEqual(actual["list_region"], [0, 40, 200, 300])
+        self.assertNotIn("balance", actual)
+
+        environment.exec.reset_mock()
+        arguments["items"][1]["amount"] = 5000
+        grade = json.loads(await run_file_tool(environment, "apply_screen_decisions", arguments))
+        self.assertEqual(grade["error"], "decision_balance_conflict")
+        environment.exec.assert_not_awaited()
+
     async def test_wall_budget_shrinks_monotonic_deadline_and_ends_pending_work(self):
         clock = asyncio.get_running_loop().time
         timeout = asyncio.timeout_at(clock() + 20)
@@ -1526,6 +1622,112 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
                    for item in step.get('observation', {}).get('results', [])]
         self.assertIn('screen_notice', results[0])
         self.assertEqual(results[1]['error'], 'unchanged_screen')
+
+    async def test_x11_ui_only_report_uses_gui_and_requests_action_after_missing_output(self):
+        path = '/app/output/report.json'
+        screenshot = {'ok': True, 'path': 'màn hình :99', 'size': [800, 600],
+                      'image_base64': 'screen', 'media_type': 'image/png'}
+        checks = [{'path': path, 'status': 'missing'}]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(screenshot)),
+            SimpleNamespace(return_code=0, stdout=json.dumps(checks)),
+            SimpleNamespace(return_code=0, stdout=json.dumps(checks)),
+        ]))
+        function = {'name': 'run_shell', 'arguments': '{"command":"find /app -name *.db"}'}
+        call = MagicMock(id='shell', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': 'shell', 'type': 'function', 'function': function}
+        requests, trace = await self.run_agent(
+            [self.response(content='Tiếp theo tôi sẽ thực hiện thao tác.'), self.response(tool_calls=[call])],
+            environment, turns=2, instruction=(
+                f'Dùng DISPLAY=:99. Dữ liệu chỉ xem và sửa được qua phần mềm. Ghi `{path}`.'
+            ),
+        )
+        for request in requests.await_args_list:
+            names = {tool['function']['name'] for tool in request.kwargs['tools']}
+            self.assertNotIn('run_shell', names)
+            self.assertTrue({'view_screen', 'build_json'} <= names)
+        self.assertEqual(requests.await_args.kwargs['tool_choice'], 'required')
+        self.assertEqual(environment.exec.await_count, 3)
+        results = [json.loads(result['content']) for step in trace['steps']
+                   for result in (step.get('observation') or {}).get('results', [])]
+        self.assertEqual([result['error'] for result in results], ['desktop_ui_only'])
+
+    async def test_x11_decision_batch_returns_saved_row_evidence_to_model(self):
+        path = '/app/output/report.json'
+        rules = {'ok': True, 'lines': ['Hồ sơ có dấu “HỒ SƠ HẾT HẠN” phải bị từ chối.']}
+        initial = {'ok': True, 'path': 'màn hình :99', 'size': [800, 600],
+                   'image_base64': 'initial', 'media_type': 'image/png',
+                   'labels': [{'text': 'Duyệt', 'center': [530, 70]},
+                              {'text': 'NEEDS_REVIEW', 'center': [515, 100]},
+                              {'text': 'Từ chối', 'center': [535, 145]}]}
+        saved = {**initial, 'image_base64': 'saved', 'region': [0, 20, 200, 300],
+                 'outcomes': [{'id': 'REC-1', 'before_row': ['Pending'], 'after_row': ['Rejected RETURN']}]}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(rules)),
+            SimpleNamespace(return_code=0, stdout=json.dumps(initial)),
+            SimpleNamespace(return_code=0, stdout=json.dumps([{'path': path, 'status': 'missing'}])),
+            SimpleNamespace(return_code=0, stdout=json.dumps(saved)),
+        ]))
+        action = {'display': ':99', 'region': [200, 20, 300, 300], 'list_region': saved['region'],
+                  'reason_control': [520, 95], 'reject': [520, 145],
+                  'items': [{'id': 'REC-1', 'row': [60, 60], 'reason': 'RETURN'}]}
+        function = {'name': 'apply_screen_decisions', 'arguments': json.dumps(action)}
+        call = MagicMock(id='decide', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': 'decide', 'type': 'function', 'function': function}
+        requests, trace = await self.run_agent(
+            [self.response(tool_calls=[call]), self.response()], environment, turns=2, instruction=(
+                f'Dùng DISPLAY=:99. Bản ghi chỉ xem và sửa qua ứng dụng. Có khung chi tiết theo hàng. '
+                f'Đọc `/app/files/policy.pdf`. '
+                f'Mã lý do `NEEDS_REVIEW` và `HO_SO_HET_HAN`. Ghi `{path}`.'
+            ),
+        )
+        first, second = [request.kwargs for request in requests.await_args_list]
+        self.assertIn('apply_screen_decisions', {tool['function']['name'] for tool in first['tools']})
+        result = next(message for message in second['messages'] if message['role'] == 'tool')
+        self.assertEqual(json.loads(result['content'])['outcomes'], saved['outcomes'])
+        actual_arguments = json.loads(shlex.split(environment.exec.await_args.args[0])[-1])
+        self.assertEqual(actual_arguments['reason_control'], [515, 100])
+        self.assertEqual(actual_arguments['reject'], [535, 145])
+        self.assertEqual(actual_arguments['reject_marks'], [{'text': 'HỒ SƠ HẾT HẠN', 'reason': 'HO_SO_HET_HAN'}])
+        self.assertIn('data:image/png;base64,saved', str(second['messages'][-1]['content']))
+        self.assertNotIn('data:image/png;base64,saved', json.dumps(trace))
+
+    async def test_x11_table_without_a_separate_preview_keeps_direct_actions(self):
+        path = '/app/output/report.json'
+        screen = {'ok': True, 'path': 'màn hình :99', 'size': [800, 600],
+                  'image_base64': 'initial', 'media_type': 'image/png'}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(screen)),
+            SimpleNamespace(return_code=0, stdout=json.dumps([{'path': path, 'status': 'ok'}])),
+        ]))
+        requests, _ = await self.run_agent(
+            [self.response()], environment, turns=1, instruction=(
+                f'Dùng DISPLAY=:99. Bản ghi chỉ xem và sửa qua ứng dụng. '
+                f'Bảng nằm trong hai tab. Dùng mã `NEEDS_REVIEW` hoặc `RETURN_TO_QUEUE`. Ghi `{path}`.'
+            ),
+        )
+        names = {tool['function']['name'] for tool in requests.await_args.kwargs['tools']}
+        self.assertIn('view_screen', names)
+        self.assertNotIn('apply_screen_decisions', names)
+
+    async def test_x11_decision_preview_requests_a_write_when_only_the_report_exists(self):
+        path = '/app/output/report.json'
+        screen = {'ok': True, 'path': 'màn hình :99', 'size': [800, 600],
+                  'image_base64': 'initial', 'media_type': 'image/png',
+                  'labels': [{'text': 'Duyệt', 'center': [530, 70]},
+                             {'text': 'NEEDS_REVIEW', 'center': [515, 100]}]}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(screen)),
+            SimpleNamespace(return_code=0, stdout=json.dumps([{'path': path, 'status': 'ok'}])),
+        ]))
+        requests, _ = await self.run_agent(
+            [self.response()], environment, turns=1, instruction=(
+                f'Dùng DISPLAY=:99. Bản ghi chỉ xem và sửa qua ứng dụng. Có khung chi tiết theo hàng. '
+                f'Dùng mã `NEEDS_REVIEW` hoặc `RETURN_TO_QUEUE`. Ghi `{path}`.'
+            ),
+        )
+        self.assertEqual(requests.await_args.kwargs['tool_choice'],
+                         {'type': 'function', 'function': {'name': 'apply_screen_decisions'}})
 
     async def test_swift_requests_use_the_gateway_thinking_option(self):
         requests, trace = await self.run_agent(

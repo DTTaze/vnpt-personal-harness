@@ -121,6 +121,41 @@ class PaymentsScoringTests(unittest.TestCase):
         snapshot(artifact / STATE, [])
         self.assertEqual(self.score(), (0, 'wrong_output'))
 
+    def test_cash_desktop_checks_saved_decisions_scope_and_report(self):
+        def decide(voucher, amount, status, reason=None):
+            old = {'id': voucher, 'so_tien': amount, 'trang_thai': 'cho_xu_ly', 'ma_ly_do': None}
+            return {'table': 'phieu_chi', 'op': 'update', 'old': old,
+                    'row': {**old, 'trang_thai': status, 'ma_ly_do': reason}}
+
+        accepted = decide(7, 250, 'duyet')
+        rejected = decide(9, 510, 'tu_choi', 'THIEU_CHUNG_TU')
+        rows = [accepted, rejected]
+        report = {'tong_da_duyet': 250, 'so_phieu_tu_choi': 1}
+        artifact = self.create_trials(payments.CASH_DESKTOP, report, rows)
+        self.assertEqual(self.score(), (1, 'pass'))
+
+        snapshot(artifact / STATE, [rejected, accepted])
+        store(artifact / ANSWER, '{ "so_phieu_tu_choi": 1, "tong_da_duyet": 250 }', raw=True)
+        self.assertEqual(self.score(), (1, 'pass'))
+
+        for wrong in ([accepted], [accepted, decide(9, 510, 'tu_choi', 'DA_HUY')],
+                      [*rows, decide(11, 130, 'duyet')]):
+            snapshot(artifact / STATE, wrong)
+            self.assertEqual(self.score(), (0, 'wrong_output'))
+        snapshot(artifact / STATE, rows)
+        for wrong in ({**report, 'tong_da_duyet': '250'}, {**report, 'so_phieu_tu_choi': True},
+                      {'tong_da_duyet': 250}):
+            store(artifact / ANSWER, wrong)
+            self.assertEqual(self.score(), (0, 'wrong_output'))
+        (artifact / ANSWER).unlink()
+        self.assertEqual(self.score(), (0, 'missing_output'))
+        store(artifact / ANSWER, report)
+        lines = (artifact / STATE).read_text(encoding='utf-8').splitlines()
+        store(artifact / STATE, '\n'.join(lines[:-1]), raw=True)
+        self.assertEqual(self.score(), (None, 'evidence_missing'))
+        (artifact / STATE).unlink()
+        self.assertEqual(self.score(), (None, 'evidence_missing'))
+
     def test_travel_accepts_free_form_note_but_preserves_approved_amount(self):
         old = {'id': 'T-3', 'status': 'Pending', 'approved_amount': None, 'note': None, 'reason_code': None}
         row = {**old, 'status': payments.APPROVED, 'approved_amount': 125, 'note': 'Approved per policy'}

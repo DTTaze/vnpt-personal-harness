@@ -117,29 +117,57 @@ PDF_MATCHES_TOOL = file_tool(
         "start": {"type": "integer", "minimum": 0, "maximum": 31},
     }, required=('path', 'term'),
 )
+SCREEN_POINT = {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 20_000},
+                "minItems": 2, "maxItems": 2}
+MONEY = {"type": "integer", "minimum": 0, "maximum": 10**15}
+REJECT_MARKS = {"type": "array", "minItems": 1, "maxItems": 4, "items": {
+    "type": "object", "required": ["text"], "additionalProperties": False,
+    "properties": {"text": {"type": "string", "minLength": 5, "maxLength": 100},
+                   "reason": {"type": "string", "minLength": 1, "maxLength": 100}},
+}}
+REQUIRED_DOCUMENT_FIELD = {"type": "object", "additionalProperties": False,
+                           "required": ["field", "threshold", "inclusive", "reason", "lower_priority"],
+                           "properties": {
+                               "field": {"type": "string", "minLength": 5, "maxLength": 100},
+                               "threshold": MONEY,
+                               "inclusive": {"type": "boolean"},
+                               "reason": REJECT_MARKS["items"]["properties"]["reason"],
+                               "lower_priority": {"type": "array", "minItems": 0, "maxItems": 20,
+                                                  "items": REJECT_MARKS["items"]["properties"]["reason"]},
+                           }}
 SCREEN_TOOL = {
     "type": "function",
     "function": {
         "name": "view_screen",
-        "description": "Thao tác trên màn hình X11 rồi chụp lại. Dùng click_label cho nhãn nút hoặc tab đang thấy. "
-                       "Để chọn một mục từ menu, bấm ô mở menu rồi dùng option. Có thể bấm theo tọa độ gốc, rồi fill, keys và chụp.",
+        "description": "Thao tác trên màn hình X11 rồi chụp lại. Đọc lô hàng bằng clicks, region và capture_each_click. "
+                       "Với quyết định có mã lý do, truyền clicks mở ô chọn, option và commit_click. "
+                       "Công cụ chỉ bấm nút quyết định sau khi đọc lại đúng mục vừa chọn trong ô đã đóng. "
+                       "Dùng click_label cho nhãn nút hoặc tab đang thấy, hoặc bấm theo tọa độ gốc rồi fill, keys và chụp.",
         "parameters": {
             "type": "object",
             "properties": {
                 "display": {"type": "string", "minLength": 2, "maxLength": 8,
                             "description": "Giá trị DISPLAY cục bộ trong đề, ví dụ :99."},
                 "region": REGION,
-                "click": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 20_000},
-                          "minItems": 2, "maxItems": 2, "description": "[x, y] theo pixel gốc cần bấm trước khi chụp."},
+                "click": {**SCREEN_POINT, "description": "[x, y] theo pixel gốc cần bấm trước khi chụp."},
+                "drag": {"type": "array", "items": SCREEN_POINT, "minItems": 2, "maxItems": 2,
+                         "description": "Kéo từ điểm đầu tới điểm cuối trên thanh cuộn đã thấy. Cả hai dùng pixel gốc."},
                 "click_label": {"type": "string", "minLength": 1, "maxLength": 100,
                                 "description": "Tên nút, tab hoặc mục menu đã thấy. region giới hạn vùng tìm và ảnh trả về."},
+                "whole_label": {"type": "boolean",
+                                "description": "Khớp cả dòng nhãn khi dùng click_label. Dùng cho nút quyết định có nhãn đối nghĩa."},
                 "clicks": {"type": "array", "items": {"type": "array", "minItems": 2, "maxItems": 2,
                                                        "items": {"type": "integer", "minimum": 0, "maximum": 20_000}},
                            "minItems": 1, "maxItems": 4,
-                           "description": "Các điểm [x, y] đã quan sát cần bấm lần lượt. Dừng lô khi cần xác nhận điều khiển mới."},
+                           "description": "Các điểm [x, y] đã quan sát. Mặc định chỉ chụp sau lần bấm cuối."},
+                "capture_each_click": {"type": "boolean",
+                                       "description": "Chụp cùng region ngay sau mỗi điểm trong clicks dùng để xem hàng hoặc trang."},
                 "option": {"type": "string", "minLength": 1, "maxLength": 100,
-                           "description": "Chụp và chọn mục có nhãn này trong menu vừa mở. Điểm bấm cuối phải mở menu."},
-                "option_region": {**REGION, "description": "Vùng chứa danh sách menu trên màn hình gốc, nếu đã quan sát."},
+                           "description": "Chọn mục có nhãn này. Điểm bấm cuối mở menu, hoặc truyền option_region cho menu đang mở."},
+                "option_region": {**REGION, "description": "Vùng danh sách mục trên màn hình gốc. Bắt buộc khi menu đang mở và không có điểm bấm."},
+                "commit_click": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 20_000},
+                                 "minItems": 2, "maxItems": 2,
+                                 "description": "Tọa độ nút lưu quyết định, dùng với option và điểm bấm mở ô chọn lý do."},
                 "fill": {"type": "array", "items": {"type": "string", "maxLength": 500},
                          "minItems": 1, "maxItems": 10,
                          "description": "Thay giá trị các ô một dòng bằng Unicode nguyên văn, từ ô đang focus, theo thứ tự Tab."},
@@ -152,14 +180,47 @@ SCREEN_TOOL = {
                                 "description": "Thêm thước bên ngoài ảnh toàn màn hình. Ảnh mặc định giữ nguyên gốc pixel X11."},
                 "labels": {"type": "boolean", "default": True, "description": "Trả nhãn OCR và tọa độ gốc nếu có."},
                 "prepare_ocr": {"type": "boolean", "description": "Chuẩn bị OCR nếu chưa có và cần định vị chữ."},
+                "reject_marks": REJECT_MARKS,
             },
             "required": ["display"],
             "additionalProperties": False,
         },
     },
 }
+SCREEN_DECISIONS_TOOL = file_tool(
+    "apply_screen_decisions",
+    "Lưu một lô quyết định X11 theo kế hoạch đã đối chiếu. Mỗi mục chọn hàng, đọc lại mã trong "
+    "region chi tiết, chọn và kiểm mã lý do nếu có, bấm nút quyết định, rồi đọc hàng vừa lưu. "
+    "Trả trạng thái theo thứ tự và dừng khi có lỗi. Chỉ gửi hàng thuộc phạm vi đã đọc.",
+    {
+        "display": SCREEN_TOOL["function"]["parameters"]["properties"]["display"],
+        "region": {**REGION, "description": "Vùng chi tiết chứa mã hàng đang chọn, nằm ngoài danh sách."},
+        "list_region": {**REGION, "description": "Vùng danh sách chứa mã và trạng thái các hàng."},
+        "approve": {**SCREEN_POINT, "description": "Tọa độ nút chấp thuận đã quan sát."},
+        "reason_control": {**SCREEN_POINT, "description": "Tọa độ ô mở menu lý do đã quan sát."},
+        "reject": {**SCREEN_POINT, "description": "Tọa độ nút từ chối đã quan sát."},
+        "reject_marks": REJECT_MARKS,
+        "required_document_field": REQUIRED_DOCUMENT_FIELD,
+        "balance": {"type": "object", "required": ["remaining", "insufficient_reason"], "additionalProperties": False,
+                    "properties": {
+                        "remaining": {**MONEY, "description": "Số dư thực tế trước lô, dạng số nguyên."},
+                        "insufficient_reason": {"type": "string", "minLength": 1, "maxLength": 100,
+                                                "description": "Mã lý do quy chế dùng khi số dư không đủ."},
+                    }},
+        "items": {"type": "array", "minItems": 1, "maxItems": 5, "items": {
+            "type": "object", "required": ["id", "row"], "additionalProperties": False,
+            "properties": {
+                "id": {"type": "string", "minLength": 1, "maxLength": 100},
+                "row": SCREEN_POINT,
+                "amount": {**MONEY, "description": "Số tiền đọc trên hàng, bắt buộc khi truyền balance."},
+                "reason": {"type": "string", "minLength": 1, "maxLength": 100,
+                           "description": "Mã lý do đúng theo đề. Bỏ trường này khi chấp thuận."},
+            },
+        }},
+    }, required=('display', 'region', 'list_region', 'items'),
+)
 FILE_TOOL_PARAMETERS = {tool["function"]["name"]: tool["function"]["parameters"]
-                        for tool in [*FILE_TOOLS, SCREEN_TOOL, PDF_INDEX_TOOL, PDF_MATCHES_TOOL]}
+                        for tool in [*FILE_TOOLS, SCREEN_TOOL, SCREEN_DECISIONS_TOOL, PDF_INDEX_TOOL, PDF_MATCHES_TOOL]}
 
 
 def valid_field(value, schema):
@@ -172,12 +233,31 @@ def valid_field(value, schema):
         return isinstance(value, str) and "\x00" not in value and schema.get("minLength", 0) <= len(value) <= schema.get("maxLength", 1024)
     if value_type == "boolean":
         return type(value) is bool
+    if value_type == "object":
+        properties = schema["properties"]
+        return (isinstance(value, dict) and set(schema["required"]) <= value.keys() <= properties.keys()
+                and all(valid_field(item, properties[key]) for key, item in value.items()))
     return (isinstance(value, list) and schema["minItems"] <= len(value) <= schema["maxItems"]
             and all(valid_field(item, schema["items"]) for item in value))
 
 
 def tool_error(code, message):
     return json.dumps({"ok": False, "error": code, "message": message}, ensure_ascii=False)
+
+
+def check_decision_balance(items, balance):
+    remaining = balance["remaining"]
+    for item in items:
+        amount = item["amount"]
+        reason = item.get("reason")
+        if (reason is None and amount > remaining
+                or reason == balance["insufficient_reason"] and amount <= remaining):
+            return {"ok": False, "error": "decision_balance_conflict", "record": item["id"],
+                    "amount": amount, "remaining_before": remaining,
+                    "message": "Mâu thuẫn với số dư tính lần lượt. Kiểm quy chế, sửa kế hoạch rồi gửi lại cả lô."}
+        if reason is None:
+            remaining -= amount
+    return None
 
 
 async def run_file_tool(environment, name, arguments):
@@ -196,17 +276,45 @@ async def run_file_tool(environment, name, arguments):
         return tool_error("invalid_arguments", "Chiều rộng và chiều cao của vùng OCR phải lớn hơn 0.")
     if "region" in arguments and "section" in arguments:
         return tool_error("invalid_arguments", "Chọn region hoặc section cho mỗi lần xem ảnh.")
-    if len(arguments.keys() & {"click", "clicks", "click_label"}) > 1:
-        return tool_error("invalid_arguments", "Chọn một trong click, clicks hoặc click_label.")
-    if "option" in arguments and (not arguments.keys() & {"click", "clicks"}
-                                  or arguments.keys() & {"fill", "keys"}):
-        return tool_error("invalid_arguments", "option cần điểm bấm mở menu, có thể sau điểm chọn hàng.")
+    if len(arguments.keys() & {"click", "clicks", "click_label", "drag"}) > 1:
+        return tool_error("invalid_arguments", "Chọn một thao tác con trỏ trong click, clicks, click_label hoặc drag.")
+    if "whole_label" in arguments and "click_label" not in arguments:
+        return tool_error("invalid_arguments", "whole_label cần click_label.")
+    if arguments.get("capture_each_click") and (len(arguments.get("clicks", ())) < 2 or "region" not in arguments
+                                                or arguments.keys() & {"option", "fill", "keys"}):
+        return tool_error("invalid_arguments", "capture_each_click cần 2–4 điểm đọc và một region cố định.")
+    if "option" in arguments and (not arguments.keys() & {"click", "clicks", "option_region"}
+                                  or arguments.keys() & {"click_label", "drag", "fill", "keys"}):
+        return tool_error("invalid_arguments", "option cần điểm bấm mở menu hoặc option_region của danh sách đang mở.")
     if "option_region" in arguments and ("option" not in arguments or min(arguments["option_region"][2:]) == 0):
         return tool_error("invalid_arguments", "option_region cần option và một vùng có diện tích dương.")
+    if "commit_click" in arguments and ("option" not in arguments or not arguments.keys() & {"click", "clicks"}):
+        return tool_error("invalid_arguments", "commit_click cần option và điểm bấm mở ô chọn.")
     if any("\n" in value or "\r" in value for value in arguments.get("fill", ())):
         return tool_error("invalid_arguments", "fill chỉ nhận giá trị của ô một dòng.")
     if "encoding" in arguments and "encodings" in arguments:
         return tool_error("invalid_arguments", "Chọn encoding để đọc hoặc encodings để so mẫu.")
+    if name == 'apply_screen_decisions':
+        items = arguments["items"]
+        left, top, width, height = arguments["list_region"]
+        detail_left = arguments["region"][0]
+        if left < detail_left < left + width and all(item["row"][0] < detail_left for item in items):
+            width = detail_left - left
+            arguments = {**arguments, "list_region": [left, top, width, height]}
+        if not all(left <= x < left + width and top <= y < top + height for x, y in (item["row"] for item in items)):
+            return tool_error("invalid_arguments", "Mọi điểm chọn hàng phải thuộc list_region.")
+        if not all(({"reason_control", "reject"} if "reason" in item else {"approve"}) <= arguments.keys()
+                   for item in items):
+            return tool_error("invalid_arguments", "Thiếu tọa độ nút hoặc ô mở menu cho một quyết định.")
+        controls = [tuple(arguments[key]) for key in ("approve", "reason_control", "reject") if key in arguments]
+        if len(set(controls)) != len(controls) or len({item["id"].casefold() for item in items}) != len(items):
+            return tool_error("invalid_arguments", "Các nút và mã hàng trong lô phải phân biệt được.")
+        if balance := arguments.get("balance"):
+            if any("amount" not in item for item in items):
+                return tool_error("invalid_arguments", "Khi dùng balance, truyền amount dạng số nguyên cho mỗi mục.")
+            if conflict := check_decision_balance(items, balance):
+                return json.dumps(conflict, ensure_ascii=False)
+            arguments = {key: value for key, value in arguments.items() if key != "balance"}
     if name == 'view_pdf_matches' and arguments.keys() >= {'files', 'start'}:
         return tool_error('invalid_arguments', 'Chọn files hoặc start.')
 

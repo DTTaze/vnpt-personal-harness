@@ -1,7 +1,7 @@
 """A model-configured operation over an indexed collection of dated documents."""
 
 
-def version_tool(folder, keys):
+def version_tool(folder, keys, group_field=None):
     fields = {
         "root": "Thư mục nguồn tuyệt đối chứa các bản, không chứa quy định.",
         "group_regex": "Regex Python lấy mã nhóm trong văn bản, ví dụ ABC-\\d+, không dùng tên tệp.",
@@ -20,6 +20,12 @@ def version_tool(folder, keys):
                  "Không liệt kê bản cũ hoặc trùng vì công cụ tự chọn phiên bản, không đoán tên tệp."},
         "report": {"type": "object", "description": f"Báo cáo theo khóa {list(keys)}, công cụ điền duplicates_key."},
     })
+    if group_field:
+        props["duplicates_key"]["enum"] = [group_field]
+        props["report"]["description"] = (
+            f"Đối tượng JSON theo mẫu {dict.fromkeys(keys, [])}. Công cụ điền {group_field}. "
+            "Các danh sách khác ghi đúng đường dẫn theo quy định, không dùng tên khóa làm giá trị."
+        )
     return {"type": "function", "function": {
         "name": "select_versions",
         "description": f"Chọn bản hợp lệ mới nhất từng nhóm và loại theo ngày có nhãn, sao chép vào {folder} "
@@ -94,4 +100,5 @@ def select_versions(plan, source_data):
         plan['report'][key] = [paths for paths in hashes.values() if len(paths) > 1]
     plan['files'] = [{'source': src, 'target': dest} for _, src, dest in groups.values()]
     print(json.dumps({'review_unparsed': skipped, 'selection': list(groups.values())}, ensure_ascii=False))
+    return skipped
 '''

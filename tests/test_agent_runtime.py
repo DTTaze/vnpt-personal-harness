@@ -1606,7 +1606,7 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
         )])
 
     async def run_agent(self, responses, environment, *, turns, instruction,
-                        model="vnptai-hackathon-2026/v-flash", specialist=None, additional_models=()):
+                        model="vnptai-hackathon-2026/v-flash", specialist=None, additional_models=(), **options):
         client = MagicMock()
         client.__aenter__.return_value = client
         client.chat.completions.create = AsyncMock(side_effect=responses)
@@ -1614,7 +1614,7 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             agent = SimpleNamespace(
                 max_turns=turns, logs_dir=Path(directory), session_id="test", name=lambda: "agent",
-                version=lambda: "test", options=MinimalAgent.parse_options({"specialist_model": specialist}),
+                version=lambda: "test", options=MinimalAgent.parse_options({"specialist_model": specialist, **options}),
                 model_connection=SimpleNamespace(
                     model_id=model, api_key="secret", resolved_base_url="https://example.invalid",
                 ),
@@ -3260,6 +3260,37 @@ Ghi báo cáo `{report}`:
         self.assertIn("Đối soát tệp đầu ra", final_review)
         self.assertTrue(trace["extra"]["run_metadata"]["output_review_requested"])
         self.assertEqual(trace["extra"]["run_metadata"]["output_checks"], [{"path": path, "status": "ok"}])
+
+    async def test_zero_gateway_retries_stops_on_first_error(self):
+        response = httpx.Response(429, headers={"Retry-After": "0"}, request=httpx.Request("POST", "https://example.invalid"))
+        error = RateLimitError("busy", response=response, body=None)
+        with self.assertRaises(RateLimitError):
+            await self.run_agent([error, self.response()], SimpleNamespace(), turns=3,
+                                 instruction="Đọc dữ liệu.", gateway_retries=0)
+
+    async def test_verified_writer_blocks_a_shell_call_in_the_same_response(self):
+        calls = []
+        for name, args in (("select_versions", {"report": {"hold": []}, "cutoffs": {}}),
+                           ("run_shell", {"command": "echo overwrite"})):
+            entry = MagicMock(id=name, type="function")
+            entry.function.name, entry.function.arguments = name, json.dumps(args)
+            entry.model_dump.return_value = {"id": name, "type": "function", "function": {
+                "name": name, "arguments": entry.function.arguments}}
+            calls.append(entry)
+        instruction = ('Sao chép bản mới nhất từ `/app/source/` tới `/app/output/data/`, ghi nhóm trùng '
+                       'vào `/app/output/result.json`.\n\n```json\n{"groups":[["a", "b"]], "hold":[]}\n```')
+        result = {"ok": True, "stdout": '{"review_unparsed": [], "selection": [["date","a","b"]]}'}
+        with patch("personal_harness.minimal_harness.prepare_tree", return_value={"index": "/tmp/index"}), patch(
+            "personal_harness.minimal_harness.run_tool", return_value=({}, result)
+        ) as run, patch("personal_harness.minimal_harness.check_report_overlap", return_value=""):
+            requests, trace = await self.run_agent(
+                [self.response(tool_calls=calls), self.response()],
+                SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(return_code=0, stdout="[]"))),
+                turns=6, instruction=instruction)
+        self.assertEqual(run.await_count, 1)
+        self.assertIn("verified_plan_protected", json.dumps(trace))
+        tools = {t["function"]["name"] for t in requests.await_args.kwargs["tools"]}
+        self.assertEqual(tools, {"select_versions", "view_image"})
 
     async def test_gateway_retry_and_length_recovery_share_request_budget(self):
         response = httpx.Response(429, headers={"Retry-After": "0"}, request=httpx.Request("POST", "https://example.invalid"))

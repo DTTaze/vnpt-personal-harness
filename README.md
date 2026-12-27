@@ -30,6 +30,10 @@ Harness cá nhân cho VNPT AI Hackathon 2026 Track 2. `MinimalAgent` đọc dữ
 
 Với bài xử lý nhiều tệp, agent có thể lập chỉ mục tạm trong container và bật công cụ phù hợp với yêu cầu đầu ra. Khi chạy thử bằng [track2 local](local_eval/README.md), CLI mặc định truyền `max_turns=24` và dùng V Pro bổ trợ. Giới hạn 600 giây vẫn áp dụng cho mỗi task.
 
+Từ 0.66.0, [thư viện kỹ năng vận hành](src/personal_harness/operation_skills.py) tập hợp quy tắc rút từ các lỗi đã quan sát. Mỗi kỹ năng gắn với một công cụ, có hướng dẫn trước khi ghi và tiêu chí rà soát sau khi ghi. Khi bổ sung kinh nghiệm, dùng dữ liệu giả trong test để mô tả lỗi, xác định điều kiện kiểm tra được rồi cập nhật kỹ năng tương ứng. Agent không đọc job cũ hoặc học tự động từ điểm.
+
+Với `select_versions`, `classify_tree`, `restore_layers` và `summarize_logs`, khi chỉ mục đầy đủ và công cụ ghi thành công, agent kiểm tra điều kiện riêng của thao tác. Ví dụ, chọn phiên bản phải có kết quả và không còn tài liệu chưa phân tích. Trajectory ghi `verified_plan` khi đủ điều kiện. Từ đó, kể cả trong cùng phản hồi, agent chỉ cho phép đọc hoặc sửa có lý do qua công cụ đã dùng. Trường `revision_evidence` phải có nội dung và kế hoạch phải thay đổi. Harness kiểm tra được cấu trúc và một số ràng buộc như mốc ngày. Độ chính xác của lý do, OCR và nhãn vẫn phụ thuộc model.
+
 Các công cụ đọc tệp trong `/app` hoặc `/tmp` của container. PDF dùng Poppler và `view_image` dùng ImageMagick. Khi thiếu `openpyxl` hoặc Tesseract, công cụ tương ứng thử cài trong container nếu môi trường cho phép. `run_shell` và `build_json` dùng lại bản `openpyxl` do `read_table` đã cài.
 
 ## Cài đặt

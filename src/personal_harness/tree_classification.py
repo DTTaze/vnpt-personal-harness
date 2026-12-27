@@ -119,4 +119,5 @@ def classify_tree(plan, source_data):
     plan['report'] = {plan['selected_key']: selected, plan['excluded_key']: excluded}
     print(json.dumps({'unclassified': unclassified, 'unmatched_visual_files': sorted(set(visual)-used), 'report': plan['report']},
                      ensure_ascii=False))
+    return bool(unclassified or set(visual)-used)
 '''

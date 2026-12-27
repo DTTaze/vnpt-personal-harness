@@ -29,6 +29,12 @@ track2() { python "$TRACK2_LOCAL" "$@"; }
 
 `--single-pass` chạy một trial cho mỗi task và đặt `--max-retries 0` khi gọi Harbor qua callback của Track 2. Đọc trực tiếp `score.json` của job mới. Tùy chọn này không thay đổi cơ chế xử lý lỗi request trong một trial của agent.
 
+Từ 0.66.0, để tắt cả việc gửi lại request gateway, đặt `gateway_retries=0` (mặc định 2). SDK OpenAI đã tắt retry riêng. Khi dùng `--ak`, giữ đủ các tùy chọn cần thiết như trong lệnh dưới đây. Dùng tên job mới cho mỗi phép đo độc lập.
+
+```sh
+python local_eval/track2 local run --group operations --single-pass -n 2 --ak max_turns=24 --ak specialist_model=vnptai-hackathon-2026/v-pro --ak gateway_retries=0 --name operations-no-retries
+```
+
 Nhóm `operations` gồm 17 task K33–K37. Dùng `--agent-source` trỏ đến thư mục `personal_harness` của snapshot cũ để chạy lại baseline. Job có task thuộc nhóm này dùng thêm `local_observer.py` trong snapshot local. Với K36–K37, bộ chấm cần hai dấu SHA-256 của cây `/app/files` trước và sau khi agent chạy trong `agent/local-files.json`. Nếu đầu ra đúng mà thiếu bằng chứng này, chạy lại task trong job mới.
 
 Chạy các lượt đối chứng model lần lượt trên cùng key. Dùng `-n` bên trong mỗi job để các trial cùng dùng một bộ điều phối hạn mức gateway.

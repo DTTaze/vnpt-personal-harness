@@ -145,15 +145,31 @@ def log_command(index, report, plan, keys):
     return "python3 -I -B - " + payload + " <<'PY'\n" + LOG_PROGRAM + r'''
 import sys
 from pathlib import Path
+import tempfile
 index, report, plan = json.loads(sys.argv[1])
 result, audit = aggregate(json.loads(Path(index).read_text()), plan)
 dest = Path(report)
 if dest.resolve() != dest:
     raise ValueError('Unexpected output link')
 dest.parent.mkdir(parents=True, exist_ok=True)
-dest.write_text(json.dumps(result, ensure_ascii=False))
-saved = json.loads(dest.read_text())
-if saved != result:
-    raise ValueError('Report readback differs')
+with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+    draft = Path(tmp) / "report"
+    draft.write_text(json.dumps(result, ensure_ascii=False))
+    saved = json.loads(draft.read_text())
+    if saved != result:
+        raise ValueError('Report readback differs')
+    previous = Path(tmp) / "previous"
+    if dest.is_file():
+        previous.write_bytes(dest.read_bytes())
+    draft.replace(dest)
+    try:
+        if json.loads(dest.read_text()) != result:
+            raise ValueError('Saved report differs')
+    except (ValueError, OSError):
+        if previous.exists():
+            previous.replace(dest)
+        else:
+            dest.unlink(missing_ok=True)
+        raise
 print(json.dumps(dict(saved=saved, audit=audit), ensure_ascii=False))
 PY'''

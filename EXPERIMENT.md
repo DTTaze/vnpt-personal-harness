@@ -57,10 +57,30 @@ Khi rà soát việc chọn phiên bản, harness đếm đường dẫn trong t
 
 K36 s0101 đã đạt. Hai ca sai trong job mới cho thấy cần kiểm tra cả quyết định sau khi công cụ đã ghi tệp.
 
-- K33 s0102 đã đúng JSON. `select_versions` chọn đúng PDF được duyệt ngày 06/11/2025, trùng với kết quả cuối ở 0.63.0. Script sau đó ghi đè bằng bản 27/11/2025, quá mốc 18/11/2025. Kiểm tra giao nhau giữa các danh sách không phát hiện lỗi ngày.
+- K33 s0102 đã đúng JSON ở đầu ra cuối. `select_versions` tính đúng PDF được duyệt ngày 06/11/2025, trùng với kết quả cuối ở 0.63.0. Kiểm tra lại trajectory cho thấy công cụ dừng trước khi ghi do khóa báo cáo sai. Script sau đó ghi bản 27/11/2025, quá mốc 18/11/2025. Kiểm tra giao nhau giữa các danh sách không phát hiện lỗi ngày.
 - K34 s0106 sao chép đúng cây nhưng thêm nhãn SDT vào hai PDF và một PNG so với 0.64.0. Cả hai lần gọi `classify_tree` đều báo đủ đường dẫn và ghi cùng nội dung. Độ phủ tệp không chứng minh từng nhãn đúng.
 
 Một job gồm 17 trial, không retry task hay request. SHA-256 `d3e1a2a688cc5ac35dd25236883ff0fa67c3746ce9f333190c7e17ccfdca6692`. Đã qua 152 test harness và 39 test local. So với 0.63.0, số token giảm 19,2% nhưng điểm giảm hai. Giữ 0.63.0 làm mốc tốt nhất đã quan sát trên một job.
+
+### 0.66.0 · Kỹ năng tổng quát và bảo vệ kết quả đã ghi
+
+[Job độc lập](.harness-runs/local/operations-v066-single/score.json) đạt **14/17**. Một job, 17 task khác nhau, 17 trial, mỗi task đúng một lần. Cấu hình `n_attempts=1`, `max_retries=0`, `gateway_retries=0`, hai task song song, 24 lượt mỗi task. Không có request gửi lại, lỗi 429 hoặc timeout. Chạy 158 test harness và 39 test local đều qua. SHA-256 snapshot cùng observer là `a951526a1ef0e7cbef7ac0dd4e5cc2685e4546a8fab07b847bf9b76c9ccfde98`. Thời gian agent dài nhất 438,634 giây.
+
+[Thư viện kỹ năng](src/personal_harness/operation_skills.py) gắn hướng dẫn chuẩn bị và rà soát với từng thao tác. Trạng thái bảo vệ chỉ tồn tại trong trial hiện tại. Khi dữ liệu và đầu ra đạt điều kiện, harness giới hạn công cụ cả lúc yêu cầu model lẫn lúc thực thi. Muốn chỉnh sửa phải khai báo lý do và thay đổi tham số. Quy trình ghi cây tệp phục hồi cả cây và báo cáo nếu đọc lại thất bại.
+
+Trajectory ghi `verified_plan` ở 10 task và `verified_plan_protected` cho 9 lời gọi trên 6 task. Đây là số lần cơ chế hoạt động, không phải số lỗi chắc chắn đã tránh. K33 s0102 ghi đúng cây và báo cáo qua `select_versions`, chặn một lệnh shell và đạt sau 6 request. K34 s0106 đạt sau 4 request, chặn hai lệnh shell. Cả hai ca sai của 0.65.0 đều đạt lần này.
+
+| Ca trượt | Đối chiếu với 0.65.0 | Kiểm tra còn thiếu |
+| --- | --- | --- |
+| K35 s0100 | Bản chép quyền gốc có quyền kinh doanh, phụ lục cấp thêm kế toán. Kế hoạch khôi phục chỉ chọn kế toán, từ chối nhầm kinh doanh và thiếu hai tệp. Hash khớp kế hoạch đã chọn. | Tính tập quyền tại mốc từ quyền gốc, các cấp bổ sung và thu hồi còn hiệu lực trước khi chốt thư mục. |
+| K36 s0101 | Từ chối YC-102 vì thiếu quyền trên `app.json` dù tệp tùy chọn vắng mặt. Lỗi từng xuất hiện ở 0.64.0. | Xác định trước tập tệp thực sự chịu tác động rồi mới đối chiếu quyền từng tệp. |
+| K36 s0102 | Báo cáo đúng. Regex thay mọi cổng trên địa chỉ loopback trong `portal.conf`. Ngoài `proxy_pass`, nó đổi cả `listen` từ 8443 thành 8100. | Giới hạn phép thay theo tên chỉ thị và kiểm tra các dòng ngoài phạm vi không thay đổi. |
+
+K36 dùng script tự do nên chưa được bảo vệ như bốn công cụ chuyên biệt. Điểm một job chưa chứng minh độ ổn định. 0.63.0 vẫn có điểm một job cao nhất, có một request gateway gửi lại trong trial. Tái lập cấu hình nghiêm ngặt của 0.66.0 bằng Python trong môi trường Track 2 với tên job mới.
+
+```powershell
+& kit/.venv/Scripts/python.exe -B local_eval/track2 local run --group operations --single-pass -n 2 --ak max_turns=24 --ak specialist_model=vnptai-hackathon-2026/v-pro --ak gateway_retries=0 --name ("operations-v066-" + (Get-Date -Format yyyyMMdd-HHmmss))
+```
 
 | Bản và score.json | K33 | K34 | K35 | K36 | K37 | Tổng | Giây Harbor | Request | Token | 429 / timeout |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -70,6 +90,7 @@ Một job gồm 17 trial, không retry task hay request. SHA-256 `d3e1a2a688cc5a
 | [0.63.0](.harness-runs/local/operations-v063-single/score.json) | 4/4 | 3/3 | 3/3 | 3/3 | 4/4 | 17/17 | 1413 | 153 | 2692038 | 1 / 0 |
 | [0.64.0](.harness-runs/local/operations-v064-single/score.json) | 3/4 | 3/3 | 3/3 | 2/3 | 4/4 | 15/17 | 1203 | 150 | 2249136 | 0 / 0 |
 | [0.65.0](.harness-runs/local/operations-v065-single/score.json) | 3/4 | 2/3 | 3/3 | 3/3 | 4/4 | 15/17 | 1224 | 136 | 2174852 | 0 / 0 |
+| [0.66.0](.harness-runs/local/operations-v066-single/score.json) | 4/4 | 3/3 | 2/3 | 1/3 | 4/4 | 14/17 | 1167 | 154 | 2301103 | 0 / 0 |
 
 Các job đều chạy -n 2. Bản 0.62.0 có đúng 17 trial cho 17 task, không gộp lịch sử. Gateway thử lại một request sau lỗi 429 bên trong trial. Thời gian agent tối đa 580,407 giây. SHA-256 snapshot kèm observer là `51b5631d85e23f53b184de4ac43bda4f20dd7c542a821ec59e00cb00bd0d42e3`. Đã chạy 146 test harness và 39 test local. Kiểm tra mới gồm định dạng log, đổi ngày, bàn giao, lịch miễn trừ, ô đánh dấu, số trên nhiều cột, suy ra quan hệ cha từ bảng kê và cờ single-pass. Chưa kiểm tra trên Harbor ngoài nhóm này. Kết quả chỉ dùng đánh giá local.
 

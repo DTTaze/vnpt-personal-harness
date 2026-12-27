@@ -1,0 +1,100 @@
+"""Reusable review rules. Only the current trial supplies evidence and state."""
+from copy import deepcopy
+from dataclasses import dataclass
+import json
+import re
+
+from .tree_classification import classification_complete
+
+
+@dataclass(frozen=True)
+class Skill:
+    prepare: str
+    review: str
+
+
+SKILLS = {
+    "select_versions": Skill(
+        "Tách nhóm trùng byte, ngoại lệ chỉ giữ ở nguồn và bản được chọn. So ngày đúng nhãn "
+        "với mốc từng nhóm trước khi chọn bản mới nhất. Không dùng ngày tạo thay ngày duyệt.",
+        "Kiểm ngày chọn, mốc chốt, dấu còn hiệu lực và ngoại lệ. Không thay bản đã chọn bằng "
+        "tệp sau mốc hoặc dùng ngày đầu tiên tìm thấy."),
+    "classify_tree": Skill(
+        "Với từng nhãn phải có ít nhất một giá trị còn hiệu lực. So nguyên giá trị đã chuẩn hóa "
+        "với bảng loại trừ, kiểm dòng bị gạch và tên trường. Không suy nhãn từ riêng tiền tố.",
+        "Đủ đường dẫn chưa chứng minh đúng nhãn. Kiểm riêng từng nhãn trong tệp nhiều nhãn, "
+        "so lại ảnh, ngày tra cứu và danh sách miễn trừ. Không chép giá trị nhạy cảm vào báo cáo."),
+    "restore_layers": Skill(
+        "Tách hiệu lực của bản cha và bản con. Chỉ nối một chuỗi hợp lệ.",
+        "Kiểm ngày, bản bị chặn, phạm vi thư mục và danh sách sai checksum."),
+    "summarize_logs": Skill(
+        "So ánh xạ theo giờ địa phương với lịch bàn giao, gia hạn và hủy.",
+        "Kiểm bí danh và lịch miễn trừ. Giờ trống thô trong audit chưa trừ miễn trừ."),
+}
+
+
+def duplicate_field(instruction, keys):
+    """A unique nested path array in a duplicate report specifies the group field."""
+    if not re.search(r"trùng|duplicat", instruction, re.I):
+        return None
+    groups = [k for k in keys if re.search(r'"' + re.escape(k) + r'"\s*:\s*\[\s*\[\s*"', instruction)]
+    return groups[0] if len(groups) == 1 else None
+
+
+def complete_plan(writer, index, result):
+    if writer not in SKILLS or index.get("partial") or index.get("errors") or not result.get("ok"):
+        return False
+    if writer == "classify_tree":
+        return classification_complete(index, result)
+    if writer == "select_versions":
+        try:
+            audit = json.loads((result.get("stdout") or "").partition("\n")[0])
+        except ValueError:
+            return False
+        return isinstance(audit, dict) and audit.get("review_unparsed") == [] and bool(audit.get("selection"))
+    # Both writers verify their on-disk output before returning success.
+    return True
+
+
+READ_ONLY = frozenset({"view_image", "read_document", "read_table", "ocr_image"})
+
+
+@dataclass
+class VerifiedPlan:
+    writer: str
+    arguments: dict
+
+    def tools(self, available):
+        result = []
+        for tool in available:
+            name = tool["function"]["name"]
+            if name in READ_ONLY:
+                result.append(tool)
+            elif name == self.writer:
+                tool = deepcopy(tool)
+                schema = tool["function"]["parameters"]
+                schema["properties"]["revision_evidence"] = {
+                    "type": "string", "description": "Nguồn, sai lệch cụ thể và tham số cần sửa."
+                }
+                schema["required"] = [*schema.get("required", []), "revision_evidence"]
+                result.append(tool)
+        return result
+
+    def rejection(self, name, args):
+        if name in READ_ONLY:
+            return ""
+        if name != self.writer:
+            return "Đã xác minh trên đĩa. Chỉ sửa qua " + self.writer
+        if not isinstance(args, dict):
+            return "Cần một kế hoạch hợp lệ."
+        reason = args.get("revision_evidence")
+        changes = {k: v for k, v in args.items() if k != "revision_evidence"}
+        if not isinstance(reason, str) or not reason.strip() or changes == self.arguments:
+            return "Giữ kết quả đã kiểm. Chỉ sửa nếu có bằng chứng cụ thể và tham số thay đổi."
+        if args.get("script") or ("base" in args and self.writer != "restore_layers"):
+            return "Không chạy script hoặc chuyển loại thao tác trên kết quả đã kiểm."
+        if self.writer == "select_versions":
+            old, new = self.arguments.get("cutoffs", {}), args.get("cutoffs")
+            if not isinstance(new, dict) or any(k not in new or str(new[k]) > str(day) for k, day in old.items()):
+                return "Không bỏ hoặc nới mốc chốt đã áp dụng."
+        return ""

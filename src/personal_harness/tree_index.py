@@ -223,13 +223,17 @@ def restore_layers(plan, source_data, new):
     return hashes
 
 
-def materialize(index, folder, report, plan, keys, operation=None, manifest=None):
+def materialize(index, folder, report, plan, keys, operation=None, manifest=None, protected=False):
     folder, report = Path(folder), Path(report)
     source_data = json.loads(Path(index).read_text(encoding='utf-8'))
     if operation == "select_versions":
-        select_versions(plan, source_data)
+        skipped = select_versions(plan, source_data)
+        if protected and skipped:
+            raise ValueError('Revision left unresolved versions')
     elif operation == "classify_tree":
-        classify_tree(plan, source_data)
+        missing = classify_tree(plan, source_data)
+        if protected and missing:
+            raise ValueError('Revision left unresolved labels')
     elif operation == "restore_layers" and manifest:
         resolve_layers(plan, manifest)
     files, data = plan.get('files', []), plan['report']
@@ -262,22 +266,29 @@ def materialize(index, folder, report, plan, keys, operation=None, manifest=None
                 raise ValueError('Source changed: ' + str(src))
         draft = work / 'report'
         draft.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+        if report.is_file():
+            shutil.copyfile(report, work / 'previous-report')
         if folder.exists():
             # OverlayFS may reject renaming a directory from a lower layer with EXDEV.
             shutil.move(str(folder), str(work / 'previous'))
         try:
             new.rename(folder)
             os.replace(draft, report)
-        except OSError:
+            saved = {str(p.relative_to(folder)): hashlib.sha256(p.read_bytes()).hexdigest()
+                     for p in folder.rglob('*') if p.is_file()}
+            if saved != hashes or json.loads(report.read_text(encoding='utf-8')) != data:
+                raise ValueError('Verification failed')
+        except (OSError, ValueError):
+            if not draft.exists():
+                if (work / 'previous-report').exists():
+                    os.replace(work / 'previous-report', report)
+                else:
+                    report.unlink(missing_ok=True)
             if folder.exists():
                 folder.rename(new)
             if (work / 'previous').exists():
                 shutil.move(str(work / 'previous'), str(folder))
             raise
-        saved = {str(p.relative_to(folder)): hashlib.sha256(p.read_bytes()).hexdigest()
-                 for p in folder.rglob('*') if p.is_file()}
-        if saved != hashes or json.loads(report.read_text(encoding='utf-8')) != data:
-            raise ValueError('Verification failed')
         print(json.dumps({'verified': sorted(saved), 'keys': sorted(data)}))
     finally:
         if (work / 'previous').exists():
@@ -286,13 +297,13 @@ def materialize(index, folder, report, plan, keys, operation=None, manifest=None
 '''
 
 
-def copy_command(index, folder, report, plan, keys, *, operation=None, manifest=None):
+def copy_command(index, folder, report, plan, keys, *, operation=None, manifest=None, protected=False):
     from pathlib import PurePosixPath
     for name in (folder, report):
         path = PurePosixPath(name)
         if PurePosixPath('/app/output') not in path.parents or '..' in path.parts:
             raise ValueError('Invalid output path')
-    payload = json.dumps([index, folder, report, plan, keys, operation, manifest], ensure_ascii=True)
+    payload = json.dumps([index, folder, report, plan, keys, operation, manifest, protected], ensure_ascii=True)
     return ("python3 -I -B - " + shlex.quote(payload) + " <<'PY'\n" + COPY_PROGRAM
             + {"select_versions": VERSION_PROGRAM, "classify_tree": CLASSIFY_PROGRAM}.get(operation, "")
             + "\nmaterialize(*json.loads(sys.argv[1]))\nPY")
@@ -628,11 +639,29 @@ def prefix_ranges(data, named):
             if len(lo) == len(hi) and len(lo) <= int(size) and lo <= hi]
 
 
-def number_evidence(text, ranges=()):
+def exemption_values(data, named):
+    """Only use separate exemption lists, not examples in a general rule document."""
+    refs = {Path(path).parent for path in named}
+    values = set()
+    for name, row in data.items():
+        path = Path(name)
+        if path.parent not in refs or not re.search(
+            r'(?:list|table|b[aả]ng|danh[ _-]s[aá]ch)[ _-].*(?:exempt|exclu|lo[aạ]i[ _-]tr[uừ]|mi[eễ]n[ _-]tr[uừ])',
+            path.stem, re.I
+        ):
+            continue
+        for token in re.findall(r'(?<!\w)\+?\d(?:[ .-]?\d){6,17}(?!\w)', row.get('text', '')):
+            values.add(re.sub(r'[ .-]', '', token))
+    return values
+
+
+def number_evidence(text, ranges=(), exemptions=()):
     def expand(match):
         digits = re.sub(r'\D', '', match.group())
         hits = [f'{label}? {lo}<={digits[:len(lo)]}<={hi}' for label,size,lo,hi in ranges
                 if len(digits) == size and lo <= digits[:len(lo)] <= hi]
+        if re.sub(r'[ .-]', '', match.group()) in exemptions:
+            hits.append('trùng bảng miễn trừ')
         note = ', ' + ', '.join(hits) if hits else ''
         return match.group() + ' [' + str(len(digits)) + ' digits: ' + digits + note + ']'
     return re.sub(r'(?<!\w)\+?\d(?:[ .-]?\d){6,17}(?!\w)', expand, text)
@@ -648,10 +677,11 @@ def classification_evidence(data, named, limit=16000):
     # Preserve table headers and alignment while keeping repeated dictionary keys out of the prompt.
     refs = {Path(path).parent for path in named}
     ranges = prefix_ranges(data, named)
+    exemptions = exemption_values(data, named)
     result = {}
     for path, entry in data.items():
         if entry.get('marks'):
-            text = json.dumps({page: [[flag, number_evidence(value, ranges)] for flag, value in rows]
+            text = json.dumps({page: [[flag, number_evidence(value, ranges, exemptions)] for flag, value in rows]
                                for page, rows in entry['marks'].items()}, ensure_ascii=False)
             if limit > 0:
                 result[path] = text[:limit]
@@ -666,7 +696,7 @@ def classification_evidence(data, named, limit=16000):
             text = '\n'.join(line for line in entry['text'].splitlines()
                              if sum(c.isdigit() for c in line) >= 5)[:450]
         if not entry.get('joins'):
-            text = number_evidence(text, ranges)
+            text = number_evidence(text, ranges, exemptions)
         for table, rows in entry.get('joins', {}).items():
             candidates = list({tuple(m.items()): m for r in rows for m in r['matches']}.values())
             if candidates:

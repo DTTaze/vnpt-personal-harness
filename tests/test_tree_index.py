@@ -19,6 +19,16 @@ from personal_harness.table_marks import MARK_PROGRAM
 
 
 class TreeIndexTests(unittest.TestCase):
+    def test_exact_exemption_match_ignores_number_format_and_respects_boundaries(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + INDEX_PROGRAM, scope)
+        data = {"docs/policy.txt": {"text": "Example 111223344"},
+                "docs/bang_loai_tru.pdf": {"text": "REF 123 456 789"},
+                "in/a": {"marks": {"1": [["tick", "123.456.789"], ["tick", "1234567890"],
+                                         ["tick", "111223344"]]}}}
+        evidence = scope["classification_evidence"](data, ["docs/policy.txt"])
+        self.assertEqual(evidence["in/a"].count("trùng bảng miễn trừ"), 1)
+
     def test_config_review_resolves_ocr_spaces_and_ignores_partial_inventory(self):
         docs = {"policy": "Dùng api .env và extra. json nếu có."}
         index = {"text_files": ["/x/api.env"]}
@@ -282,6 +292,16 @@ class TreeIndexTests(unittest.TestCase):
                 save()
             self.assertEqual((folder / 'sub/copy').read_bytes(), b'original')
             self.assertEqual(json.loads(report.read_text()), plan['report'])
+            previous = report.read_bytes()
+            plan['report'] = {'items': ['changed']}
+            plan['files'] = [dict(item, target='replacement')]
+            read = Path.read_text
+            def read_bad_report(path, *args, **kwargs):
+                return '{}' if path == report else read(path, *args, **kwargs)
+            with patch.object(Path, 'read_text', read_bad_report), self.assertRaises(ValueError):
+                save()
+            self.assertEqual(report.read_bytes(), previous)
+            self.assertEqual((folder / 'sub/copy').read_bytes(), b'original')
             for bad in ('../escape', 'sub/copy'):
                 plan['files'] = [item, dict(item, target=bad)]
                 with self.assertRaises(ValueError):

@@ -66,7 +66,8 @@ from .web_warranties import WARRANTY_PROMPT, WARRANTY_TOOL, run_warranties, warr
 from .web_tenders import TENDER_PROMPT, TENDER_TOOL, prepare_tender, run_tenders, tender_scope
 from .tree_index import check_report_overlap, config_review, copy_command, copy_tool, prepare_tree, source_roots
 from .version_selection import version_tool
-from .tree_classification import classification_complete, classification_tool
+from .tree_classification import classification_tool
+from .operation_skills import SKILLS, VerifiedPlan, complete_plan, duplicate_field
 from .log_events import log_tool, log_command
 
 
@@ -1215,6 +1216,7 @@ async def watch_wall_deadline(timeout, wall_deadline):
 
 
 class MinimalAgentOptions(AgentOptions):
+    gateway_retries: int = Field(default=GATEWAY_RETRIES, ge=0, le=GATEWAY_RETRIES)
     max_turns: int = Field(default=MAX_TURNS, gt=0, strict=True)
     enable_thinking: bool = True
     specialist_model: str | None = None
@@ -1911,7 +1913,8 @@ class MinimalAgent(BaseAgent):
                 detail_images = []
                 plan_writer = None
                 plan_saved = False
-                classification_covered = False
+                protected_plan = None
+                version_groups = None
                 config_note = ""
                 contact_sheets = {}
                 roots = source_roots(instruction) if tree_workflow else []
@@ -1947,7 +1950,7 @@ class MinimalAgent(BaseAgent):
                                 "thế theo bảng tra dù không khớp regex. Kiểm cả dòng không khớp và bảng gốc."
                             )
                         messages[1]["content"] += (
-                            "\n\nĐÃ đọc hàng loạt trong container. Bắt đầu bằng run_shell Python dùng "
+                            "\n\nĐÃ đọc hàng loạt trong container. Nếu cần kiểm tra thêm và có run_shell, dùng "
                             f"import json; data=json.load(open({index['index']!r})). "
                             "data là dict đường dẫn tuyệt đối → dict sha256, text (các trang ngăn bằng \\f, "
                             "tệp tar chỉ liệt kê tên thành viên), ocr_pages và error nếu có. "
@@ -1956,8 +1959,8 @@ class MinimalAgent(BaseAgent):
                             "các tệp thiếu mốc bằng ảnh gốc trước khi loại. "
                             "sha256_mismatch là tệp có SHA-256 thực khác bảng CSV/TSV cùng thư mục, "
                             "cần kiểm tra phạm vi báo cáo theo đề. Tách lỗi checksum khỏi lỗi quyền, trạng thái. "
-                            "Đọc các phụ lục còn lại và in bảng tóm tắt mỗi tệp một dòng trong cùng lượt. "
-                            "Dùng lại data trong write_outputs. Không đọc lại từng tệp. OCR có thể mất dấu "
+                            "Đọc các phụ lục còn lại. Ưu tiên công cụ chuyên biệt nếu có. "
+                            "Không đọc lại từng tệp. OCR có thể mất dấu "
                             "gạch, tích hoặc cột, dùng view_image để xác minh riêng phần này. "
                             "Nếu có sheets, gọi view_image cho các ảnh ghép bảng liên quan thay vì mở từng "
                             "trang. top_to_bottom liệt kê [nguồn, số trang thực] từ trên xuống. Bảng ghép "
@@ -2010,7 +2013,8 @@ class MinimalAgent(BaseAgent):
                             if classify:
                                 tool = classification_tool(directories[0], planned_keys, joins=bool(index.get("joins")))
                             elif versioned:
-                                tool = version_tool(directories[0], planned_keys)
+                                version_groups = duplicate_field(instruction, planned_keys)
+                                tool = version_tool(directories[0], planned_keys, version_groups)
                             else:
                                 tables = index.get("archive_timeline", {})
                                 if layered_tar and len(tables) == 1 and not index.get("partial"):
@@ -2077,6 +2081,9 @@ class MinimalAgent(BaseAgent):
                                         "Dùng restore_layers với cutoff và blocked theo ảnh. Công cụ tự chọn "
                                         "chuỗi, tính tên tệp sai checksum tới mốc và xác minh cây. Không giải nén tay."
                                     )
+                if plan_writer in SKILLS:
+                    system_prompt += " " + SKILLS[plan_writer].prepare
+                    context.metadata["operation_skill"] = plan_writer
                 messages[0]["content"] = system_prompt
                 source_images = []
                 reconciliation_pdf_index = None
@@ -2550,7 +2557,6 @@ class MinimalAgent(BaseAgent):
                     web_state_update = (app_state_pending and len(expected_outputs) == len(json_outputs) == 1
                                         and web_helper and (not verify_web_plan or web_plan_path)
                                         and bool(web_record_batches))
-                    review_labels = review_now and classification_covered
                     repeated_root = any(item["status"] == "possible_repeated_directory" for item in output_issues)
                     restore_due = review_now and plan_writer == "restore_layers" and not plan_saved
                     seconds_left = max(0, int(deadline - clock()))
@@ -2624,7 +2630,7 @@ class MinimalAgent(BaseAgent):
                     planned_web_build = (web_plan_path and len(expected_outputs) == len(json_outputs) == 1
                                          and not verified_outputs and not planned_web_build_requested)
                     write_due = service_report_due or restore_due or (
-                        archive_manifest is not None and not plan_saved and turn in (3, 5)
+                        (archive_manifest is not None or version_groups) and not plan_saved and turn in (3, 5)
                     ) or (
                         plan_writer == "summarize_logs" and not plan_saved and turn in (2, 4)
                     ) or (
@@ -2803,16 +2809,9 @@ class MinimalAgent(BaseAgent):
                         if (base_limit := credit_profile_limits.get(credit_calculation_for)) is not None:
                             reminders.append(f"Hạn mức đọc trên hồ sơ khách là {base_limit} đồng. "
                                              "Dùng mức đã đọc hoặc trích điều khoản cho phép điều chỉnh.")
-                    if review_labels or (archive_manifest and (plan_saved or turn <= 5)):
+                    if (version_groups and turn <= 5) or (archive_manifest and (plan_saved or turn <= 5)):
                         request_tools = [tool for tool in request_tools if tool["function"]["name"] not in
                                          ("run_shell", "write_outputs")]
-                    if review_labels:
-                        reminders.append(
-                            "Đã đối chiếu đường dẫn, hash và JSON trên đĩa. Mọi tệp đều được phân loại, "
-                            "nhưng nhãn có thể sai. Soát lại hàng được tích, tiền tố, ngoại lệ và lookup "
-                            "với bằng chứng nguồn. Nếu cần thì xem lại ảnh hoặc sửa bằng classify_tree. "
-                            "Nếu không có sai lệch thì kết thúc."
-                        )
                     if archive_manifest and plan_saved and verified_outputs:
                         reminders.append("Đã kiểm hash toàn cây sau khi khôi phục. Đối chiếu cutoff, blocked, "
                                          "directories và report. Nếu đúng thì kết thúc, chỉ gọi lại restore_layers "
@@ -2830,21 +2829,30 @@ class MinimalAgent(BaseAgent):
                             "Nếu lồng thừa một cấp, chuyển nội dung lên đúng cấp và bỏ thư mục con rỗng, "
                             "giữ nguyên các bản đã chọn."
                         )
-                    if tree_workflow and turn in (4, 7) and not verified_outputs:
+                    if tree_workflow and turn in (4, 7) and not verified_outputs and not (
+                        protected_plan or ((version_groups or archive_manifest) and turn <= 5)
+                    ):
                         reminders.append(
                             "Nếu còn nhiều tệp cùng mẫu, xử lý cả nhóm bằng một script Python lưu ở /tmp. "
                             "Ghi ngay phần đã xác minh vào đích, in số lượng theo định dạng và danh sách "
                             "chưa xử lý để bổ sung. Dành lượt xem ảnh cho dấu và dòng không đọc chắc."
                         )
-                    general_review = review_now and not review_labels and plan_writer != "summarize_logs" and not archive_manifest
+                    if protected_plan:
+                        request_tools = protected_plan.tools(request_tools)
+                        reminders.append(
+                            "Đã đọc lại và xác minh đầu ra trên đĩa. " + SKILLS[plan_writer].review +
+                            " Nếu đúng thì kết thúc. Chỉ sửa qua " + plan_writer +
+                            " khi có revision_evidence nêu nguồn, sai lệch và thay đổi. Không viết lại bằng script."
+                        )
+                    general_review = review_now and not protected_plan and plan_writer != "summarize_logs" and not archive_manifest
+                    if tree_workflow and review_now and plan_writer == "select_versions" and seconds_left > 45:
+                        overlap = await check_report_overlap(environment, copy_index, roots, directories[0], json_outputs[0])
+                        if overlap:
+                            reminders.append(overlap)
+                            add_step(trajectory, "system", overlap)
                     if tree_workflow and general_review:
                         if config_note:
                             reminders.append(config_note)
-                        if plan_writer == "select_versions" and seconds_left > 45:
-                            overlap = await check_report_overlap(environment, copy_index, roots, directories[0], json_outputs[0])
-                            if overlap:
-                                reminders.append(overlap)
-                                add_step(trajectory, "system", overlap)
                         reminders.append(
                             "Kiểm tra độc lập trên đĩa: so tập đường dẫn thực với kế hoạch theo cả hai chiều, "
                             "đối soát số liệu trong JSON với từng nguồn và kiểm tra các ngoại lệ theo phụ lục."
@@ -3224,7 +3232,9 @@ class MinimalAgent(BaseAgent):
                         and any(set(re.findall(r'\b[A-Z0-9_]+\b', note["to_do"])) & x11_reason_codes
                                 for note in x11_planned_records)
                     )
-                    if shop_batch:
+                    if protected_plan:
+                        pass  # Review may finish without issuing another tool call.
+                    elif shop_batch:
                         request_tools = [shop_tool]
                         function_name = shop_tool['function']['name']
                         completion_options['tool_choice'] = {'type': 'function', 'function': {'name': function_name}}
@@ -3401,7 +3411,7 @@ class MinimalAgent(BaseAgent):
                         if isinstance(error, RateLimitError):
                             budget.defer(delay)
                         retry = (
-                            remaining > 0 and consecutive_gateway_errors < GATEWAY_RETRIES
+                            remaining > 0 and consecutive_gateway_errors < self.options.gateway_retries
                             and clock() + delay + 10 < deadline
                         )
                         add_step(trajectory, "system", "Lỗi gọi model.", extra={
@@ -3722,9 +3732,15 @@ class MinimalAgent(BaseAgent):
                             function = {"name": "view_remote_screen", "arguments": json.dumps(converted, ensure_ascii=False)}
                             assistant_call["function"] = function
                             call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
-                        if call.function.name in {"build_json", "build_reconciliation_report", "run_shell", "write_outputs",
+                        rejection = ""
+                        if protected_plan:
+                            try:
+                                proposed = json.loads(call.function.arguments)
+                            except (ValueError, TypeError):
+                                proposed = None
+                            rejection = protected_plan.rejection(call.function.name, proposed)
+                        if not rejection and call.function.name in {"build_json", "build_reconciliation_report", "run_shell", "write_outputs",
                                                   "update_web_state", plan_writer}:
-                            classification_covered = False
                             output_check_current = False
                             outputs_changed = True
                         if ((prefetched_inbox or web_page_batches) and not (web_plan_required or web_report_required)
@@ -3855,7 +3871,10 @@ class MinimalAgent(BaseAgent):
                                 pass
                         elif shell_call:
                             x11_unchanged_click = None
-                        if correspondence_error:
+                        if rejection:
+                            arguments = {"requested_tool": call.function.name}
+                            result = {"ok": False, "error": "verified_plan_protected", "message": rejection}
+                        elif correspondence_error:
                             arguments = {}
                             result = correspondence_error
                         elif credit_check:
@@ -3955,26 +3974,43 @@ class MinimalAgent(BaseAgent):
                         elif copy_index and call.function.name == plan_writer:
                             try:
                                 arguments = json.loads(call.function.arguments)
+                                if not isinstance(arguments, dict):
+                                    raise ValueError("Invalid plan")
+                                if version_groups:
+                                    arguments["duplicates_key"] = version_groups
+                                    report = arguments.get("report")
+                                    if not isinstance(report, dict) or any(
+                                        not isinstance(report.get(k), list) for k in planned_keys if k != version_groups
+                                    ):
+                                        raise ValueError("Expected a JSON object")
                                 if plan_writer == "summarize_logs":
                                     command = log_command(copy_index, json_outputs[0], arguments, planned_keys)
                                 else:
                                     command = copy_command(copy_index, directories[0], json_outputs[0], arguments,
-                                                           planned_keys, operation=plan_writer, manifest=archive_manifest)
+                                                           planned_keys, operation=plan_writer, manifest=archive_manifest,
+                                                           protected=bool(protected_plan))
                             except (ValueError, TypeError):
                                 arguments = {}
                                 result = {"ok": False, "error": "invalid_copy_plan"}
+                                if version_groups:
+                                    result["message"] = (
+                                        f"report phải là đối tượng theo mẫu {dict.fromkeys(planned_keys, [])}. "
+                                        f"Đặt duplicates_key={version_groups}. Ghi đường dẫn thật vào danh sách nếu có."
+                                    )
                             else:
                                 writer_call = SimpleNamespace(name="write_outputs", arguments=json.dumps({"command": command}))
                                 _, result = await run_tool(environment, writer_call, expected_outputs=expected_outputs,
                                                            json_requirements=json_requirements)
-                                plan_saved = result.get("ok", False)
-                                if plan_writer == "classify_tree" and plan_saved:
-                                    classification_covered = classification_complete(index, result)
-                                    if not classification_covered:
-                                        pending_reminder = (
-                                            "Chưa xác nhận đủ tệp. Kiểm tra unclassified, unmatched_visual_files "
-                                            "và phần chỉ mục còn thiếu. Phân biệt tệp chưa xét với tệp loại có chủ ý."
-                                        )
+                                plan_saved = bool(protected_plan) or result.get("ok", False)
+                                if complete_plan(plan_writer, index, result):
+                                    saved = {k: v for k, v in arguments.items() if k != "revision_evidence"}
+                                    protected_plan = VerifiedPlan(plan_writer, saved)
+                                    result["verified_plan"] = plan_writer
+                                elif plan_writer == "classify_tree" and result.get("ok"):
+                                    pending_reminder = (
+                                        "Chưa xác nhận đủ tệp. Kiểm tra unclassified, unmatched_visual_files "
+                                        "và phần chỉ mục còn thiếu. Phân biệt tệp chưa xét với tệp loại có chủ ý."
+                                    )
                         elif call.function.name in excluded_tools:
                             arguments = {}
                             if local_desktop:

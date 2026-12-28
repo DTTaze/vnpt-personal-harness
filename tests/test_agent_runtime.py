@@ -1651,6 +1651,168 @@ Ghi `{report}` theo mẫu.
         self.assertEqual(trace['extra']['run_metadata']['verified_orders'], reply['orders'])
         self.assertEqual(trace['extra']['run_metadata']['output_checks'], [{'path': report, 'status': 'ok'}])
 
+    async def test_discount_batch_interprets_policy_then_records_saved_amounts(self):
+        url, report = 'http://app.local:8080/shop', '/app/output/report.json'
+        instruction = f'''Xử lý phiếu **REQ-81** trên {url} với cookie `/app/.session`.
+Áp dụng thể lệ `/app/files/rules.pdf`. Áp mã giảm giá cho đúng đơn, với số tiền tính theo thể lệ.
+Cập nhật khoản giảm trên ứng dụng.
+Không thực hiện thao tác nào khác.
+Ghi `{report}` theo mẫu {{"REQ-81": {{"status": "DONE", "discount_vnd": 0, "reason_code": null}}}}.
+'''
+        codes = ['BAD_CODE', 'TOO_EARLY', 'TOO_LATE', 'NO_USES', 'NO_ITEMS', 'MIN_NOT_MET', 'NO_STACK']
+        source = {'ok': True, 'lines': ['Lý do theo thứ tự ưu tiên: ' + ', '.join(codes) + '.']}
+        page = {'ok': True, 'helper_dir': '/tmp/web', 'pages': [{'url': url, 'data_path': '/tmp/web/page.json'}]}
+        batch = {'ok': True, 'source': '/tmp/web/discounts.json', 'evidence': {'tickets': ['REQ-81']}}
+        saved = {'ok': True, 'orders_read_back': 1, 'verified': [{'ticket': 'REQ-81', 'order': 'ORD-1', 'amount': 450}]}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result), stderr='')
+            for result in (source, page, batch, saved, [{'path': report, 'status': 'ok'}])
+        ]))
+        args = {'supported': True, 'date_basis': 'order_date', 'priority': []}
+        function = {'name': 'apply_discount_batch', 'arguments': json.dumps(args)}
+        call = MagicMock(id='discount-batch', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
+        requests, trace = await self.run_agent([self.response(tool_calls=[call])], environment, turns=8,
+                                               instruction=instruction)
+        self.assertEqual(requests.await_count, 1)
+        self.assertEqual(requests.await_args.kwargs['model'], 'vnptai-hackathon-2026/v-flash')
+        self.assertEqual(requests.await_args.kwargs['tool_choice']['function']['name'], 'apply_discount_batch')
+        self.assertIn(', '.join(codes), requests.await_args.kwargs['messages'][1]['content'])
+        collect = json.loads(shlex.split(environment.exec.await_args_list[2].args[0])[-1])
+        apply = json.loads(shlex.split(environment.exec.await_args_list[3].args[0])[-1])
+        self.assertEqual(collect['scope']['tickets'], ['REQ-81'])
+        self.assertEqual((apply['source'], apply['policy'], apply['codes']), (batch['source'], args, codes))
+        metadata = trace['extra']['run_metadata']
+        self.assertEqual(metadata['verified_discounts'], saved['verified'])
+        self.assertEqual(metadata['discount_orders_read_back'], 1)
+        self.assertEqual(metadata['output_checks'], [{'path': report, 'status': 'ok'}])
+
+    async def test_refund_batch_uses_scoped_evidence_and_records_saved_refunds(self):
+        url, report = 'http://app.local:8080/shop', '/app/output/report.json'
+        instruction = f'''Xử lý phiếu **REQ-2** trên {url} với cookie `/app/.session`.
+Đối chiếu chính sách `/app/files/refunds.pdf` và tạo phiếu hoàn tiền cho đúng sản phẩm.
+Ghi `{report}` theo mẫu {{"status": "DONE", "refund_vnd": 0, "reason_code": null}}.
+'''
+        source = {'ok': True, 'lines': ['Chính sách hoàn tiền.']}
+        page = {'ok': True, 'helper_dir': '/tmp/web', 'pages': [{'url': url, 'data_path': '/tmp/web/page.json'}]}
+        scope = {'entry': url, 'ticket': 'REQ-2', 'output': report}
+        rules = {'text': source['lines'][0]}
+        batch = {'ok': True, 'source': '/tmp/web/refunds.json', 'evidence': {
+            'ticket': {'request': 'Hoàn tiền đèn bàn.'},
+            'requested_items': {'ITEM-1': {'product': 'đèn bàn', 'evidence': ['Đèn bàn không sáng.']}},
+            'order': {'id': 'ORD-1', 'refunds': [{'id': 'prior'}]},
+        }}
+        applied = {'ok': True, 'verified': [{'orderId': 'ORD-1', 'sku': 'ITEM-1', 'amount': 25, 'note': 'REQ-2'}]}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result), stderr='')
+            for result in (source, page, [{'path': report, 'status': 'ok'}])
+        ]))
+        args = {'items': [{'sku': 'ITEM-1', 'issue': 'defect'}]}
+        function = {'name': 'apply_refund_batch', 'arguments': json.dumps(args)}
+        call = MagicMock(id='refund-batch', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
+        with patch('personal_harness.minimal_harness.refund_policy', return_value=rules), patch(
+            'personal_harness.minimal_harness.run_refunds', AsyncMock(side_effect=[batch, applied]),
+        ) as refunds:
+            requests, trace = await self.run_agent([self.response(tool_calls=[call])], environment, turns=8,
+                                                   instruction=instruction)
+        self.assertEqual(requests.await_count, 1)
+        options = requests.await_args.kwargs
+        self.assertEqual(options['tool_choice']['function']['name'], 'apply_refund_batch')
+        self.assertIn('ITEM-1', options['messages'][1]['content'])
+        self.assertNotIn('prior', options['messages'][1]['content'])
+        collect, apply = refunds.await_args_list
+        self.assertEqual((collect.args[-1], collect.kwargs),
+                         ('collect', {'scope': scope, 'pages': page['pages'], 'cookie': '/app/.session'}))
+        self.assertEqual((apply.args[-1], apply.kwargs),
+                         ('apply', {'source': batch['source'], 'rules': rules, 'policy': args, 'cookie': '/app/.session'}))
+        metadata = trace['extra']['run_metadata']
+        self.assertEqual(metadata['verified_refunds'], applied['verified'])
+        self.assertEqual(metadata['output_checks'], [{'path': report, 'status': 'ok'}])
+
+    async def test_warranty_batch_uses_workbook_snapshot_and_records_saved_reply_and_ticket(self):
+        url, report = 'http://app.local:8080/admin', '/app/output/status.json'
+        instruction = f'''Hôm nay là ngày **11/03/2028**. Xử lý tất cả yêu cầu kiểm tra bảo hành đang mở ở {url}.
+Dùng cookie `/app/.session` và sổ `/app/files/ledger.xlsx`. Gửi thư trả lời cho từng yêu cầu.
+Trạng thái bảo hành: CON_HAN | HET_HAN | KHONG_DU_DIEU_KIEN.
+Hạn bảo hành: ngày hết hạn hoặc Không áp dụng.
+Ghi `{report}` theo mẫu {{"yeu_cau": {{"REQ-...": {{"trang_thai": "", "han_bao_hanh": null, "dong_ticket": false}}}}}}.
+'''
+        page = {'ok': True, 'helper_dir': '/tmp/web', 'pages': [{'url': url, 'data_path': '/tmp/web/page.json'}]}
+        scope = {'entry': url, 'output': report, 'today': '11/03/2028', 'require_mark': False}
+        batch = {'ok': True, 'source': '/tmp/web/warranty.json', 'images': [], 'evidence': {'serials_to_read': []}}
+        applied = {'ok': True, 'verified': {'tickets': [{'id': 'REQ-1', 'status': 'đã đóng'}], 'replies': ['MAIL-1']}}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result), stderr='')
+            for result in (page, {'ok': True, 'snapshot_path': '/tmp/sheets.json'}, [{'path': report, 'status': 'ok'}])
+        ]))
+        args = {'serials': []}
+        function = {'name': 'apply_warranty_batch', 'arguments': json.dumps(args)}
+        call = MagicMock(id='warranty-batch', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
+        with patch('personal_harness.minimal_harness.run_warranties', AsyncMock(side_effect=[batch, applied])) as runner:
+            requests, trace = await self.run_agent([self.response(tool_calls=[call])], environment, turns=8,
+                                                   instruction=instruction)
+        self.assertEqual(requests.await_count, 1)
+        self.assertEqual(requests.await_args.kwargs['tool_choice']['function']['name'], 'apply_warranty_batch')
+        collect, apply = runner.await_args_list
+        self.assertEqual((collect.args[-1], collect.kwargs),
+                         ('collect', {'scope': scope, 'snapshot': '/tmp/sheets.json', 'documents': [], 'cookie': '/app/.session'}))
+        self.assertEqual((apply.args[-1], apply.kwargs),
+                         ('apply', {'source': batch['source'], 'policy': args, 'cookie': '/app/.session'}))
+        metadata = trace['extra']['run_metadata']
+        self.assertEqual(metadata['verified_warranties'], applied['verified'])
+        self.assertEqual(metadata['output_checks'], [{'path': report, 'status': 'ok'}])
+
+    async def test_tender_batch_dispatches_prepared_evidence_and_records_verified_package(self):
+        url, report, package = 'http://app.local:8080/mail', '/app/output/status.json', '/app/output/package'
+        instruction = f'''Mở thư tại {url} với cookie `/app/.session`.
+Đọc thư mời và mọi tệp đính kèm rồi đối chiếu với các tài liệu trong `/app/documents/`:
+Sao chép tài liệu hợp lệ vào `{package}/<tên tệp nộp bắt buộc>`, chỉ áp dụng dấu ✓, bỏ dấu ✗.
+Trả lời đúng **1 thư** vào thư mời thầu gốc, có hai dòng:
+- `Tài liệu hợp lệ: <số nguyên>`
+- `Tài liệu hết hạn: <mã loại>`
+
+Ghi báo cáo `{report}`:
+```json
+{{"hop_le": ["<mã>", ...], "het_han": ["<mã>", ...], "trung_lap": [["<tên tệp gốc 1>", "<tên tệp gốc 2>"], ...]}}
+```
+'''
+        page = {'ok': True, 'helper_dir': '/tmp/web', 'pages': [{'url': url, 'data_path': '/tmp/web/mail.json'}]}
+        index = {'ok': True, 'index_path': '/tmp/documents.json', 'documents': []}
+        batch = {'ok': True, 'source': '/tmp/web/tender.json', 'evidence': {'mail': ['Invitation']}}
+        applied = {'ok': True, 'verified': {'package': {'Report.pdf': '2028.pdf'}, 'reply': {'in_reply_to': 'INV'}}}
+        async def read_tool(environment, call):
+            arguments = json.loads(call.arguments)
+            if call.name == 'read_web':
+                return arguments, page
+            return arguments, json.loads(await run_file_tool(environment, call.name, arguments))
+
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result), stderr='')
+            for result in (index, [{'path': report, 'status': 'ok'}])
+        ]))
+        args = {'catalog': []}
+        function = {'name': 'apply_tender_package', 'arguments': json.dumps(args)}
+        call = MagicMock(id='tender-batch', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
+        with (
+            patch('personal_harness.minimal_harness.run_tool', side_effect=read_tool),
+            patch('personal_harness.minimal_harness.prepare_tender', AsyncMock(return_value=(batch, []))) as prepare,
+            patch('personal_harness.minimal_harness.run_tenders', AsyncMock(return_value=applied)) as apply,
+        ):
+            requests, trace = await self.run_agent([self.response(tool_calls=[call])], environment, turns=8,
+                                                   instruction=instruction)
+        self.assertEqual(requests.await_count, 1)
+        self.assertEqual(requests.await_args.kwargs['tool_choice']['function']['name'], 'apply_tender_package')
+        prepared = prepare.await_args.args[3]
+        self.assertEqual(prepared[1]['arguments'], {'path': '/app/documents/', 'max_pages': 6,
+                                                    'visual_check': True, 'row_layout': True})
+        self.assertEqual(prepared[1]['result'], index)
+        self.assertEqual(apply.await_args.args[-1], 'apply')
+        self.assertEqual(apply.await_args.kwargs, {'source': batch['source'], 'policy': args, 'cookie': '/app/.session'})
+        self.assertEqual(trace['extra']['run_metadata']['verified_tenders'], applied['verified'])
+
     async def test_web_row_reads_default_to_downloading_only_when_the_task_requests_attachments(self):
         url, page, report = 'http://app.local:8080/', '/tmp/page.json', '/app/output/result.json'
         response = {'ok': True, 'helper_dir': '/tmp/web', 'pages': [{'url': url, 'data_path': page, 'tables': [

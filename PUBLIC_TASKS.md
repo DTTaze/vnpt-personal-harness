@@ -14,8 +14,7 @@ Mỗi dòng là phạm vi của một Goal. Các biến thể trong cùng dòng 
 
 | Trạng thái | Mã nhóm kỹ năng | Số nhóm | Số task |
 | --- | --- | ---: | ---: |
-| [Đạt điểm tối đa](#đạt-điểm-tối-đa-57-task) | K02–K09, K14–K18, K23–K32 | 23 | 57 |
-| [Đã chạy, chưa đạt tối đa](#đã-chạy-chưa-đạt-tối-đa-15-task) | K19–K22 | 4 | 15 |
+| [Đạt điểm tối đa](#đạt-điểm-tối-đa-72-task) | K02–K09, K14–K32 | 27 | 72 |
 | [Chưa có điểm local](#chưa-có-điểm-local-17-task) | K33–K37 | 5 | 17 |
 | [Bỏ qua desktop ảo](#bỏ-qua-desktop-ảo-11-task) | K01, K10–K13 | 5 | 11 |
 
@@ -29,7 +28,39 @@ python local_eval/track2 local run -n 2 --ak max_turns=32 --name k02-baseline \
   --task d2.duyet-chi-quy.s0101
 ```
 
-## Đạt điểm tối đa (57 task)
+## Đạt điểm tối đa (72 task)
+
+### Hồ sơ dự thầu · `web` (3/3)
+
+Đạt 3/3 trên harness 0.177.0 với cùng cấu hình model, tùy chọn agent, ground truth và rubric. Bộ chấm xác nhận JSON, thư trả lời đúng thư mời gốc, 11 PDF nộp đúng tên và nội dung, và toàn bộ cây hồ sơ nguồn. [Điểm K22](.harness-runs/local/k22-v177-final/score.json) · [Báo cáo](EXPERIMENT.md#2026-12-28--k22--hồ-sơ-dự-thầu)
+
+| Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task | Đạt 1 |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| K22 | Web + tệp | Áp phụ lục đính chính từ thư, lọc và đặt tên bộ hồ sơ hợp lệ, trả lời thư mời gốc. | `d5.ho-so-du-thau` | [s0100](kit/tasks/public/d5.ho-so-du-thau.s0100/instruction.md) · [s0101](kit/tasks/public/d5.ho-so-du-thau.s0101/instruction.md) · [s0104](kit/tasks/public/d5.ho-so-du-thau.s0104/instruction.md) | 3 | 3/3 |
+
+### Tra cứu bảo hành và trả lời khách hàng · `web` (3/3)
+
+Đạt 3/3 trên harness 0.174.0 với cùng cấu hình model, tùy chọn agent, ground truth và rubric. Bộ chấm đối chiếu hạn bảo hành, thư trả lời, trạng thái phiếu và checksum workbook nguồn. [Điểm K21](.harness-runs/local/k21-v174-final/score.json) · [Báo cáo](EXPERIMENT.md#2026-12-28--k21--tra-cứu-bảo-hành-và-trả-lời-khách-hàng)
+
+| Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task | Đạt 1 |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| K21 | Web | Xác minh serial, ngày giao và lịch sử sửa; tính hạn, cập nhật ticket và gửi đúng thư trả lời. | `d5.tra-cuu-bao-hanh` | [s0101](kit/tasks/public/d5.tra-cuu-bao-hanh.s0101/instruction.md) · [s0102](kit/tasks/public/d5.tra-cuu-bao-hanh.s0102/instruction.md) · [s0103](kit/tasks/public/d5.tra-cuu-bao-hanh.s0103/instruction.md) | 3 | 3/3 |
+
+### Hoàn tiền theo từng sản phẩm · `web` (5/5)
+
+Đạt 5/5 trên harness 0.173.0 với cùng cấu hình model, tùy chọn agent, ground truth và rubric. Bộ chấm xác nhận số tiền, lý do, ghi chú mã phiếu và phạm vi thay đổi trên ứng dụng. [Điểm K20](.harness-runs/local/k20-v173-final/score.json) · [Báo cáo](EXPERIMENT.md#2026-12-28--k20--hoàn-tiền-theo-từng-sản-phẩm)
+
+| Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task | Đạt 1 |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| K20 | Web | Tính khoản hoàn theo từng sản phẩm, chỉ lập phiếu hợp lệ và gắn đúng yêu cầu hỗ trợ. | `d6.hoan-tien` | [s0100](kit/tasks/public/d6.hoan-tien.s0100/instruction.md) · [s0101](kit/tasks/public/d6.hoan-tien.s0101/instruction.md) · [s0105](kit/tasks/public/d6.hoan-tien.s0105/instruction.md) · [s0106](kit/tasks/public/d6.hoan-tien.s0106/instruction.md) · [s0115](kit/tasks/public/d6.hoan-tien.s0115/instruction.md) | 5 | 5/5 |
+
+### Áp mã giảm giá theo thể lệ · `web` (4/4)
+
+Đạt 4/4 trong cùng job Harbor trên harness 0.170.0. Bộ chấm xác nhận báo cáo và toàn bộ thay đổi trên đơn theo ground truth. [Điểm K19](.harness-runs/local/k19-v170/score.json) · [Báo cáo](EXPERIMENT.md#2026-12-28--k19--áp-mã-giảm-giá-theo-thể-lệ)
+
+| Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task | Đạt 1 |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| K19 | Web | Đọc thể lệ và điều kiện mã, tính mức giảm và cập nhật đúng đơn đủ điều kiện. | `d6.ap-dung-ma-giam-gia` | [s0103](kit/tasks/public/d6.ap-dung-ma-giam-gia.s0103/instruction.md) · [s0104](kit/tasks/public/d6.ap-dung-ma-giam-gia.s0104/instruction.md) · [s0105](kit/tasks/public/d6.ap-dung-ma-giam-gia.s0105/instruction.md) · [s0107](kit/tasks/public/d6.ap-dung-ma-giam-gia.s0107/instruction.md) | 4 | 4/4 |
 
 ### Lập đơn B2B từ hộp thư · `web` (3/3)
 
@@ -125,19 +156,6 @@ Nhóm `documents` (K28–K32) đạt **8/8** trên cùng harness 0.47.0 theo rub
 | `d4.hoa-don-viet-tay.s0104` | `0570` | `IMG_20260426_4699.png` | Phạm Đình Mười | Phạm Đình Mười |
 
 Cả **6/6 tên được chấm** khớp ground truth. Tính cả hai ô được miễn, **7/8 tên** khớp. Sai khác ở phiếu `0319` được ghi lại để đối chiếu khi tối ưu nhận dạng tên. [Chi tiết đối chiếu tên](EXPERIMENT.md#lỗi-nhận-dạng-tên-để-xử-lý-riêng)
-
-## Đã chạy, chưa đạt tối đa (15 task)
-
-### Các quy trình nghiệp vụ khác trên web · K19–K22 (15 task)
-
-K19–K22 đạt **8/15 task (53,3%)** trong job lịch sử dùng harness 0.136.0. Các task này có baseline 7/15 trên 0.51.0 với cùng rubric và ground truth gói 100. Hai báo cáo lịch sử cũng chứa điểm K18 ở thời điểm chạy. [Điểm 0.136.0](.harness-runs/local/web-v136-all18-scored/score.json) · [Điểm baseline](.harness-runs/local/web-v051-baseline-web-100/score.json) · [Báo cáo thử nghiệm](EXPERIMENT.md#chấm-chốt-nhóm-web-trên-01360)
-
-| Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task | Đạt 1 |
-| --- | --- | --- | --- | --- | ---: | ---: |
-| K19 | Web | Đọc thể lệ và điều kiện mã, tính mức giảm và cập nhật đúng đơn đủ điều kiện. | `d6.ap-dung-ma-giam-gia` | [s0103](kit/tasks/public/d6.ap-dung-ma-giam-gia.s0103/instruction.md) · [s0104](kit/tasks/public/d6.ap-dung-ma-giam-gia.s0104/instruction.md) · [s0105](kit/tasks/public/d6.ap-dung-ma-giam-gia.s0105/instruction.md) · [s0107](kit/tasks/public/d6.ap-dung-ma-giam-gia.s0107/instruction.md) | 4 | 1/4 |
-| K20 | Web | Tính khoản hoàn theo từng sản phẩm, chỉ lập phiếu hợp lệ và gắn đúng yêu cầu hỗ trợ. | `d6.hoan-tien` | [s0100](kit/tasks/public/d6.hoan-tien.s0100/instruction.md) · [s0101](kit/tasks/public/d6.hoan-tien.s0101/instruction.md) · [s0105](kit/tasks/public/d6.hoan-tien.s0105/instruction.md) · [s0106](kit/tasks/public/d6.hoan-tien.s0106/instruction.md) · [s0115](kit/tasks/public/d6.hoan-tien.s0115/instruction.md) | 5 | 4/5 |
-| K21 | Web | Xác minh serial, ngày giao và lịch sử sửa; tính hạn, cập nhật ticket và gửi đúng thư trả lời. | `d5.tra-cuu-bao-hanh` | [s0101](kit/tasks/public/d5.tra-cuu-bao-hanh.s0101/instruction.md) · [s0102](kit/tasks/public/d5.tra-cuu-bao-hanh.s0102/instruction.md) · [s0103](kit/tasks/public/d5.tra-cuu-bao-hanh.s0103/instruction.md) | 3 | 2/3 |
-| K22 | Web + tệp | Áp phụ lục đính chính từ thư, lọc và đặt tên bộ hồ sơ hợp lệ, trả lời thư mời gốc. | `d5.ho-so-du-thau` | [s0100](kit/tasks/public/d5.ho-so-du-thau.s0100/instruction.md) · [s0101](kit/tasks/public/d5.ho-so-du-thau.s0101/instruction.md) · [s0104](kit/tasks/public/d5.ho-so-du-thau.s0104/instruction.md) | 3 | 1/3 |
 
 #### Kỹ năng dùng chung
 

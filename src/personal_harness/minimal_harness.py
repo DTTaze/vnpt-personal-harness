@@ -41,6 +41,12 @@ from .tool_runtime import (
 from .trajectory import add_step, record_usage, write_trajectory
 from .web_approval import APPROVAL_TOOL, approval_scope, filing_deadlines, reimbursement_checks, run_approval
 from .web_orders import ORDER_PROMPT, order_scope, order_tool_for, prepare_orders, run_orders
+from .web_promotions import (
+    DISCOUNT_CHECKS, DISCOUNT_PROMPT, DISCOUNT_TOOL, discount_policy, discount_scope, run_discounts,
+)
+from .web_refunds import REFUND_PROMPT, REFUND_TOOL, refund_policy, refund_scope, run_refunds
+from .web_warranties import WARRANTY_PROMPT, WARRANTY_TOOL, run_warranties, warranty_scope
+from .web_tenders import TENDER_PROMPT, TENDER_TOOL, prepare_tender, run_tenders, tender_scope
 
 
 MAX_TURNS = 16
@@ -1224,7 +1230,7 @@ class MinimalAgent(BaseAgent):
         return "vnpt-personal-minimal"
 
     def version(self):
-        return "0.169.0"
+        return "0.177.0"
 
     async def setup(self, environment):
         self.logs_dir.mkdir(parents=True, exist_ok=True)
@@ -1268,6 +1274,17 @@ class MinimalAgent(BaseAgent):
         approval = approval_scope(instruction, json_outputs[0]) if verify_web_plan and len(json_outputs) == len(expected_outputs) == 1 else None
         sales = (order_scope(instruction, inbox_day, json_outputs[0], mail_labels)
                  if web_workflow and service_write and len(json_outputs) == len(expected_outputs) == 1 else None)
+        shop_transaction = None
+        if web_workflow and service_write and len(json_outputs) == len(expected_outputs) == 1:
+            entry = TASK_URL.search(instruction)[0].rstrip('.,;)')
+            if scope := discount_scope(instruction, json_outputs[0], entry):
+                shop_transaction = ('discount', scope, discount_policy, run_discounts, DISCOUNT_TOOL, DISCOUNT_PROMPT)
+            elif scope := refund_scope(instruction, json_outputs[0], entry):
+                shop_transaction = ('refund', scope, refund_policy, run_refunds, REFUND_TOOL, REFUND_PROMPT)
+            elif scope := warranty_scope(instruction, json_outputs[0], entry):
+                shop_transaction = ('warranty', scope, None, run_warranties, WARRANTY_TOOL, WARRANTY_PROMPT)
+            elif scope := tender_scope(instruction, json_outputs[0], entry, package_path, mail_labels):
+                shop_transaction = ('tender', scope, None, run_tenders, TENDER_TOOL, TENDER_PROMPT)
         x11_ui_report = local_desktop and len(json_outputs) == len(expected_outputs) and bool(
             json_outputs and X11_UI_ONLY.search(task_text)
         )
@@ -1698,6 +1715,10 @@ class MinimalAgent(BaseAgent):
         order_batch = None
         order_terminal = False
         order_repair = ''
+        shop_batch = None
+        shop_terminal = False
+        shop_repair = ''
+        shop_images = []
         try:
             async with (
                 timeout,
@@ -1724,6 +1745,10 @@ class MinimalAgent(BaseAgent):
                 first_image_limit = document_image_limit if document_workflow else 4
                 web_navigation_read = False
                 for read in reads:
+                    if shop_transaction and shop_transaction[0] == 'tender' and read.name == 'index_pdfs':
+                        index_args = json.loads(read.arguments)
+                        if index_args['path'].rstrip('/') == shop_transaction[1]['directory'].rstrip('/'):
+                            read.arguments = json.dumps({**index_args, 'row_layout': True, 'max_pages': 6})
                     arguments, result = await run_tool(environment, read)
                     if read.name == "run_shell" and result.get("ok"):
                         try:
@@ -1904,6 +1929,82 @@ class MinimalAgent(BaseAgent):
                             add_step(trajectory, 'system', 'Đọc danh sách, hồ sơ và PDF trong phạm vi duyệt.', extra={
                                 'approval_scope': approval, 'result': batch,
                             })
+                            write_trajectory(path, trajectory, context, api_key)
+                    if shop_transaction and shop_transaction[0] == 'tender' and web_helper:
+                        shop_kind, scope, _, run_shop, shop_tool, shop_prompt = shop_transaction
+                        shop_cookie = COOKIE_PATH.search(instruction)[1]
+
+                        def trace_tender_preparation(message, result):
+                            add_step(trajectory, 'system', message, extra={'tender_preparation': result})
+                            write_trajectory(path, trajectory, context, api_key)
+
+                        shop_batch, shop_images = await prepare_tender(
+                            environment, web_helper, scope, prepared, shop_cookie, trace_tender_preparation,
+                        )
+                        if shop_batch:
+                            shop_source = instruction + '\n\n' + json.dumps(shop_batch['evidence'], ensure_ascii=False)
+                            source_images = shop_images
+                    elif shop_transaction and web_helper:
+                        shop_kind, scope, read_rules, run_shop, shop_tool, shop_prompt = shop_transaction
+                        policies = [read['result'] for read in prepared if read['tool'] == 'read_document']
+                        shop_rules = read_rules(policies) if read_rules and len(policies) == named_pdfs else None
+                        snapshots = [read['result']['snapshot_path'] for read in prepared if read['tool'] == 'read_table'
+                                     and read['result'].get('snapshot_path')]
+                        listed_pdfs = {item for read in prepared for item in read['result'].get('source_paths', ())
+                                       if item.casefold().endswith('.pdf')}
+                        warranty_ready = (shop_kind == 'warranty' and len(snapshots) == 1 and len(policies) >= named_pdfs
+                                          and listed_pdfs <= {policy.get('path') for policy in policies})
+                        if shop_rules or warranty_ready:
+                            shop_cookie = COOKIE_PATH.search(instruction)[1]
+                            collect = {'scope': scope, 'cookie': shop_cookie}
+                            if shop_kind == 'refund':
+                                collect['pages'] = [page for read in prepared if read['tool'] == 'read_web'
+                                                    for page in read['result']['pages']]
+                            elif shop_kind == 'warranty':
+                                collect.update(snapshot=snapshots[0], documents=policies)
+                            batch = await run_shop(environment, web_helper, 'collect', **collect)
+                            if batch.get('ok'):
+                                shop_batch = batch
+                                if shop_kind == 'warranty':
+                                    shop_source = instruction + '\n\nCăn cứ đã đọc:\n' + json.dumps(
+                                        batch['evidence'], ensure_ascii=False,
+                                    )
+                                    if len(batch['images']) <= 4:
+                                        for candidate in batch['images']:
+                                            call = SimpleNamespace(name='view_image', arguments=json.dumps({
+                                                'path': candidate['path'], 'page': candidate['page'],
+                                            }))
+                                            arguments, image = await run_tool(environment, call)
+                                            encoded = image.pop('image_base64', None)
+                                            add_step(trajectory, 'system', 'Chuẩn bị ảnh xác minh bảo hành.', extra={
+                                                'initial_read': {'tool': call.name, 'arguments': arguments, 'result': image},
+                                                'label': candidate['label'],
+                                            })
+                                            write_trajectory(path, trajectory, context, api_key)
+                                            if not encoded:
+                                                shop_batch = None
+                                                break
+                                            shop_images.extend([
+                                                {'type': 'text', 'text': candidate['label']},
+                                                {'type': 'image_url', 'image_url': {
+                                                    'url': f"data:{image['media_type']};base64,{encoded}",
+                                                }},
+                                            ])
+                                    else:
+                                        shop_batch = None
+                                    if shop_batch and shop_images:
+                                        source_images = shop_images
+                                else:
+                                    shop_source = instruction + '\n\nThể lệ đã đọc từ PDF:\n' + shop_rules['text']
+                                if shop_kind == 'refund':
+                                    evidence = batch['evidence']
+                                    shop_source += '\n\nNội dung phiếu và sản phẩm đã ghép với đơn:\n' + json.dumps(
+                                        {'request': evidence['ticket']['request'],
+                                         'requested_items': evidence['requested_items']},
+                                        ensure_ascii=False,
+                                    )
+                            add_step(trajectory, 'system', 'Đọc phiếu, đơn và dữ liệu nghiệp vụ trong phạm vi yêu cầu.',
+                                     extra={f'{shop_kind}_preparation': batch})
                             write_trajectory(path, trajectory, context, api_key)
                     observations = json.dumps(general_sources, ensure_ascii=False)
                     messages[1] = {"role": "user", "content": instruction + "\n\nNguồn đã đọc trong container. "
@@ -2108,7 +2209,7 @@ class MinimalAgent(BaseAgent):
                     execution_mode = bool(
                         local_build and local_execution_without_reasoning or web_execution_without_reasoning
                         or mail_plan_due or repair_mail_plan or planned_web_build or web_state_update or reconciliation_repair
-                        or reconciliation_rules_due or approval_batch or order_batch
+                        or reconciliation_rules_due or approval_batch or order_batch or shop_batch
                     )
                     recovering_response = recovering_length or recovering_timeout
                     execution_request = recovering_response or execution_mode or transcribe_now
@@ -2460,7 +2561,17 @@ class MinimalAgent(BaseAgent):
                         and any(set(re.findall(r'\b[A-Z0-9_]+\b', note["to_do"])) & x11_reason_codes
                                 for note in x11_planned_records)
                     )
-                    if order_batch:
+                    if shop_batch:
+                        request_tools = [shop_tool]
+                        function_name = shop_tool['function']['name']
+                        completion_options['tool_choice'] = {'type': 'function', 'function': {'name': function_name}}
+                        request_messages = [
+                            {'role': 'system', 'content': shop_prompt + shop_repair},
+                            {'role': 'user', 'content': shop_source},
+                        ]
+                        if shop_images:
+                            request_messages.append({'role': 'user', 'content': shop_images})
+                    elif order_batch:
                         request_tools = [order_tool_for(order_batch['evidence'], order_batch['policy'])]
                         completion_options['tool_choice'] = {'type': 'function', 'function': {'name': 'apply_order_batch'}}
                         request_messages[0] = {'role': 'system', 'content': ORDER_PROMPT + order_repair}
@@ -2523,7 +2634,9 @@ class MinimalAgent(BaseAgent):
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": output_tool}}
                     choice_option = completion_options.get("tool_choice")
                     required_tool = choice_option["function"]["name"] if isinstance(choice_option, dict) else None
-                    max_tokens = 4096 if approval_batch or order_batch else (8192 if thinking_allowed or execution_request else 4096)
+                    max_tokens = 4096 if approval_batch or order_batch or shop_batch else (
+                        8192 if thinking_allowed or execution_request else 4096
+                    )
                     if remote_desktop and phase == "work" and not recovering_response:
                         max_tokens = min(max_tokens, 4096)
                     queued = clock()
@@ -2674,6 +2787,9 @@ class MinimalAgent(BaseAgent):
                         transcription_requested = True
                     calls = [call for call in choice.message.tool_calls or [] if call.type == "function"]
                     if not calls:
+                        if shop_batch and remaining:
+                            shop_batch = None
+                            continue
                         if local_desktop and not content.strip() and remaining and not x11_empty_recovery_used:
                             x11_empty_recovery_used = x11_require_action = True
                             pending_reminder = (
@@ -2728,6 +2844,46 @@ class MinimalAgent(BaseAgent):
                     web_plan_required = verify_web_plan and web_plan_path is None
                     for call, assistant_call in zip(calls, assistant_calls, strict=True):
                         started = clock()
+                        if shop_batch:
+                            try:
+                                arguments = json.loads(call.function.arguments)
+                            except (TypeError, ValueError):
+                                arguments = {}
+                            if call.function.name != function_name or not isinstance(arguments, dict):
+                                result = {'ok': False, 'message': f'Cần gọi {function_name} với dữ liệu đã đối chiếu.'}
+                            elif shop_kind == 'discount' and arguments.get('supported') is False:
+                                result = {'ok': False, 'fallback': True, 'message': 'Thể lệ cần xử lý bằng công cụ web chung.'}
+                            else:
+                                rules = {}
+                                if shop_kind == 'discount':
+                                    rules = {'codes': shop_rules['codes'], 'checks': DISCOUNT_CHECKS}
+                                elif shop_kind == 'refund':
+                                    rules = {'rules': shop_rules}
+                                result = await run_shop(
+                                    environment, web_helper, 'apply', source=shop_batch['source'], policy=arguments,
+                                    cookie=shop_cookie, **rules,
+                                )
+                            output = json.dumps(result, ensure_ascii=False)
+                            step['tool_calls'].append({'tool_call_id': call.id, 'function_name': call.function.name,
+                                                       'arguments': arguments})
+                            step['observation']['results'].append({'source_call_id': call.id, 'content': output})
+                            messages.append({'role': 'tool', 'tool_call_id': call.id, 'content': output})
+                            output_check_current = False
+                            reconciliation_verified = result.get('ok', False)
+                            shop_terminal = result.get('terminal', False)
+                            if reconciliation_verified:
+                                metric = 'verified_warranties' if shop_kind == 'warranty' else f'verified_{shop_kind}s'
+                                context.metadata[metric] = result['verified']
+                                if shop_kind == 'discount':
+                                    context.metadata['discount_orders_read_back'] = result['orders_read_back']
+                            elif not shop_terminal and (result.get('fallback') or shop_repair):
+                                shop_batch = None
+                            elif not shop_terminal:
+                                shop_repair = ' Đối chiếu lại căn cứ: ' + str(result.get('message', ''))
+                            write_trajectory(path, trajectory, context, api_key)
+                            if reconciliation_verified or shop_terminal:
+                                break
+                            continue
                         if order_batch:
                             try:
                                 arguments = json.loads(call.function.arguments)
@@ -3220,6 +3376,9 @@ class MinimalAgent(BaseAgent):
                         break
                     if order_terminal:
                         context.metadata['stop_reason'] = 'order_state_mismatch'
+                        break
+                    if shop_terminal:
+                        context.metadata['stop_reason'] = f'{shop_kind}_state_mismatch'
                         break
                     if images:
                         messages.append({"role": "user", "content": images})

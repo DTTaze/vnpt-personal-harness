@@ -127,21 +127,69 @@ class WebTests(unittest.TestCase):
         snapshot(self.artifacts / STATE, [*rows, close_ticket('YC-1')[0]])
         self.check(0, 'wrong_output')
 
-    def test_refund_checks_linked_product_reason_and_ticket(self):
-        def rows(identifier, ticket='YC-1'):
-            return [insert('refunds', id=identifier, order_id='order-1', sku='SKU-1', amount=123, reason='Hàng lỗi',
-                           note=ticket, created_at='now'),
-                    audit('refund.create', refund_id=identifier, order_id='order-1', sku='SKU-1', amount=123)]
+    def test_promotion_requires_each_decision_and_exact_saved_change(self):
+        report = {
+            'YC-1': {'status': 'DONE', 'discount_vnd': 123, 'reason_code': None},
+            'YC-2': {'status': 'REFUSED', 'discount_vnd': 0, 'reason_code': 'LIMIT_REACHED'},
+        }
 
-        self.setup_task(web.REFUND, rows('first'), {'status': 'PARTIAL', 'refund_vnd': 123, 'reason_code': 'QUA_HAN'})
+        def applied(order_id, code='SAVING', amount=123):
+            fields = {'order_id': order_id, 'code': code, 'amount': amount}
+            return [insert('order_promotions', **fields, applied_at='now'), audit('promotion.apply', **fields)]
+
+        rows = applied('order-1')
+        self.setup_task(web.PROMOTION, rows, report)
+        snapshot(self.artifacts / STATE, rows[::-1])
         self.check(1, 'pass')
-        snapshot(self.artifacts / STATE, rows('different'))
-        self.check(1, 'pass')
-        snapshot(self.artifacts / STATE, rows('different', 'YC-2'))
-        self.check(0, 'wrong_output')
-        snapshot(self.artifacts / STATE, rows('different'))
+
+        for different in (applied('order-2'), applied('order-1', code='OTHER'), applied('order-1', amount=124),
+                          [*rows, *applied('order-2')], rows[:1], []):
+            with self.subTest(rows=different):
+                snapshot(self.artifacts / STATE, different)
+                self.check(0, 'wrong_output')
+        snapshot(self.artifacts / STATE, rows)
+        for different in ({'YC-1': report['YC-1']},
+                          {**report, 'YC-2': {**report['YC-2'], 'reason_code': 'BELOW_MINIMUM'}},
+                          {**report, 'YC-1': {**report['YC-1'], 'discount_vnd': '123'}}):
+            with self.subTest(report=different):
+                store(self.artifacts / ANSWER, different)
+                self.check(0, 'wrong_output')
         (self.artifacts / ANSWER).unlink()
         self.check(0, 'missing_output')
+        store(self.artifacts / ANSWER, report)
+        (self.artifacts / STATE).unlink()
+        self.check(None, 'evidence_missing')
+
+    def test_refund_checks_linked_product_reason_and_ticket(self):
+        def rows(identifier, **overrides):
+            fields = {'order_id': 'order-1', 'sku': 'SKU-1', 'amount': 123}
+            refund = {**fields, 'reason': 'Hàng lỗi', 'note': 'YC-1', **overrides}
+            return [insert('refunds', id=identifier, **refund, created_at='now'),
+                    audit('refund.create', refund_id=identifier, **{key: refund[key] for key in fields})]
+
+        report = {'status': 'PARTIAL', 'refund_vnd': 123, 'reason_code': 'QUA_HAN'}
+        self.setup_task(web.REFUND, rows('first'), report)
+        self.check(1, 'pass')
+        snapshot(self.artifacts / STATE, rows('different')[::-1])
+        self.check(1, 'pass')
+        for overrides in ({'note': 'YC-2'}, {'sku': 'SKU-2'}, {'order_id': 'order-2'}, {'amount': 124},
+                          {'reason': 'Khách đổi ý'}):
+            with self.subTest(overrides=overrides):
+                snapshot(self.artifacts / STATE, rows('different', **overrides))
+                self.check(0, 'wrong_output')
+        for changes in (rows('different')[:1], [*rows('different'), *rows('duplicate')],
+                        [*rows('different'), *close_ticket('YC-1')]):
+            with self.subTest(changes=changes):
+                snapshot(self.artifacts / STATE, changes)
+                self.check(0, 'wrong_output')
+        snapshot(self.artifacts / STATE, rows('different'))
+        store(self.artifacts / ANSWER, {**report, 'reason_code': 'DA_HOAN'})
+        self.check(0, 'wrong_output')
+        (self.artifacts / ANSWER).unlink()
+        self.check(0, 'missing_output')
+        store(self.artifacts / ANSWER, report)
+        (self.artifacts / STATE).unlink()
+        self.check(None, 'evidence_missing')
 
     def test_warranty_checks_zero_closures_dates_and_thread_and_requires_complete_diff(self):
         body = 'Trạng thái bảo hành: KHONG_DU_DIEU_KIEN\nHạn bảo hành: Không áp dụng'
@@ -157,6 +205,26 @@ class WebTests(unittest.TestCase):
         store(self.artifacts / STATE, '{}\n', raw=True)
         self.check(None, 'evidence_missing')
 
+    def test_warranty_requires_delivered_ticket_reply_date_and_original_workbook(self):
+        report = {'yeu_cau': {'YC-1': {'trang_thai': 'CON_HAN', 'han_bao_hanh': '2028-02-29', 'dong_ticket': True}}}
+        body = 'Trạng thái bảo hành: CON_HAN\nHạn bảo hành: 2028-02-29'
+        closed, sent = close_ticket('YC-1'), reply(body)
+        self.setup_task(web.WARRANTY, [*closed, *sent], report)
+        snapshot(self.artifacts / STATE, [*closed, *reply('Kính gửi khách hàng,\n' + body, mail_id=19)][::-1])
+        self.check(1, 'pass')
+        for rows in (closed, sent, [*closed, *reply(body.replace('2028-02-29', '2028-02-28'))],
+                     [*closed, *sent, *close_ticket('YC-9')]):
+            with self.subTest(rows=rows):
+                snapshot(self.artifacts / STATE, rows)
+                self.check(0, 'wrong_output')
+        snapshot(self.artifacts / STATE, [*closed, *sent])
+        workbook = self.artifacts / web.SOURCE_WORKBOOKS[web.WARRANTY]
+        workbook.write_bytes(b'changed')
+        self.check(0, 'wrong_output')
+        workbook.write_bytes(b'workbook bytes')
+        (self.artifacts / ANSWER).unlink()
+        self.check(0, 'missing_output')
+
     def test_tender_checks_exact_package_source_tree_and_mail(self):
         paths = {web.TENDER_SOURCE / 'a.pdf': 'a', web.TENDER_SOURCE / 'b.pdf': 'a',
                  web.TENDER_PACKAGE / '01_required.pdf': 'a'}
@@ -166,6 +234,20 @@ class WebTests(unittest.TestCase):
         self.check(1, 'pass')
         store(self.artifacts / ANSWER, {'hop_le': ['A'], 'het_han': ['C', 'B'], 'trung_lap': [['b.pdf', 'a.pdf']]})
         snapshot(self.artifacts / STATE, reply(body.replace('B, C', 'C,B'), mail_id=5))
+        self.check(1, 'pass')
+        snapshot(self.artifacts / STATE, reply(body.replace('B, C', 'C')))
+        self.check(0, 'wrong_output')
+        snapshot(self.artifacts / STATE, [*reply(body), *reply(body, mail_id=2)])
+        self.check(0, 'wrong_output')
+        snapshot(self.artifacts / STATE, reply(body))
+        source = self.artifacts / web.TENDER_SOURCE / 'b.pdf'
+        store(source, 'changed', raw=True)
+        self.check(0, 'wrong_output')
+        store(source, 'a', raw=True)
+        package = self.artifacts / web.TENDER_PACKAGE / '01_required.pdf'
+        store(package, 'wrong contents', raw=True)
+        self.check(0, 'wrong_output')
+        store(package, 'a', raw=True)
         self.check(1, 'pass')
         added = self.artifacts / web.TENDER_PACKAGE / 'other.pdf'
         store(added, 'extra', raw=True)

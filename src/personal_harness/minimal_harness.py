@@ -67,7 +67,7 @@ from .web_tenders import TENDER_PROMPT, TENDER_TOOL, prepare_tender, run_tenders
 from .tree_index import (check_config_changes, check_report_overlap, config_review, config_root, copy_command,
                          copy_tool, prepare_tree, source_roots)
 from .version_selection import version_tool
-from .tree_classification import classification_tool, incomplete_labels, supplement_labels
+from .tree_classification import classification_tool, incomplete_labels, supplement_labels, validate_direct_labels
 from .operation_skills import SKILLS, VerifiedPlan, complete_plan, duplicate_field
 from .log_events import apply_maintenance, explicit_level, log_tool, log_command, maintenance_updates
 
@@ -1918,6 +1918,7 @@ class MinimalAgent(BaseAgent):
                 version_groups = None
                 config_note = ""
                 config_source = None
+                last_config_diff = ""
                 direct_labels = False
                 partial_labels = None
                 maintenance = {}
@@ -2554,6 +2555,7 @@ class MinimalAgent(BaseAgent):
                     write_reserve_started = (service_write or document_workflow or tree_workflow) and (
                         deadline - clock() <= SERVICE_OUTPUT_RESERVE_SECONDS
                     )
+                    config_written = config_note and outputs_changed
                     if (remaining <= 4 or outputs_changed or turn == 10 or write_reserve_started) and (
                         expected_outputs and not output_check_current
                     ):
@@ -2858,9 +2860,11 @@ class MinimalAgent(BaseAgent):
                             "Ghi ngay phần đã xác minh vào đích, in số lượng theo định dạng và danh sách "
                             "chưa xử lý để bổ sung. Dành lượt xem ảnh cho dấu và dòng không đọc chắc."
                         )
-                    if partial_labels:
+                    require_labels = direct_labels and not protected_plan and not plan_saved and turn <= 5
+                    if partial_labels or require_labels:
                         request_tools = [t for t in request_tools if t["function"]["name"] not in
                                          ("run_shell", "write_outputs")]
+                    if partial_labels:
                         reminders.append("Bổ sung visual_labels cho các tệp chưa xét bằng classify_tree. "
                                          "Nhãn trước được giữ tự động, dùng [] cho tệp đã xét cần loại.")
                     if protected_plan:
@@ -2876,15 +2880,17 @@ class MinimalAgent(BaseAgent):
                         if overlap:
                             reminders.append(overlap)
                             add_step(trajectory, "system", overlap)
-                    if tree_workflow and general_review:
-                        if config_note:
+                    if tree_workflow and config_note and (general_review or (config_written and verified_outputs)):
+                        if config_source and seconds_left > 45:
+                            diff = await check_config_changes(environment, config_source, directories[0],
+                                                              index["text_files"])
+                            if diff and diff != last_config_diff:
+                                reminders.append(diff)
+                                add_step(trajectory, "system", diff)
+                            last_config_diff = diff
+                        if general_review:
                             reminders.append(config_note)
-                            if config_source and seconds_left > 45:
-                                diff = await check_config_changes(environment, config_source, directories[0],
-                                                                  index["text_files"])
-                                if diff:
-                                    reminders.append(diff)
-                                    add_step(trajectory, "system", diff)
+                    if tree_workflow and general_review:
                         reminders.append(
                             "Kiểm tra độc lập trên đĩa: so tập đường dẫn thực với kế hoạch theo cả hai chiều, "
                             "đối soát số liệu trong JSON với từng nguồn và kiểm tra các ngoại lệ theo phụ lục."
@@ -3771,7 +3777,7 @@ class MinimalAgent(BaseAgent):
                             except (ValueError, TypeError):
                                 proposed = None
                             rejection = protected_plan.rejection(call.function.name, proposed)
-                        if partial_labels and call.function.name in ("run_shell", "write_outputs"):
+                        if (partial_labels or require_labels) and call.function.name in ("run_shell", "write_outputs"):
                             rejection = "Bổ sung qua classify_tree để giữ nhãn đã có."
                         if not rejection and call.function.name in {"build_json", "build_reconciliation_report", "run_shell", "write_outputs",
                                                   "update_web_state", plan_writer}:
@@ -4023,10 +4029,10 @@ class MinimalAgent(BaseAgent):
                                     apply_maintenance(arguments, maintenance)
                                     command = log_command(copy_index, json_outputs[0], arguments, planned_keys)
                                 else:
-                                    if direct_labels and arguments.get("script"):
-                                        raise ValueError("Use visual_labels for the indexed files")
                                     if partial_labels:
                                         arguments = supplement_labels(partial_labels, arguments)
+                                    if direct_labels:
+                                        validate_direct_labels(arguments)
                                     command = copy_command(copy_index, directories[0], json_outputs[0], arguments,
                                                            planned_keys, operation=plan_writer, manifest=archive_manifest,
                                                            protected=bool(protected_plan))
@@ -4034,7 +4040,11 @@ class MinimalAgent(BaseAgent):
                                 arguments = {}
                                 result = {"ok": False, "error": "invalid_copy_plan"}
                                 if direct_labels:
-                                    result["message"] = "Dùng visual_labels cho từng tệp ngoài lookup, bỏ script."
+                                    result["message"] = (
+                                        "Chưa ghi. Dùng classify_tree với root, selected_key, excluded_key, "
+                                        "path_key, labels_key, lookup nếu có bảng tra và visual_labels "
+                                        "ánh xạ từng tệp còn lại tới danh sách nhãn hoặc []. Bỏ script."
+                                    )
                                 if version_groups:
                                     result["message"] = (
                                         f"report phải là đối tượng theo mẫu {dict.fromkeys(planned_keys, [])}. "

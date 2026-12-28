@@ -25,7 +25,10 @@ SKILLS = {
         "Với từng nhãn phải có ít nhất một giá trị còn hiệu lực. So nguyên giá trị đã chuẩn hóa "
         "với bảng loại trừ, kiểm dòng bị gạch và tên trường. Không suy nhãn từ riêng tiền tố.",
         "Đủ đường dẫn chưa chứng minh đúng nhãn. Kiểm riêng từng nhãn trong tệp nhiều nhãn, "
-        "ưu tiên tệp nhiều nhãn có ảnh. Không gán nhãn điện thoại chỉ vì có chuỗi số trong mã dài hơn, "
+        "ưu tiên ảnh bị loại hoàn toàn. Với từng dòng ✓ còn hiệu lực, xét độ dài, tiền tố và "
+        "bảng loại trừ sau chuẩn hóa. Tên trường không đủ để áp dụng ngoại lệ có điều kiện. "
+        "Dòng ✗ không hủy dòng ✓ khác. Kiểm tra resolved_paths nếu có. "
+        "Không gán nhãn điện thoại chỉ vì có chuỗi số trong mã dài hơn, "
         "mã số thuế hoặc dòng đã hủy. So lại ngày tra cứu và danh sách miễn trừ. "
         "Không chép giá trị nhạy cảm vào báo cáo."),
     "restore_layers": Skill(

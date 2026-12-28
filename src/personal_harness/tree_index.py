@@ -42,14 +42,17 @@ def config_review(index, documents):
     for name in missing[:20]:
         pattern = re.escape(name).replace(r"\.", r"\s*\.\s*")
         for text in documents.values():
-            match = re.search(r"(?<![\w.-])" + pattern + r"\s*\(?\s*nếu\s+(?:có|tồn tại)\b", text, re.I)
-            if match:
+            matches = re.finditer(r"(?<![\w.-])" + pattern + r"\s*\(?\s*nếu\s+(?:có|tồn tại)\b", text, re.I)
+            for match in matches:
                 context = " ".join(text[max(0, match.start()-140):match.end()].split())
                 scope += (f" Quy định có điều kiện «…{context}…». Sau khi xác nhận {name} vắng mặt, "
                           f"loại {name} khỏi tập tệp cần quyền cho quy định này. "
-                          "Vẫn áp dụng trên các tệp còn lại nếu đủ quyền và các điều kiện khác.")
-                break
-    return scope + (
+                          "Xét từng phiếu theo giao giữa tệp liên đới và danh sách tệp nguồn. "
+                          "Không tạo tệp rỗng bằng giá trị mặc định. Vẫn áp dụng trên các tệp còn lại "
+                          "nếu đủ quyền và các điều kiện khác.")
+                if len(scope) >= 2500:
+                    break
+    return scope[:2800] + (
         " Với mỗi phiếu bị từ chối vì quyền, nêu tệp thực tế nào bắt buộc sửa và thiếu quyền. "
         "Nếu chỉ thiếu quyền trên tệp tùy chọn không có thì xét lại phiếu. "
         "Chỉ thay giá trị trong đúng chỉ thị hoặc khóa, neo regex theo tên khóa. "
@@ -86,6 +89,16 @@ def cron_summary(line):
 
 def changed_keys(root, folder, paths):
     changes = {}
+    dest_root = Path(folder)
+    if dest_root.is_dir() and dest_root.resolve() == dest_root:
+        for dest in dest_root.rglob('*'):
+            if dest.suffix not in ('.env', '.ini', '.service', '.jobs', '.json', '.conf'):
+                continue
+            rel = dest.relative_to(dest_root)
+            if dest.resolve() == dest and dest.is_file() and not (Path(root) / rel).exists():
+                changes[str(rel)] = ['TỆP THỪA, không có trong nguồn']
+                if len(changes) >= 10:
+                    break
     for name in paths:
         source = Path(name)
         if not source.is_relative_to(root) or '..' in source.parts or source.suffix == '.json':
@@ -107,6 +120,17 @@ def changed_keys(root, folder, paths):
 '''
 
 
+def proxy_review(changes):
+    conflicts = [name for name, keys in changes.items()
+                 if "listen" in keys and "proxy_pass" in keys]
+    if not conflicts:
+        return ""
+    return (" CẢNH BÁO: Đã đổi cả listen và proxy_pass trong " + ", ".join(conflicts[:5]) +
+            ". Đối chiếu từng cặp (tệp, khóa) với chính sách. Khóa Listen của một tệp JSON "
+            "không cho phép đổi listen của proxy. Nếu chỉ yêu cầu proxy_pass tại đây, "
+            "khôi phục nguyên dòng listen từ nguồn ngay và giữ proxy_pass đã sửa.")
+
+
 async def check_config_changes(environment, root, folder, paths):
     args = shlex.quote(json.dumps([root, folder, paths]))
     command = "python3 -I -B - " + args + " <<'PY'\n" + CONFIG_DIFF_PROGRAM
@@ -115,8 +139,11 @@ async def check_config_changes(environment, root, folder, paths):
         async with asyncio.timeout(5):
             reply = await exec_in_container(environment, command, 4)
         if reply.return_code == 0 and (changes := json.loads(reply.stdout)):
-            return ("Các dòng cấu hình thay đổi so với nguồn, nhóm theo từ đầu dòng (bỏ qua JSON): "
+            return ("Các dòng cấu hình thay đổi so với nguồn, nhóm theo từ đầu dòng (không so nội dung JSON): "
                     + json.dumps(changes, ensure_ascii=False)[:1600]
+                    + proxy_review(changes)
+                    + (" Kiểm tra TỆP THỪA. Nếu đồng bộ tùy chọn, bỏ bản tạo dư ở đích và xét lại "
+                       "mọi phiếu bị từ chối vì thiếu quyền trên tệp đó." if 'TỆP THỪA' in str(changes) else "")
                     + ". Nếu MẤT KHÓA mà không có yêu cầu xóa, khôi phục dòng gốc ngay. "
                       "Đối chiếu từng khóa với phiếu hợp lệ. Hoàn tác riêng dòng bị sửa ngoài phạm vi.")
     except (ValueError, RuntimeError, OSError):

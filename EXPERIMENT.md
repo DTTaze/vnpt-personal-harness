@@ -1,5 +1,21 @@
 # Thử nghiệm harness
 
+## 2026-12-28 · Operations 0.74.0
+
+Từng job độc lập dùng 17 task, chạy tuần tự, tối đa 24 lượt, V Pro bổ trợ, một trial mỗi task, tắt retry cả Harbor lẫn gateway. Mỗi dòng dưới đây lấy điểm riêng từ một job.
+
+| Mã chạy | Kết quả | Task sai |
+| --- | --- | --- |
+| [0.73.0 lượt 3](.harness-runs/local/operations-v073c-single/score.json) | 15/17 | K34 s0105, K36 s0101 |
+| [0.74.0 lần đầu](.harness-runs/local/operations-v074-single/score.json) | 15/17 | K34 s0105, K36 s0101 |
+| [0.74.0 sau chỉnh sửa](.harness-runs/local/operations-v074b-single/score.json) | 16/17 | K33 s0100 |
+
+K34 s0105 ở 0.73.0 lượt 3 ghi nhầm thư mục của DOCX rồi sửa bằng shell, bỏ sót nhãn của dòng tích trong ảnh. Lượt 2 sửa nhãn qua classify_tree sau khi đối chiếu điều kiện miễn trừ. Bản mới khớp tên tệp tương đối khi duy nhất ở cả hai phía, nhắc kiểm tra ảnh bị loại. Lần đo đầu 0.74.0 chỉ truyền root, gây KeyError rồi bỏ sót dữ liệu khi viết script. Bản sau kiểm tra tham số trước khi ghi và giới hạn công cụ ghi ở các bước đầu của phân loại trực tiếp.
+
+K36 s0101 ở 0.73.0 lượt 3 từ chối phiếu do xét quyền trên tệp tùy chọn không có ở nguồn và tạo thêm tệp rỗng. Lượt đúng chỉ xét các tệp thực sự phải sửa. Bản mới đối chiếu nhiều điều khoản và phát hiện tệp dư sau khi ghi. Lần đo đầu 0.74.0 đã áp dụng đúng phiếu nhưng sửa cả listen của proxy. Bản sau cảnh báo khi listen và proxy_pass cùng đổi trong một tệp.
+
+Job cuối chạy 25 phút 16 giây. Cả hai task trên đạt, ba task cấu hình đều có đối chiếu. K33 s0100 thiếu cụm loại dự thảo và chọn báo cáo ngày 26/02 thay vì 20/02 ở lượt đúng. Cả 17 task có điểm. SHA-256 mã trước tích hợp là `88f09876370de10161822fe1065babee0479d55b6c2708626e52732b48f002fd`. Có 172 test harness và 39 test local_eval đạt.
+
 ## Public Test 100 task
 
 Đội ghi nhận **63,7/100 điểm** trên cổng Public Test cho batch `v066-1228a`, bộ đề `public-100`. Gói nộp dùng harness `0.66.0` tại commit `3a368e4`. Điểm này do đội cung cấp sau khi nộp và được ghi riêng với các phép đo local trên từng nhóm.

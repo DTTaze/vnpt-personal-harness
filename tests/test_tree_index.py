@@ -8,18 +8,65 @@ import io
 import tarfile
 import time
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from unittest.mock import Mock, patch
 
 from personal_harness.tree_index import COPY_PROGRAM, INDEX_PROGRAM, READER_PROGRAM, copy_command, source_roots
 from personal_harness.version_selection import VERSION_PROGRAM
 from personal_harness.tree_classification import CLASSIFY_PROGRAM, classification_complete, classification_tool
-from personal_harness.tree_classification import incomplete_labels, supplement_labels
+from personal_harness.tree_classification import incomplete_labels, supplement_labels, validate_direct_labels
+from personal_harness.tree_index import proxy_review
 from personal_harness.tree_index import CONFIG_DIFF_PROGRAM, OVERLAP_PROGRAM, config_review, config_root, copy_tool
 from personal_harness.table_marks import MARK_PROGRAM
 
 
 class TreeIndexTests(unittest.TestCase):
+    def test_direct_classification_rejects_incomplete_calls_before_materialization(self):
+        plan = dict(root="/data", selected_key="yes", excluded_key="no", path_key="file", labels_key="tags")
+        for invalid in ({"root": "/data"}, plan, dict(plan, visual_labels={"row": "A"})):
+            with self.assertRaises(ValueError):
+                validate_direct_labels(invalid)
+        validate_direct_labels(dict(plan, visual_labels={"row": ["A"], "other": []}))
+
+    def test_proxy_warning_requires_both_directives_in_one_file(self):
+        self.assertFalse(proxy_review({"one.conf": ["listen"], "two.conf": ["proxy_pass"]}))
+        self.assertIn("two.conf", proxy_review({"two.conf": ["listen", "proxy_pass"]}))
+
+    def test_relative_label_recovery_requires_unique_basename_on_both_sides(self):
+        scope = {"Path": PurePosixPath, "json": json}
+        exec(CLASSIFY_PROGRAM, scope)
+        plan = dict(root="src", selected_key="take", excluded_key="skip", path_key="path",
+                    labels_key="tags", visual_labels={"wrong/a.png": ["A"]})
+        data = {"src/actual/a.png": {}}
+        classify = scope["classify_tree"]
+        self.assertFalse(classify(plan, data))
+        self.assertEqual(plan["files"], [{"source": "src/actual/a.png", "target": "actual/a.png"}])
+        self.assertTrue(classify(plan, {**data, "src/other/a.png": {}}))
+        self.assertEqual(plan["files"], [])
+        for key in ("../a.png", "/other/a.png"):
+            plan["visual_labels"] = {key: ["A"]}
+            self.assertTrue(classify(plan, data))
+            self.assertEqual(plan["files"], [])
+        plan["visual_labels"] = {"first/a.png": ["A"], "second/a.png": []}
+        self.assertTrue(classify(plan, data))
+        self.assertEqual(plan["files"], [])
+
+    def test_config_review_covers_repeated_optional_targets_and_extra_json(self):
+        docs = {"policy": "Đổi cổng trong api.env và api.json (nếu có). "
+                          "Đổi số luồng trong api.env và api . json (nếu có)."}
+        note = config_review({"text_files": ["/cfg/api.env"]}, docs)
+        self.assertIn("số luồng", note)
+        scope = {}
+        exec(CONFIG_DIFF_PROGRAM, scope)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            dest = root / "out"
+            dest.mkdir()
+            (dest / "api.json").touch()
+            self.assertIn("TỆP THỪA", scope["changed_keys"](root, dest, [])["api.json"][0])
+            (root / "api.json").touch()
+            self.assertFalse(scope["changed_keys"](root, dest, []))
+
     def test_partial_classification_keeps_previous_decisions(self):
         result = {"ok": True, "stdout": '{"unclassified":["new"],"unmatched_visual_files":[]}'}
         self.assertEqual(incomplete_labels(result), ["new"])

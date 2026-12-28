@@ -3,6 +3,19 @@
 import json
 
 
+def validate_direct_labels(plan):
+    required = ("root", "selected_key", "excluded_key", "path_key", "labels_key")
+    if plan.get("script") or not all(isinstance(plan.get(key), str) and plan[key].strip() for key in required):
+        raise ValueError("Missing classification keys or unexpected script")
+    labels = plan.get("visual_labels")
+    if not isinstance(labels, dict) or not all(
+        isinstance(path, str) and path and isinstance(values, list)
+        and all(isinstance(label, str) and label.strip() for label in values)
+        for path, values in labels.items()
+    ):
+        raise ValueError("Expected a path to labels mapping")
+
+
 def incomplete_labels(result):
     if not result.get("ok") or not isinstance(result.get("stdout"), str):
         return []
@@ -74,6 +87,7 @@ def classification_tool(folder, keys, *, joins=False, direct=False):
     props["visual_labels"] = {
         "type": "object", "description": "Gán trực tiếp cho mọi tệp ngoài các bảng đã có lookup. Ánh xạ tên tệp "
         "duy nhất hoặc đường dẫn tương đối sang list nhãn. Dùng [] cho tệp loại. Ưu tiên hơn classify.",
+        "additionalProperties": {"type": "array", "items": {"type": "string"}},
     }
     return {"type": "function", "function": {
         "name": "classify_tree",
@@ -146,6 +160,14 @@ def classify_tree(plan, source_data):
     validate_prefixes(script)
     exec(script, namespace)
     visual = plan['visual_labels']
+    # As with short keys, allow a misplaced relative path only for a one-to-one match.
+    from collections import defaultdict
+    aliases = defaultdict(list)
+    for key in visual:
+        path = Path(key)
+        if not path.is_absolute() and '..' not in path.parts:
+            aliases[path.name].append(key)
+    resolved = {}
     selected, excluded, files, used, unclassified = [], [], [], set(), []
     for rel, source in sorted(rows.items()):
         short = Path(rel).name
@@ -156,6 +178,11 @@ def classify_tree(plan, source_data):
             key = source if source in visual else rel if rel in visual else short
             labels = visual[key]
             used.add(key)
+        elif counts[short] == 1 and len(aliases[short]) == 1:
+            key = aliases[short][0]
+            labels = visual[key]
+            used.add(key)
+            resolved[key] = rel
         elif 'classify' in namespace:
             labels = namespace['classify'](rel, source_data[source], source_data)
         else:
@@ -170,7 +197,8 @@ def classify_tree(plan, source_data):
             excluded.append(rel)
     plan['files'] = files
     plan['report'] = {plan['selected_key']: selected, plan['excluded_key']: excluded}
-    print(json.dumps({'unclassified': unclassified, 'unmatched_visual_files': sorted(set(visual)-used), 'report': plan['report']},
+    print(json.dumps({'unclassified': unclassified, 'unmatched_visual_files': sorted(set(visual)-used),
+                      'resolved_paths': resolved, 'report': plan['report']},
                      ensure_ascii=False))
     return bool(unclassified or set(visual)-used)
 '''

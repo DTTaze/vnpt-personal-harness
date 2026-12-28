@@ -1254,7 +1254,7 @@ class MinimalAgent(BaseAgent):
         return "vnpt-personal-minimal"
 
     def version(self):
-        return "0.210.0"
+        return "0.211.0"
 
     async def setup(self, environment):
         self.logs_dir.mkdir(parents=True, exist_ok=True)
@@ -2133,7 +2133,6 @@ class MinimalAgent(BaseAgent):
                 else:
                     reads = (initial_reads(instruction, web_workflow=web_workflow) if app_write or web_workflow
                              else workbook_reads or document_reads)
-                reads = initial_reads(instruction) if app_write else workbook_reads or document_reads
                 if contact_sheets:
                     reads = [SimpleNamespace(name="view_image", arguments=json.dumps({"path": name}))
                              for name in contact_sheets]
@@ -2189,9 +2188,11 @@ class MinimalAgent(BaseAgent):
                         page_label = f", trang {frame['page']}" if "page" in frame else ""
                         if frame.get('panels'):
                             page_label += '. Số trên ảnh ứng với từng tệp và trang trong panels'
-                        caption = f"{result['path']}{page_label}."
+                        caption = f"Ảnh nguồn được chỉ định trong đề: {result['path']}{page_label}."
                         if result['path'] in contact_sheets:
-                            caption += ' [source, page]: ' + json.dumps(contact_sheets[result['path']], ensure_ascii=False)
+                            caption = (f"Ảnh ghép {result['path']}. Ghi lại dấu và giá trị theo từng bảng, "
+                                       "từ trên xuống theo [nguồn, trang]: "
+                                       + json.dumps(contact_sheets[result['path']], ensure_ascii=False))
                         source_images.extend([
                             {"type": "text", "text": caption},
                             {"type": "image_url", "image_url": {"url": f"data:{frame['media_type']};base64,{encoded}"}},

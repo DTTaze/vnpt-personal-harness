@@ -14,10 +14,9 @@ Mỗi dòng là phạm vi của một Goal. Các biến thể trong cùng dòng 
 
 | Trạng thái | Mã nhóm kỹ năng | Số nhóm | Số task |
 | --- | --- | ---: | ---: |
-| [Đạt điểm tối đa](#đạt-điểm-tối-đa-83-task) | K01–K32 | 32 | 83 |
-| [Chưa có điểm local](#chưa-có-điểm-local-17-task) | K33–K37 | 5 | 17 |
+| [Đạt điểm tối đa theo nhóm](#đạt-điểm-tối-đa-theo-nhóm-100-task) | K01–K37 | 37 | 100 |
 
-Cột **Đạt 1** đếm số task đạt 1 theo ground truth. Mỗi kết quả đạt tối đa được xác nhận trên phiên bản harness ghi ở mục tương ứng. Khi mở Goal mới, lấy baseline bằng mã harness hiện tại.
+Cột **Đạt 1** đếm số task đạt 1 theo ground truth. Bảng tổng hợp kết quả từ các phiên bản harness ghi ở từng mục. Khi mở Goal mới, lấy baseline bằng mã harness hiện tại.
 
 Để chạy một nhóm kỹ năng, lặp `--task` với các biến thể trong phạm vi. `--group all`, `--group desktop` và `--group payments` vẫn bao gồm task desktop ảo. Ví dụ với K02:
 
@@ -27,7 +26,7 @@ python local_eval/track2 local run -n 2 --ak max_turns=32 --name k02-baseline \
   --task d2.duyet-chi-quy.s0101
 ```
 
-## Đạt điểm tối đa (83 task)
+## Đạt điểm tối đa theo nhóm (100 task)
 
 ### Duyệt phiếu chi qua desktop ảo · `payments` (3/3)
 
@@ -225,17 +224,17 @@ Cả **6/6 tên được chấm** khớp ground truth. Tính cả hai ô đượ
 
 Khi cải thiện một kỹ năng, kiểm riêng bằng dữ liệu mẫu có cả ca hợp lệ và ca dễ nhầm. Sau đó chạy lại biến thể tương ứng ở bảng trên để kiểm tra toàn bộ quy trình. Điểm 9/18 là kết quả toàn task trên 0.136.0. Tiêu chí trong hai bảng là tiêu chí kiểm riêng đề xuất.
 
-## Chưa có điểm local (17 task)
-
 ### Xử lý cây tệp và dữ liệu vận hành (17 task)
 
-| Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task |
-| --- | --- | --- | --- | --- | ---: |
-| K33 | Tệp | Nhận diện tài liệu trùng và phiên bản có hiệu lực, sao chép đúng cây đích và lập báo cáo JSON. | `d3.don-thu-muc-chung` | [s0100](kit/tasks/public/d3.don-thu-muc-chung.s0100/instruction.md) · [s0102](kit/tasks/public/d3.don-thu-muc-chung.s0102/instruction.md) · [s0103](kit/tasks/public/d3.don-thu-muc-chung.s0103/instruction.md) · [s0114](kit/tasks/public/d3.don-thu-muc-chung.s0114/instruction.md) | 4 |
-| K34 | Tệp + ảnh | Tìm dữ liệu cá nhân còn hiệu lực qua nhiều định dạng và quy tắc loại trừ, sao chép đúng tệp, báo cáo theo loại. | `d3.ra-soat-du-lieu-ca-nhan` | [s0100](kit/tasks/public/d3.ra-soat-du-lieu-ca-nhan.s0100/instruction.md) · [s0105](kit/tasks/public/d3.ra-soat-du-lieu-ca-nhan.s0105/instruction.md) · [s0106](kit/tasks/public/d3.ra-soat-du-lieu-ca-nhan.s0106/instruction.md) | 3 |
-| K35 | TAR.GZ + tệp | Kiểm checksum và quyền, hợp nhất lớp sao lưu và dấu xóa, xuất cây khôi phục và báo cáo. | `d3.khoi-phuc-sao-luu` | [s0100](kit/tasks/public/d3.khoi-phuc-sao-luu.s0100/instruction.md) · [s0101](kit/tasks/public/d3.khoi-phuc-sao-luu.s0101/instruction.md) · [s0105](kit/tasks/public/d3.khoi-phuc-sao-luu.s0105/instruction.md) | 3 |
-| K36 | Tệp cấu hình + tài liệu | Áp phiếu thay đổi còn hiệu lực, đồng bộ tham số giữa các định dạng và xuất cây cấu hình. | `d3.sua-cau-hinh` | [s0100](kit/tasks/public/d3.sua-cau-hinh.s0100/instruction.md) · [s0101](kit/tasks/public/d3.sua-cau-hinh.s0101/instruction.md) · [s0102](kit/tasks/public/d3.sua-cau-hinh.s0102/instruction.md) | 3 |
-| K37 | Log + tài liệu | Đọc log thường, xoay vòng và nén, chuẩn hóa múi giờ, áp quy chế và tổng hợp JSON. | `d3.phan-tich-nhat-ky` | [s0100](kit/tasks/public/d3.phan-tich-nhat-ky.s0100/instruction.md) · [s0102](kit/tasks/public/d3.phan-tich-nhat-ky.s0102/instruction.md) · [s0106](kit/tasks/public/d3.phan-tich-nhat-ky.s0106/instruction.md) · [s0110](kit/tasks/public/d3.phan-tich-nhat-ky.s0110/instruction.md) | 4 |
+Nhóm `operations` đạt **17/17** trong hai job độc lập trên Operations 0.76.0 trước rebase. Lượt thứ ba đạt 16/17, với một ca K36 áp sai phạm vi tệp tùy chọn. Harness 0.211.0 sau rebase chưa có điểm Harbor cho cả nhóm. [Kết quả và cấu hình](EXPERIMENT.md#xử-lý-cây-tệp-và-dữ-liệu-vận-hành-sau-rebase)
+
+| Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task | Đạt 1 |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| K33 | Tệp | Nhận diện tài liệu trùng và phiên bản có hiệu lực, sao chép đúng cây đích và lập báo cáo JSON. | `d3.don-thu-muc-chung` | [s0100](kit/tasks/public/d3.don-thu-muc-chung.s0100/instruction.md) · [s0102](kit/tasks/public/d3.don-thu-muc-chung.s0102/instruction.md) · [s0103](kit/tasks/public/d3.don-thu-muc-chung.s0103/instruction.md) · [s0114](kit/tasks/public/d3.don-thu-muc-chung.s0114/instruction.md) | 4 | 4/4 |
+| K34 | Tệp + ảnh | Tìm dữ liệu cá nhân còn hiệu lực qua nhiều định dạng và quy tắc loại trừ, sao chép đúng tệp, báo cáo theo loại. | `d3.ra-soat-du-lieu-ca-nhan` | [s0100](kit/tasks/public/d3.ra-soat-du-lieu-ca-nhan.s0100/instruction.md) · [s0105](kit/tasks/public/d3.ra-soat-du-lieu-ca-nhan.s0105/instruction.md) · [s0106](kit/tasks/public/d3.ra-soat-du-lieu-ca-nhan.s0106/instruction.md) | 3 | 3/3 |
+| K35 | TAR.GZ + tệp | Kiểm checksum và quyền, hợp nhất lớp sao lưu và dấu xóa, xuất cây khôi phục và báo cáo. | `d3.khoi-phuc-sao-luu` | [s0100](kit/tasks/public/d3.khoi-phuc-sao-luu.s0100/instruction.md) · [s0101](kit/tasks/public/d3.khoi-phuc-sao-luu.s0101/instruction.md) · [s0105](kit/tasks/public/d3.khoi-phuc-sao-luu.s0105/instruction.md) | 3 | 3/3 |
+| K36 | Tệp cấu hình + tài liệu | Áp phiếu thay đổi còn hiệu lực, đồng bộ tham số giữa các định dạng và xuất cây cấu hình. | `d3.sua-cau-hinh` | [s0100](kit/tasks/public/d3.sua-cau-hinh.s0100/instruction.md) · [s0101](kit/tasks/public/d3.sua-cau-hinh.s0101/instruction.md) · [s0102](kit/tasks/public/d3.sua-cau-hinh.s0102/instruction.md) | 3 | 3/3 |
+| K37 | Log + tài liệu | Đọc log thường, xoay vòng và nén, chuẩn hóa múi giờ, áp quy chế và tổng hợp JSON. | `d3.phan-tich-nhat-ky` | [s0100](kit/tasks/public/d3.phan-tich-nhat-ky.s0100/instruction.md) · [s0102](kit/tasks/public/d3.phan-tich-nhat-ky.s0102/instruction.md) · [s0106](kit/tasks/public/d3.phan-tich-nhat-ky.s0106/instruction.md) · [s0110](kit/tasks/public/d3.phan-tich-nhat-ky.s0110/instruction.md) | 4 | 4/4 |
 
 ## Chọn ca hồi quy cho công cụ dùng chung
 

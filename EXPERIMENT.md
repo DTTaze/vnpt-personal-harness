@@ -1,5 +1,21 @@
 # Thử nghiệm harness
 
+## Xử lý cây tệp và dữ liệu vận hành sau rebase
+
+Harness 0.211.0 dùng luồng web, X11 và desktop của `main` tại `da90e11`, kết hợp công cụ Operations 0.76.0 cho bài xử lý tệp. Agent lập chỉ mục nguồn, đối chiếu quy tắc, ghi cây đích cùng báo cáo và đọc lại kết quả. K33 dùng chọn phiên bản và loại trạng thái hết hiệu lực. K34 kiểm độ phủ phân loại, kể cả bằng chứng từ ảnh. K35 xác minh SHA-256 và chuỗi bản sao lưu. K36 đối chiếu thay đổi với cây cấu hình thực tế và các tệp tùy chọn hiện diện. K37 chuẩn hóa log và áp quy chế bảo trì trước khi tổng hợp.
+
+Baseline Operations 0.76.0 có ba lượt tuần tự độc lập đạt **17/17, 17/17 và 16/17**. Ca chưa đạt là K36 `s0101` ở lượt C. Bản tích hợp 0.211.0 chưa được chấm lại qua Harbor. [Ba lượt đo trước rebase](#2026-12-28--operations-0760-ba-lượt-độc-lập)
+
+Sau rebase, 452 kiểm thử harness và 58 kiểm thử `local_eval` đạt trên Python 3.12 trong WSL. Danh mục public khớp với CLI ở 100 task thuộc 37 nhóm kỹ năng, gồm đủ 17 task K33–K37.
+
+Lệnh đo cả nhóm bằng cùng cấu hình, chạy từ gốc repo trong môi trường Track 2.
+
+```bash
+python -B local_eval/track2 local run --group operations --single-pass -n 1 \
+  --ak max_turns=24 --ak specialist_model=vnptai-hackathon-2026/v-pro \
+  --ak gateway_retries=0 --name operations-v211-single
+```
+
 ## 2026-12-28 · Operations 0.76.0, ba lượt độc lập
 
 Mỗi lượt dùng một job riêng, 17 task, 17 trial, 17 trajectory, một lần mỗi task. Chạy tuần tự với `--group operations --single-pass -n 1 --ak max_turns=24 --ak specialist_model=vnptai-hackathon-2026/v-pro --ak gateway_retries=0`. Cả ba job có `max_retries=0`, `use_latest_completed_attempt=false`, cùng mã SHA-256 `a7af35a891007db7b022b1c0948df9fb1e760e3c1758cf6d1e679f100a19bf8d`.

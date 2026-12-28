@@ -861,14 +861,7 @@ for name in sys.argv[2:]:
     record = {'path': name, 'status': 'ok'}
     shape = requirements.get(name, [])
     try:
-        if name.endswith('/'):
-            if path.is_symlink() or not path.is_dir():
-                record['status'] = 'missing_directory'
-            elif not any(path.iterdir()):
-                record['status'] = 'empty_directory'
-            elif (path / path.name).is_dir() and all(item.name == path.name for item in path.iterdir()):
-                record['status'] = 'possible_repeated_directory'
-        elif isinstance(shape, dict) and ('allowed_filenames' in shape or shape.get('unique_contents')):
+        if isinstance(shape, dict) and ('allowed_filenames' in shape or shape.get('unique_contents')):
             if path.exists() and not path.is_dir():
                 record['status'] = 'invalid_directory'
             elif path.is_dir():
@@ -891,6 +884,13 @@ for name in sys.argv[2:]:
                         if record['status'] == 'ok':
                             record['status'] = 'duplicate_contents'
                         record['duplicate_contents'] = duplicates[:20]
+        elif name.endswith('/'):
+            if path.is_symlink() or not path.is_dir():
+                record['status'] = 'missing_directory'
+            elif not any(path.iterdir()):
+                record['status'] = 'empty_directory'
+            elif (path / path.name).is_dir() and all(item.name == path.name for item in path.iterdir()):
+                record['status'] = 'possible_repeated_directory'
         elif not path.is_file():
             record['status'] = 'missing_file'
         elif path.suffix.lower() == '.json':

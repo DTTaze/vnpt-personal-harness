@@ -66,4 +66,4 @@ Trong cùng tiến trình Harbor, các agent dùng chung bộ điều phối s�
 
 ## Chấm local các nhóm public
 
-Dùng `track2 local` để chấm nhóm Hàng hóa và kho (`inventory`), Duyệt chi và thanh toán (`payments`), Thao tác qua desktop ảo (`desktop`), Thao tác qua X11 (`x11`), Thao tác trên ứng dụng web (`web`), Xử lý bảng tính (`spreadsheets`), Đọc ảnh và PDF từ tệp (`documents`) hoặc tất cả nhóm đã hỗ trợ (`all`). Có thể chạy song song, chạy tuần tự với `-n 1` và chấm lại artifact của job public đã có. [Cách chạy và đọc điểm local theo ground truth](local_eval/README.md)
+Dùng `track2 local` để chấm nhóm Hàng hóa và kho (`inventory`), Duyệt chi và thanh toán (`payments`), Thao tác qua desktop ảo (`desktop`), Thao tác qua X11 (`x11`), Thao tác trên ứng dụng web (`web`), Xử lý bảng tính (`spreadsheets`), Đọc ảnh và PDF từ tệp (`documents`), Xử lý cây tệp và dữ liệu vận hành (`operations`) hoặc đủ 100 task public (`all`). Có thể chạy song song, chạy tuần tự với `-n 1` và chấm lại artifact của job public đã có. [Cách chạy và đọc điểm local theo ground truth](local_eval/README.md)

@@ -83,6 +83,7 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(sys, "argv", args), patch("builtins.print") as printed:
                 exec(CHECK_OUTPUTS, {})
             self.assertEqual(json.loads(printed.call_args.args[0])[1]["status"], "possible_repeated_directory")
+
     async def test_web_reconciliation_waits_for_a_checked_report_before_writing(self):
         environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
             return_code=0, stdout='done', stderr='')))

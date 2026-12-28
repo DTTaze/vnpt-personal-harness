@@ -13,8 +13,9 @@ from .log_events import LOG_PROGRAM
 
 
 def source_roots(instruction):
-    roots = re.findall(r"`(/app/[\w.-]+)/`", instruction)
-    return sorted({root for root in roots if root not in ("/app/output", "/app/.", "/app/..")})
+    roots = re.findall(r"`(/app/[\w.-]+(?:/[\w.-]+)*)/`", instruction)
+    return sorted({root for root in roots if root.split('/')[2] != 'output'
+                   and not {'.', '..'}.intersection(root.split('/'))})
 
 
 def config_root(roots, paths, folder):
@@ -850,7 +851,8 @@ def save_inventory(roots, named, classify):
     data, partial, sheets = inventory(roots, time.monotonic() + 80, classify)
     joins = related_tables(data)
     logs = index_events(data)
-    archives = archive_timeline(data) if any(n.endswith(('.tar.gz','.tgz','.tar')) for n in data) else {}
+    archive_count = sum(n.lower().endswith(('.tar.gz','.tgz','.tar')) for n in data)
+    archives = archive_timeline(data) if archive_count else {}
     if logs:
         # Policies may be referenced by basename inside a named directory.
         named += [name for name in data if name.endswith('.pdf') and name not in named
@@ -870,7 +872,8 @@ def save_inventory(roots, named, classify):
         json.dump(dict(duplicates=duplicates, sheets=sheets, joins=joins,
                        sha256_mismatch=checksum_discrepancies(data)), summary, ensure_ascii=False)
     print(json.dumps(dict(index=stream.name, summary=summary.name, count=len(data), partial=partial, sheets=sheets,
-                          joins=joins, logs=logs, archive_timeline=archives,
+                          joins=joins, logs=logs, archive_timeline=archives, archives=archive_count,
+                          dated_groups=sum(bool(row.get('dates')) for row in data.values()) > 1,
                           text_files=[p for p, row in data.items() if p.endswith(('.env','.ini','.service','.jobs','.json','.conf'))][:80],
                           matrices={k: v['matrix'] for k,v in data.items() if v.get('matrix')},
                           documents=document_context(data, named),

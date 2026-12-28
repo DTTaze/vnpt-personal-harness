@@ -1,5 +1,19 @@
 # Thử nghiệm harness
 
+## 2026-12-28 · Operations 0.76.0, ba lượt độc lập
+
+Mỗi lượt dùng một job riêng, 17 task, 17 trial, 17 trajectory, một lần mỗi task. Chạy tuần tự với `--group operations --single-pass -n 1 --ak max_turns=24 --ak specialist_model=vnptai-hackathon-2026/v-pro --ak gateway_retries=0`. Cả ba job có `max_retries=0`, `use_latest_completed_attempt=false`, cùng mã SHA-256 `a7af35a891007db7b022b1c0948df9fb1e760e3c1758cf6d1e679f100a19bf8d`.
+
+| Job | Điểm riêng | Thời gian | Request LLM | Sai |
+| --- | --- | --- | ---: | --- |
+| [operations-v076a-single](.harness-runs/local/operations-v076a-single/score.json) | 17/17 | 24 phút 48 giây | 107 | Không |
+| [operations-v076b-single](.harness-runs/local/operations-v076b-single/score.json) | 17/17 | 28 phút 50 giây | 127 | Không |
+| [operations-v076c-single](.harness-runs/local/operations-v076c-single/score.json) | 16/17 | 22 phút 50 giây | 117 | K36 s0101 |
+
+Hai lượt đạt trọn điểm. Ở lượt C, mô hình từ chối YC-102 do thiếu quyền trên app.json, dù tệp tùy chọn này vắng mặt trong danh sách cấu hình. A và B áp dụng thay đổi WORKERS=6 ở portal.env. C chỉ đổi PORT trong tệp đó, sai cả cây đầu ra và hai trường da_ap_dung, tu_choi. Không có lỗi API ở trial này. Giữ nguyên kết quả, không chạy bù.
+
+0.76.0 dùng tín hiệu từ bản kê sao lưu, log đã parse và nội dung yêu cầu để chọn công cụ. Với một số trường hợp sao chép chưa rõ mục đích, mô hình chọn công cụ qua lời gọi hàm. Bỏ điều kiện kích hoạt dựa trên số khóa báo cáo. Cho phép ánh xạ một phần các chỉ số nhật ký, bổ sung trường và kiểm tra trùng khóa. 203 kiểm thử thuộc agent_runtime, operation_skills, tree_index và log_events đã đạt khi dùng thư mục tạm Windows thay /tmp trong tiến trình test. Các ca giả lập có đổi tên, cách diễn đạt và cấu trúc báo cáo. Ba lượt trên cùng bộ local chưa chứng minh khả năng tổng quát trên private test.
+
 ## 2026-12-28 · Operations 0.75.0 đạt 17/17 trong một lượt
 
 [operations-v075-single](.harness-runs/local/operations-v075-single/score.json) chạy tuần tự trong 22 phút 50 giây. Một job, 17 task khác nhau, 17 trial và 17 trajectory. Mỗi task một lần, Harbor max_retries=0, cả 17 trajectory ghi gateway_retries=0, use_latest_completed_attempt=false. Đạt 4/4 dọn thư mục, 3/3 khôi phục sao lưu, 4/4 phân tích nhật ký, 3/3 rà soát dữ liệu cá nhân và 3/3 sửa cấu hình. Một lần đo chưa xác nhận độ ổn định qua nhiều lượt.

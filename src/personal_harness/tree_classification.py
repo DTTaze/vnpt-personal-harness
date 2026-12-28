@@ -4,7 +4,9 @@ import json
 
 
 def validate_direct_labels(plan):
-    required = ("root", "selected_key", "excluded_key", "path_key", "labels_key")
+    required = ("root", "selected_key", "path_key", "labels_key")
+    if not isinstance(plan.get("excluded_key"), str) or plan.get("path_key") == plan.get("labels_key"):
+        raise ValueError("Missing or conflicting classification fields")
     if plan.get("script") or not all(isinstance(plan.get(key), str) and plan[key].strip() for key in required):
         raise ValueError("Missing classification keys or unexpected script")
     labels = plan.get("visual_labels")
@@ -56,7 +58,7 @@ def classification_tool(folder, keys, *, joins=False, direct=False):
     fields = {
         "root": "Đường dẫn tuyệt đối của thư mục cần phân loại.",
         "selected_key": "Khóa danh sách đối tượng có nhãn trong báo cáo.",
-        "excluded_key": "Khóa danh sách đường dẫn tương đối còn lại.",
+        "excluded_key": "Khóa danh sách đường dẫn tương đối còn lại. Chuỗi rỗng nếu không yêu cầu.",
         "path_key": "Tên trường đường dẫn trong mỗi đối tượng.",
         "labels_key": "Tên trường danh sách nhãn trong mỗi đối tượng.",
         "script": (
@@ -89,11 +91,12 @@ def classification_tool(folder, keys, *, joins=False, direct=False):
         "duy nhất hoặc đường dẫn tương đối sang list nhãn. Dùng [] cho tệp loại. Ưu tiên hơn classify.",
         "additionalProperties": {"type": "array", "items": {"type": "string"}},
     }
+    props["extra_fields"] = {"type": "object", "description": "Các trường bổ sung theo đề, không lặp khóa đã tính."}
     return {"type": "function", "function": {
         "name": "classify_tree",
-        "description": f"Phân loại toàn bộ cây, tạo báo cáo hai nhóm {list(keys)}, tự sao chép tệp có nhãn "
+        "description": f"Phân loại toàn bộ cây, tạo báo cáo theo các khóa {list(keys)}, tự sao chép tệp có nhãn "
                        f"giữ nguyên đường dẫn tương đối vào {folder}, kiểm tra hash và trả phân loại để rà soát.",
-        "parameters": {"type": "object", "properties": props, "required": [key for key in props if key != "script"]},
+        "parameters": {"type": "object", "properties": props, "required": [key for key in props if key not in ("script", "extra_fields")]},
     }}
 
 
@@ -196,7 +199,15 @@ def classify_tree(plan, source_data):
         else:
             excluded.append(rel)
     plan['files'] = files
-    plan['report'] = {plan['selected_key']: selected, plan['excluded_key']: excluded}
+    if not isinstance(plan.get('extra_fields', {}), dict) or plan['path_key'] == plan['labels_key']:
+        raise ValueError('Invalid report fields')
+    report = dict(plan.get('extra_fields', {}))
+    for key, values in ((plan['selected_key'], selected), (plan['excluded_key'], excluded)):
+        if key:
+            if key in report:
+                raise ValueError('Duplicate report field')
+            report[key] = values
+    plan['report'] = report
     print(json.dumps({'unclassified': unclassified, 'unmatched_visual_files': sorted(set(visual)-used),
                       'resolved_paths': resolved, 'report': plan['report']},
                      ensure_ascii=False))

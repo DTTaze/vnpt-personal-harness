@@ -7,6 +7,42 @@ import re
 from .tree_classification import classification_complete
 
 
+def tree_intent(instruction):
+    """Hints for indexing. Do not use filenames, task identifiers or report key counts."""
+    text = " ".join(re.sub(r"/app/[^ `\n]+", "", instruction).casefold().split())
+    if re.search(r"\b(?:khôi phục|phục hồi|dựng lại|restore|reconstruct)\b", text):
+        return "restore_layers"
+    if re.search(r"\b(?:cập nhật|sửa|thay đổi|update|edit) (?:tệp |file )?(?:cấu hình|config(?:uration)?)\b", text):
+        return None
+    if re.search(r"\b(?:phiên bản|bản cũ|mới nhất|bản gần nhất|latest|newest|versions?)\b", text):
+        return "select_versions"
+    if re.search(r"\b(?:phân loại|gắn nhãn|gán nhãn|phân nhóm|đánh nhãn|classify|categorize|tag files)\b", text):
+        return "classify_tree"
+    if re.search(r"\b(?:sao chép|copy|chép sang|lưu (?:các )?bản)\b", text):
+        return "save_copies"
+    return None
+
+
+def tree_writer(hint, index, directories):
+    """Use parsed records and manifest relationships when available."""
+    if not directories:
+        logs = index.get("logs")
+        if logs and not logs.get("unparsed") and not index.get("partial") and not index.get("errors"):
+            return "summarize_logs"
+        return None
+    if len(directories) != 1:
+        return None
+    if index.get("archive_timeline") or (hint == "restore_layers" and index.get("archives")):
+        return "restore_layers"
+    if hint == "restore_layers":
+        return None
+    if hint == "save_copies" and index.get("duplicates") and index.get("dated_groups"):
+        return "choose_copy"
+    if not hint and not index.get("text_files") and (index.get("joins") or index.get("dated_groups")):
+        return "choose_copy"
+    return hint
+
+
 @dataclass(frozen=True)
 class Skill:
     prepare: str

@@ -1,11 +1,29 @@
 import json
 import unittest
 
-from personal_harness.operation_skills import VerifiedPlan, complete_plan, duplicate_field
+from personal_harness.operation_skills import VerifiedPlan, complete_plan, duplicate_field, tree_intent, tree_writer
 from personal_harness.version_selection import version_tool
 
 
 class OperationSkillTests(unittest.TestCase):
+    def test_renamed_sources_and_alternate_wording(self):
+        for text, expected in [
+            ("Gắn nhãn tài liệu trong `/app/latest/` theo quy chế.", "classify_tree"),
+            ("Classify files under `/app/archives/`.", "classify_tree"),
+            ("Giữ bản gần nhất đã ký theo từng nhóm.", "select_versions"),
+            ("Update configuration to the latest release.", None),
+        ]:
+            self.assertEqual(tree_writer(tree_intent(text), {}, ["dest"]), expected)
+
+    def test_structural_signals_and_ambiguous_inputs(self):
+        self.assertEqual(tree_writer(None, {"archive_timeline": {"meta": []}}, ["dest"]), "restore_layers")
+        self.assertEqual(tree_writer(None, {"joins": ["lookup"]}, ["dest"]), "choose_copy")
+        self.assertIsNone(tree_writer(None, {"joins": ["lookup"]}, ["a", "b"]))
+        logs = {"logs": {"services": {"db": 8}, "unparsed": {}}}
+        self.assertEqual(tree_writer(None, logs, []), "summarize_logs")
+        self.assertIsNone(tree_writer(None, dict(logs, partial=True), []))
+        self.assertIsNone(tree_writer(None, {"logs": {"unparsed": {"db.log": [1]}}}, []))
+
     def test_schema_for_duplicate_groups_is_unambiguous(self):
         keys = ("same", "keep")
         self.assertEqual(duplicate_field('Nhóm trùng {"same": [["a","b"]], "keep":[]}', keys), "same")

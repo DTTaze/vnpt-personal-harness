@@ -51,6 +51,24 @@ class TreeIndexTests(unittest.TestCase):
         self.assertTrue(classify(plan, data))
         self.assertEqual(plan["files"], [])
 
+    def test_nested_sources_and_variable_report_keys(self):
+        self.assertEqual(source_roots("`/app/review/renamed/` `/app/output/ignored/` `/app/n/../`"),
+                         ["/app/review/renamed"])
+        scope = {"Path": PurePosixPath, "json": json}
+        exec(CLASSIFY_PROGRAM, scope)
+        plan = dict(root="pool", selected_key="included", excluded_key="", path_key="file",
+                    labels_key="tags", visual_labels={"team/photo.png": ["A"]})
+        data = {"pool/team/photo.png": {}}
+        validate_direct_labels(plan)
+        scope["classify_tree"](plan, data)
+        self.assertEqual(plan["report"], {"included": [{"file": "team/photo.png", "tags": ["A"]}]})
+        plan.update(excluded_key="ignored", extra_fields={"batch": "sample"})
+        scope["classify_tree"](plan, data)
+        self.assertEqual(set(plan["report"]), {"included", "ignored", "batch"})
+        plan["extra_fields"] = {"included": []}
+        with self.assertRaises(ValueError):
+            scope["classify_tree"](plan, data)
+
     def test_config_review_covers_repeated_optional_targets_and_extra_json(self):
         docs = {"policy": "Đổi cổng trong api.env và api.json (nếu có). "
                           "Đổi số luồng trong api.env và api . json (nếu có)."}

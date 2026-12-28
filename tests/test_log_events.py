@@ -28,6 +28,19 @@ class LogTests(unittest.TestCase):
         self.scope = {"Path": Path}
         exec(LOG_PROGRAM, self.scope)
 
+    def test_projection_preserves_requested_keys_and_rejects_collisions(self):
+        data = {"renamed.log": {"text": "2024-02-04T00:30:00Z ERROR scheduler [J2] timeout"}}
+        self.scope["index_events"](data)
+        plan = dict(offset="+00:00", date="2024-02-04", levels=["ERROR"], ignore=[],
+                    aliases={}, changes=[], exempt={}, gap_hours=1, fields=["", "sum", "", "", ""],
+                    event_fields=list("abc"), gap_fields=list("abc"), extra_fields={"region": "test"})
+        keys = ["sum", "region"]
+        log_command("idx", "/app/output/summary.json", plan, keys)
+        self.assertEqual(self.scope["aggregate"](data, plan)[0], {"sum": 1, "region": "test"})
+        for invalid in ({"sum": 2}, {}, {"unknown": "x"}):
+            with self.assertRaises(ValueError):
+                log_command("idx", "/app/output/summary.json", dict(plan, extra_fields=invalid), keys)
+
     def test_mixed_formats_rollover_alias_handover_and_coverage(self):
         data = {"pool/a.log.1.gz": {"text": '\n'.join([
             '2024-01-01T23:30:00Z ERROR old [X1] incident',

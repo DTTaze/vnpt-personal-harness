@@ -68,7 +68,7 @@ from .tree_index import (check_config_changes, check_report_overlap, config_revi
                          copy_tool, prepare_tree, source_roots)
 from .version_selection import forbidden_statuses, version_tool
 from .tree_classification import classification_tool, incomplete_labels, supplement_labels, validate_direct_labels
-from .operation_skills import SKILLS, VerifiedPlan, complete_plan, duplicate_field
+from .operation_skills import SKILLS, VerifiedPlan, complete_plan, duplicate_field, tree_intent, tree_writer
 from .log_events import apply_maintenance, explicit_level, log_tool, log_command, maintenance_updates
 
 
@@ -1328,7 +1328,8 @@ class MinimalAgent(BaseAgent):
         if (not desktop and not app_write and not re.search(r"https?://", instruction, re.I)
                 and len(json_outputs) == len(expected_outputs) == 1):
             directories = output_directories(instruction)
-            tree_workflow = bool(directories or re.search(r"\.gz\b", task_text))
+            tree_workflow = bool(directories or re.search(r"\.(?:gz|log)\b", task_text)
+                                 or (source_roots(instruction) and re.search(r"\b(?:nhật ký|logs?)\b", task_text)))
             expected_outputs.extend(directories)
         workbook_reads = []
         if not desktop and not app_write and expected_outputs and all(
@@ -1916,6 +1917,8 @@ class MinimalAgent(BaseAgent):
                 plan_saved = False
                 protected_plan = None
                 version_groups = None
+                banned = []
+                writer_choices = set()
                 config_note = ""
                 config_source = None
                 last_config_diff = ""
@@ -1925,8 +1928,8 @@ class MinimalAgent(BaseAgent):
                 contact_sheets = {}
                 roots = source_roots(instruction) if tree_workflow else []
                 if roots:
-                    classification_request = (len(planned_keys) == 2 and "đường dẫn tương đối" in task_text
-                                              and "phân loại" in task_text and "sao chép" in task_text)
+                    hint = tree_intent(instruction)
+                    classification_request = hint == "classify_tree"
                     index = await prepare_tree(environment, roots, instruction=instruction, classify=classification_request)
                     evidence = index.pop("evidence", {})
                     add_step(trajectory, "system", "Lập chỉ mục cây nguồn trong container.",
@@ -1978,8 +1981,8 @@ class MinimalAgent(BaseAgent):
                         if index.get("errors"):
                             batch_tools.update(("read_document", "ocr_image", "read_table"))
                         available_tools = [t for t in available_tools if t["function"]["name"] in batch_tools]
-                        logs = index.get("logs")
-                        if logs and not logs["unparsed"] and not index.get("partial") and len(planned_keys) == 5 and not directories:
+                        route = tree_writer(hint, index, directories)
+                        if route == "summarize_logs":
                             copy_index = index["index"]
                             plan_writer = "summarize_logs"
                             maintenance = maintenance_updates(documents)
@@ -2022,12 +2025,11 @@ class MinimalAgent(BaseAgent):
                                 "kể cả các yêu cầu bổ sung độc lập. Khi có bảng nhiều dòng phải đọc cả những "
                                 "dòng được tích, đừng dừng ở đề xuất bị gạch. Soát giờ và phút cron đã ghi."
                             )
-                        layered_tar = ".tar.gz" in task_text and ".wh." in task_text
-                        copying = re.search(r"\b(sao chép|copy|lưu (?:các )?bản)\b", instruction, re.I)
-                        if len(directories) == 1 and (layered_tar or copying):
+                        layered_tar = route == "restore_layers"
+                        if len(directories) == 1 and route:
                             copy_index = index["index"]
-                            versioned = not layered_tar and re.search(r"phiên bản|bản cũ|mới nhất", instruction, re.I)
-                            classify = not layered_tar and not versioned and classification_request
+                            versioned = route == "select_versions"
+                            classify = route == "classify_tree"
                             if classify:
                                 direct_labels = bool(evidence and 0 < index.get("count", 0) <= 80
                                                      and not index.get("partial") and not index.get("errors"))
@@ -2048,7 +2050,20 @@ class MinimalAgent(BaseAgent):
                                                  manifest=bool(archive_manifest))
                             plan_writer = tool["function"]["name"]
                             available_tools.append(tool)
-                            if classify:
+                            if route == "choose_copy":
+                                banned = forbidden_statuses(documents)
+                                available_tools.extend([
+                                    version_tool(directories[0], planned_keys),
+                                    classification_tool(directories[0], planned_keys, joins=bool(index.get("joins"))),
+                                ])
+                                writer_choices = {plan_writer, "select_versions", "classify_tree"}
+                                plan_writer = None
+                                system_prompt += (
+                                    " Đối chiếu tài liệu trước khi chọn công cụ. Chọn phiên bản theo ngày dùng "
+                                    "select_versions, phân nhóm theo nhãn dùng classify_tree, sao chép theo "
+                                    "danh sách dùng save_copies. Nếu cấu trúc khác, dùng run_shell."
+                                )
+                            elif classify:
                                 messages[1]["content"] += (
                                     "\nNội dung tệp chữ và hàng tra cứu ứng viên theo từng đường dẫn. "
                                     "Với bảng ảnh đã nhận diện cột dấu: tick là dòng đánh dấu chọn, cross là "
@@ -4014,7 +4029,10 @@ class MinimalAgent(BaseAgent):
                             if not isinstance(arguments, dict):
                                 arguments = {}
                             result = update_desktop_progress(desktop_progress, arguments)
-                        elif copy_index and call.function.name == plan_writer:
+                        elif copy_index and (call.function.name == plan_writer or call.function.name in writer_choices):
+                            if writer_choices:
+                                plan_writer = call.function.name
+                                context.metadata["operation_skill"] = plan_writer
                             try:
                                 arguments = json.loads(call.function.arguments)
                                 if not isinstance(arguments, dict):
@@ -4063,6 +4081,8 @@ class MinimalAgent(BaseAgent):
                                 _, result = await run_tool(environment, writer_call, expected_outputs=expected_outputs,
                                                            json_requirements=json_requirements)
                                 plan_saved = bool(protected_plan) or result.get("ok", False)
+                                if plan_saved:
+                                    writer_choices.clear()
                                 if complete_plan(plan_writer, index, result):
                                     partial_labels = None
                                     saved = {k: v for k, v in arguments.items() if k != "revision_evidence"}

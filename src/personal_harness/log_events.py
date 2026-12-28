@@ -61,17 +61,21 @@ def log_tool(keys, level=None):
         "levels": {**strings, "description": "Mức độ log cần đếm theo chính sách, không phải tên dịch vụ."},
         "ignore": {**strings, "description": "Chuỗi con nguyên văn trong thông điệp phải loại khi đếm lỗi, giữ cả ngoặc."},
         "gap_hours": {"type": "integer", "minimum": 1, "description": "Số giờ trống liên tiếp tối thiểu."},
-        "fields": {**strings, "description": f"5 khóa theo thứ tự ngày, tổng, theo nhóm, sự cố, khoảng trống từ {list(keys)}."},
+        "fields": {**strings, "minItems": 5, "maxItems": 5,
+                   "description": f"Vị trí ngày, tổng, theo nhóm, sự cố, khoảng trống từ {list(keys)}. "
+                                  "Dùng chuỗi rỗng tại vị trí đề không yêu cầu."},
         "event_fields": {**strings, "description": "3 khóa của sự cố theo thứ tự dịch vụ, mã, thời điểm."},
         "gap_fields": {**strings, "description": "3 khóa theo thứ tự dịch vụ, giờ trống đầu, giờ trống cuối (tính cả hai)."},
     }
+    required = list(props)
+    props["extra_fields"] = {"type": "object", "description": "Chỉ các trường bổ sung được đề yêu cầu, có căn cứ."}
     if level:
         props["levels"].update(items={"type": "string", "enum": [level]}, minItems=1, maxItems=1)
     return {"type": "function", "function": {
         "name": "summarize_logs",
         "description": "Tổng hợp ngày từ toàn bộ log đã parse, mỗi bản ghi đúng mức tính một lần. "
                        "Mọi mức đều tính hoạt động. Tự ghi và kiểm JSON. Không cần script.",
-        "parameters": {"type": "object", "properties": props, "required": list(props)}}}
+        "parameters": {"type": "object", "properties": props, "required": required}}}
 
 
 LOG_PROGRAM = r'''
@@ -176,13 +180,25 @@ def aggregate(data, plan):
               for stamp, name, code in sorted(incidents, key=lambda event: event[0])]
     audit = {'excluded': excluded, 'hours_without_records': {
         name: sorted(set(range(24)) - hours) for name, hours in covered.items()}}
-    return dict(zip(plan['fields'], [day, len(events), counts, events, gaps], strict=True)), audit
+    report = dict(plan.get('extra_fields', {}))
+    for key, value in zip(plan['fields'], [day, len(events), counts, events, gaps], strict=True):
+        if key:
+            if key in report:
+                raise ValueError('Duplicate output field')
+            report[key] = value
+    return report, audit
 '''
 
 
 def log_command(index, report, plan, keys):
     path = PurePosixPath(report)
-    if PurePosixPath('/app/output') not in path.parents or '..' in path.parts or set(plan.get('fields', [])) != set(keys):
+    fields = plan.get('fields')
+    extra = plan.get('extra_fields', {})
+    if not isinstance(fields, list) or len(fields) != 5 or not all(isinstance(k, str) for k in fields) or not isinstance(extra, dict):
+        raise ValueError('Invalid field mapping')
+    names = [k for k in fields if k] + list(extra)
+    if (PurePosixPath('/app/output') not in path.parents or '..' in path.parts
+            or not any(fields) or len(names) != len(set(names)) or (keys and set(names) != set(keys))):
         raise ValueError('Invalid report')
     payload = shlex.quote(json.dumps([index, report, plan]))
     return "python3 -I -B - " + payload + " <<'PY'\n" + LOG_PROGRAM + r'''

@@ -8,6 +8,53 @@ Batch có 100 task khác nhau, mỗi task một trial và một trajectory. Sau 
 
 Tệp `batch_v066-1228a.zip` có dung lượng 19.293.546 byte. Đã kiểm tra 1.372 tệp theo manifest. SHA-256 của ZIP là `dc58be9beb0a94986919d8a589fcf4ce6dad2813422cf4d1661ada1f82c15e69`.
 
+## 2026-12-28 · K33–K37 · Kiểm tra phạm vi khôi phục và các thay đổi cấu hình
+
+Mỗi phiên bản dùng một job mới của nhóm operations, 17 task riêng biệt, mỗi task một trial, 24 lượt, V Pro bổ trợ, `--single-pass`, Harbor và gateway đều tắt retry. Cột so cấu hình đếm trajectory K36 có ghi kết quả đối chiếu với nguồn. Lỗi thực thi vẫn tính vào mẫu số 17. Không chọn lại kết quả từ job khác.
+
+| Bản | Đạt | Song song | So cấu hình | Ca chưa đạt |
+| --- | ---: | ---: | ---: | --- |
+| [0.68.0](.harness-runs/local/operations-v068-single/score.json) | 14/17 | 2 | 2/3 | K34 s0106, K36 s0100, K36 s0102 lỗi 429 |
+| [0.69.0](.harness-runs/local/operations-v069-single/score.json) | 14/17 | 1 | 3/3 | K33 s0100, K34 s0100, K36 s0102 |
+| [0.70.0](.harness-runs/local/operations-v070-single/score.json) | 13/17 | 1 | 3/3 | K34 cả ba ca, K37 s0102 |
+| [0.71.0](.harness-runs/local/operations-v071-single/score.json) | 15/17 | 1 | 3/3 | K33 s0102, K34 s0105 |
+| [0.72.0](.harness-runs/local/operations-v072-single/score.json) | 16/17 | 1 | 2/3 | K37 s0102 |
+| [0.73.0](.harness-runs/local/operations-v073-single/score.json) | 16/17 | 1 | 3/3 | K33 s0102 lỗi kết nối gateway ở yêu cầu đầu tiên |
+| [0.73.0 lượt 2](.harness-runs/local/operations-v073b-single/score.json) | 16/17 | 1 | 3/3 | K34 s0106 gặp HTTP 500 từ gateway ở yêu cầu đầu tiên |
+
+Trước lượt 2, V Swift và V Pro đều phản hồi yêu cầu kiểm tra kết nối. Job độc lập kéo dài 22 phút 35 giây, cùng mã nguồn 0.73.0 với lượt đầu. K33 s0102 đạt. Cả 16 task có điểm đều đạt, K34 s0106 thiếu điểm do lỗi máy chủ. Giữ nguyên kết quả từng lượt, chưa có lượt 17/17 trên bản này.
+
+- 0.68.0 loại thư mục đã bị từ chối trong báo cáo khỏi phạm vi khôi phục. Xác định thư mục nguồn theo các đường dẫn cấu hình, kể cả khi có thư mục tài liệu riêng. Trích điều kiện tồn tại từ quy định. K35 s0105 và K36 s0101 đều đạt. Ở K35 agent tự chọn đúng ngay từ đầu, kiểm thử riêng xác nhận bộ lọc xử lý danh sách mâu thuẫn.
+- 0.69.0 cảnh báo mất khóa như biến môi trường khi đổi cron, giữ tiền tố chữ trong mã miễn trừ. K36 s0102 ghi sai ngày trong tháng thay cho phút. K34 s0100 so ba chữ số với tiền tố hai chữ số. K33 s0100 loại cả tệp có dấu đã gạch.
+- 0.70.0 diễn giải lịch cron trong kết quả đối chiếu, kiểm tra một số điều kiện tiền tố bất khả thi trong script và hướng dẫn phân biệt dấu hết hiệu lực. K36 đạt 3/3. K34 s0100 và s0106 chuyển thừa tệp, s0105 bỏ sót tệp. K37 s0102 vẫn dùng lịch bảo trì đã hủy.
+- 0.71.0 áp dụng các điều chỉnh bảo trì ghi rõ hủy toàn bộ hoặc cộng một giờ. Cây nhỏ đã lập chỉ mục dùng nhãn trực tiếp và bảng tra theo ngày. K33 s0102 tạo phần mở rộng có hai dấu chấm. K34 s0105 mất nhãn ảnh khi bổ sung sáu tệp chưa phân loại.
+- 0.72.0 chuẩn hóa dấu chấm trước phần mở rộng và giữ nhãn cũ khi bổ sung các tệp còn thiếu trong cùng trial. K36 đạt 3/3, riêng s0101 không ghi nhận diff ở lượt kiểm tra, sau đó có thêm lệnh ghi. K37 s0102 điền tên dịch vụ vào trường mức lỗi. SHA-256 mã chạy `2da3aff6dd75a0faa29a6aa487a152a045628cd4f318871296c7c787dce0ec04`.
+
+### Kiểm chứng 0.73.0
+
+Khi quy định ghi rõ một mức log duy nhất cần đếm, công cụ giới hạn tham số theo mức đó. Đã kiểm tra với cả bốn tài liệu nhật ký và các trường hợp chính sách mơ hồ. Có 168 test harness và 39 test local_eval đạt.
+
+Job chạy 25 phút 03 giây. K33 đạt 3/4, K34 đạt 3/3, K35 đạt 3/3, K36 đạt 3/3 và K37 đạt 4/4. [Trajectory K33 s0102](.harness-runs/local/operations-v073-single/jobs/public/d3.don-thu-muc-chung.s0102__EWoM4G5/agent/trajectory.json) ghi nhận một yêu cầu, dừng với `gateway_error` do `openai.APIConnectionError`. Có 16 task được chấm, cả 16 đạt. Một task lỗi vẫn được giữ trong mẫu số. Kiểm tra 17 trajectory cho thấy tổng số retry gateway là 0. Cả ba trajectory K36 ghi nhận khác biệt giữa cấu hình đích và nguồn.
+
+SHA-256 mã chạy `c85ede61b79c04098a65c58d3846802eb5339e377bd8a7d2d7788026c1d80f70`. Lệnh đã dùng cho job này
+
+```powershell
+kit/.venv/Scripts/python.exe -B local_eval/track2 local run --group operations --single-pass -n 1 --ak max_turns=24 --ak specialist_model=vnptai-hackathon-2026/v-pro --ak gateway_retries=0 --name operations-v073-single
+```
+
+## 2026-12-28 · K33–K37 · 0.67.0 đạt 15/17 trong một lượt
+
+[Điểm local](.harness-runs/local/operations-v067-single/score.json) của một job mới trong 13 phút 30 giây. Có 17 task khác nhau, 17 trial, 17 trajectory, 0 retry Harbor và gateway, không gộp lịch sử. K33 đạt 4/4, K34 đạt 3/3, K35 đạt 2/3, K36 đạt 2/3 và K37 đạt 4/4. Snapshot SHA-256 `6a414134a7733b6a7d794876198aaa5d7a92ddb4320c9f67532c0c190c0fd692`. Đã qua 159 test harness và 39 test local_eval.
+
+```powershell
+kit/.venv/Scripts/python.exe -B local_eval/track2 local run --group operations --single-pass -n 2 --ak max_turns=24 --ak specialist_model=vnptai-hackathon-2026/v-pro --ak gateway_retries=0 --name operations-v067-single
+```
+
+Hướng dẫn mới phân biệt cấp thêm với thay thế quyền, yêu cầu đối chiếu tệp thực sự bị tác động và giới hạn thay đổi theo khóa. Bước tự so sánh dòng cấu hình chỉ chạy khi có một thư mục nguồn. Cả ba task K36 có hai thư mục nguồn nên bước này chưa chạy. So với 0.66.0, K35 s0100 và K36 s0102 chuyển sang đúng, K35 s0105 chuyển sang sai. Một lượt chưa đủ để kết luận về độ ổn định.
+
+- K35 s0105 ghi đúng thư mục bị từ chối trong JSON nhưng vẫn đưa thư mục đó vào danh sách khôi phục của `restore_layers`, tạo thừa hai tệp.
+- K36 s0101 từ chối thay đổi vì thiếu quyền trên `app.json` dù tệp tùy chọn này vắng mặt. Sai hai danh sách trong JSON và nội dung `portal.env`.
+
 ## 2026-12-27 · K33–K37 · Đo độc lập trong một job
 
 Mỗi dòng kết quả dưới đây chỉ lấy từ một job Harbor mới đủ 17 task. Mỗi task có một trial, giữ nguyên điểm lỗi. CLI `local_eval/track2 local run --single-pass` dùng callback của Track 2 để đặt `--max-retries 0` ở Harbor. Bản 0.60.0 chưa có cờ này, nhưng log xác nhận không có lần chạy lại. Cả nhóm dùng V Swift ban đầu, V Pro bổ trợ, có V Flash theo chính sách hiện hành, 24 lượt, 600 giây mỗi task. Giữ nguyên observer, rubric và manifest ground truth như phần 0.60.0 bên dưới. Không cộng điểm giữa các bản.

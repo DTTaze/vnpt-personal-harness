@@ -13,12 +13,89 @@ from unittest.mock import Mock, patch
 
 from personal_harness.tree_index import COPY_PROGRAM, INDEX_PROGRAM, READER_PROGRAM, copy_command, source_roots
 from personal_harness.version_selection import VERSION_PROGRAM
-from personal_harness.tree_classification import CLASSIFY_PROGRAM, classification_complete
-from personal_harness.tree_index import OVERLAP_PROGRAM, config_review, copy_tool
+from personal_harness.tree_classification import CLASSIFY_PROGRAM, classification_complete, classification_tool
+from personal_harness.tree_classification import incomplete_labels, supplement_labels
+from personal_harness.tree_index import CONFIG_DIFF_PROGRAM, OVERLAP_PROGRAM, config_review, config_root, copy_tool
 from personal_harness.table_marks import MARK_PROGRAM
 
 
 class TreeIndexTests(unittest.TestCase):
+    def test_partial_classification_keeps_previous_decisions(self):
+        result = {"ok": True, "stdout": '{"unclassified":["new"],"unmatched_visual_files":[]}'}
+        self.assertEqual(incomplete_labels(result), ["new"])
+        before = {"root": "/src", "visual_labels": {"scan": ["A"], "blank": []}}
+        updated = supplement_labels(before, {"visual_labels": {"new": ["B"]}})
+        self.assertEqual(updated["visual_labels"], {"scan": ["A"], "blank": [], "new": ["B"]})
+        self.assertNotIn("new", before["visual_labels"])
+        with self.assertRaises(ValueError):
+            supplement_labels(before, {"root": "/other", "visual_labels": {}})
+
+    def test_direct_label_mode_keeps_lookup_without_script(self):
+        params = classification_tool("dest", ["yes", "no"], joins=True, direct=True)["function"]["parameters"]
+        self.assertIn("visual_labels", params["required"])
+        self.assertIn("lookup", params["required"])
+        self.assertNotIn("script", params["properties"])
+        self.assertIn("script", classification_tool("dest", [])["function"]["parameters"]["properties"])
+
+    def test_prefix_width_check_respects_short_values(self):
+        scope = {}
+        exec(CLASSIFY_PROGRAM, scope)
+        check = scope["validate_prefixes"]
+        with self.assertRaisesRegex(ValueError, "prefix length"):
+            check("len(x) == 8 and x[:3] in ('AB', 'CD')")
+        check("len(x) == 2 and x[:3] in ('AB', 'CD')")
+        check("len(x) == 8 and x[:2] in ('AB', 'CD')")
+
+    def test_cron_review_distinguishes_day_of_month_from_minutes(self):
+        scope = {}
+        exec(CONFIG_DIFF_PROGRAM, scope)
+        summary = scope["cron_summary"]
+        self.assertIn("ngày=20", summary("0 6 20 * * run"))
+        self.assertEqual(summary("20 6 * * * run"), "6 giờ 20 phút, hằng ngày")
+        self.assertFalse(summary("# 20 6 * * * run"))
+
+    def test_config_source_ignores_document_root_and_rejects_ambiguity(self):
+        roots = ["/src/docs", "/src/settings"]
+        paths = ["/src/settings/main.ini"]
+        self.assertEqual(config_root(roots, paths, "/out/copy"), roots[1])
+        paths.append("/src/docs/sample.json")
+        self.assertEqual(config_root(roots, paths, "/out/settings/"), roots[1])
+        self.assertIsNone(config_root(roots, paths, "/out/copy"))
+        self.assertIsNone(config_root(roots, ["/src/settings2/main.ini"], "/out/settings"))
+
+    def test_optional_absent_file_scoped_to_specific_rule(self):
+        docs = {"rule": "Đồng bộ PORT trong api.env và server . json (nếu có tệp này)."}
+        index = {"text_files": ["/cfg/api.env"]}
+        self.assertIn("loại server.json", config_review(index, docs))
+        index["text_files"].append("/cfg/server.json")
+        self.assertNotIn("loại server.json", config_review(index, docs))
+
+    def test_config_diff_reports_only_changed_directives(self):
+        scope = {}
+        exec(CONFIG_DIFF_PROGRAM, scope)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            dest = root / "out"
+            dest.mkdir()
+            source = root / "server.conf"
+            source.write_text("listen 80;\nupstream private;\nlisten 81;\n")
+            (dest / source.name).write_text("listen 90;\nupstream private;\nlisten 81;\n")
+            paths = [str(source), str(root / "missing.ini")]
+            self.assertEqual(scope["changed_keys"](root, dest, paths),
+                             {"server.conf": ["listen"], "missing.ini": ["<thiếu>"]})
+            (root / "backup.jobs").write_text("TZ=UTC\n0 5 * * * backup\n")
+            (dest / "backup.jobs").write_text("30 5 * * * backup\n")
+            diff = scope["changed_keys"](root, dest, [str(root / "backup.jobs")])
+            self.assertIn("MẤT KHÓA TZ", diff["backup.jobs"])
+
+    def test_exemption_preserves_letter_prefix(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + INDEX_PROGRAM, scope)
+        data = {"docs/list_exempt.txt": {"text": "T1234567"}}
+        exemptions = scope["exemption_values"](data, list(data))
+        note = scope["number_evidence"]("T123.4567 A1234567 1234567", (), exemptions)
+        self.assertEqual(note.count("trùng bảng miễn trừ"), 1)
+
     def test_exact_exemption_match_ignores_number_format_and_respects_boundaries(self):
         scope = {"__name__": "reader"}
         exec(READER_PROGRAM + INDEX_PROGRAM, scope)
@@ -34,7 +111,7 @@ class TreeIndexTests(unittest.TestCase):
         index = {"text_files": ["/x/api.env"]}
         note = config_review(index, docs)
         self.assertIn("extra.json", note)
-        self.assertNotIn("api.env", note)
+        self.assertNotIn("api.env", note.split(". Xác minh")[0])
         self.assertFalse(config_review(dict(index, partial=True), docs))
         self.assertFalse(config_review({"text_files": ["a.ini"] * 80}, docs))
 
@@ -206,6 +283,9 @@ class TreeIndexTests(unittest.TestCase):
         scope["select_versions"](plan, data)
         self.assertEqual(plan["files"], [{"source": "pool/b.pdf", "target": "AC-5/form.pdf"}])
         self.assertEqual(plan["report"]["duplicates"], [["b.pdf", "copy.pdf"]])
+        plan["template"] = "{group}/v1.2.{category}.{ext}"
+        scope["select_versions"](plan, data)
+        self.assertEqual(plan["files"], [{"source": "pool/b.pdf", "target": "AC-5/v1.2.form.pdf"}])
         plan["omit"] = ["nonexistent.txt"]
         with self.assertRaisesRegex(ValueError, "Unknown exclusions"):
             scope["select_versions"](plan, data)
@@ -259,9 +339,11 @@ class TreeIndexTests(unittest.TestCase):
                 return str(path)
             base = layer("base.tar.gz", ["a/n/f", "a/n/g", "a/f", "b/h", "a/tmp.bak"])
             inc = layer("inc.tar.gz", ["a/n/.wh.f", "a/n/g"])
-            plan = dict(base=base, increments=[inc], directories=["a"], exclude_suffixes=[".bak"])
+            plan = dict(base=base, increments=[inc], directories=["a", "b"], exclude_suffixes=[".bak"],
+                        report={"denied": [{"folder": "b/"}], "approved": [{"folder": "a"}]})
             dest = root / "out"
             scope["restore_layers"](plan, index, dest)
+            self.assertFalse((dest / "b").exists())
             self.assertEqual((dest / "a/n/g").read_bytes(), b"inc.tar.gz")
             self.assertEqual((dest / "a/f").read_bytes(), b"base.tar.gz")
             self.assertEqual(len(list(p for p in dest.rglob("*") if p.is_file())), 2)

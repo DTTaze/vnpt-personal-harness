@@ -3,6 +3,27 @@
 import json
 
 
+def incomplete_labels(result):
+    if not result.get("ok") or not isinstance(result.get("stdout"), str):
+        return []
+    try:
+        audit = json.loads(result["stdout"].partition("\n")[0])
+    except ValueError:
+        return []
+    if not isinstance(audit, dict) or audit.get("unmatched_visual_files") != []:
+        return []
+    paths = audit.get("unclassified")
+    return paths if isinstance(paths, list) and all(isinstance(p, str) for p in paths) else []
+
+
+def supplement_labels(previous, proposed):
+    if not isinstance(proposed.get("visual_labels"), dict):
+        raise ValueError("Expected visual_labels")
+    if proposed.get("root", previous["root"]) != previous["root"]:
+        raise ValueError("Cannot change root during classification")
+    return {**previous, **proposed, "visual_labels": {**previous["visual_labels"], **proposed["visual_labels"]}}
+
+
 def classification_complete(index, result):
     """Only trust a successful copy with explicit coverage of the indexed files."""
     if index.get("partial") or index.get("errors") or not result.get("ok"):
@@ -18,7 +39,7 @@ def classification_complete(index, result):
             and bool(audit["report"]))
 
 
-def classification_tool(folder, keys, *, joins=False):
+def classification_tool(folder, keys, *, joins=False, direct=False):
     fields = {
         "root": "Đường dẫn tuyệt đối của thư mục cần phân loại.",
         "selected_key": "Khóa danh sách đối tượng có nhãn trong báo cáo.",
@@ -35,6 +56,8 @@ def classification_tool(folder, keys, *, joins=False):
             "Không cần tự duyệt cây, ghi báo cáo, copy, in dữ liệu hoặc đọc ảnh trong script."
         ),
     }
+    if direct:
+        del fields["script"]
     props = {k: {"type": "string", "description": v} for k, v in fields.items()}
     if joins:
         lookup = {
@@ -61,6 +84,34 @@ def classification_tool(folder, keys, *, joins=False):
 
 
 CLASSIFY_PROGRAM = r'''
+def validate_prefixes(script):
+    """Reject inconsistent constant prefix widths guarded by an exact length."""
+    import ast
+    for node in ast.walk(ast.parse(script)):
+        if not isinstance(node, ast.BoolOp) or not isinstance(node.op, ast.And):
+            continue
+        lengths = {}
+        for term in node.values:
+            if not isinstance(term, ast.Compare) or len(term.ops) != 1:
+                continue
+            left, right = term.left, term.comparators[0]
+            if (isinstance(term.ops[0], ast.Eq) and isinstance(left, ast.Call)
+                    and isinstance(left.func, ast.Name) and left.func.id == 'len'
+                    and len(left.args) == 1 and isinstance(left.args[0], ast.Name)
+                    and isinstance(right, ast.Constant) and type(right.value) is int):
+                lengths[left.args[0].id] = right.value
+            if (isinstance(term.ops[0], ast.In) and isinstance(left, ast.Subscript)
+                    and isinstance(left.value, ast.Name) and left.value.id in lengths
+                    and isinstance(left.slice, ast.Slice) and left.slice.lower is left.slice.step is None
+                    and isinstance(left.slice.upper, ast.Constant) and type(left.slice.upper.value) is int
+                    and isinstance(right, (ast.Tuple, ast.List, ast.Set)) and right.elts
+                    and all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in right.elts)):
+                width = min(lengths[left.value.id], left.slice.upper.value)
+                if width > 0 and all(len(e.value) != width for e in right.elts):
+                    raise ValueError(f'Line {term.lineno}: prefix length {width} cannot match any choice. '
+                                     'Check prefix width or use startswith(tuple_of_prefixes).')
+
+
 def interval_labels(joins, rule):
     from datetime import date
     labels = set()
@@ -91,7 +142,9 @@ def classify_tree(plan, source_data):
     rows = {str(Path(name).relative_to(root)): name for name in source_data if Path(name).is_relative_to(root)}
     counts = Counter(Path(rel).name for rel in rows)
     namespace = {'data': source_data}
-    exec(plan.get('script') or '', namespace)
+    script = plan.get('script') or ''
+    validate_prefixes(script)
+    exec(script, namespace)
     visual = plan['visual_labels']
     selected, excluded, files, used, unclassified = [], [], [], set(), []
     for rel, source in sorted(rows.items()):

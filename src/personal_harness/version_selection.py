@@ -14,9 +14,11 @@ def version_tool(folder, keys, group_field=None):
         "categories": {"type": "object", "description": "Ánh xạ cụm từ nguyên văn trong tài liệu sang mã loại đích."},
         "cutoffs": {"type": "object", "description": "Ánh xạ mã nhóm có ngày chốt sang YYYY-MM-DD, {} nếu không có."},
         "exclude_phrases": {"type": "array", "items": {"type": "string"},
-                            "description": "Các cụm từ đủ để loại bản không hợp lệ. Không loại theo từ đơn mơ hồ."},
+                            "description": "Chỉ cụm từ loại vô điều kiện. Không điền chữ trên con dấu có thể "
+                                           "bị gạch hoặc có ô chọn, vì OCR vẫn đọc được dấu hết hiệu lực."},
         "omit": {"type": "array", "items": {"type": "string"}, "uniqueItems": True,
                  "description": "Mặc định []. Chỉ liệt kê ngoại lệ có bằng chứng trực tiếp khác quy tắc chữ. "
+                 "Với dấu, chỉ thêm khi chính dòng đó được chọn và không bị gạch. "
                  "Không liệt kê bản cũ hoặc trùng vì công cụ tự chọn phiên bản, không đoán tên tệp."},
         "report": {"type": "object", "description": f"Báo cáo theo khóa {list(keys)}, công cụ điền duplicates_key."},
     })
@@ -56,6 +58,8 @@ def similarity(label, text):
 
 def select_versions(plan, source_data):
     root = Path(plan['root'])
+    # Path.suffix already includes the separator. Leave literal dots elsewhere intact.
+    template = plan['template'].replace('.{ext}', '{ext}')
     pattern = re.compile(plan['group_regex'], re.I)
     groups, hashes, skipped = {}, {}, []
     omit = {str(Path(name)) for name in plan['omit']}
@@ -91,7 +95,7 @@ def select_versions(plan, source_data):
         cutoff = plan['cutoffs'].get(group)
         if cutoff and date.fromisoformat(stamp) > date.fromisoformat(cutoff):
             continue
-        target = plan['template'].format(group=group, category=category, ext=path.suffix, name=path.name)
+        target = template.format(group=group, category=category, ext=path.suffix, name=path.name)
         key = (group, category)
         if key not in groups or stamp > groups[key][0]:
             groups[key] = (stamp, name, target)

@@ -1,10 +1,29 @@
 import unittest
 from pathlib import Path
 
-from personal_harness.log_events import LOG_PROGRAM, log_command
+from personal_harness.log_events import (LOG_PROGRAM, apply_maintenance, explicit_level, log_command,
+                                         log_tool, maintenance_updates)
 
 
 class LogTests(unittest.TestCase):
+    def test_single_explicit_level_excludes_examples_and_ambiguous_rules(self):
+        policy = "Chỉ đếm bản ghi có mức độ chính là WARN (không tính INFO)."
+        self.assertEqual(explicit_level({"rules": policy}), "WARN")
+        self.assertIsNone(explicit_level({"rules": "Chỉ tính bản ghi có mức ERROR hoặc WARN."}))
+        self.assertIsNone(explicit_level({"a": policy, "b": "Chỉ tính bản ghi có mức INFO."}))
+        schema = log_tool([], "WARN")["function"]["parameters"]["properties"]["levels"]
+        self.assertEqual(schema["items"]["enum"], ["WARN"])
+
+    def test_explicit_amendments_preserve_unrelated_hours(self):
+        text = ("Hủy bảo trì dịch vụ mail: Toàn bộ khung giờ bảo trì trong lịch\nđối với mail bị hủy.\n"
+                "Gia hạn bảo trì dịch vụ jobs: dịch vụ\njobs được gia hạn bảo trì thêm khung giờ 08:00.\n"
+                "Hủy bảo trì dịch vụ queue: Một phần khung giờ bảo trì đối với queue bị hủy.")
+        plan = {"exempt": {"mail": [7], "jobs": [6], "queue": [3]}}
+        updates = maintenance_updates({"policy": text})
+        apply_maintenance(plan, updates)
+        apply_maintenance(plan, updates)
+        self.assertEqual(plan["exempt"], {"mail": [], "jobs": [6, 8], "queue": [3]})
+
     def setUp(self):
         self.scope = {"Path": Path}
         exec(LOG_PROGRAM, self.scope)

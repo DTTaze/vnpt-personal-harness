@@ -17,16 +17,23 @@ SKILLS = {
     "select_versions": Skill(
         "Tách nhóm trùng byte, ngoại lệ chỉ giữ ở nguồn và bản được chọn. So ngày đúng nhãn "
         "với mốc từng nhóm trước khi chọn bản mới nhất. Không dùng ngày tạo thay ngày duyệt.",
+        "Đối chiếu từng mục omit với ảnh. Nếu dấu bị gạch hoặc dòng khác được chọn, bỏ đường dẫn "
+        "khỏi cả omit và danh sách giữ lại, bỏ cụm từ loại dựa trên dấu đó rồi gọi lại select_versions. "
         "Kiểm ngày chọn, mốc chốt, dấu còn hiệu lực và ngoại lệ. Không thay bản đã chọn bằng "
         "tệp sau mốc hoặc dùng ngày đầu tiên tìm thấy."),
     "classify_tree": Skill(
         "Với từng nhãn phải có ít nhất một giá trị còn hiệu lực. So nguyên giá trị đã chuẩn hóa "
         "với bảng loại trừ, kiểm dòng bị gạch và tên trường. Không suy nhãn từ riêng tiền tố.",
         "Đủ đường dẫn chưa chứng minh đúng nhãn. Kiểm riêng từng nhãn trong tệp nhiều nhãn, "
-        "so lại ảnh, ngày tra cứu và danh sách miễn trừ. Không chép giá trị nhạy cảm vào báo cáo."),
+        "ưu tiên tệp nhiều nhãn có ảnh. Không gán nhãn điện thoại chỉ vì có chuỗi số trong mã dài hơn, "
+        "mã số thuế hoặc dòng đã hủy. So lại ngày tra cứu và danh sách miễn trừ. "
+        "Không chép giá trị nhạy cảm vào báo cáo."),
     "restore_layers": Skill(
-        "Tách hiệu lực của bản cha và bản con. Chỉ nối một chuỗi hợp lệ.",
-        "Kiểm ngày, bản bị chặn, phạm vi thư mục và danh sách sai checksum."),
+        "Tách hiệu lực của bản cha và bản con. Chỉ nối một chuỗi hợp lệ. "
+        "Tại mốc yêu cầu, bắt đầu từ quyền gốc, áp dụng phụ lục theo thứ tự hiệu lực. "
+        "Cấp thêm là phép hợp, thu hồi chỉ loại phạm vi được nêu. Chỉ thay toàn bộ khi có lệnh thay thế. "
+        "Đối chiếu từng thư mục được yêu cầu với tập quyền cuối trước khi ghi.",
+        "Kiểm ngày, bản bị chặn, danh sách sai checksum và quyền gốc còn hiệu lực sau cấp bổ sung."),
     "summarize_logs": Skill(
         "So ánh xạ theo giờ địa phương với lịch bàn giao, gia hạn và hủy.",
         "Kiểm bí danh và lịch miễn trừ. Giờ trống thô trong audit chưa trừ miễn trừ."),

@@ -64,11 +64,12 @@ from .web_promotions import (
 from .web_refunds import REFUND_PROMPT, REFUND_TOOL, refund_policy, refund_scope, run_refunds
 from .web_warranties import WARRANTY_PROMPT, WARRANTY_TOOL, run_warranties, warranty_scope
 from .web_tenders import TENDER_PROMPT, TENDER_TOOL, prepare_tender, run_tenders, tender_scope
-from .tree_index import check_report_overlap, config_review, copy_command, copy_tool, prepare_tree, source_roots
+from .tree_index import (check_config_changes, check_report_overlap, config_review, config_root, copy_command,
+                         copy_tool, prepare_tree, source_roots)
 from .version_selection import version_tool
-from .tree_classification import classification_tool
+from .tree_classification import classification_tool, incomplete_labels, supplement_labels
 from .operation_skills import SKILLS, VerifiedPlan, complete_plan, duplicate_field
-from .log_events import log_tool, log_command
+from .log_events import apply_maintenance, explicit_level, log_tool, log_command, maintenance_updates
 
 
 MAX_TURNS = 16
@@ -1916,6 +1917,10 @@ class MinimalAgent(BaseAgent):
                 protected_plan = None
                 version_groups = None
                 config_note = ""
+                config_source = None
+                direct_labels = False
+                partial_labels = None
+                maintenance = {}
                 contact_sheets = {}
                 roots = source_roots(instruction) if tree_workflow else []
                 if roots:
@@ -1976,7 +1981,12 @@ class MinimalAgent(BaseAgent):
                         if logs and not logs["unparsed"] and not index.get("partial") and len(planned_keys) == 5 and not directories:
                             copy_index = index["index"]
                             plan_writer = "summarize_logs"
-                            available_tools.append(log_tool(planned_keys))
+                            maintenance = maintenance_updates(documents)
+                            if maintenance:
+                                system_prompt += (" Phụ lục bảo trì đã nhận diện (null hủy toàn bộ, danh sách "
+                                                  "là giờ cộng thêm vào lịch gốc): " + json.dumps(maintenance))
+                            log_level = explicit_level(documents)
+                            available_tools.append(log_tool(planned_keys, log_level))
                             system_prompt += (
                                 " Các tệp log đã được parse cả bản nén. Dùng summarize_logs ngay sau khi đọc ảnh. "
                                 "Đọc bảng gốc và phụ lục, chỉ dùng dòng được duyệt. Phân biệt ánh xạ đầu ngày "
@@ -1995,7 +2005,14 @@ class MinimalAgent(BaseAgent):
                                 "khớp bản chép, kiểm lại ảnh trước khi từ chối vì có thể chép nhầm tên."
                             )
                         if index.get("text_files") and directories and not copy_index:
-                            config_note = config_review(index, documents)
+                            if len(directories) == 1:
+                                config_source = config_root(roots, index["text_files"], directories[0])
+                            config_index = index
+                            if config_source:
+                                config_index = dict(index, text_files=[
+                                    p for p in index["text_files"] if p.startswith(config_source + "/")
+                                ], partial=index.get("partial") or len(index["text_files"]) >= 80)
+                            config_note = config_review(config_index, documents)
                             system_prompt += config_note
                             system_prompt += (
                                 " Xác nhận danh sách tệp hiện có bằng text_files và ls -a. Nếu đồng bộ chỉ khi "
@@ -2011,7 +2028,10 @@ class MinimalAgent(BaseAgent):
                             versioned = not layered_tar and re.search(r"phiên bản|bản cũ|mới nhất", instruction, re.I)
                             classify = not layered_tar and not versioned and classification_request
                             if classify:
-                                tool = classification_tool(directories[0], planned_keys, joins=bool(index.get("joins")))
+                                direct_labels = bool(evidence and 0 < index.get("count", 0) <= 80
+                                                     and not index.get("partial") and not index.get("errors"))
+                                tool = classification_tool(directories[0], planned_keys, joins=bool(index.get("joins")),
+                                                           direct=direct_labels)
                             elif versioned:
                                 version_groups = duplicate_field(instruction, planned_keys)
                                 tool = version_tool(directories[0], planned_keys, version_groups)
@@ -2034,7 +2054,8 @@ class MinimalAgent(BaseAgent):
                                 )
                                 system_prompt += (
                                     " Dùng classify_tree ngay để gán visual_labels cho mọi đường dẫn từ ảnh ghép "
-                                    "và bảng chữ, cả [] khi loại. Có thể bỏ script. Chú ý từng hàng, nhãn, "
+                                    "và bảng chữ, cả [] khi loại. Gán cả tệp TXT, DOCX, XLSX và CSV không có "
+                                    "joins. Với bảng có joins, công cụ tự tính từ lookup. Chú ý từng hàng, nhãn, "
                                     "dấu gạch, dấu chọn và ngoại lệ. Kiểm tra lại unclassified và ảnh còn lại."
                                     " Chú thích digits ghi độ dài toàn bộ sau chuẩn hóa. Nhãn có dấu ? là "
                                     "ứng viên đúng độ dài và tiền tố, vẫn cần kiểm ngoại lệ. Kiểm "
@@ -2837,6 +2858,11 @@ class MinimalAgent(BaseAgent):
                             "Ghi ngay phần đã xác minh vào đích, in số lượng theo định dạng và danh sách "
                             "chưa xử lý để bổ sung. Dành lượt xem ảnh cho dấu và dòng không đọc chắc."
                         )
+                    if partial_labels:
+                        request_tools = [t for t in request_tools if t["function"]["name"] not in
+                                         ("run_shell", "write_outputs")]
+                        reminders.append("Bổ sung visual_labels cho các tệp chưa xét bằng classify_tree. "
+                                         "Nhãn trước được giữ tự động, dùng [] cho tệp đã xét cần loại.")
                     if protected_plan:
                         request_tools = protected_plan.tools(request_tools)
                         reminders.append(
@@ -2853,6 +2879,12 @@ class MinimalAgent(BaseAgent):
                     if tree_workflow and general_review:
                         if config_note:
                             reminders.append(config_note)
+                            if config_source and seconds_left > 45:
+                                diff = await check_config_changes(environment, config_source, directories[0],
+                                                                  index["text_files"])
+                                if diff:
+                                    reminders.append(diff)
+                                    add_step(trajectory, "system", diff)
                         reminders.append(
                             "Kiểm tra độc lập trên đĩa: so tập đường dẫn thực với kế hoạch theo cả hai chiều, "
                             "đối soát số liệu trong JSON với từng nguồn và kiểm tra các ngoại lệ theo phụ lục."
@@ -3739,6 +3771,8 @@ class MinimalAgent(BaseAgent):
                             except (ValueError, TypeError):
                                 proposed = None
                             rejection = protected_plan.rejection(call.function.name, proposed)
+                        if partial_labels and call.function.name in ("run_shell", "write_outputs"):
+                            rejection = "Bổ sung qua classify_tree để giữ nhãn đã có."
                         if not rejection and call.function.name in {"build_json", "build_reconciliation_report", "run_shell", "write_outputs",
                                                   "update_web_state", plan_writer}:
                             output_check_current = False
@@ -3984,14 +4018,23 @@ class MinimalAgent(BaseAgent):
                                     ):
                                         raise ValueError("Expected a JSON object")
                                 if plan_writer == "summarize_logs":
+                                    if log_level:
+                                        arguments["levels"] = [log_level]
+                                    apply_maintenance(arguments, maintenance)
                                     command = log_command(copy_index, json_outputs[0], arguments, planned_keys)
                                 else:
+                                    if direct_labels and arguments.get("script"):
+                                        raise ValueError("Use visual_labels for the indexed files")
+                                    if partial_labels:
+                                        arguments = supplement_labels(partial_labels, arguments)
                                     command = copy_command(copy_index, directories[0], json_outputs[0], arguments,
                                                            planned_keys, operation=plan_writer, manifest=archive_manifest,
                                                            protected=bool(protected_plan))
                             except (ValueError, TypeError):
                                 arguments = {}
                                 result = {"ok": False, "error": "invalid_copy_plan"}
+                                if direct_labels:
+                                    result["message"] = "Dùng visual_labels cho từng tệp ngoài lookup, bỏ script."
                                 if version_groups:
                                     result["message"] = (
                                         f"report phải là đối tượng theo mẫu {dict.fromkeys(planned_keys, [])}. "
@@ -4003,13 +4046,17 @@ class MinimalAgent(BaseAgent):
                                                            json_requirements=json_requirements)
                                 plan_saved = bool(protected_plan) or result.get("ok", False)
                                 if complete_plan(plan_writer, index, result):
+                                    partial_labels = None
                                     saved = {k: v for k, v in arguments.items() if k != "revision_evidence"}
                                     protected_plan = VerifiedPlan(plan_writer, saved)
                                     result["verified_plan"] = plan_writer
                                 elif plan_writer == "classify_tree" and result.get("ok"):
+                                    missing = incomplete_labels(result)
+                                    partial_labels = arguments if direct_labels and missing else None
                                     pending_reminder = (
                                         "Chưa xác nhận đủ tệp. Kiểm tra unclassified, unmatched_visual_files "
                                         "và phần chỉ mục còn thiếu. Phân biệt tệp chưa xét với tệp loại có chủ ý."
+                                        + (" Còn thiếu: " + ", ".join(missing) if missing else "")
                                     )
                         elif call.function.name in excluded_tools:
                             arguments = {}

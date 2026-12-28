@@ -17,22 +17,111 @@ def source_roots(instruction):
     return sorted({root for root in roots if root not in ("/app/output", "/app/.", "/app/..")})
 
 
+def config_root(roots, paths, folder):
+    candidates = [r for r in roots if any(p.startswith(r.rstrip("/") + "/") for p in paths)]
+    if len(candidates) == 1:
+        return candidates[0]
+    matches = [r for r in candidates if r.rstrip("/").split("/")[-1] == folder.rstrip("/").split("/")[-1]]
+    return matches[0] if len(matches) == 1 else None
+
+
 def config_review(index, documents):
     paths = index.get("text_files", [])
-    if not paths or index.get("partial") or len(paths) >= 80:
+    if not paths or index.get("partial") or index.get("errors") or len(paths) >= 80:
         return ""
     # OCR often inserts spaces around a dot. Treat these as candidates only.
     refs = {f"{stem}.{suffix}" for text in documents.values()
             for stem, suffix in re.findall(r"(?<![\w.-])([\w-]+)\s*\.\s*(env|ini|service|jobs|json|conf)\b", text)}
     present = {path.rsplit("/", 1)[-1] for path in paths}
     missing = sorted(refs - present)
-    if not missing:
-        return ""
-    return (
+    scope = (
         " Tên đọc từ tài liệu nhưng không thấy trong danh sách cấu hình: " + ", ".join(missing[:20])
         + ". Xác minh lại tên OCR và đường dẫn. Với điều khoản 'nếu có', lọc theo tệp thực sự tồn tại "
           "trước khi xét quyền. Không từ chối chỉ vì thiếu quyền trên tệp tùy chọn vắng mặt."
+    ) if missing else ""
+    for name in missing[:20]:
+        pattern = re.escape(name).replace(r"\.", r"\s*\.\s*")
+        for text in documents.values():
+            match = re.search(r"(?<![\w.-])" + pattern + r"\s*\(?\s*nếu\s+(?:có|tồn tại)\b", text, re.I)
+            if match:
+                context = " ".join(text[max(0, match.start()-140):match.end()].split())
+                scope += (f" Quy định có điều kiện «…{context}…». Sau khi xác nhận {name} vắng mặt, "
+                          f"loại {name} khỏi tập tệp cần quyền cho quy định này. "
+                          "Vẫn áp dụng trên các tệp còn lại nếu đủ quyền và các điều kiện khác.")
+                break
+    return scope + (
+        " Với mỗi phiếu bị từ chối vì quyền, nêu tệp thực tế nào bắt buộc sửa và thiếu quyền. "
+        "Nếu chỉ thiếu quyền trên tệp tùy chọn không có thì xét lại phiếu. "
+        "Chỉ thay giá trị trong đúng chỉ thị hoặc khóa, neo regex theo tên khóa. "
+        "Cổng lắng nghe và cổng đích chuyển tiếp là hai chỉ thị độc lập. "
+        "Đổi lịch cron bằng cách sửa ngay trên dòng lệnh gốc, chỉ thay trường thời gian được yêu cầu. "
+        "Giữ nguyên biến môi trường, chú thích, lệnh và các dòng khác, không tạo lại cả tệp từ lịch mới."
     )
+
+
+CONFIG_DIFF_PROGRAM = r'''
+import json, re, sys
+from pathlib import Path
+from collections import defaultdict
+
+def directives(path):
+    rows = defaultdict(list)
+    section = ''
+    for line in path.read_text(encoding='utf-8').splitlines():
+        if line.strip().startswith('['):
+            section = line.strip()[:50]
+        key = re.match(r'\s*([\w.-]+)(?=\s|=|$)', line)
+        rows[section + (key[1][:50] if key else '?')].append(line)
+    return rows
+
+def cron_summary(line):
+    parts = line.split(maxsplit=5)
+    if len(parts) != 6 or not all(re.fullmatch(r'[0-9*/,\-]+', f) for f in parts[:5]):
+        return ''
+    minute, hour, day, month, weekday = parts[:5]
+    frequency = ('hằng ngày' if day == month == weekday == '*' else
+                 f'ngày={day} tháng={month} thứ={weekday}, kiểm tra phạm vi lịch')
+    return f'{hour} giờ {minute} phút, {frequency}'
+
+
+def changed_keys(root, folder, paths):
+    changes = {}
+    for name in paths:
+        source = Path(name)
+        if not source.is_relative_to(root) or '..' in source.parts or source.suffix == '.json':
+            continue
+        rel = source.relative_to(root)
+        dest = Path(folder) / rel
+        if not dest.is_file():
+            changes[str(rel)] = ['<thiếu>']
+            continue
+        if any(p.resolve() != p or p.stat().st_size > 131072 for p in (source, dest)):
+            continue
+        before, after = directives(source), directives(dest)
+        keys = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+        removed = sorted(k for k in before.keys() - after.keys() if re.match(r'^[A-Za-z_]', k))
+        if keys:
+            schedules = [info for k in keys for line in after.get(k, []) if (info := cron_summary(line))]
+            changes[str(rel)] = ['MẤT KHÓA ' + k for k in removed] + schedules[:5] + keys[:20]
+    return changes
+'''
+
+
+async def check_config_changes(environment, root, folder, paths):
+    args = shlex.quote(json.dumps([root, folder, paths]))
+    command = "python3 -I -B - " + args + " <<'PY'\n" + CONFIG_DIFF_PROGRAM
+    command += "\nprint(json.dumps(changed_keys(*json.loads(sys.argv[1]))))\nPY"
+    try:
+        async with asyncio.timeout(5):
+            reply = await exec_in_container(environment, command, 4)
+        if reply.return_code == 0 and (changes := json.loads(reply.stdout)):
+            return ("Các dòng cấu hình thay đổi so với nguồn, nhóm theo từ đầu dòng (bỏ qua JSON): "
+                    + json.dumps(changes, ensure_ascii=False)[:1600]
+                    + ". Nếu MẤT KHÓA mà không có yêu cầu xóa, khôi phục dòng gốc ngay. "
+                      "Đối chiếu từng khóa với phiếu hợp lệ. Hoàn tác riêng dòng bị sửa ngoài phạm vi.")
+    except (ValueError, RuntimeError, OSError):
+        pass
+    return ""
 
 
 OVERLAP_PROGRAM = r'''
@@ -181,12 +270,32 @@ def resolve_layers(plan, manifest):
     print(json.dumps(dict(chain=chain, report=plan['report'], directories=plan['directories']), ensure_ascii=False))
 
 
+def permitted_directories(plan):
+    allowed = set(plan['directories'])
+    denied = set()
+    for key, rows in plan.get('report', {}).items():
+        if key.casefold() not in {'tu_choi', 'từ_chối', 'denied', 'rejected', 'excluded_directories'}:
+            continue
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if isinstance(row, str):
+                denied.add(row.rstrip('/'))
+            elif isinstance(row, dict):
+                for field in ('thu_muc', 'directory', 'folder', 'path'):
+                    if isinstance(row.get(field), str):
+                        denied.add(row[field].rstrip('/'))
+    if denied & allowed:
+        print(json.dumps({'excluded_by_report': sorted(denied & allowed)}))
+    return allowed - denied
+
+
 def restore_layers(plan, source_data, new):
     base = plan['base']
     layers = [base, *plan['increments']]
     if len(layers) != len(set(layers)):
         raise ValueError('Repeated archive')
-    allowed = set(plan['directories'])
+    allowed = permitted_directories(plan)
     skip = tuple(plan['exclude_suffixes'])
     hashes = {}
     for name in layers:
@@ -650,7 +759,7 @@ def exemption_values(data, named):
             path.stem, re.I
         ):
             continue
-        for token in re.findall(r'(?<!\w)\+?\d(?:[ .-]?\d){6,17}(?!\w)', row.get('text', '')):
+        for token in re.findall(r'(?<!\w)(?:[A-Za-z]|\+)?\d(?:[ .-]?\d){6,17}(?!\w)', row.get('text', '')):
             values.add(re.sub(r'[ .-]', '', token))
     return values
 
@@ -659,12 +768,12 @@ def number_evidence(text, ranges=(), exemptions=()):
     def expand(match):
         digits = re.sub(r'\D', '', match.group())
         hits = [f'{label}? {lo}<={digits[:len(lo)]}<={hi}' for label,size,lo,hi in ranges
-                if len(digits) == size and lo <= digits[:len(lo)] <= hi]
+                  if not match.group()[0].isalpha() and len(digits) == size and lo <= digits[:len(lo)] <= hi]
         if re.sub(r'[ .-]', '', match.group()) in exemptions:
             hits.append('trùng bảng miễn trừ')
         note = ', ' + ', '.join(hits) if hits else ''
         return match.group() + ' [' + str(len(digits)) + ' digits: ' + digits + note + ']'
-    return re.sub(r'(?<!\w)\+?\d(?:[ .-]?\d){6,17}(?!\w)', expand, text)
+    return re.sub(r'(?<!\w)(?:[A-Za-z]|\+)?\d(?:[ .-]?\d){6,17}(?!\w)', expand, text)
 
 
 def compact_numbers(text):

@@ -1,11 +1,52 @@
 """Mixed-format log parsing and model-configured daily aggregation, executed in the task."""
 
 import json
+import re
 import shlex
 from pathlib import PurePosixPath
 
 
-def log_tool(keys):
+def maintenance_updates(documents):
+    """Only take explicit whole-window cancellations and single-hour extensions."""
+    cancel, extend = set(), {}
+    for text in documents.values():
+        for match in re.finditer(
+            r"(?im)^\s*Hủy bảo trì dịch vụ ([\w.-]+):\s*Toàn bộ khung giờ bảo trì\b"
+            r"[^.;]{0,120}?\bđối với \1 bị hủy\b", text
+        ):
+            cancel.add(match[1])
+        for match in re.finditer(
+            r"(?im)^\s*Gia hạn bảo trì dịch vụ ([\w.-]+):[^.;]{0,120}?\b\1 được gia hạn bảo trì "
+            r"thêm khung giờ ([01]?\d|2[0-3]):00(?=\s*[(.;]|\s*$)", text
+        ):
+            extend.setdefault(match[1], set()).add(int(match[2]))
+    return {name: None if name in cancel else sorted(extend[name])
+            for name in sorted(cancel ^ extend.keys())}
+
+
+def apply_maintenance(plan, updates):
+    hours = plan.get("exempt")
+    if not isinstance(hours, dict):
+        return
+    for name, added in updates.items():
+        if added is None:
+            hours[name] = []
+        elif isinstance(hours.get(name, []), list):
+            hours[name] = sorted(set(map(int, hours.get(name, []))) | set(added))
+
+
+def explicit_level(documents):
+    """Use only an unambiguous exclusive severity, never sample log lines."""
+    pattern = re.compile(
+        r"(?i:\bchỉ\s+(?:tính|đếm)\s+(?:các\s+)?(?:bản ghi|dòng log)\s+có\s+"
+        r"mức(?: độ)?(?: chính)?\s+(?:là\s+)?)`?([A-Z][A-Z0-9_]{1,20})`?"
+        r"(?=\s*(?:[.;]|\(không tính\b|$))"
+    )
+    levels = {m[1] for text in documents.values() for m in pattern.finditer(" ".join(text.split()))}
+    return levels.pop() if len(levels) == 1 else None
+
+
+def log_tool(keys, level=None):
     strings = {"type": "array", "items": {"type": "string"}}
     props = {
         "date": {"type": "string", "description": "Ngày báo cáo YYYY-MM-DD theo giờ đích."},
@@ -17,13 +58,15 @@ def log_tool(keys):
             "description": "Chỉ bàn giao đã duyệt trong ngày, from_time là HH:MM:SS ở giờ đích. Không có dùng []."},
         "exempt": {"type": "object", "description": "Tên chuẩn → list giờ nguyên 0..23 sau mọi gia hạn và hủy. "
                    "Các giờ này miễn cả lỗi và khoảng trống."},
-        "levels": {**strings, "description": "Mức chính cần đếm chính xác."},
+        "levels": {**strings, "description": "Mức độ log cần đếm theo chính sách, không phải tên dịch vụ."},
         "ignore": {**strings, "description": "Chuỗi con nguyên văn trong thông điệp phải loại khi đếm lỗi, giữ cả ngoặc."},
         "gap_hours": {"type": "integer", "minimum": 1, "description": "Số giờ trống liên tiếp tối thiểu."},
         "fields": {**strings, "description": f"5 khóa theo thứ tự ngày, tổng, theo nhóm, sự cố, khoảng trống từ {list(keys)}."},
         "event_fields": {**strings, "description": "3 khóa của sự cố theo thứ tự dịch vụ, mã, thời điểm."},
         "gap_fields": {**strings, "description": "3 khóa theo thứ tự dịch vụ, giờ trống đầu, giờ trống cuối (tính cả hai)."},
     }
+    if level:
+        props["levels"].update(items={"type": "string", "enum": [level]}, minItems=1, maxItems=1)
     return {"type": "function", "function": {
         "name": "summarize_logs",
         "description": "Tổng hợp ngày từ toàn bộ log đã parse, mỗi bản ghi đúng mức tính một lần. "

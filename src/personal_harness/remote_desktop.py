@@ -45,8 +45,10 @@ ACTION_PROPERTIES = {
     "text": {"type": "string", "minLength": 1, "maxLength": 600},
     "ms": WAIT_MS,
     "region": REGION,
+    "return_region": REGION,
     "index": TAB_INDEX,
     "scroll_detail": {"type": "boolean"},
+    "verify_records": {"type": "boolean"},
     "values": {"type": "array", "minItems": 1, "maxItems": 4,
                "items": {"type": "string", "maxLength": 600}},
 }
@@ -228,7 +230,7 @@ def valid_action(action):
     allowed = required | {'wait': {'ms'}, 'capture': {'region'}, 'click_label': {'region'}, 'click_link': {'region'},
                           'click_control': {'region'}, 'fill_label': {'region'}, 'choose_option': {'region'},
                           'open_detail': {'region', 'x', 'y'},
-                          'visit_links': {'region', 'index', 'scroll_detail'}}.get(kind, set())
+                          'visit_links': {'region', 'index', 'scroll_detail', 'verify_records', 'return_region'}}.get(kind, set())
     return (required <= action.keys() <= allowed
             and all(valid_field(action[field], ACTION_PROPERTIES[field]) for field in action.keys() - {'type'})
             and action.get('dy', 1) != 0 and ('region' not in action or min(action['region'][2:]) > 0)
@@ -276,11 +278,17 @@ def physical_actions(action, *, start_url=None):
         go_back = {'type': 'switch_tab', 'index': action['index']} if 'index' in action else {'type': 'back'}
         actions = []
         for value in action['values']:
-            actions.extend(({'type': 'click_label', 'text': value, 'list_link': True, **scope},
-                            {'type': 'capture', 'label': value}))
+            actions.append({'type': 'click_link' if action.get('verify_records') else 'click_label',
+                            'text': value, 'list_link': True, **scope})
+            if action.get('verify_records'):
+                actions.append({'type': 'require_record', 'text': value, 'region': [0, 120, 600, 115]})
+            actions.append({'type': 'capture', 'label': value})
             if action.get('scroll_detail'):
                 actions.extend(({'type': 'key', 'keys': ['end']}, {'type': 'capture', 'label': value + ' (cuối trang)'}))
-            actions.extend((go_back, {'type': 'require_label', 'text': action['text']}))
+            returned = {'type': 'require_label', 'text': action['text']}
+            if action.get('return_region'):
+                returned['region'] = action['return_region']
+            actions.extend((go_back, returned))
         return actions
     return [action]
 
@@ -514,7 +522,32 @@ def fetch_screen(opener, origin, headers, timeout):
     return png
 
 
-def capture_frame(opener, origin, headers, language, region, timeout=8, *, max_labels=72):
+def compose_form_anchor(labels):
+    recipient_names = {'nguoi nhan', 'den', 'to', 'recipient'}
+    subject_names = {'tieu de', 'subject'}
+    reference_names = {'tra loi thu so', 'ma thu tra loi', 'reply to message', 'original message'}
+    body_names = {'noi dung', 'body', 'message body'}
+    by_label = [(' '.join(screen_tokens(item['text'])), item['center']) for item in labels]
+    recipients = [point for label, point in by_label if label in recipient_names]
+    if len(recipients) != 1:
+        return None
+    (x, recipient_y), = recipients
+    positions = [[(left, y) for label, (left, y) in by_label if label in names
+                  and abs(left - x) <= 90 and recipient_y < y < recipient_y + 240]
+                 for names in (subject_names, reference_names, body_names)]
+    if any(len(matches) != 1 for matches in positions):
+        return None
+    (_, subject_y), (_, reference_y), (_, body_y) = (matches[0] for matches in positions)
+    if not subject_y < reference_y < body_y:
+        return None
+    toolbars = [y for label, (_, y) in by_label if recipient_y - 80 < y < recipient_y - 20
+                and ('luu ctrl s' in label or 'save ctrl s' in label)]
+    if len(toolbars) == 1:
+        return [x, toolbars[0] - 24]
+    return None
+
+
+def capture_frame(opener, origin, headers, language, region, timeout=8, *, max_labels=72, compose_fields=False):
     png = fetch_screen(opener, origin, headers, timeout)
     path = Path(tempfile.mkdtemp(prefix='vnpt-remote-screen-', dir='/tmp')) / 'screen.png'
     path.write_bytes(png)
@@ -524,6 +557,18 @@ def capture_frame(opener, origin, headers, language, region, timeout=8, *, max_l
         if region is None:
             if controls := visible_controls(png, language):
                 view['controls'] = controls
+            if compose_fields:
+                labels = view.get('labels', ())
+                sections = [item['center'][1] for item in labels if item['center'][1] > 110
+                            and screen_tokens(item['text']) in (['soan', 'thu'], ['gui', 'thu'], ['compose'])]
+                if not sections and (anchor := compose_form_anchor(labels)):
+                    view['compose_form_anchor'] = anchor
+                    sections = [anchor[1]]
+                if len(sections) == 1:
+                    view['compose_controls'] = visible_controls(png, language, start_y=sections[0] + 8,
+                                                                field_height=155, small_buttons=True)
+                elif preview := correspondence_certificate_preview(path, view):
+                    view['certificate_preview'] = preview
             filename = next((label['text'] for label in view.get('labels', ()) if label['center'][1] < 85
                              and re.search(r'\.pdf\b', label['text'], re.I)), None)
             if filename:
@@ -539,6 +584,42 @@ def capture_frame(opener, origin, headers, language, region, timeout=8, *, max_l
         return {'path': str(path), 'frame_sha256': sha256(png).hexdigest(), **view}
     finally:
         path.with_name('coordinate-guide.png').unlink(missing_ok=True)
+
+
+def certificate_address_label(text):
+    words = screen_tokens(text)[:5]
+    expected = ('dia', 'chi', 'tru', 'so', 'chinh')
+    return (len(words) == len(expected) and words[1:4] == list(expected[1:4])
+            and all(word == label or single_character_error(word, label) for word, label in zip(words, expected)))
+
+
+def correspondence_certificate_preview(path, frame):
+    titles = [item for item in frame.get('labels', ()) if screen_tokens(item['text'])[:8] ==
+              ['giay', 'chung', 'nhan', 'dang', 'ky', 'doanh', 'nghiep']]
+    if len(titles) != 1:
+        return None
+    x, y = titles[0]['center']
+    width, height = frame['size']
+    top = max(87, y - 25)
+    target = [0, top, min(width, 2 * x + 55), min(260, height - 30 - top)]
+    if target[2] < 240 or target[3] < 115:
+        return None
+    try:
+        preview = {**view_image(path, region=target), 'path': str(path), 'target_label': 'Giấy chứng nhận'}
+    except (ReadError, OSError, subprocess.TimeoutExpired):
+        return None
+    address_rows = [item['center'][1] for item in frame.get('labels', ()) if y + 24 < item['center'][1] < y + 140
+                    and certificate_address_label(item['text'])]
+    if len(address_rows) == 1:
+        address_y, = address_rows
+        region = (0, address_y - 10, target[2], 21)
+        try:
+            label, separator, value = image_text(path, 'vie', 7, region, timeout=5).strip().partition(':')
+            if separator and certificate_address_label(label) and value.strip():
+                preview['address_excerpt'] = f'Địa chỉ trụ sở chính: {value.strip()[:260]}'
+        except (ReadError, OSError, subprocess.TimeoutExpired):
+            pass
+    return preview
 
 
 def browser_location(frame, *, verify=True, deadline=None):
@@ -686,10 +767,10 @@ def pixel_color(rgb, width, x, y):
     return tuple(rgb[offset:offset + 3])
 
 
-def filled_control_boxes(rgb, width, height):
+def filled_control_boxes(rgb, width, height, *, start_y=86):
     """Locate small solid-color rectangles that may contain light button text."""
     candidates = []
-    for y in range(86, height - 26, 4):
+    for y in range(start_y, height - 26, 4):
         for left, right, color in color_runs(rgb, width, y):
             if not (37 <= right - left <= 275 and min(color) <= 175 and max(color) - min(color) >= 48):
                 continue
@@ -717,21 +798,21 @@ def filled_control_boxes(rgb, width, height):
     return sorted(boxes, key=lambda item: (item[1], item[0]))[:8]
 
 
-def outlined_control_boxes(rgb, width, height):
+def outlined_control_boxes(rgb, width, height, *, start_y=87, max_height=48, min_width=35):
     """Locate light controls bounded by a short rectangular border."""
     def color_at(x, y):
         return pixel_color(rgb, width, x, y)
 
     boxes = []
-    for top in range(87, height - 42):
+    for top in range(start_y, height - 42):
         for left, right, edge in color_runs(rgb, width, top):
-            if not (35 <= right - left <= 620 and 95 <= min(edge) <= 218 and max(edge) - min(edge) <= 65):
+            if not (min_width <= right - left <= 620 and 95 <= min(edge) <= 218 and max(edge) - min(edge) <= 65):
                 continue
             x = (left + right) // 2
             background = color_at(left + 6, top + 4)
             if min(background) < 226 or color_at(x, top - 2) == edge:
                 continue
-            bottom = next((row for row in range(top + 14, min(height - 26, top + 49))
+            bottom = next((row for row in range(top + 14, min(height - 26, top + max_height + 1))
                            if all(color_at(probe, row) == edge for probe in (left + 6, x, right - 7))), None)
             if bottom is None or color_at(x, bottom + 2) == edge:
                 continue
@@ -772,7 +853,7 @@ def control_bitmap(rgb, width, box):
     return f'P5\n{image_width} {len(rows)}\n255\n'.encode('ascii') + b''.join(rows)
 
 
-def visible_controls(png, language):
+def visible_controls(png, language, *, start_y=None, field_height=48, small_buttons=False):
     try:
         pixels = screen_pixels(png)
     except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -784,14 +865,15 @@ def visible_controls(png, language):
     deadline = time.monotonic() + 3
     can_read = bool(shutil.which('tesseract'))
     controls = []
-    filled = filled_control_boxes(rgb, width, height)
-    outlined = outlined_control_boxes(rgb, width, height)
+    filled = filled_control_boxes(rgb, width, height, start_y=86 if start_y is None else start_y)
+    outlined = outlined_control_boxes(rgb, width, height, start_y=87 if start_y is None else start_y,
+                                       max_height=field_height, min_width=26 if small_buttons else 35)
     for box in [*filled, *outlined]:
         left, top, right, bottom, background = box
         control = {'center': [(left + right) // 2, (top + bottom) // 2],
                    'bounds': [left, top, right, bottom],
                    'kind': 'button' if max(background) - min(background) >= 48 or min(background) < 252 else 'field'}
-        if can_read and (remaining := deadline - time.monotonic()) > 0.3:
+        if can_read and (not small_buttons or control['kind'] == 'button') and (remaining := deadline - time.monotonic()) > 0.3:
             try:
                 text = execute(command, timeout=min(1.2, remaining), stdin=control_bitmap(rgb, width, box))
                 if text.strip():
@@ -862,7 +944,7 @@ def send_screen_action(opener, origin, headers, action, timeout):
 
 
 def remote_desktop(origin, token_path, actions=(), region=None, delay_ms=450, prepare_ocr=False, reference_tables=False,
-                   locate_page=False):
+                   locate_page=False, compose_fields=False):
     token_file = safe_path(token_path)
     if not token_file.is_relative_to('/app') or token_file.stat().st_size > 4096:
         raise ReadError('invalid_token', 'Tệp token desktop không hợp lệ.')
@@ -872,9 +954,19 @@ def remote_desktop(origin, token_path, actions=(), region=None, delay_ms=450, pr
     label_error = None
     if prepare_ocr:
         try:
-            ensure_ocr('vie+eng', update_timeout=20, install_timeout=58)
+            if compose_fields:
+                ensure_ocr('vie+eng', update_timeout=48, install_timeout=55, skip_metadata=True)
+            else:
+                ensure_ocr('vie+eng', update_timeout=20, install_timeout=58)
         except (ReadError, OSError, subprocess.TimeoutExpired) as error:
             label_error = 'Chuẩn bị OCR gặp lỗi. Dùng ảnh và OCR sẵn có: ' + str(error)[-200:]
+            if compose_fields and isinstance(error, subprocess.TimeoutExpired):
+                try:
+                    ensure_ocr('vie+eng', update_timeout=25, install_timeout=30, skip_metadata=True)
+                except (ReadError, OSError, subprocess.TimeoutExpired) as retry_error:
+                    label_error += ' Thử lại một lần: ' + str(retry_error)[-150:]
+                else:
+                    label_error = 'OCR đã sẵn sàng sau một lần thử lại cập nhật gói.'
     language = 'eng'
     if shutil.which('tesseract'):
         try:
@@ -909,6 +1001,8 @@ def remote_desktop(origin, token_path, actions=(), region=None, delay_ms=450, pr
             try:
                 sleep(0.25)
                 capture_options = {'max_labels': 128} if reference_tables and action.get('label') else {}
+                if compose_fields and action.get('label'):
+                    capture_options['compose_fields'] = True
                 frame = capture_frame(opener, origin, headers, language, action.get('region'), min(5, left), **capture_options)
             except (OSError, ValueError, ReadError, subprocess.TimeoutExpired):
                 action_error = 'Không chụp được ảnh giữa lô. Kiểm tra màn hình trước khi tiếp tục.'
@@ -978,7 +1072,8 @@ def remote_desktop(origin, token_path, actions=(), region=None, delay_ms=450, pr
                         before_deadline = min(next_action_by, time.monotonic() + 5)
                         old_labels = find_screen_labels(before_select, *args[1:4], before_deadline)
                         matches = popup_labels(matches, old_labels)
-                if action['type'] == 'require_label' and not matches and list_link and next_action_by - time.monotonic() >= 2:
+                if (action['type'] == 'require_label' and not action.get('region') and not matches and list_link
+                    and next_action_by - time.monotonic() >= 2):
                     label, (x, y) = list_link
                     parent_region = [max(0, x - 40), max(0, y - 8), 80, 16]
                     matches = find_screen_labels(png, label, language, parent_region,
@@ -1030,7 +1125,8 @@ def remote_desktop(origin, token_path, actions=(), region=None, delay_ms=450, pr
     if checkpoints:
         result['checkpoints'] = checkpoints
     try:
-        result.update(capture_frame(opener, origin, headers, language, region))
+        capture_options = {'compose_fields': True} if compose_fields else {}
+        result.update(capture_frame(opener, origin, headers, language, region, **capture_options))
         if (prepare_ocr or locate_page) and region is None and (location := browser_location(result)):
             result['initial_browser_url'] = location
     except (OSError, ValueError, ReadError, subprocess.TimeoutExpired):
@@ -1096,7 +1192,10 @@ async def run_remote_screen(environment, desktop, arguments):
     command = shlex.join(['python3', '-X', 'utf8', '-c', program,
                           json.dumps({**connection, **arguments, 'actions': steps})])
     try:
-        result = await exec_in_container(environment, command, 110 if desktop.get('prepare_ocr') else 55)
+        timeout = 55
+        if desktop.get('prepare_ocr'):
+            timeout = 185 if desktop.get('compose_fields') else 110
+        result = await exec_in_container(environment, command, timeout)
         if result.return_code == 0:
             observation = json.loads(result.stdout)
             if isinstance(observation, dict):

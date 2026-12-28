@@ -339,7 +339,7 @@ def read_docx(path):
     return lines
 
 
-def ensure_ocr(language, *, update_timeout=28, install_timeout=34):
+def ensure_ocr(language, *, update_timeout=28, install_timeout=34, skip_metadata=False):
     if shutil.which('tesseract'):
         installed = set(execute(['tesseract', '--list-langs']).splitlines())
         if set(language.split('+')) <= installed:
@@ -349,7 +349,9 @@ def ensure_ocr(language, *, update_timeout=28, install_timeout=34):
     apt = ['apt-get', '-o', 'Acquire::Retries=0', '-o', 'Acquire::http::Timeout=8',
            '-o', 'Acquire::https::Timeout=8', '-o', 'DPkg::Lock::Timeout=5']
     if not any(Path('/var/lib/apt/lists').glob('*Packages*')):
-        execute([*apt, 'update', '-qq'], timeout=update_timeout, purpose='dependency_unavailable')
+        metadata = (['-o', 'Acquire::Languages=none', '-o', 'Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false']
+                    if skip_metadata else [])
+        execute([*apt, *metadata, 'update', '-qq'], timeout=update_timeout, purpose='dependency_unavailable')
     packages = ['tesseract-ocr', *(f'tesseract-ocr-{lang}' for lang in language.split('+'))]
     execute([*apt, 'install', '-y', '--no-install-recommends', *packages], timeout=install_timeout,
             purpose='dependency_unavailable')

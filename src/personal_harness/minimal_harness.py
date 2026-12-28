@@ -25,6 +25,15 @@ from .credit_ledger import (
     matches_observed_order, modal_reason_field, observed_credit_order, observed_credit_readback, observed_order_customer,
     pending_credit_orders, quoted_pending_status, visible_credit_sources, visible_customer_limit,
 )
+from .desktop_correspondence import (
+    case_reply_plan, check_compose_draft, closed_ticket_edit, compose_guide, compose_submit_action, correspondence_list,
+    correspondence_next_action,
+    correspondence_ready, correspondence_report_images, correspondence_task, observed_correspondence_visits,
+    observed_inbox_rows, observed_support_rows,
+    preview_correspondence_draft, remember_correspondence_frames, safe_correspondence_reads, support_status_codes,
+    support_close_action, support_row_saved, support_ticket_closed, visible_sent_replies,
+)
+from .desktop_quotations import collect_quotation_evidence, quotation_task, send_quotation_reply, supplier_reply
 from .desktop_progress import (
     DESKTOP_PROGRESS_TOOL, decision_panel, desktop_checkpoint_message, desktop_progress_message, document_text_message,
     invalid_decision_control, rejected_document_marks, remember_confirmation_readback, remember_desktop_checkpoints,
@@ -1238,7 +1247,7 @@ class MinimalAgent(BaseAgent):
         return "vnpt-personal-minimal"
 
     def version(self):
-        return "0.196.0"
+        return "0.210.0"
 
     async def setup(self, environment):
         self.logs_dir.mkdir(parents=True, exist_ok=True)
@@ -1328,6 +1337,10 @@ class MinimalAgent(BaseAgent):
             origin = remote_desktop["origin"]
             remote_only = all(url == origin or url.startswith(origin + "/") for url in TASK_URL.findall(instruction))
         remote_json_workflow = remote_only and bool(json_outputs) and len(json_outputs) == len(expected_outputs)
+        customer_correspondence = remote_json_workflow and correspondence_task(instruction)
+        quotations = remote_json_workflow and quotation_task(instruction)
+        if customer_correspondence or quotations:
+            remote_desktop["compose_fields"] = True
         credit_review = remote_json_workflow and all(term in task_text for term in ("hóa đơn", "khoản thu", "hạn mức"))
         credit_pending_status = quoted_pending_status(instruction) if credit_review else None
 
@@ -1643,6 +1656,26 @@ class MinimalAgent(BaseAgent):
                 "Dùng cùng giá trị đã kiểm cho trường gửi và báo cáo. Nếu dịch vụ đã cập nhật, đọc lại từng giá trị "
                 "đã lưu và ghi tệp ngay trong cùng lệnh kiểm tra."
             )
+        if customer_correspondence:
+            system_prompt += (
+                " Quy trình phiếu và thư: xác định mã phiếu, mã khách và MST từ danh sách hỗ trợ. Nếu MST bị cắt, "
+                "đọc tối đa ba chi tiết bằng inspect_visible_links, quay lại danh sách sau mỗi mục. "
+                "Nối đúng mã khách với thư trong hộp đến và so cột Nhận lúc để chọn bản mới nhất. "
+                "Mở chi tiết thư đã chọn vì ảnh giấy chứng nhận có thể hiện ngay trong thân thư. "
+                "Dùng lại ảnh đã có để kiểm dấu và chép địa chỉ đúng dấu tiếng Việt. Khi đã có căn cứ cho từng khách, "
+                "ghi JSON rồi dùng khối soạn ở hộp thư để gửi đúng một thư. Nhập đủ bốn trường cùng lúc, "
+                "đọc lại thư đã gửi theo mã thư gốc trước khi tiếp tục. Chỉ đóng các phiếu được chấp nhận, "
+                "đọc lại trạng thái lưu của đúng mã phiếu. Không mở chứng từ bán hoặc thư cũ để khảo sát thêm."
+            )
+        if quotations:
+            system_prompt += (
+                " Kiểm mọi báo giá trong danh sách, giữ mã nguyên văn từ khung tiêu đề chứng từ và xem đủ chữ ký với dấu. "
+                "So ngày hết hiệu lực và thời gian giao với quy chế. Lập bảng số kiện, chiết khấu và phí của từng kho "
+                "trong build_json để kiểm tổng. Chỉ đưa báo giá vi phạm điều kiện vào bi_loai. "
+                "Ghi JSON đã tính trước khi soạn đúng một thư. Khi PDF hoặc ảnh đính kèm mở tab mới, "
+                "trở lại tab hộp thư từ ảnh hoặc dùng return_to_start. "
+                "Nếu harness đã gửi thành công, xác minh báo cáo và kết thúc, tránh gửi lại."
+            )
         if credit_review:
             system_prompt += (
                 " Dùng check_credit_ledger cho từng khách sau khi đã đọc hết hóa đơn, các phân bổ khoản thu và đơn chờ. "
@@ -1769,6 +1802,29 @@ class MinimalAgent(BaseAgent):
         unchanged_remote_actions = None
         observed_desktop_documents = set()
         credit_policy_text = {}
+        correspondence_frames = {}
+        quotation_evidence = None
+        quotation_images = []
+        quotation_build_attempts = 0
+        quotation_send_attempted = False
+        quotation_reply_verified = False
+        correspondence_previews = {}
+        correspondence_initial_inbox = None
+        correspondence_tickets = {}
+        correspondence_inbox = {}
+        correspondence_reads = set()
+        correspondence_status_codes = {}
+        correspondence_sent = {}
+        correspondence_resume_requested = False
+        correspondence_plan = None
+        correspondence_draft = None
+        correspondence_send_attempts = set()
+        correspondence_accepted = set()
+        correspondence_closed = set()
+        correspondence_support_label = None
+        correspondence_close_visited = set()
+        correspondence_compose_reveal = set()
+        correspondence_report_attempts = 0
         credit_policy_scrolled = False
         credit_sources_attempted = set()
         credit_source_rows = {}
@@ -2107,6 +2163,8 @@ class MinimalAgent(BaseAgent):
                                 result["decision_panel"] = x11_decision_panel
                     if remote_desktop and result.get("frame_sha256"):
                         remote_view = result
+                        if customer_correspondence:
+                            correspondence_initial_inbox = result
                         if start_url := visible_start_url(result.get("initial_browser_url")):
                             remote_desktop["start_url"] = start_url
                     if encoded:
@@ -2177,6 +2235,60 @@ class MinimalAgent(BaseAgent):
                             "initial_read": {"tool": queue_call.name, "arguments": arguments, "result": queue},
                         })
                         write_trajectory(path, trajectory, context, api_key)
+
+                    if quotations and remote_view and remote_desktop.get("start_url"):
+                        quotation_current_image = []
+
+                        async def quotation_screen(actions, note):
+                            screen_call = SimpleNamespace(name="view_remote_screen", arguments=json.dumps({"actions": actions}))
+                            ask, captured = await run_tool(environment, screen_call, remote_desktop=remote_desktop)
+                            if data := captured.pop("image_base64", None):
+                                quotation_current_image[:] = [
+                                    {"type": "text", "text": f"{note} Ảnh hiện tại {captured['path']}."},
+                                    {"type": "image_url", "image_url": {"url": f"data:{captured['media_type']};base64,{data}"}},
+                                ]
+                                if self.options.desktop_trace_frames:
+                                    preserve_desktop_frame(self.logs_dir, captured, data, name=f"quote-{len(trajectory['steps'])}")
+                            add_step(trajectory, "system", note, extra={"quotation_screen": {"arguments": ask, "result": captured}})
+                            write_trajectory(path, trajectory, context, api_key)
+                            return captured
+
+                        async def quotation_crop(source, region, note):
+                            image_call = SimpleNamespace(name="view_image", arguments=json.dumps({"path": source, "region": region}))
+                            ask, captured = await run_tool(environment, image_call)
+                            data = captured.pop("image_base64", None)
+                            if data and self.options.desktop_trace_frames:
+                                preserve_desktop_frame(self.logs_dir, captured, data, name=f"quote-{len(trajectory['steps'])}")
+                            add_step(trajectory, "system", note, extra={"quotation_image": {"arguments": ask, "result": captured}})
+                            write_trajectory(path, trajectory, context, api_key)
+                            if data:
+                                return [{"type": "text", "text": note}, {"type": "image_url", "image_url": {
+                                    "url": f"data:{captured['media_type']};base64,{data}",
+                                }}]
+                            return None
+
+                        async def quotation_draft_text(frame, top):
+                            width, height = frame["size"]
+                            reading = SimpleNamespace(name="ocr_image", arguments=json.dumps({
+                                "path": frame["path"], "language": "eng", "psm": 11,
+                                "region": [0, top + 8, width, height - top - 36], "max_lines": 28,
+                            }))
+                            ask, read = await run_tool(environment, reading)
+                            add_step(trajectory, "system", "Đọc lại người nhận và mã thư trong vùng soạn.", extra={
+                                "quotation_draft": {"arguments": ask, "result": read},
+                            })
+                            write_trajectory(path, trajectory, context, api_key)
+                            return "\n".join(read.get("lines", ()))
+
+                        frame, quotation_evidence, quotation_images = await collect_quotation_evidence(
+                            remote_view, quotation_screen, quotation_crop, lambda: deadline - clock() >= 140,
+                        )
+                        if frame.get("frame_sha256"):
+                            remote_view = frame
+                        if quotation_evidence:
+                            context.metadata["quotation_source_count"] = len(quotation_evidence["quotes"])
+                        elif quotation_current_image:
+                            messages.append({"role": "user", "content": [*quotation_images[-4:], *quotation_current_image]})
                 for turn in range(1, self.max_turns + 1):
                     deadline = align_wall_deadline(timeout, wall_deadline)
                     remaining = self.max_turns - turn
@@ -2202,6 +2314,9 @@ class MinimalAgent(BaseAgent):
                     verified_outputs = output_check_current and all(
                         entry["status"] == "ok" for entry in context.metadata["output_checks"]
                     )
+                    if quotation_reply_verified and verified_outputs:
+                        context.metadata["stop_reason"] = "quotation_reply_verified"
+                        break
                     verify_web_report = (xml_reconciliation and service_write and isinstance(report_shape, dict)
                                          and bool(report_shape.keys() & {'dated_references', 'listing_scope'}))
                     review_now = verified_outputs and not output_review_used
@@ -2346,6 +2461,15 @@ class MinimalAgent(BaseAgent):
                         image_limit = min(image_limit, max(1, min(latest_images, 4)))
                     if recovering_timeout:
                         image_limit = min(image_limit, 2 if consecutive_gateway_errors == 1 else 0)
+                    quotation_report_due = quotation_evidence and not quotation_send_attempted and quotation_build_attempts < 3
+                    correspondence_report_due = customer_correspondence and not correspondence_plan and correspondence_report_attempts < 3 and (
+                        correspondence_ready(correspondence_tickets, correspondence_inbox, correspondence_frames)
+                    )
+                    report_images = (correspondence_report_images(correspondence_inbox, correspondence_frames,
+                                                                  correspondence_previews)
+                                     if correspondence_report_due else [])
+                    if report_images or quotation_report_due and quotation_images:
+                        image_limit = 0
                     saved_checkpoints = desktop_checkpoint_message(desktop_checkpoints) if remote_json_workflow else None
                     tool_limit = WORKBOOK_TOOL_CONTEXT_CHARS if workbook_reads or document_workflow else TOOL_CONTEXT_CHARS
                     if web_workflow:
@@ -2358,6 +2482,26 @@ class MinimalAgent(BaseAgent):
                     )
                     if saved_checkpoints:
                         request_messages.insert(2, saved_checkpoints)
+                    if quotation_evidence:
+                        request_messages.insert(2, {"role": "user", "content": (
+                            "Thư yêu cầu, quy chế đọc từ PDF và báo giá trong ảnh đã đối chiếu theo mã. "
+                            "Mã nhà cung cấp ở trường supplier là đúng nguyên văn tiêu đề, giữ y nguyên mã. "
+                            + json.dumps(quotation_evidence, ensure_ascii=False)
+                        )})
+                    if correspondence_frames:
+                        request_messages.insert(2, {"role": "user", "content": (
+                            "Các chi tiết phiếu và thư đã đọc theo mã. Dùng ảnh đã lưu để xác minh dấu hoặc chữ còn mơ hồ. "
+                            "Đọc các mục còn thiếu rồi thực hiện thay đổi và kiểm lại trên giao diện. "
+                            + json.dumps(list(correspondence_frames.values())[-8:], ensure_ascii=False)
+                        )})
+                    if correspondence_tickets:
+                        request_messages.insert(2, {"role": "user", "content": (
+                            "Phạm vi đã OCR từ các phiếu đang mở và thư mới nhất nhận diện được cho từng khách. "
+                            "Đối chiếu với ảnh nếu thiếu người gửi hoặc MST. Dùng mã thư gốc này khi soạn. "
+                            + json.dumps({"tickets": list(correspondence_tickets.values()),
+                                          "latest_inbox": list(correspondence_inbox.values()),
+                                          "sent_readback": correspondence_sent}, ensure_ascii=False)
+                        )})
                     if credit_review and (policy_text := document_text_message(credit_policy_text)):
                         request_messages.insert(2, policy_text)
                     if credit_pending_orders:
@@ -2467,6 +2611,18 @@ class MinimalAgent(BaseAgent):
                             x, y = reason_point
                             reminders.append(f"Ô Mã lý do ở x={x}, y={y}, ngay dưới nhãn. "
                                              "Điền nguyên văn mã quy chế vào ô này trước khi gửi.")
+                    if customer_correspondence and (compose := compose_guide(remote_view)):
+                        reminders.append(compose)
+                    if correspondence_status_codes:
+                        reminders.append("Mã trạng thái đọc từ chú thích bảng phiếu: "
+                                         + json.dumps(correspondence_status_codes, ensure_ascii=False)
+                                         + ". Dùng trạng thái đã đóng cho đúng hàng phiếu được chấp nhận, bấm Lưu và đọc lại.")
+                        closed = correspondence_status_codes.get("closed", "")
+                        opened = correspondence_status_codes.get("open", "")
+                        if closed and opened and closed[0] != opened[0] and closed[0].isalpha():
+                            reminders.append(f"Nếu menu chỉ có hai trạng thái trong chú thích, sau khi mở ô chọn, "
+                                             f"có thể dùng phím {closed[0]} rồi Enter để chọn trạng thái đóng. "
+                                             "Đọc mã trạng thái trên đúng hàng trước khi bấm Lưu.")
                     if uses_reason_codes and turn > 1:
                         reminders.append(
                             "Khi ghi mã lý do, dùng nguyên văn mã của trường hợp tương ứng trong quy định. "
@@ -2720,6 +2876,24 @@ class MinimalAgent(BaseAgent):
                         request_timeout = min(request_timeout, 22)
                     completion_options = {"timeout": min(request_timeout, max(1, seconds_left - 15))}
                     credit_request_for = None
+                    correspondence_action = (correspondence_next_action(
+                        remote_view, correspondence_plan, correspondence_sent, correspondence_draft,
+                        correspondence_send_attempts,
+                    ) if correspondence_plan and remaining >= 2 else None)
+                    if (correspondence_action and correspondence_action[0] is None
+                        and remote_view.get("frame_sha256") in correspondence_compose_reveal):
+                        correspondence_action = None
+                    close_action = (support_close_action(
+                        remote_view, correspondence_accepted, correspondence_closed, correspondence_status_codes,
+                    ) if correspondence_accepted and remaining >= 2 else None)
+                    if (not close_action and not correspondence_action and correspondence_support_label
+                        and (correspondence_accepted - correspondence_closed) and correspondence_plan
+                        and correspondence_plan.keys() <= (correspondence_sent.keys() | correspondence_send_attempts)
+                        and remote_view and compose_guide(remote_view)):
+                        close_action = (None, [{"type": "click_label", "text": correspondence_support_label,
+                                                "region": [0, 87, 550, 85]}])
+                    if close_action and (remote_view.get("frame_sha256"), close_action[0]) in correspondence_close_visited:
+                        close_action = None
                     x11_planned_records = [note for note in desktop_progress.values() if note.get("observed")
                                            and note.get("to_do") and not note.get("read_back")]
                     x11_batch_due = (
@@ -2788,6 +2962,39 @@ class MinimalAgent(BaseAgent):
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "record_web_plan"}}
                     elif reconciliation_rules_due:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "build_reconciliation_report"}}
+                    elif correspondence_action or close_action:
+                        record, actions = ((correspondence_action[0], [correspondence_action[1]])
+                                           if correspondence_action else close_action)
+                        completion_options["tool_choice"] = {"type": "function", "function": {"name": "view_remote_screen"}}
+                        request_messages.append({"role": "user", "content": (
+                            "Gọi view_remote_screen cho thao tác kế tiếp từ thông tin đã đối chiếu. "
+                            "Đọc ảnh sau thao tác và kiểm đã lưu đúng mã. "
+                            + json.dumps({"record": record, "actions": actions}, ensure_ascii=False)
+                        )})
+                    elif correspondence_report_due:
+                        completion_options["tool_choice"] = {"type": "function", "function": {"name": "build_json"}}
+                        correspondence_report_attempts += 1
+                        if report_images:
+                            request_messages.append({"role": "user", "content": report_images})
+                        request_messages.append({"role": "user", "content": (
+                            "Đã có ảnh giấy chứng nhận và hồ sơ trong phạm vi. Ghi JSON theo các dữ kiện đã kiểm. "
+                            "Chép từng từ trong dòng địa chỉ trực tiếp từ ảnh giấy chứng nhận tương ứng. "
+                            "Đối chiếu từ và dấu với address_excerpt nếu có. "
+                            "Sau đó dùng từng mục để gửi thư, đóng phiếu đủ điều kiện và xác minh trạng thái."
+                        )})
+                    elif quotation_report_due:
+                        completion_options["tool_choice"] = {"type": "function", "function": {"name": "build_json"}}
+                        quotation_build_attempts += 1
+                        if quotation_images:
+                            request_messages.append({"role": "user", "content": quotation_images})
+                        request_messages.append({"role": "user", "content": (
+                            "Dùng build_json. Kiểm ngày, chữ ký, dấu màu và thời gian giao trước khi xếp hạng. "
+                            "Đọc nguyên văn phần xác nhận ký và đóng dấu trên ảnh. Dấu xác nhận có thể ghi cả hai "
+                            "trạng thái, nên đối chiếu nội dung trong dấu cùng toàn vùng phía dưới chứng từ. "
+                            "Tính từng kho từ giá kiện, lượng kiện làm tròn lên, chiết khấu và phí. "
+                            "Gán result theo mẫu, giữ mã nguyên văn từ tiêu đề báo giá. "
+                            "Báo giá hợp lệ có giá cao hơn không bị loại. Harness sẽ gửi tờ trình sau khi báo cáo đúng dạng."
+                        )})
                     elif build_now or web_record_build_due or planned_web_build or reconciliation_repair:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "build_json"}}
                     elif web_json_due:
@@ -2851,6 +3058,10 @@ class MinimalAgent(BaseAgent):
                         request_trace["desktop_checkpoint_chars"] = len(saved_checkpoints["content"])
                     if credit_request_for:
                         request_trace["credit_ledger_customer"] = credit_request_for
+                    if report_images and completion_options.get("tool_choice") == {
+                        "type": "function", "function": {"name": "build_json"},
+                    }:
+                        request_trace["correspondence_certificate_images"] = len(report_images) // 2
                     context.metadata["model_requests"] += 1
                     requests_by_model = context.metadata["requests_by_model"]
                     requests_by_model[request_model] = requests_by_model.get(request_model, 0) + 1
@@ -2975,6 +3186,9 @@ class MinimalAgent(BaseAgent):
                         credit_calculation_for = None
                         credit_calculation_attempts = 0
                     if not calls:
+                        if correspondence_report_due and remaining and correspondence_report_attempts < 3:
+                            pending_reminder = "Cần gọi build_json để lưu đối chiếu đã đọc trước khi gửi thư hoặc đóng phiếu."
+                            continue
                         if credit_request_for and remaining:
                             pending_reminder = "Gọi check_credit_ledger với đối số ngắn từ hàng đợi và hai ảnh nguồn đã đọc."
                             continue
@@ -3002,6 +3216,14 @@ class MinimalAgent(BaseAgent):
                                 + ". Đối chiếu yêu cầu và lưu hoặc sửa tệp cần thiết, rồi kiểm tra lại."
                             )
                             continue
+                        if customer_correspondence and remaining and not correspondence_resume_requested:
+                            unchecked = {mail["record"] for mail in correspondence_inbox.values()} - correspondence_sent.keys()
+                            if unchecked:
+                                correspondence_resume_requested = True
+                                pending_reminder = ("Chưa có ảnh xác minh dòng thư đã gửi cho các mã "
+                                                    + ", ".join(sorted(unchecked))
+                                                    + ". Đọc hộp thư đã gửi và chỉ gửi các mục thực sự còn thiếu.")
+                                continue
                         if (remaining and not credit_resume_requested
                             and (unchecked := credit_pending_orders.keys() - credit_order_readbacks.keys())):
                             credit_resume_requested = True
@@ -3192,7 +3414,59 @@ class MinimalAgent(BaseAgent):
                                 prefetched_inbox = None
                                 web_page_batches.clear()
                         shell_call = call.function.name == "run_shell"
+                        planned_reply = None
+                        planned_ticket_row_save = None
+                        if correspondence_action and call.function.name == "view_remote_screen":
+                            planned_reply, action = correspondence_action
+                            correspondence_action = None
+                            function = {"name": call.function.name,
+                                        "arguments": json.dumps({"actions": [action]}, ensure_ascii=False)}
+                            assistant_call["function"] = function
+                            call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
+                            step["extra"]["correspondence_planned_action"] = {"record": planned_reply, "action": action["type"]}
+                            if action["type"] == "click":
+                                correspondence_send_attempts.add(planned_reply)
+                            elif action["type"] == "key":
+                                correspondence_compose_reveal.add(remote_view.get("frame_sha256"))
+                        elif close_action and call.function.name == "view_remote_screen":
+                            record, actions = close_action
+                            correspondence_close_visited.add((remote_view.get("frame_sha256"), record))
+                            close_action = None
+                            function = {"name": call.function.name,
+                                        "arguments": json.dumps({"actions": actions}, ensure_ascii=False)}
+                            assistant_call["function"] = function
+                            call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
+                            step["extra"]["correspondence_ticket_action"] = record
+                            if any(action["type"] == "click_control" for action in actions):
+                                planned_ticket_row_save = record
+                        if customer_correspondence and (reads := safe_correspondence_reads(call.function, remote_view)):
+                            function = {"name": "view_remote_screen", "arguments": json.dumps(reads, ensure_ascii=False)}
+                            assistant_call["function"] = function
+                            call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
+                            step["extra"]["correspondence_checked_visits"] = True
                         remote_call = call.function.name == "view_remote_screen" and remote_desktop is not None
+                        correspondence_error = None
+                        if remote_call and customer_correspondence:
+                            correspondence_error = (
+                                closed_ticket_edit(call.function.arguments, remote_view, correspondence_closed)
+                                or check_compose_draft(call.function.arguments, remote_view, correspondence_inbox,
+                                                       correspondence_frames, correspondence_sent)
+                            )
+                        draft_pending = False
+                        if remote_call and customer_correspondence and (draft := preview_correspondence_draft(
+                            call.function.arguments, remote_view,
+                        )):
+                            function = {"name": call.function.name, "arguments": json.dumps(draft, ensure_ascii=False)}
+                            assistant_call["function"] = function
+                            call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
+                            draft_pending = step["extra"]["correspondence_draft_preview"] = True
+                        elif remote_call and customer_correspondence and (submit := compose_submit_action(
+                            call.function.arguments, remote_view,
+                        )):
+                            function = {"name": call.function.name, "arguments": json.dumps(submit, ensure_ascii=False)}
+                            assistant_call["function"] = function
+                            call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
+                            step["extra"]["correspondence_compose_submit"] = True
                         credit_check = None
                         credit_arguments = None
                         if remote_call and credit_review and credit_pending_orders:
@@ -3256,7 +3530,10 @@ class MinimalAgent(BaseAgent):
                                 pass
                         elif shell_call:
                             x11_unchanged_click = None
-                        if credit_check:
+                        if correspondence_error:
+                            arguments = {}
+                            result = correspondence_error
+                        elif credit_check:
                             arguments, result = credit_arguments, credit_check
                         elif document_workflow and call.function.name == "view_image" and len(images) >= 8:
                             arguments = {"requested_arguments": call.function.arguments}
@@ -3438,6 +3715,97 @@ class MinimalAgent(BaseAgent):
                                 policy_end["checkpoints"] = [result, *policy_end.get("checkpoints", ())]
                                 policy_end["document_continuation"] = {"arguments": requested, "source": result.get("path")}
                                 result = policy_end
+                        if remote_call and customer_correspondence and result.get("frame_sha256"):
+                            if planned_reply and result.get("ok"):
+                                if result.get("actions_applied", 0) > 0 and planned_reply not in correspondence_send_attempts:
+                                    correspondence_draft = planned_reply
+                                elif planned_reply in correspondence_send_attempts:
+                                    correspondence_draft = None
+                            if draft_pending:
+                                result["correspondence_draft_preview"] = (
+                                    "Mới nhập bản nháp. Đọc lại người nhận, tiêu đề, mã thư gốc và bốn dòng nội dung rồi mới gửi."
+                                )
+                            tickets = observed_support_rows(result)
+                            if tickets:
+                                correspondence_status_codes.update(support_status_codes(result))
+                                support_heading = correspondence_list(result)
+                                correspondence_support_label = support_heading["text"].strip("'’‘ .")
+                            known_customers = {item["customer"] for item in correspondence_tickets.values()}
+                            for record, entry in tickets.items():
+                                if record in correspondence_tickets or entry["customer"] not in known_customers:
+                                    correspondence_tickets[record] = entry
+                            known_customers.update(item["customer"] for item in correspondence_tickets.values())
+                            inbox = observed_inbox_rows(result, known_customers)
+                            if tickets and not correspondence_inbox and correspondence_initial_inbox:
+                                correspondence_inbox.update(observed_inbox_rows(correspondence_initial_inbox, known_customers))
+                            for customer, entry in inbox.items():
+                                previous = correspondence_inbox.get(customer)
+                                if previous is None or entry["received"] > previous["received"]:
+                                    correspondence_inbox[customer] = entry
+                            source_ids = [record for record, entry in tickets.items() if entry["registration"] is None]
+                            source_ids.extend(item["record"] for customer, item in inbox.items()
+                                              if item["record"] == correspondence_inbox[customer]["record"])
+                            unread = [record for record in source_ids if record not in correspondence_reads and record not in correspondence_frames]
+                            actions = remote_action_list(arguments.get("actions")) or ()
+                            editing = any(action["type"] in {"fill", "fill_label", "type", "choose_option"} for action in actions)
+                            if not editing and (related := observed_correspondence_visits(result, unread)):
+                                correspondence_reads.update(related["actions"][0]["values"])
+                                batch_call = SimpleNamespace(name="view_remote_screen", arguments=json.dumps(related, ensure_ascii=False))
+                                batch_connection = {**remote_desktop, "viewport": result.get("size"),
+                                                    "taskbar_top": result.get("taskbar_top")}
+                                requested, readback = await run_tool(environment, batch_call, remote_desktop=batch_connection)
+                                if readback.get("frame_sha256"):
+                                    readback["correspondence_reference_read"] = {"arguments": requested,
+                                                                                 "source": result.get("path")}
+                                    result = readback
+                            if sent := visible_sent_replies(result, correspondence_inbox):
+                                correspondence_sent.update(sent)
+                                result["correspondence_sent_readback"] = sent
+                                if correspondence_draft in sent:
+                                    correspondence_draft = None
+                            if result.get("ok") and (closed := support_ticket_closed(
+                                result, correspondence_accepted, correspondence_status_codes.get("closed"),
+                            )):
+                                correspondence_closed.update(closed)
+                                result["correspondence_closed_readback"] = sorted(closed)
+                            elif planned_ticket_row_save and support_row_saved(result, planned_ticket_row_save,
+                                                                             correspondence_status_codes):
+                                correspondence_closed.add(planned_ticket_row_save)
+                                result["correspondence_closed_readback"] = [planned_ticket_row_save]
+                        if (customer_correspondence and call.function.name == "build_json" and result.get("ok")
+                            and not correspondence_send_attempts and len(json_outputs) == 1):
+                            if plan := case_reply_plan(instruction, json_outputs[0], result.get("stdout", ""),
+                                                        correspondence_tickets, correspondence_inbox, correspondence_frames):
+                                correspondence_plan, correspondence_accepted = plan
+                                result["correspondence_planned_replies"] = sorted(correspondence_plan)
+                                result["correspondence_accepted_tickets"] = sorted(correspondence_accepted)
+                        if (quotation_evidence and call.function.name == "build_json" and result.get("ok")
+                            and not quotation_send_attempted and quotation_build_attempts <= 3 and deadline - clock() >= 40):
+                            if reply := supplier_reply(json_outputs[0], result.get("stdout", ""), quotation_evidence):
+                                frame, attempted, verified = await send_quotation_reply(
+                                    remote_view, reply, quotation_screen, quotation_draft_text,
+                                )
+                                quotation_send_attempted = attempted
+                                quotation_reply_verified = verified
+                                if frame.get("frame_sha256"):
+                                    remote_view = frame
+                                result["quotation_reply"] = {"attempted": attempted, "verified": verified,
+                                                             "original": reply[2], "readback": frame.get("path")}
+                                if not attempted:
+                                    quotation_build_attempts = 3
+                                    result["quotation_reply"]["instructions"] = (
+                                        "Thư chưa gửi. Đọc ảnh ở đường dẫn readback và tiếp tục soạn từ JSON đã lưu."
+                                    )
+                                elif not verified:
+                                    result["quotation_reply"]["instructions"] = (
+                                        "Đã bấm Gửi một lần. Kiểm tra thư đã gửi theo mã gốc trước khi thao tác thêm."
+                                    )
+                                if not verified:
+                                    images.extend(quotation_current_image)
+                            else:
+                                result["quotation_report_issue"] = (
+                                    "Đối chiếu mã nhà cung cấp nguyên văn và các mã lý do trong quy chế. Thư chưa gửi."
+                                )
                         if remote_call and credit_review and (frame_hash := result.get("frame_sha256")):
                             if frame_hash not in credit_queue_attempts and (jump := pending_queue_action(instruction, result)):
                                 credit_queue_attempts.add(frame_hash)
@@ -3469,6 +3837,8 @@ class MinimalAgent(BaseAgent):
                                         frame["balance_rows"] = balances
                                     if credit_review:
                                         remember_document_text(credit_policy_text, frame)
+                                    if customer_correspondence:
+                                        remember_correspondence_frames(correspondence_frames, frame)
                                 remember_desktop_checkpoints(desktop_checkpoints, result)
                                 if remember_confirmation_readback(desktop_checkpoints, remote_view, result, actions):
                                     result["screen_notice"] = (
@@ -3547,6 +3917,9 @@ class MinimalAgent(BaseAgent):
                             "view_image", "view_screen", "view_remote_screen", "view_pdf_matches", "index_pdfs",
                         }:
                             frames = [*result.get("checkpoints", []), result]
+                            if remote_call and customer_correspondence:
+                                previews = [frame["certificate_preview"] for frame in frames if "certificate_preview" in frame]
+                                frames.extend(previews)
                         elif result.get('visual'):
                             frames = [result['visual']]
                         if frames:
@@ -3586,9 +3959,12 @@ class MinimalAgent(BaseAgent):
                                     preserve_desktop_frame(self.logs_dir, frame, encoded, name=name)
                                 if frame.get("coordinates"):
                                     description += " Các vạch ở viền là tọa độ gốc trên màn hình."
+                                image_part = {"type": "image_url", "image_url": {"url": f"data:{frame['media_type']};base64,{encoded}"}}
+                                if remote_call and customer_correspondence and frame.get("target_label") == "Giấy chứng nhận":
+                                    correspondence_previews[frame_path] = image_part
                                 images.extend([
                                     {"type": "text", "text": description},
-                                    {"type": "image_url", "image_url": {"url": f"data:{frame['media_type']};base64,{encoded}"}},
+                                    image_part,
                                 ])
                         if call.function.name == "run_shell":
                             truncation_streak = truncation_streak + 1 if result.get("truncated") else 0

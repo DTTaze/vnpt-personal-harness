@@ -14,9 +14,8 @@ Mỗi dòng là phạm vi của một Goal. Các biến thể trong cùng dòng 
 
 | Trạng thái | Mã nhóm kỹ năng | Số nhóm | Số task |
 | --- | --- | ---: | ---: |
-| [Đạt điểm tối đa](#đạt-điểm-tối-đa-79-task) | K01–K11, K14–K32 | 30 | 79 |
+| [Đạt điểm tối đa](#đạt-điểm-tối-đa-83-task) | K01–K32 | 32 | 83 |
 | [Chưa có điểm local](#chưa-có-điểm-local-17-task) | K33–K37 | 5 | 17 |
-| [Bỏ qua desktop ảo](#bỏ-qua-desktop-ảo-4-task) | K12–K13 | 2 | 4 |
 
 Cột **Đạt 1** đếm số task đạt 1 theo ground truth. Mỗi kết quả đạt tối đa được xác nhận trên phiên bản harness ghi ở mục tương ứng. Khi mở Goal mới, lấy baseline bằng mã harness hiện tại.
 
@@ -28,7 +27,7 @@ python local_eval/track2 local run -n 2 --ak max_turns=32 --name k02-baseline \
   --task d2.duyet-chi-quy.s0101
 ```
 
-## Đạt điểm tối đa (79 task)
+## Đạt điểm tối đa (83 task)
 
 ### Duyệt phiếu chi qua desktop ảo · `payments` (3/3)
 
@@ -53,6 +52,24 @@ python local_eval/track2 local run -n 2 --ak max_turns=32 --name k02-baseline \
 | Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task | Đạt 1 |
 | --- | --- | --- | --- | --- | ---: | ---: |
 | K11 | Desktop ảo | Nối khách hàng, hóa đơn và khoản thu để xét hạn mức, xử lý hàng đợi đơn bán và xuất JSON. | `d6.han-muc-cong-no` | [s0100](kit/tasks/public/d6.han-muc-cong-no.s0100/instruction.md) · [s0113](kit/tasks/public/d6.han-muc-cong-no.s0113/instruction.md) | 2 | 2/2 |
+
+### Cập nhật hồ sơ khách hàng qua desktop ảo · `desktop` (2/2)
+
+Đạt 2/2 trên harness 0.208.0 trong cùng job. Bộ chấm xác nhận thư trả lời, phiếu đã đóng, báo cáo JSON và nhật ký desktop. [Điểm K12](.harness-runs/local/k12-v208-evaluation/score.json) · [Báo cáo](EXPERIMENT.md#2026-12-28--k12--cập-nhật-hồ-sơ-khách-hàng-qua-desktop-ảo)
+
+| Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task | Đạt 1 |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| K12 | Desktop ảo | Ghép yêu cầu hỗ trợ với thư mới nhất, xác thực giấy đăng ký doanh nghiệp và xử lý hồ sơ theo kết quả. | `d5.cap-nhat-thong-tin-khach` | [s0100](kit/tasks/public/d5.cap-nhat-thong-tin-khach.s0100/instruction.md) · [s0102](kit/tasks/public/d5.cap-nhat-thong-tin-khach.s0102/instruction.md) | 2 | 2/2 |
+
+Với K12, tên thư mục trial có thể chỉ giữ biến thể rút gọn `s010`. Bộ chấm nhận diện `s0100` và `s0102` bằng `task_name` trong `result.json` rồi xác minh checksum với bản tham chiếu.
+
+### Xét báo giá nhà cung cấp qua desktop ảo · `desktop` (2/2)
+
+Đạt 2/2 trên harness 0.210.0 trong cùng job. Bộ chấm xác nhận thư tờ trình đúng thư gốc, tổng chi phí, danh sách loại, báo cáo JSON và nhật ký desktop. [Điểm K13](.harness-runs/local/k13-v210-evaluation/score.json) · [Báo cáo](EXPERIMENT.md#2026-12-28--k13--xét-báo-giá-nhà-cung-cấp-qua-desktop-ảo)
+
+| Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task | Đạt 1 |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| K13 | Desktop ảo | Đọc báo giá đính kèm, kiểm hiệu lực, chữ ký và dấu, tính chi phí giao theo kho rồi trả lời thư gốc. | `d5.chon-nha-cung-cap` | [s0101](kit/tasks/public/d5.chon-nha-cung-cap.s0101/instruction.md) · [s0103](kit/tasks/public/d5.chon-nha-cung-cap.s0103/instruction.md) | 2 | 2/2 |
 
 ### Hồ sơ dự thầu · `web` (3/3)
 
@@ -219,19 +236,6 @@ Khi cải thiện một kỹ năng, kiểm riêng bằng dữ liệu mẫu có c
 | K35 | TAR.GZ + tệp | Kiểm checksum và quyền, hợp nhất lớp sao lưu và dấu xóa, xuất cây khôi phục và báo cáo. | `d3.khoi-phuc-sao-luu` | [s0100](kit/tasks/public/d3.khoi-phuc-sao-luu.s0100/instruction.md) · [s0101](kit/tasks/public/d3.khoi-phuc-sao-luu.s0101/instruction.md) · [s0105](kit/tasks/public/d3.khoi-phuc-sao-luu.s0105/instruction.md) | 3 |
 | K36 | Tệp cấu hình + tài liệu | Áp phiếu thay đổi còn hiệu lực, đồng bộ tham số giữa các định dạng và xuất cây cấu hình. | `d3.sua-cau-hinh` | [s0100](kit/tasks/public/d3.sua-cau-hinh.s0100/instruction.md) · [s0101](kit/tasks/public/d3.sua-cau-hinh.s0101/instruction.md) · [s0102](kit/tasks/public/d3.sua-cau-hinh.s0102/instruction.md) | 3 |
 | K37 | Log + tài liệu | Đọc log thường, xoay vòng và nén, chuẩn hóa múi giờ, áp quy chế và tổng hợp JSON. | `d3.phan-tich-nhat-ky` | [s0100](kit/tasks/public/d3.phan-tich-nhat-ky.s0100/instruction.md) · [s0102](kit/tasks/public/d3.phan-tich-nhat-ky.s0102/instruction.md) · [s0106](kit/tasks/public/d3.phan-tich-nhat-ky.s0106/instruction.md) · [s0110](kit/tasks/public/d3.phan-tich-nhat-ky.s0110/instruction.md) | 4 |
-
-## Bỏ qua desktop ảo (4 task)
-
-Bỏ qua K12–K13 khi chọn Goal, chạy thử hoặc chọn ca hồi quy. Bảng dưới giữ kết quả đã có của các nhóm này trong CLI `desktop`.
-
-Baseline lịch sử 0.26.0 chấm K10–K13, đạt 0/8. Các lượt chẩn đoán sau chạy theo tập con. [Baseline](.harness-runs/local/desktop-v026-baseline-rescore/score.json)
-
-| Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task | Đạt 1 |
-| --- | --- | --- | --- | --- | ---: | ---: |
-| K12 | Desktop ảo | Ghép yêu cầu hỗ trợ với thư mới nhất; xác thực giấy đăng ký doanh nghiệp rồi cập nhật hồ sơ đủ điều kiện. | `d5.cap-nhat-thong-tin-khach` | [s0100](kit/tasks/public/d5.cap-nhat-thong-tin-khach.s0100/instruction.md) · [s0102](kit/tasks/public/d5.cap-nhat-thong-tin-khach.s0102/instruction.md) | 2 | 0/2 |
-| K13 | Desktop ảo | Đọc báo giá đính kèm, kiểm hiệu lực, chữ ký và dấu; tính chi phí giao nhiều kho rồi trả lời thư gốc. | `d5.chon-nha-cung-cap` | [s0101](kit/tasks/public/d5.chon-nha-cung-cap.s0101/instruction.md) · [s0103](kit/tasks/public/d5.chon-nha-cung-cap.s0103/instruction.md) | 2 | 0/2 |
-
-Với `K12`, tên thư mục trial có thể chỉ giữ biến thể rút gọn `s010`. Bộ chấm nhận diện `s0100` và `s0102` bằng `task_name` trong `result.json` rồi xác minh checksum với bản tham chiếu.
 
 ## Chọn ca hồi quy cho công cụ dùng chung
 

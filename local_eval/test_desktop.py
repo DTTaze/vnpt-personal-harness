@@ -1,4 +1,5 @@
 import hashlib
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -157,18 +158,34 @@ class DesktopScoringTests(unittest.TestCase):
         body = 'Nhà cung cấp đề xuất: A\nTổng giá trị: 135000 đồng\nBáo giá bị loại: C, B'
         row = {'id': 1, 'to_addr': 'buyer@example.test', 'in_reply_to': 'M-1', 'subject': 'Xét báo giá', 'body': body}
         entry = {'table': 'outbox', 'op': 'insert', 'row': row}
-        artifact = self.prepare(desktop.SUPPLIER, report, [entry])
+        audit = {'table': 'audit_log', 'op': 'insert', 'row': {'id': 1, 'action': 'mail.send',
+                 'detail': json.dumps({'outbox_id': 1, 'to': row['to_addr'], 'in_reply_to': row['in_reply_to']})}}
+        artifact = self.prepare(desktop.SUPPLIER, report, [entry, audit])
         self.assertEqual(self.result(), (1, 'pass'))
         equivalent = {**row, 'id': 9, 'subject': 'Re: Xét báo giá', 'sent_at': 'later',
                       'body': body.replace('135000', '135.000').replace('C, B', 'B, C').replace('\n', '\r\n')}
-        snapshot(artifact / STATE, [{**entry, 'row': equivalent}])
+        equivalent_audit = {**audit, 'row': {**audit['row'], 'id': 4, 'created_at': 'later',
+                            'detail': json.dumps({'outbox_id': 9, 'to': equivalent['to_addr'],
+                                                  'in_reply_to': equivalent['in_reply_to']})}}
+        snapshot(artifact / STATE, [{**entry, 'row': equivalent}, equivalent_audit])
         self.assertEqual(self.result(), (1, 'pass'))
-        for overrides in ({'in_reply_to': 'M-2'}, {'subject': ''}, {'body': body.replace('Tổng giá trị', 'Tong gia tri')},
-                          {'body': body.replace('135000', '135001')}):
-            snapshot(artifact / STATE, [{**entry, 'row': {**row, **overrides}}])
+        for overrides in ({'in_reply_to': 'M-2'}, {'to_addr': 'other@example.test'}, {'subject': ''},
+                          {'body': body.replace('Tổng giá trị', 'Tong gia tri')},
+                          {'body': body.replace('135000', '135001')},
+                          {'body': body.replace('C, B', 'C, B, D')}):
+            snapshot(artifact / STATE, [{**entry, 'row': {**row, **overrides}}, audit])
             self.assertEqual(self.result(), (0, 'wrong_output'))
-        snapshot(artifact / STATE, [entry, {**entry, 'row': equivalent}])
+        for changes in ([entry], [], [entry, audit, {**entry, 'row': equivalent}, equivalent_audit]):
+            snapshot(artifact / STATE, changes)
+            self.assertEqual(self.result(), (0, 'wrong_output'))
+        snapshot(artifact / STATE, [entry, audit])
+        store(artifact / ANSWER, {**report, 'bi_loai': {'B': 'PAST', 'C': 'LATE', 'D': 'PRICE'}})
         self.assertEqual(self.result(), (0, 'wrong_output'))
+        (artifact / ANSWER).unlink()
+        self.assertEqual(self.result(), (0, 'missing_output'))
+        store(artifact / ANSWER, report)
+        self.store_manifest(artifact, self.declarations[:-1])
+        self.assertEqual(self.result(), (None, 'evidence_missing'))
 
     def test_customer_must_close_only_accepted_ticket_and_reply_to_latest_message(self):
         report = {'khach_hang': {'KH-1': {'ket_qua': 'CHAP_NHAN', 'reason_code': None, 'dia_chi_moi': '88 Nguyễn Trãi'},
@@ -181,11 +198,52 @@ class DesktopScoringTests(unittest.TestCase):
             body = '\n'.join(f'{label}: {value}' for label, value in zip(desktop.CUSTOMER_LABELS, fields))
             mails.append({'table': 'outbox', 'op': 'insert', 'row': {'id': number, 'subject': 'Hồ sơ', 'body': body,
                           'to_addr': f'{customer}@example.test', 'in_reply_to': f'M-{number}'}})
-        artifact = self.prepare(desktop.CUSTOMER, report, [ticket, *mails])
+        audit = [{'table': 'audit_log', 'op': 'insert', 'row': {'id': 10, 'action': 'ticket.close',
+                  'detail': json.dumps({'ticket_id': old['id']})}}]
+        for mail in mails:
+            row = mail['row']
+            audit.append({'table': 'audit_log', 'op': 'insert', 'row': {'id': 10 + row['id'], 'action': 'mail.send',
+                          'detail': json.dumps({'outbox_id': row['id'], 'to': row['to_addr'],
+                                                'in_reply_to': row['in_reply_to']})}})
+        changes = [ticket, *mails, *audit]
+        artifact = self.prepare(desktop.CUSTOMER, report, changes)
         self.assertEqual(self.result(), (1, 'pass'))
-        snapshot(artifact / STATE, [*reversed(mails), ticket])
+
+        reordered = [{**mail, 'row': {**mail['row'], 'id': 30 + mail['row']['id'], 'subject': 'Re: Hồ sơ',
+                                       'sent_at': 'later'}} for mail in reversed(mails)]
+        rewritten_audit = []
+        for event in reversed(audit):
+            row = event['row']
+            detail = json.loads(row['detail'])
+            if row['action'] == 'mail.send':
+                detail['outbox_id'] += 30
+            rewritten_audit.append({**event, 'row': {**row, 'id': 50 + row['id'], 'created_at': 'later',
+                                                      'detail': json.dumps(detail)}})
+        snapshot(artifact / STATE, [*reordered, *rewritten_audit, ticket])
+        changed_report = {'khach_hang': dict(reversed(tuple(report['khach_hang'].items())))}
+        store(artifact / ANSWER, changed_report)
         self.assertEqual(self.result(), (1, 'pass'))
-        snapshot(artifact / STATE, mails)
-        self.assertEqual(self.result(), (0, 'wrong_output'))
-        snapshot(artifact / STATE, [ticket, *mails[:-1], {**mails[-1], 'row': {**mails[-1]['row'], 'in_reply_to': 'M-0'}}])
-        self.assertEqual(self.result(), (0, 'wrong_output'))
+
+        rejected = {'id': 'YC-2', 'status': 'Mở', 'content': 'Hồ sơ KH-2'}
+        closed_rejected = {**ticket, 'old': rejected, 'row': {**rejected, 'status': 'Đã đóng'}}
+        duplicate = {**mails[0], 'row': {**mails[0]['row'], 'id': 3}}
+        outside_record = {'table': 'customers', 'op': 'update', 'old': {'id': 'KH-9', 'address': 'A'},
+                          'row': {'id': 'KH-9', 'address': 'B'}}
+        for altered in ([*mails, *audit], changes[:-1], [*changes, closed_rejected], [*changes, duplicate],
+                        [*changes, outside_record]):
+            snapshot(artifact / STATE, altered)
+            self.assertEqual(self.result(), (0, 'wrong_output'))
+
+        row = mails[-1]['row']
+        for overrides in ({'in_reply_to': 'M-0'}, {'to_addr': 'wrong@example.test'}, {'subject': ''},
+                          {'body': row['body'].replace('Mã lý do', 'Ma ly do')},
+                          {'body': row['body'].replace('SAI_MST', 'THIEU_DAU')}):
+            snapshot(artifact / STATE, [ticket, *mails[:-1], {**mails[-1], 'row': {**row, **overrides}}, *audit])
+            self.assertEqual(self.result(), (0, 'wrong_output'))
+
+        snapshot(artifact / STATE, changes)
+        (artifact / ANSWER).unlink()
+        self.assertEqual(self.result(), (0, 'missing_output'))
+        store(artifact / ANSWER, report)
+        self.store_manifest(artifact, self.declarations[:-1])
+        self.assertEqual(self.result(), (None, 'evidence_missing'))

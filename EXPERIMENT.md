@@ -1,5 +1,189 @@
 # Thử nghiệm harness
 
+## 2026-12-28 · K13 · Xét báo giá nhà cung cấp qua desktop ảo
+
+K13 tăng từ **0/2 (0%)** lên **2/2 (100%)**. Cả hai task đạt 1 trong job `k13-v210-evaluation` trên harness 0.210.0, snapshot `bb9a26b7daf0b7ca8916245a669c90bf5eca3ec2667477b398bec05320a256a1`, `-n 1`, `max_turns=48`, `desktop_trace_frames=true` và cấu hình gateway mặc định. Mỗi trial lưu đúng một thư, một sự kiện gửi tương ứng và báo cáo JSON. [Điểm baseline](.harness-runs/local/k13-v208-baseline-combined/score.json) · [Điểm cuối](.harness-runs/local/k13-v210-evaluation/score.json)
+
+Phạm vi gồm `d5.chon-nha-cung-cap.s0101` và `d5.chon-nha-cung-cap.s0103`. Mỗi task cần đọc thư yêu cầu, quy chế PDF và ảnh báo giá, tính giá giao đủ theo từng kho, gửi đúng một thư tờ trình và lưu JSON. Bộ chấm host đối chiếu JSON, toàn bộ diff ứng dụng và nhật ký desktop. Cả hai bản tham chiếu có đúng một thư gửi và một sự kiện gửi thư. `s0101` có một báo giá không đạt điều kiện, còn `s0103` có danh sách loại rỗng. Các báo giá hợp lệ có giá cao hơn được giữ ngoài danh sách loại.
+
+Bộ chấm tự chấm ground truth đạt 2/2. Fixture kiểm nội dung tương đương khi đổi dấu phân cách hàng nghìn, thứ tự mã bị loại, ID và thời điểm gửi. Các ca âm tính gồm sai người nhận hoặc mã thư gốc, thiếu dấu tiếng Việt, sai tổng, thư trùng, loại thêm báo giá, thiếu nhật ký và thiếu artifact. Cả 51 kiểm thử host đều qua. [Tự kiểm ground truth](.harness-runs/local/k13-reference-check/score.json) · [Kiểm thử host](.harness-runs/local/k13-host-tests.log)
+
+Baseline dùng snapshot hiện tại 0.208.0 từ K12, SHA-256 `db88e4ee37fc7484ee606d25dc7bac1d33cec4c3287fcb9b0a2b2454f55dc833`, `max_turns=48`, `desktop_trace_frames=true` và điều phối gateway mặc định. Cả hai task được chọn trong cùng job Harbor với `-n 2`. [Log baseline](.harness-runs/local/k13-v208-baseline.log)
+
+Docker hết dải subnet khi dựng cả hai trial ở `-n 2`. Chạy lại cả hai trong cùng job `-n 1` với snapshot và tùy chọn giữ nguyên. Baseline gộp bằng `--latest-completed` đạt **0/2 (0%)**. [Điểm baseline](.harness-runs/local/k13-v208-baseline-combined/score.json)
+
+| Task | Điểm baseline → cuối | Pha agent (giây) | Yêu cầu | Token |
+| --- | ---: | ---: | ---: | ---: |
+| `d5.chon-nha-cung-cap.s0101` ([baseline](.harness-runs/local/k13-v208-baseline-retry/jobs/public/d5.chon-nha-cung-cap.s0101__zPp4dRP/agent/trajectory.json), [cuối](.harness-runs/local/k13-v210-evaluation/jobs/public/d5.chon-nha-cung-cap.s0101__aF5Tpxx/agent/trajectory.json)) | 0 → 1 | 425,236 → 139,654 | 48 → 7 | 764.159 → 95.454 |
+| `d5.chon-nha-cung-cap.s0103` ([baseline](.harness-runs/local/k13-v208-baseline-retry/jobs/public/d5.chon-nha-cung-cap.s0103__D9xKCvU/agent/trajectory.json), [cuối](.harness-runs/local/k13-v210-evaluation/jobs/public/d5.chon-nha-cung-cap.s0103__QkqZUMi/agent/trajectory.json)) | 0 → 1 | 314,798 → 88,239 | 45 → 2 | 682.414 → 24.237 |
+
+Tổng pha agent giảm từ 740,034 xuống 227,893 giây. Số yêu cầu giảm từ 93 xuống 9, số token từ 1.446.573 xuống 119.691, và thời gian chờ quota từ 43,789 xuống 0,008 giây. Hai mốc đều có 0 lỗi API, 0 lỗi 429, 0 timeout API và 0 retry gateway. Job baseline dựng lỗi mất 96,472 giây. Job baseline tuần tự mất 890,869 giây và job cuối mất 372,034 giây.
+
+| Model qua gateway | Yêu cầu baseline | Token baseline | Yêu cầu cuối | Token cuối |
+| --- | ---: | ---: | ---: | ---: |
+| V Swift | 38 | 560.137 | 8 | 105.825 |
+| V Flash | 39 | 637.081 | 1 | 13.866 |
+| V Pro | 16 | 249.355 | 0 | 0 |
+
+Giữ điều phối hiện có với V Swift ban đầu. Trajectory ghi model và lý do điều phối từng yêu cầu. Lỗi được đối chiếu về nguồn ảnh, mã báo giá và biểu mẫu. Đối chứng cũ 0.28.0 có snapshot khác và một trial thiếu OCR, nên chỉ dùng làm lịch sử. [Đối chứng cũ](#2026-12-26--desktop-ảo-k10k13)
+
+`s0101` có JSON đúng ở cuối, chưa gửi tờ trình. Agent mở lại PDF và dò nút Trả lời ở chi tiết dù form nằm dưới danh sách thư. `s0103` mở form từ nút Trả lời ở chi tiết, ghi đúng tổng nhưng thêm hậu tố tên công ty vào mã trên cả thư và JSON. Bộ chấm chạy cùng rubric `8cb692f9ac1ebd01e4bb8bcc6daac86c6fbd83c3bdb6447ee0d8055ad57120df`, quy tắc desktop `a0fe459fb402c4ecccf217db8815d70e645e34d1525a20c0591b0f0a83c6f514` và manifest ground truth `69a0ad33dc15c41d64bec0cea94f45cfd93f3313d2d837a0946c6be7edb05a68`.
+
+0.209.0 thử ghép mã thư, người gửi, loại tệp và chủ đề từ danh sách desktop. Harness mở quy chế từ thư yêu cầu, giữ ảnh báo giá theo mã in trên tiêu đề chứng từ, ghi JSON rồi soạn thư từ kết quả. Bố cục có hộp Trả lời dùng mã thư đã điền sẵn. Bố cục có khối soạn dưới danh sách điền đủ bốn trường. Mỗi lần thu nguồn và thao tác soạn ghi bằng chứng vào trajectory.
+
+`s0101` trên 0.209.0 vẫn đạt 0 sau 363,433 giây, 48 yêu cầu và 749.687 token. OCR thấy hai nhãn Thư ở thanh bên và tiêu đề nên bộ nhận diện bỏ qua danh sách. `s0103` nhận diện được thư yêu cầu nhưng ảnh chi tiết đầu bỏ sót liên kết PDF, dù tên tệp có trong danh sách. 0.210.0 giới hạn tiêu đề theo vị trí cột mã thư và dùng tên tệp đã thấy ở hàng thư để tìm lại liên kết trên chi tiết. Phát lại baseline xác nhận nhận diện đủ bốn và hai báo giá tương ứng. [Trajectory s0101 trên 0.209.0](.harness-runs/local/k13-v209-evaluation/jobs/public/d5.chon-nha-cung-cap.s0101__R7pP9MQ/agent/trajectory.json) · [Trajectory s0103](.harness-runs/local/k13-v209-evaluation/jobs/public/d5.chon-nha-cung-cap.s0103__ZpcyA7C/agent/trajectory.json)
+
+Job 0.209.0 đạt **0/2**. `s0103` mất 388,682 giây, 48 yêu cầu và 781.770 token. Agent thấy dấu xác nhận ký và đóng dấu nhưng suy ra thiếu chữ ký riêng rồi ghi sai JSON và nội dung thư. 0.210.0 yêu cầu đọc nguyên văn phần xác nhận trên ảnh, giữ ảnh phóng theo mã báo giá, kiểm mã đề xuất trước khi soạn, và đối chiếu những ngày hết hiệu lực đọc được đầy đủ. [Điểm 0.209.0](.harness-runs/local/k13-v209-evaluation/score.json)
+
+`s0101` trên 0.210.0 đã đạt **1 điểm** trong 139,654 giây, 7 yêu cầu, 95.454 token. Harness đọc bốn ảnh báo giá, ghi đúng JSON và điền đủ bốn trường. OCR ở lượt xem nháp làm thiếu một chữ cuối trong tên miền, nên harness chuyển bước xác nhận cho agent. Agent kiểm trang xem trước, gửi đúng một thư và đọc lại hộp thư đã gửi. [Trajectory s0101 trên 0.210.0](.harness-runs/local/k13-v210-evaluation/jobs/public/d5.chon-nha-cung-cap.s0101__aF5Tpxx/agent/trajectory.json)
+
+`s0103` đọc hai báo giá. Sau khi ghi JSON, harness mở hộp Trả lời từ đúng thư yêu cầu, điền nội dung báo cáo, kiểm người nhận và mã thư gốc trên bản nháp rồi gửi. Ứng dụng xác nhận đã lưu và bộ chấm host xác nhận một thư đúng. [Trajectory s0103](.harness-runs/local/k13-v210-evaluation/jobs/public/d5.chon-nha-cung-cap.s0103__QkqZUMi/agent/trajectory.json)
+
+Mã K13 thay đổi ở `src/personal_harness/desktop_quotations.py`, `minimal_harness.py`, `remote_desktop.py`, thêm `tests/test_desktop_quotations.py` và mở rộng `local_eval/test_desktop.py`. Cập nhật `PUBLIC_TASKS.md` và báo cáo này. Qua 394 kiểm thử runtime và 51 kiểm thử host. [Kiểm thử runtime](.harness-runs/local/k13-v210-workspace-tests.log) · [Kiểm thử host](.harness-runs/local/k13-host-tests.log)
+
+Ca hồi quy `d5.cap-nhat-thong-tin-khach.s0100` của K12 giữ **1 → 1** trên snapshot 0.210.0. Ca này đi qua đọc màn hình, nhận diện ô soạn, điền tiếng Việt, gửi thư và đối chiếu JSON. Pha agent mất 321,368 giây, 33 yêu cầu, 565.143 token và 10,131 giây chờ quota, với 0 lỗi 429, 0 timeout API và 0 retry gateway. Lần gọi CLI đầu không dựng trial vì lỗi đường dẫn tương đối trong WSL. Lần gọi lại bằng đường dẫn tuyệt đối cho kết quả hồi quy. [Mốc K12](.harness-runs/local/k12-v208-evaluation/score.json) · [Điểm hồi quy](.harness-runs/local/k13-v210-k12-regression/score.json) · [Trajectory hồi quy](.harness-runs/local/k13-v210-k12-regression/jobs/public/d5.cap-nhat-thong-tin-khach.s010__zq7c9Jj/agent/trajectory.json)
+
+Hai trial cuối đều dưới 600 giây. Hiệu năng chạy hai container đồng thời chưa được đo trên bản cuối vì Docker hết subnet ở baseline. Hồi quy Harbor giới hạn ở một luồng desktop dùng chung, các luồng khác được kiểm bằng bộ test runtime.
+
+### Tái lập K13
+
+Chạy từ gốc repo trong Bash với môi trường Python của Track 2. Dùng đường dẫn tuyệt đối đến CLI và xác lập lại thư mục repo trước mỗi job khi chạy liên tiếp trong WSL.
+
+```bash
+repo="$PWD"
+cli="$repo/local_eval/track2"
+runs="$repo/.harness-runs/local"
+baseline="$runs/k12-v208-evaluation/agent-src/personal_harness"
+tasks=(--task d5.chon-nha-cung-cap.s0101 --task d5.chon-nha-cung-cap.s0103)
+options=(--ak max_turns=48 --ak desktop_trace_frames=true)
+python "$cli" local score --job "$repo/ground-truth/public/job" "${tasks[@]}" --name k13-reproduce-reference
+cd -- "$repo"
+python "$cli" local run -n 2 "${options[@]}" --agent-source "$baseline" \
+  "${tasks[@]}" --name k13-reproduce-baseline
+# Chạy tuần tự các trial thiếu điểm nếu gặp lỗi dựng subnet như job đầu.
+cd -- "$repo"
+python "$cli" local run -n 1 "${options[@]}" --agent-source "$baseline" \
+  "${tasks[@]}" --name k13-reproduce-baseline-retry
+cd -- "$repo"
+python "$cli" local score --latest-completed "${tasks[@]}" --name k13-reproduce-baseline-combined \
+  --job "$runs/k13-reproduce-baseline/jobs/public" --job "$runs/k13-reproduce-baseline-retry/jobs/public"
+
+final="$runs/k13-v210-evaluation/agent-src/personal_harness"
+cd -- "$repo"
+python "$cli" local run -n 1 "${options[@]}" --agent-source "$final" \
+  "${tasks[@]}" --name k13-reproduce-final
+cd -- "$repo"
+python "$cli" local run -n 1 "${options[@]}" --agent-source "$final" \
+  --task d5.cap-nhat-thong-tin-khach.s0100 --name k13-reproduce-k12-regression
+cd -- "$repo"
+PYTHONPATH=src python -m unittest discover -s tests -q
+python -m unittest discover -s local_eval -q
+```
+
+## 2026-12-28 · K12 · Cập nhật hồ sơ khách hàng qua desktop ảo
+
+K12 tăng từ **0/2 (0%)** lên **2/2 (100%)**. Cả hai task đạt 1 trong job `k12-v208-evaluation` trên harness 0.208.0, snapshot `db88e4ee37fc7484ee606d25dc7bac1d33cec4c3287fcb9b0a2b2454f55dc833`, `-n 1`, `max_turns=48` và `desktop_trace_frames=true`. Bộ chấm xác nhận toàn bộ thay đổi trong ứng dụng, JSON và nhật ký desktop. [Điểm baseline](.harness-runs/local/k12-v199-baseline-combined/score.json) · [Điểm cuối](.harness-runs/local/k12-v208-evaluation/score.json)
+
+| Task | Baseline | Cuối | Pha agent cuối (giây) | Yêu cầu cuối | Token vào và ra cuối |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [`d5.cap-nhat-thong-tin-khach.s0100`](.harness-runs/local/k12-v208-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__kmPUoxH/agent/trajectory.json) | 0 | 1 | 412,614 | 38 | 667.555 |
+| [`d5.cap-nhat-thong-tin-khach.s0102`](.harness-runs/local/k12-v208-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__tdBXRs6/agent/trajectory.json) | 0 | 1 | 401,466 | 48 | 837.913 |
+
+Pha agent cuối cộng 814,080 giây, 86 yêu cầu, 1.505.468 token và 58,954 giây chờ quota. Job Harbor mất 919,578 giây tính cả pha dựng và thu artifact. Mỗi trial dưới ngân sách 600 giây. Cả hai mốc chấm có 0 lỗi API, 0 lỗi 429, 0 timeout API và 0 retry gateway. Chỉ số chuẩn bị OCR ở các lượt chẩn đoán được ghi riêng.
+
+| Model qua gateway | Yêu cầu baseline | Token baseline | Yêu cầu cuối | Token cuối |
+| --- | ---: | ---: | ---: | ---: |
+| V Swift | 42 | 580.846 | 35 | 580.658 |
+| V Flash | 44 | 639.509 | 36 | 661.926 |
+| V Pro | 10 | 156.562 | 15 | 262.884 |
+
+Hai mốc giữ cùng cấu hình gateway mặc định và V Swift ban đầu. Trajectory ghi model và lý do điều phối theo từng yêu cầu. Bằng chứng lỗi đến từ ảnh nguồn chưa có ở lượt ghi báo cáo, sự cố chuẩn bị OCR và thứ tự thao tác trên form. Giữ routing hiện có, không dùng kết quả đối chứng model của nhóm khác.
+
+`s0100` nhận ba ảnh giấy chứng nhận ngay ở lượt ghi JSON. Harness chặn các lần sửa riêng nội dung khi thiếu căn cứ về ô đích. Bộ chấm xác nhận ba thư, một phiếu đóng và đúng bốn dòng nhật ký nghiệp vụ. `s0102` dùng lô tọa độ thủ công, đọc lại hai thư, lưu hai phản hồi và đóng đúng hai phiếu. Lượt ghi JSON cuối đã sửa dấu địa chỉ. Bộ chấm xác nhận cả hai thư và hai quyết định đã lưu. [Diff s0100](.harness-runs/local/k12-v208-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__kmPUoxH/artifacts/out/db_diff.jsonl) · [Diff s0102](.harness-runs/local/k12-v208-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__tdBXRs6/artifacts/out/db_diff.jsonl)
+
+Mã runtime thay đổi gồm `src/personal_harness/container_reader.py`, `desktop_correspondence.py`, `minimal_harness.py` và `remote_desktop.py`. Thêm `tests/test_desktop_correspondence.py` và mở rộng fixture trong `local_eval/test_desktop.py`. Cập nhật danh mục `PUBLIC_TASKS.md` và báo cáo này.
+
+Qua 386 kiểm thử runtime trên workspace đã đối chiếu snapshot, trong đó có 24 kiểm thử luồng phiếu và thư. Qua 51 kiểm thử host. Bản wheel dựng offline chứa đủ 19 tệp Python và từng tệp khớp byte với snapshot đã chấm. [Kiểm thử runtime](.harness-runs/local/k12-v208-workspace-tests.log) · [Kiểm thử bộ chấm host](.harness-runs/local/k12-host-tests.log)
+
+Hồi quy `d6.han-muc-cong-no.s0100` của K11 giữ **1 → 1** trên chính snapshot 0.208.0. Ca này đi qua phần đọc màn hình, OCR, bấm điều khiển, đọc lại trạng thái và ghi JSON dùng chung. Trial mất 151,651 giây, 21 yêu cầu, 307.971 token và 7,285 giây chờ quota, với 0 lỗi 429, 0 timeout API và 0 retry gateway. [Mốc K11](.harness-runs/local/k11-v199-evaluation/score.json) · [Điểm hồi quy](.harness-runs/local/k12-v208-k11-regression/score.json) · [Trajectory hồi quy](.harness-runs/local/k12-v208-k11-regression/jobs/public/d6.han-muc-cong-no.s0100__RAQHKyE/agent/trajectory.json)
+
+Ảnh hưởng trên Harbor ở mức đồng thời hai container vẫn chưa được đo cho bản cuối vì job baseline `-n 2` từng hết dải subnet. Các lượt sau dùng `-n 1`. Hồi quy Harbor giới hạn ở luồng desktop dùng chung đã chọn. Các luồng web, X11 và xử lý tệp được kiểm qua bộ test runtime.
+
+Phạm vi gồm `d5.cap-nhat-thong-tin-khach.s0100` và `d5.cap-nhat-thong-tin-khach.s0102`. Bộ chấm đối chiếu thư gửi với người nhận và mã thư gốc, bốn dòng nhãn tiếng Việt, các phiếu đã đóng, nhật ký nghiệp vụ, JSON và nhật ký desktop. Ground truth tự chấm đạt 2/2. Bản tham chiếu `s0100` có ba thư và một lần đóng phiếu. Bản `s0102` có hai thư và hai lần đóng phiếu. Fixture kiểm nội dung tương đương sau khi đổi thứ tự, ID và thời điểm gửi, thư trùng, sai thư gốc, lý do hoặc người nhận, phiếu từ chối bị đóng, thay đổi ngoài phạm vi và bằng chứng thiếu. Bộ chấm host qua 51 kiểm thử. [Tự kiểm ground truth](.harness-runs/local/k12-reference-check/score.json) · [Kiểm thử host](.harness-runs/local/k12-host-tests.log)
+
+Baseline lấy từ commit `43aa45046c7172cd34e6ffb118c39009de6d3464`, snapshot `09bf8a32572d20d194344c9b27084d6f90d435bb70be20cc089f0334d873cd3d`, `max_turns=48`, `desktop_trace_frames=true` và điều phối gateway mặc định. Job đầu chạy cả hai task với `-n 2`. Docker hết dải subnet khi dựng trial `s0100`, nên runner đã chạy lại trial thiếu điểm với `-n 1` trên cùng mã và tùy chọn. [Log baseline](.harness-runs/local/k12-v199-baseline.log)
+
+Ảnh baseline `s0102` hiện hộp thư với cột người gửi, thời điểm nhận và tệp kèm, cùng phiếu hỗ trợ có mã doanh nghiệp, MST và trạng thái trên từng hàng. Hai thư đúng phạm vi mở được trực tiếp và hiện ngay ảnh chứng nhận trong chi tiết. Agent đã thấy hai ảnh nhưng mở lại cả hai nhiều lần trước khi chuyển sang nhập phản hồi. Hộp soạn ở dưới danh sách thư nên ảnh đầu chỉ có ba trường đầu. [Ảnh hộp thư](.harness-runs/local/k12-v199-baseline/jobs/public/d5.cap-nhat-thong-tin-khach.s010__7FT2M4y/agent/desktop-initial.png) · [Ảnh danh sách phiếu](.harness-runs/local/k12-v199-baseline/jobs/public/d5.cap-nhat-thong-tin-khach.s010__7FT2M4y/agent/desktop-002-01-01.png) · [Trajectory s0102](.harness-runs/local/k12-v199-baseline/jobs/public/d5.cap-nhat-thong-tin-khach.s010__7FT2M4y/agent/trajectory.json)
+
+`s0102` đạt 0 sau 289,426 giây, 48 yêu cầu và 675.433 token. JSON đúng, nhưng diff và nhật ký nghiệp vụ chưa có lần gửi thư hoặc đóng phiếu nào. Pha agent ghi 27,807 giây chờ quota, 0 lỗi 429 và 0 timeout API. [Điểm job đầu](.harness-runs/local/k12-v199-baseline/score.json)
+
+`s0100` dùng bố cục khác. Danh sách phiếu cắt bớt nội dung và MST, chỉ trang chi tiết cho thấy đủ. Trong lượt baseline chạy lại, agent bấm mã phiếu đầu rồi cố bấm các mã tiếp theo khi vẫn ở chi tiết. Hộp soạn có đủ bốn trường cùng nút Gửi trên một hàng, còn `s0102` dùng các hàng riêng trong khối Soạn thư. [Hộp thư s0100](.harness-runs/local/k12-v199-baseline-retry/jobs/public/d5.cap-nhat-thong-tin-khach.s010__sdtSePA/agent/desktop-initial.png) · [Danh sách phiếu s0100](.harness-runs/local/k12-v199-baseline-retry/jobs/public/d5.cap-nhat-thong-tin-khach.s010__sdtSePA/agent/desktop-001-01-01.png)
+
+Baseline gộp **0/2 (0%)**. `s0100` đạt 0 sau 401,475 giây và 48 yêu cầu với 701.484 token. JSON thiếu dữ liệu đối chiếu và chưa có quyết định hay thư gửi nào được lưu. Chấm bằng `--latest-completed` để giữ lượt lỗi dựng và chọn các trial đã hoàn tất trên cùng cấu hình. [Điểm baseline](.harness-runs/local/k12-v199-baseline-combined/score.json) · [Trajectory s0100](.harness-runs/local/k12-v199-baseline-retry/jobs/public/d5.cap-nhat-thong-tin-khach.s010__sdtSePA/agent/trajectory.json)
+
+Baseline cộng 690,901 giây pha agent, 96 yêu cầu, 1.376.917 token và 27,843 giây chờ quota. V Swift dùng 42 yêu cầu và 580.846 token, V Flash dùng 44 yêu cầu và 639.509 token, V Pro dùng 10 yêu cầu và 156.562 token. Không ghi nhận lỗi API, 429, timeout request hoặc retry gateway. Mốc chấm dùng rubric `8cb692f9ac1ebd01e4bb8bcc6daac86c6fbd83c3bdb6447ee0d8055ad57120df`, quy tắc desktop `a0fe459fb402c4ecccf217db8815d70e645e34d1525a20c0591b0f0a83c6f514` và manifest ground truth `69a0ad33dc15c41d64bec0cea94f45cfd93f3313d2d837a0946c6be7edb05a68`.
+
+0.200.0 thử đọc liên tiếp các phiếu và thư từ cùng một danh sách đã thấy. Công cụ kiểm mã ở tiêu đề chi tiết và xác nhận tiêu đề danh sách sau mỗi lần quay lại. Harness giữ OCR cùng đường dẫn ảnh theo mã để agent đọc lại dấu và địa chỉ, rồi gợi ý điểm nhập đầu tiên nếu nhận diện đủ bốn ô soạn thư. Phát lại trajectory baseline nhận diện được sáu lô bấm liên tiếp ở `s0100` và một lượt đọc nhiều thư ở `s0102`.
+
+Trên `s0100`, 0.200.0 mở ba liên kết thư trong một lô nhưng một vị trí OCR gộp mã thư với email cùng hàng. Agent vẫn mở lại các phiếu và dùng nhiều lượt dò tọa độ ô soạn. Trial dừng sau 317,706 giây, 35 yêu cầu, với một phiếu đã đóng, thiếu ba thư và JSON. Bản 0.201.0 thử lấy phạm vi từ hàng phiếu đang mở có mô tả hồ sơ hiện có, nối thư theo mã khách và giờ nhận, đọc vùng mã ở cột đầu và kiểm cùng mã trên ảnh chi tiết. Phát lại dữ liệu OCR nhận diện đúng ba và hai phiếu cùng các thư mới nhất tương ứng. Bản này còn dò điều khiển ngay trong vùng soạn để bảng thư phía trên không chiếm giới hạn nhận diện, tách bước xem nháp khi gặp lệnh nhập và gửi trong cùng lô, và yêu cầu ghi JSON sớm khi đủ ảnh hồ sơ và giấy chứng nhận. [Trajectory s0100 trên 0.200.0](.harness-runs/local/k12-v200-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__ouU3pvE/agent/trajectory.json)
+
+`s0102` trên 0.200.0 xác minh cả hai tiêu đề chi tiết thư trong một lô, rồi mất lượt thử tọa độ và mã ngắn trong menu trạng thái. Sau 346,672 giây và 48 yêu cầu, JSON đúng, còn thiếu cả hai thư và hai lần đóng phiếu. 0.201.0 giữ các mã trạng thái từ chú thích trên danh sách để dùng khi mở chi tiết. [Điểm 0.200.0](.harness-runs/local/k12-v200-evaluation/score.json) · [Trajectory s0102](.harness-runs/local/k12-v200-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__ZCBk948/agent/trajectory.json)
+
+Trong `s0100` trên 0.201.0, harness mở đúng ba phiếu và ba thư trong hai lô đọc rồi ghi JSON ở yêu cầu thứ ba. Agent gửi được thư đầu và thấy mã thư gốc trong bảng đã gửi. Sau khi thêm hàng thư, tọa độ nút gửi thay đổi. Nhận diện vùng soạn mới thấy đủ các ô nhưng bỏ sót nút Gửi rộng 39 pixel. 0.202.0 thử đọc nút nhỏ trong vùng soạn, chọn tọa độ người nhận từ ảnh mới, và lưu bằng chứng đọc lại dòng đã gửi theo mã thư gốc. Phát lại điểm ảnh của `s0100` nhận diện được viền nút chỉ khi bật phạm vi nút nhỏ. [Trajectory s0100 trên 0.201.0](.harness-runs/local/k12-v201-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__2QPeDoN/agent/trajectory.json)
+
+0.201.0 đạt **0/2**. `s0100` ghi đúng JSON, đóng đúng phiếu, gửi một thư đúng và một thư bị điền nhầm nội dung vào ô mã thư trả lời. Trial dừng sau 463,314 giây và 48 yêu cầu. `s0102` dừng sau 72,947 giây và 7 yêu cầu, ghi địa chỉ mất dấu tiếng Việt, chưa gửi thư hay đóng phiếu. 0.202.0 thử đưa ảnh phóng giấy chứng nhận vào lượt ghi JSON, sửa vị trí ô theo bố cục đã nhận diện và nhắc tiếp tục thao tác nếu model dừng khi còn thư chưa có bằng chứng gửi. [Điểm 0.201.0](.harness-runs/local/k12-v201-evaluation/score.json) · [Trajectory s0102](.harness-runs/local/k12-v201-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__u8Udv6H/agent/trajectory.json)
+
+`s0100` trên 0.202.0 ghi đúng JSON và gửi đúng ba thư. Bộ chấm còn thiếu lần đóng phiếu được chấp nhận. Trial có 480,537 giây pha agent và 32 yêu cầu. 0.203.0 thử lập các thao tác còn thiếu từ JSON đã ghi, cùng mã phiếu, mã thư mới nhất và người gửi đã thấy. Khi bảng hoặc chi tiết đúng mã đang mở, harness hỗ trợ bấm nút đóng hoặc chọn mã ngắn từ chú thích rồi Lưu. Bản thử giữ trạng thái soạn và các mã đã thấy trong hộp thư gửi để tránh thao tác lại. Phát lại ảnh cả hai biến thể xác nhận nút đóng ở chi tiết và ô trạng thái ở cùng hàng với mã phiếu. [Trajectory s0100 trên 0.202.0](.harness-runs/local/k12-v202-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__BvupFHz/agent/trajectory.json)
+
+`s0102` trên 0.202.0 gặp timeout trong `apt-get update` ở bước chuẩn bị OCR. Desktop vẫn có ảnh nhưng không trả nhãn chữ, nên agent phải dùng tọa độ thủ công. Trial dừng sau 259,388 giây với 48 yêu cầu, JSON sai và chưa có thư hay phiếu đóng. Bản thử kế tiếp cho thử lại bước cập nhật gói một lần khi thiếu Tesseract và lần cập nhật đầu bị timeout. [Điểm 0.202.0](.harness-runs/local/k12-v202-evaluation/score.json) · [Trajectory s0102](.harness-runs/local/k12-v202-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__Ra3iax9/agent/trajectory.json)
+
+`s0100` trên 0.203.0 gặp thêm lỗi chuẩn bị OCR và khôi phục qua lượt OCR ảnh sau đó. Sau khi thu đủ ảnh, yêu cầu ghi báo cáo gặp lỗi API. Agent chuyển sang gửi thư với trường tiêu đề, mã thư gốc và nội dung bị lệch. Trial đạt 0 sau 448,473 giây và 29 yêu cầu. 0.204.0 giữ yêu cầu ghi JSON qua tối đa ba lượt và kiểm người nhận, mã thư mới nhất, bốn dòng nội dung trước khi điền nháp. Ở `s0102`, lần đóng đầu trên bảng hiện thông báo lưu, nhưng OCR trả `no` ở cột trạng thái. Bản thử đối chiếu thông báo lưu một thay đổi với hàng đúng mã đã rời trạng thái mở. Bản này giữ ảnh giấy chứng nhận màu và OCR riêng dòng địa chỉ để hạn chế mất dấu. [Trajectory s0100 trên 0.203.0](.harness-runs/local/k12-v203-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__PHxd2Ge/agent/trajectory.json) · [Trajectory s0102](.harness-runs/local/k12-v203-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__rh84JTM/agent/trajectory.json)
+
+0.203.0 kết thúc **0/2**. Riêng `s0102` gửi đủ hai thư và đóng đúng hai phiếu sau 453,982 giây pha agent và 43 yêu cầu. Một địa chỉ thiếu dấu trong cả JSON và thư, nên hai phần đối chiếu vẫn sai. [Điểm 0.203.0](.harness-runs/local/k12-v203-evaluation/score.json)
+
+Trên 0.204.0, `s0100` gặp diễn biến OCR tương tự ngay sau khi dựng container. Cả lần cập nhật gói 20 giây và lần thử lại 30 giây đều hết giờ. Agent ghi đúng JSON ở lượt cuối nhưng chưa có thư hay phiếu đóng sau 406,266 giây và 48 yêu cầu. Bản 0.205.0 bỏ chỉ mục bản dịch mô tả gói và DEP-11 khi chuẩn bị OCR cho luồng soạn thư, cấp 48 giây cập nhật và 55 giây cài. Khi một trong hai bước hết giờ, công cụ có một lần thử lại trong ngân sách pha agent. Fixture mô phỏng lần cài hết giờ và kiểm đúng hai lần gọi có giới hạn. [Trajectory s0100 trên 0.204.0](.harness-runs/local/k12-v204-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__PSPcWod/agent/trajectory.json)
+
+`s0102` đạt **1 điểm** trên 0.204.0 sau 231,974 giây, 20 yêu cầu và 305.189 token. Ảnh giấy chứng nhận phóng giữ được đủ dấu tiếng Việt. Harness lập kế hoạch hai thư và hai phiếu ngay sau khi ghi JSON, rồi dùng kết quả xác nhận tại danh sách để kết thúc sau hai lần lưu trạng thái. Sau lần cuộn đầu, OCR đọc sai tiêu đề Soạn thư nên agent nhập thủ công. [Điểm 0.204.0](.harness-runs/local/k12-v204-evaluation/score.json) · [Trajectory s0102 trên 0.204.0](.harness-runs/local/k12-v204-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__9kfdAiq/agent/trajectory.json)
+
+0.205.0 chuẩn bị được OCR ngay ở ảnh đầu của `s0100`. Trial mở ba phiếu và ba giấy chứng nhận, gửi ba thư rồi đóng đúng phiếu. Một từ trong tên đường bị chép sai ở JSON và thư chấp nhận. Bộ chấm vì thế ghi 0 sau 472,438 giây pha agent, 25 yêu cầu, 363.947 token, 2 timeout API và 0 lỗi 429. Ảnh phóng chứa chữ đúng, nhưng OCR đọc lệch nhãn dòng địa chỉ nên chưa trích riêng dòng đó. 0.206.0 đọc lại dải ảnh chứa đúng một dòng khi nhãn tiếng Việt bị OCR sai nhẹ, rồi giữ ảnh phóng theo mã thư để gửi kèm ngay ở lượt lập báo cáo. Bản này còn kiểm vị trí bốn nhãn trường và thanh công cụ để nhận diện khối soạn dọc khi tiêu đề bị đọc sai. Phát lại OCR từ `s0102` và kiểm thử fixture xác nhận nhận diện được bốn ô và giữ đúng nguồn ảnh theo thư mới nhất. [Trajectory s0100 trên 0.205.0](.harness-runs/local/k12-v205-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__A89sFyu/agent/trajectory.json) · [Ảnh giấy chứng nhận](.harness-runs/local/k12-v205-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__A89sFyu/agent/desktop-002-01-04.png)
+
+`s0102` trên 0.205.0 đạt **1 điểm** sau 279,486 giây, 23 yêu cầu và 351.537 token. Hai thư, hai lần đóng phiếu, nhật ký nghiệp vụ và JSON đều khớp. Job 0.205.0 đạt **1/2**. [Điểm 0.205.0](.harness-runs/local/k12-v205-evaluation/score.json) · [Trajectory s0102 trên 0.205.0](.harness-runs/local/k12-v205-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__ewWM6xg/agent/trajectory.json)
+
+Trên 0.206.0, `s0100` ghi đúng JSON khi thấy ba ảnh phóng ở lượt lập báo cáo. Cả ba thư và trạng thái phiếu đều khớp. Khi mở lại chi tiết, giao diện vẫn có nút Đóng yêu cầu dù trạng thái đã đóng. Agent bấm lần hai làm phát sinh một dòng `ticket.close` dư. Trial đạt 0 sau 294,310 giây, 26 yêu cầu và 440.197 token. Bản 0.207.0 giữ mã phiếu đã đọc lại trạng thái đóng và chặn nút đóng trên đúng chi tiết ấy. Phát lại các bước 18, 23 và 24 xác nhận cho qua lần đóng đầu, chặn lần thứ hai và giữ điều hướng. [Trajectory s0100 trên 0.206.0](.harness-runs/local/k12-v206-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__YkRMhkB/agent/trajectory.json) · [Diff ứng dụng](.harness-runs/local/k12-v206-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__YkRMhkB/artifacts/out/db_diff.jsonl)
+
+`s0102` trên 0.206.0 đạt **1 điểm** trong 159,526 giây pha agent, 22 yêu cầu và 329.589 token. Job 0.206.0 đạt **1/2**. [Điểm 0.206.0](.harness-runs/local/k12-v206-evaluation/score.json) · [Trajectory s0102 trên 0.206.0](.harness-runs/local/k12-v206-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__wLPeAR8/agent/trajectory.json)
+
+`s0100` trên 0.207.0 ghi đúng JSON và chỉ ghi một lần đóng phiếu. Trial đạt 0 sau 313,748 giây và 26 yêu cầu vì hai lượt sửa nháp đã nhập nội dung bốn dòng vào ô mã thư gốc rồi gửi. Bản 0.208.0 chỉ xử lý lượt sửa riêng nội dung khi ảnh hiện tại xác nhận đúng ô. Khi đã xác định được đích, công cụ chuyển tọa độ sai về đúng ô và dừng trước gửi để đọc lại. Phát lại hai lượt có lỗi đều bị chặn. Fixture kiểm chặn khi thiếu căn cứ, đặt lại tọa độ khi đủ căn cứ và tách bước sửa khỏi bước gửi. [Trajectory s0100 trên 0.207.0](.harness-runs/local/k12-v207-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__AB77NsY/agent/trajectory.json)
+
+`s0102` trên 0.207.0 đạt **1 điểm** sau 159,403 giây, 19 yêu cầu và 290.589 token. Job 0.207.0 đạt **1/2**. [Điểm 0.207.0](.harness-runs/local/k12-v207-evaluation/score.json) · [Trajectory s0102 trên 0.207.0](.harness-runs/local/k12-v207-evaluation/jobs/public/d5.cap-nhat-thong-tin-khach.s010__yKQcbY6/agent/trajectory.json)
+
+### Tái lập K12
+
+Chạy từ gốc repo bằng Bash trong môi trường Python của Track 2.
+
+```bash
+runs=.harness-runs/local
+baseline="$runs/k12-v199-baseline/agent-src/personal_harness"
+tasks=(--task d5.cap-nhat-thong-tin-khach.s0100 --task d5.cap-nhat-thong-tin-khach.s0102)
+options=(--ak max_turns=48 --ak desktop_trace_frames=true)
+python local_eval/track2 local score --job ground-truth/public/job "${tasks[@]}" --name k12-reproduce-reference
+python local_eval/track2 local run -n 2 "${options[@]}" --agent-source "$baseline" \
+  "${tasks[@]}" --name k12-reproduce-baseline
+# Nếu s0100 thiếu điểm vì lỗi subnet như job đầu, chạy lại đúng task này.
+python local_eval/track2 local run -n 1 "${options[@]}" --agent-source "$baseline" \
+  --task d5.cap-nhat-thong-tin-khach.s0100 --name k12-reproduce-baseline-retry
+python local_eval/track2 local score --latest-completed "${tasks[@]}" --name k12-reproduce-baseline-combined \
+  --job "$runs/k12-reproduce-baseline/jobs/public" --job "$runs/k12-reproduce-baseline-retry/jobs/public"
+
+final="$runs/k12-v208-evaluation/agent-src/personal_harness"
+python local_eval/track2 local run -n 1 "${options[@]}" --agent-source "$final" \
+  "${tasks[@]}" --name k12-reproduce-final
+python local_eval/track2 local run -n 1 "${options[@]}" --agent-source "$final" \
+  --task d6.han-muc-cong-no.s0100 --name k12-reproduce-k11-regression
+PYTHONPATH=src python -m unittest discover -s tests -q
+python -m unittest discover -s local_eval -q
+```
+
 ## 2026-12-28 · K11 · Xét hạn mức công nợ qua desktop ảo
 
 K11 tăng từ **0/2 (0%)** lên **2/2 (100%)**. Job `k11-v199-evaluation` chạy cả hai task trên snapshot `09bf8a32572d20d194344c9b27084d6f90d435bb70be20cc089f0334d873cd3d`, `-n 1`, `max_turns=48`, `desktop_trace_frames=true` và cấu hình model mặc định với V Swift ban đầu. Bộ chấm xác nhận toàn bộ diff ứng dụng, JSON và nhật ký desktop của từng task. [Điểm baseline](.harness-runs/local/k11-v188-baseline-combined/score.json) · [Điểm cuối](.harness-runs/local/k11-v199-evaluation/score.json)

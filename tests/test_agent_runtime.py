@@ -1615,6 +1615,42 @@ Ghi `{report}` theo mẫu sau.
         self.assertEqual(trace['extra']['run_metadata']['verified_approval_records'], saved['verified'])
         self.assertEqual(trace['extra']['run_metadata']['output_checks'], [{'path': report, 'status': 'ok'}])
 
+    async def test_mail_order_batch_preserves_model_and_saves_verified_state_in_trajectory(self):
+        report = '/app/output/report.json'
+        url = 'http://app.local:8080/shop'
+        instruction = f'''Đọc thư nhận được trong ngày 01/02/2026 ở hộp thư {url} với cookie `/app/.session`.
+Đối chiếu đơn đặt hàng, bảng giá `/app/files/catalog.xlsx` và nhóm giá. Với mỗi khách có đơn hiệu lực, tạo một đơn.
+Ghi `{report}` theo mẫu.
+
+```json
+{{"delta": [<mã hàng có đơn giá khác bảng giá>], "unavailable": [<mã hàng không nhận đặt>]}}
+```
+'''
+        page = {'ok': True, 'helper_dir': '/tmp/web', 'pages': [{'url': url, 'data_path': '/tmp/web/page.json'}]}
+        batch = {'ok': True, 'source': '/tmp/web/orders.json', 'policy': None, 'policies': [], 'cookie': '/app/.session',
+                 'evidence': {'mail': [{'id': 'MAIL-1'}]}}
+        reply = {'ok': True, 'orders': [{'id': 'ORDER-1'}], 'replies': []}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result), stderr='')
+            for result in (page, {'ok': True, 'snapshot_path': '/tmp/catalog.json'}, [{'path': report, 'status': 'ok'}])
+        ]))
+        args = {'requests': [{'id': 'MAIL-1', 'mode': 'order', 'lines': [{'sku': 'SKU-A', 'quantity': 1}]}], 'updates': []}
+        function = {'name': 'apply_order_batch', 'arguments': json.dumps(args)}
+        call = MagicMock(id='submit-order-batch', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
+        with patch('personal_harness.minimal_harness.prepare_orders', AsyncMock(return_value=(batch, []))), patch(
+            'personal_harness.minimal_harness.run_orders', AsyncMock(return_value=reply),
+        ) as apply_orders:
+            requests, trace = await self.run_agent([self.response(tool_calls=[call])], environment, turns=8,
+                                                   instruction=instruction)
+        self.assertEqual(requests.await_count, 1)
+        self.assertEqual(requests.await_args.kwargs['model'], 'vnptai-hackathon-2026/v-flash')
+        self.assertEqual(requests.await_args.kwargs['tool_choice']['function']['name'], 'apply_order_batch')
+        self.assertEqual(apply_orders.await_args.kwargs,
+                         {**args, 'source': batch['source'], 'policy': None, 'cookie': '/app/.session'})
+        self.assertEqual(trace['extra']['run_metadata']['verified_orders'], reply['orders'])
+        self.assertEqual(trace['extra']['run_metadata']['output_checks'], [{'path': report, 'status': 'ok'}])
+
     async def test_web_row_reads_default_to_downloading_only_when_the_task_requests_attachments(self):
         url, page, report = 'http://app.local:8080/', '/tmp/page.json', '/app/output/result.json'
         response = {'ok': True, 'helper_dir': '/tmp/web', 'pages': [{'url': url, 'data_path': page, 'tables': [

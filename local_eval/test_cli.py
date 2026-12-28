@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import runpy
 from tempfile import TemporaryDirectory
@@ -94,3 +95,24 @@ class LocalRunTests(unittest.TestCase):
             self.assertIn('initial_model=vnptai-hackathon-2026/v-flash', command)
             self.assertIn('allow_model_fallback=false', command)
             self.assertTrue((local / 'score-progress.json').is_file())
+
+    def test_final_score_does_not_resolve_relative_ground_truth_after_harbor(self):
+        cli = runpy.run_path(str(Path(__file__).with_name('track2')))
+        with TemporaryDirectory() as root:
+            directory = Path(root)
+            options = ['local', 'run', '--ground-truth', 'relative/reference']
+            ground_truth = Path('relative/reference').resolve()
+            job = directory / 'jobs/public'
+            report = {'tasks': [], 'passed': 0, 'scored': 0, 'total': 0}
+            main = cli['main']
+            with patch('os.getcwd', wraps=os.getcwd) as getcwd, patch.dict(main.__globals__, {
+                'new_run': MagicMock(return_value=directory), 'score_jobs': MagicMock(return_value=report),
+                'write_report': MagicMock(), 'print': MagicMock(),
+            }):
+                def collect(*args):
+                    getcwd.side_effect = FileNotFoundError('current directory unavailable after Harbor')
+                    return job, 0
+
+                with patch.dict(main.__globals__, {'collect': collect}):
+                    self.assertEqual(main(options), 0)
+                self.assertEqual(main.__globals__['score_jobs'].call_args.args[1], ground_truth)

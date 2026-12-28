@@ -1,5 +1,70 @@
 # Thử nghiệm harness
 
+## 2026-12-28 · K18 · Lập đơn B2B từ hộp thư
+
+K18 tăng từ **1/3 (33,3%)** lên **3/3 (100%)** trên harness **0.169.0**. `track2 local score --latest-completed` gộp job sửa `s0101` và job xác nhận hai biến thể còn lại. Cả hai job dùng mã agent SHA-256 `64f24f157a8138da57a3f8e532ed234ad365f25dc60682934fc930729e26b42e`, cùng gateway, danh sách model và tùy chọn agent. [Điểm baseline](.harness-runs/local/k18-baseline-current-key-scored/score.json) · [Điểm chốt](.harness-runs/local/k18-v169-final/score.json)
+
+| Task | Baseline | Cuối | Pha agent baseline → cuối (giây) | Yêu cầu baseline → cuối | Token baseline → cuối | Đọc lại trạng thái cuối |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `d5.don-hang-b2b.s0100` | 0 | 1 | 540,858 → 8,894 | 29 → 1 | 636.322 → 7.790 | API JSON, 1 đơn, 2 dòng, 2 thư |
+| `d5.don-hang-b2b.s0101` | 0 | 1 | 540,870 → 48,381 | 21 → 2 | 542.063 → 32.260 | Form HTML, 3 đơn, 9 dòng, 3 thư |
+| `d5.don-hang-b2b.s0104` | 1 | 1 | 145,716 → 9,193 | 17 → 2 | 318.525 → 6.196 | Form HTML, 1 đơn, 3 dòng |
+
+Hai job cuối chạy `-n 1` sau khi hai trial baseline đồng thời chờ hạn mức hơn 400 giây mỗi ca. Job sửa mất 68,799 giây và job xác nhận mất 50,522 giây. Có 5 yêu cầu và 46.246 token có usage. V Pro dùng 2 yêu cầu và 23.412 token, V Swift dùng 3 yêu cầu và 22.834 token. Tổng chờ hạn mức là 0,001 giây, với 0 lỗi 429, timeout và retry. Giữ `max_turns=32`, ngân sách 600 giây mỗi task, timeout mỗi request tối đa 60 giây và 40 giây khi phục hồi. Harness giới hạn hai lần thử lại 429 liên tiếp trong ngân sách còn lại. [Job sửa](.harness-runs/local/k18-v169-focused/score.json) · [Job xác nhận](.harness-runs/local/k18-v169-confirmation/score.json)
+
+Trajectory của bản cuối ghi nhận 5 đơn, 14 dòng và 5 thư được đọc lại. Bộ chấm host xác nhận đúng diff ứng dụng, báo cáo và checksum workbook nguồn cho cả ba trial. [Trajectory `s0100`](.harness-runs/local/k18-v169-confirmation/jobs/public/d5.don-hang-b2b.s0100__9nDCET2/agent/trajectory.json) · [Trajectory `s0101`](.harness-runs/local/k18-v169-focused/jobs/public/d5.don-hang-b2b.s0101__WSxLjpm/agent/trajectory.json) · [Trajectory `s0104`](.harness-runs/local/k18-v169-confirmation/jobs/public/d5.don-hang-b2b.s0104__Kne7TbH/agent/trajectory.json)
+
+K18 gồm `d5.don-hang-b2b.s0100`, `d5.don-hang-b2b.s0101` và `d5.don-hang-b2b.s0104`. Bộ chấm web hiện có đối chiếu hai danh sách trong `answer.json`, trạng thái đơn và từng dòng hàng, thư theo người nhận, mã thư gốc, tổng tiền, và SHA-256 workbook nguồn. Ba artifact tham chiếu đạt 1. Fixture kiểm thêm báo cáo hoặc diff bị thiếu, tổng tiền sai, luồng thư sai và thư gửi trùng. [Tự kiểm ground truth](.harness-runs/local/k18-reference-check/score.json)
+
+Harness lúc mở Goal là 0.166.0, SHA-256 `8b9b9198fc45a1f06dc8bcfcb7e6895967353957143f39997004c66a8e046a72`. Job baseline dùng `-n 2` và `max_turns=32`. Lượt hoàn tất với key trước đạt 0/3, ghi 26 yêu cầu, 11 lỗi 429 và một timeout. Sau khi thay key, `track2 doctor` trả mã 0 và kiểm tra độc lập ba model đều trả HTTP 200. Có job baseline riêng dùng cùng mã 0.166.0 với key mới để đối chiếu với bản sửa. [Baseline key trước](.harness-runs/local/k18-baseline-previous-key/score.json)
+
+Baseline cùng key dùng cho lượt đối chiếu đạt **1/3 (33,3%)**. `s0100` ghi báo cáo đúng nhưng tạo thêm một đơn cho khách chỉ cần báo tổng. `s0101` hết thời gian chờ hạn mức trước khi ghi. `s0104` đạt đủ ba điều kiện sau khi bổ sung các dòng hàng. Job mất 736,7 giây, với 67 yêu cầu, 1.496.910 token, 889,090 giây chờ hạn mức cộng trên ba trial, 0 lỗi 429, một timeout và 0 retry. V Swift dùng 23 yêu cầu và 487.579 token. V Flash dùng 30 yêu cầu và 692.044 token. V Pro dùng 14 yêu cầu và 317.287 token. Sau khi Harbor lưu đủ ba trial, runner báo `Errno 2` ở bước xuất báo cáo. `track2 local score` đọc lại artifact và tạo báo cáo đầy đủ. [Baseline cùng key](.harness-runs/local/k18-baseline-current-key-scored/score.json)
+
+Các trajectory lịch sử cho thấy `s0100` mất nhiều lượt đi từng trang hộp thư JSON, `s0101` áp nhóm giá cũ, hoàn tác sai lần chốt và trừ lượt giao của đơn có mã gần giống. `s0104` từng tạo đầu đơn nhưng thiếu dòng hàng. Bản sửa gom chuỗi thư theo thời điểm và tập mã khách, ghép tệp đính kèm theo mã thư, rồi lấy quyết định có cấu trúc từ model. Harness tính phần còn giao theo thứ tự số nguyên của các lần điều chỉnh và từng cặp SKU, kho. Harness kiểm báo cáo sau khi lưu, lấy form thêm dòng từ phản hồi tạo đơn và GET lại đơn trước khi gửi thư. [Trajectory lịch sử `s0100`](.harness-runs/local/web-v136-all18/jobs/public/d5.don-hang-b2b.s0100__QUyPmug/agent/trajectory.json) · [Trajectory lịch sử `s0101`](.harness-runs/local/web-v136-all18/jobs/public/d5.don-hang-b2b.s0101__XcDzVvs/agent/trajectory.json) · [Trajectory lịch sử `s0104`](.harness-runs/local/web-v136-all18/jobs/public/d5.don-hang-b2b.s0104__jnPiSQe/agent/trajectory.json)
+
+0.167.0 đã lưu đúng 3 đơn, 9 dòng và 3 thư của `s0101`, nhưng model gán giá cũ cho các dòng chỉ yêu cầu lấy giá hiện hành. Ba mã phát sinh sai trong `gia_lech`. `s0100` và `s0104` cho thấy trường `id` của cập nhật dễ bị hiểu thành mã khách. 0.168.0 tách `notice_mail_id` và `customer_id`, giới hạn mã thư có thể làm căn cứ cập nhật và thu hẹp lược đồ khi hộp thư thiếu thông báo hoặc phụ lục. Khi thân thư có dòng hàng dạng danh sách khớp duy nhất với danh mục, hàm tính chỉ ghi nhận đơn giá có số và đơn vị hoặc nhãn giá trong chính dòng đó. [Trajectory `s0100` trên 0.167.0](.harness-runs/local/k18-v167/jobs/public/d5.don-hang-b2b.s0100__dJBwbT2/agent/trajectory.json) · [Trajectory `s0101` trên 0.167.0](.harness-runs/local/k18-v167/jobs/public/d5.don-hang-b2b.s0101__vdo9A4x/agent/trajectory.json)
+
+0.168.0 đạt 2/3. `s0101` lưu đúng trạng thái đơn và thư nhưng bỏ sót chênh lệch từ một dòng đã đánh dấu trong PDF. 0.169.0 đọc đơn giá nguyên đồng từ hàng OCR đã chọn khi khớp duy nhất mã hàng và số lượng gốc, rồi dùng giá đó trong đối chiếu. Traceback của launcher cũng xác định `Errno 2` xảy ra khi `track2 local run` cố phân giải đường dẫn ground truth tương đối sau khi Harbor thoát. Runner hiện phân giải đường dẫn trước khi khởi chạy Harbor và dùng lại đường dẫn đã tính khi xuất điểm. [Điểm 0.168.0](.harness-runs/local/k18-v168-scored/score.json)
+
+### Đối chứng model trên `s0101`
+
+`s0101` dùng ảnh thông báo hiệu lực, PDF có đánh dấu, phụ lục CSV và sổ giao hàng. Ba lượt đối chứng mới dùng cùng snapshot 0.169.0, task, gateway, rubric, ground truth, `max_turns=32` và `-n 1`. Mỗi job khóa một model, tắt chuyển model dự phòng và cách job trước ít nhất 60 giây. Bộ đối chứng được chạy riêng cho K18 vì các lượt lịch sử dùng snapshot hoặc tác vụ khác.
+
+| Model | Điểm | Pha agent (giây) | Job (giây) | Yêu cầu | Token | Chờ giới hạn (giây) | 429 | Timeout | Retry |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| V Flash | 0 | 540,452 | 570,446 | 14 | 440.382 | 413,945 | 0 | 1 | 0 |
+| V Swift | 0 | 540,086 | 561,779 | 22 | 439.000 | 416,548 | 0 | 1 | 0 |
+| V Pro | 1 | 45,593 | 81,164 | 2 | 33.110 | 0,001 | 0 | 0 | 0 |
+
+V Flash lặp cập nhật của cùng khách trong một thư. V Swift bỏ sót mã thư chứa đơn PDF gốc. Công cụ từ chối hai kế hoạch trước khi ghi và các lượt đó kết thúc sau timeout. V Pro bổ sung đủ dòng hàng gốc ở yêu cầu thứ hai. Giữ routing hiện tại, ưu tiên model bổ trợ cho ảnh và quay về model của luồng web ở các bước tiếp theo. Routing này đã đạt 3/3 và ghi lý do chọn model trong trajectory. Đối chứng chỉ có một lượt cho mỗi model trên `s0101`. [Điểm V Flash](.harness-runs/local/k18-v169-compare-v-flash/score.json) · [Điểm V Swift](.harness-runs/local/k18-v169-compare-v-swift/score.json) · [Điểm V Pro](.harness-runs/local/k18-v169-compare-v-pro/score.json)
+
+### Kiểm thử và tái lập K18
+
+302 kiểm thử harness và 47 kiểm thử host đạt trong WSL. Fixture bao phủ phạm vi thư mới nhất, mã thư thông báo, giá thực ghi trong thân thư hoặc PDF, hoàn tác theo từng kho, phân trang JSON, hai kiểu ghi đơn và đọc lại, báo cáo bị thiếu và tác dụng của đường dẫn tương đối trong CLI. Kiểm thử vòng lặp agent xác nhận tool dùng cấu hình model của Harbor và ghi kết quả đọc lại vào trajectory. `uv build --wheel --offline` đóng gói được module `web_orders.py`. Phạm vi Harbor của luồng mới là ba biến thể K18. Các giao diện khác, hộp thư HTML phân trang và các định dạng phụ lục khác chưa được xác nhận trên Harbor. Tác vụ ngoài phạm vi luồng đơn hàng đi qua bộ điều phối chung và các kiểm thử hồi quy hiện có.
+
+Mã thay đổi ở `src/personal_harness/minimal_harness.py`, `src/personal_harness/web_orders.py` và `local_eval/track2`. Kiểm thử nằm ở `tests/test_agent_runtime.py`, `tests/test_web_orders.py`, `local_eval/test_cli.py` và `local_eval/test_web.py`. Tiến độ được cập nhật ở `PUBLIC_TASKS.md`. Baseline và bản cuối dùng cùng manifest ground truth `afd269d4fa82de053eeb12ec9ba22966f58f8b6d9f099afaa1ec40383c5fdac2`, rubric chung `8cb692f9ac1ebd01e4bb8bcc6daac86c6fbd83c3bdb6447ee0d8055ad57120df` và rubric web `77bc8b4acf13b6ef04649d55de0572391357078dafa4043af52879f8eeb0e198`.
+
+Chạy từ gốc repo trong WSL bằng Python của Track 2.
+
+```bash
+runs=.harness-runs/local
+gt=ground-truth/public-web-100
+tasks=(--task d5.don-hang-b2b.s0100 --task d5.don-hang-b2b.s0101 --task d5.don-hang-b2b.s0104)
+python local_eval/track2 local run -n 2 --ak max_turns=32 --name k18-baseline-repro \
+  --ground-truth "$gt" --agent-source "$runs/k18-baseline-current-key/agent-src/personal_harness" "${tasks[@]}"
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k18-final-repro \
+  --ground-truth "$gt" --agent-source "$runs/k18-v169-focused/agent-src/personal_harness" "${tasks[@]}"
+python local_eval/track2 local score --latest-completed --name k18-v169-rescore --ground-truth "$gt" \
+  --job "$runs/k18-v169-focused/jobs/public" --job "$runs/k18-v169-confirmation/jobs/public" "${tasks[@]}"
+for model in v-flash v-swift v-pro; do
+  sleep 60
+  python local_eval/track2 local run -n 1 --ak max_turns=32 --model "$model" --name "k18-model-repro-$model" \
+    --ground-truth "$gt" --task d5.don-hang-b2b.s0101 --agent-source "$runs/k18-v169-focused/agent-src/personal_harness"
+done
+PYTHONPATH=src python -m unittest discover -s tests
+python -m unittest discover -s local_eval
+```
+
 ## 2026-12-28 · K04 · Đối chiếu công tác phí qua web
 
 K04 tăng từ **0/4 (0%)** lên **4/4 (100%)** trên harness 0.166.0. Báo cáo chốt gộp job sửa ba ca lỗi và job xác nhận `s0101` bằng `track2 local score --latest-completed`. Hai job có cùng mã agent SHA-256 `8b9b9198fc45a1f06dc8bcfcb7e6895967353957143f39997004c66a8e046a72` và tùy chọn agent. Bộ chấm xác nhận đủ JSON, 14 quyết định đã lưu, nhật ký giao dịch và phạm vi thao tác. [Baseline](.harness-runs/local/k04-baseline/score.json) · [Điểm chốt](.harness-runs/local/k04-v166-final/score.json)

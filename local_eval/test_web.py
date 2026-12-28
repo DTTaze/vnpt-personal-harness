@@ -89,6 +89,28 @@ class WebTests(unittest.TestCase):
         (self.artifacts / web.SOURCE_WORKBOOKS[web.B2B]).write_bytes(b'changed')
         self.check(0, 'wrong_output')
 
+    def test_b2b_requires_report_complete_state_and_exact_mail_scope(self):
+        order_rows = order('old')
+        message = reply('Tổng cộng: 1234 đ')
+        rows = [*order_rows, *message]
+        report = {'gia_lech': [], 'khong_nhan': []}
+        self.setup_task(web.B2B, rows, report)
+
+        (self.artifacts / ANSWER).unlink()
+        self.check(0, 'missing_output')
+        store(self.artifacts / ANSWER, report)
+        saved = self.artifacts / STATE
+        complete = saved.read_bytes()
+        saved.unlink()
+        self.check(None, 'evidence_missing')
+        saved.write_bytes(complete)
+
+        for replies in ([], reply('Tổng cộng: 1235 đ'), reply('Tổng cộng: 1234 đ', original='M-0'),
+                        [*message, *reply('Tổng cộng: 1234 đ', mail_id=2)]):
+            with self.subTest(replies=replies):
+                snapshot(saved, [*order_rows, *replies])
+                self.check(0, 'wrong_output')
+
     def test_promotion_accepts_only_optional_in_scope_closures(self):
         rows = [insert('order_promotions', order_id='order-1', code='SAVING', amount=123, applied_at='now'),
                 audit('promotion.apply', order_id='order-1', code='SAVING', amount=123)]

@@ -40,6 +40,7 @@ from .tool_runtime import (
 )
 from .trajectory import add_step, record_usage, write_trajectory
 from .web_approval import APPROVAL_TOOL, approval_scope, filing_deadlines, reimbursement_checks, run_approval
+from .web_orders import ORDER_PROMPT, order_scope, order_tool_for, prepare_orders, run_orders
 
 
 MAX_TURNS = 16
@@ -1223,7 +1224,7 @@ class MinimalAgent(BaseAgent):
         return "vnpt-personal-minimal"
 
     def version(self):
-        return "0.166.0"
+        return "0.169.0"
 
     async def setup(self, environment):
         self.logs_dir.mkdir(parents=True, exist_ok=True)
@@ -1265,6 +1266,8 @@ class MinimalAgent(BaseAgent):
         verify_web_plan = web_workflow and service_write and needs_web_plan(instruction)
         json_outputs = tuple(output for output in expected_outputs if output.lower().endswith(".json"))
         approval = approval_scope(instruction, json_outputs[0]) if verify_web_plan and len(json_outputs) == len(expected_outputs) == 1 else None
+        sales = (order_scope(instruction, inbox_day, json_outputs[0], mail_labels)
+                 if web_workflow and service_write and len(json_outputs) == len(expected_outputs) == 1 else None)
         x11_ui_report = local_desktop and len(json_outputs) == len(expected_outputs) and bool(
             json_outputs and X11_UI_ONLY.search(task_text)
         )
@@ -1692,6 +1695,9 @@ class MinimalAgent(BaseAgent):
         approval_batch = None
         approval_cookie = None
         approval_terminal = False
+        order_batch = None
+        order_terminal = False
+        order_repair = ''
         try:
             async with (
                 timeout,
@@ -1761,7 +1767,7 @@ class MinimalAgent(BaseAgent):
                             {"type": "image_url", "image_url": {"url": f"data:{frame['media_type']};base64,{encoded}"}},
                         ])
                     step_data = {"tool": read.name, "arguments": arguments, "result": result}
-                    if inbox_day and read.name == 'read_web' and result.get('ok'):
+                    if inbox_day and not sales and read.name == 'read_web' and result.get('ok'):
                         if scoped_rows := inbox_day_rows(result['pages'], inbox_day, attachments=web_attachment_rows):
                             prefetched_inbox = await prefetch_inbox_day(
                                 environment, result, scoped_rows, arguments.get('cookie_file'),
@@ -1869,6 +1875,18 @@ class MinimalAgent(BaseAgent):
                                 prepared.append({'tool': 'read_web', 'result': pointers})
                             break
                     general_sources = prepared
+                    if sales and web_helper:
+                        def trace_order_preparation(message, result):
+                            add_step(trajectory, 'system', message, extra={'order_preparation': result})
+                            write_trajectory(path, trajectory, context, api_key)
+
+                        order_batch, attachment_images = await prepare_orders(
+                            environment, web_helper, sales, prepared, COOKIE_PATH.search(instruction)[1],
+                            trace_order_preparation,
+                        )
+                        if order_batch:
+                            general_sources = {key: order_batch[key] for key in ('evidence', 'policy', 'policies')}
+                            source_images.extend(attachment_images)
                     if approval and web_helper:
                         policies = [read['result'] for read in prepared if read['tool'] == 'read_document']
                         if len(policies) == named_pdfs and policies and all(
@@ -2090,7 +2108,7 @@ class MinimalAgent(BaseAgent):
                     execution_mode = bool(
                         local_build and local_execution_without_reasoning or web_execution_without_reasoning
                         or mail_plan_due or repair_mail_plan or planned_web_build or web_state_update or reconciliation_repair
-                        or reconciliation_rules_due or approval_batch
+                        or reconciliation_rules_due or approval_batch or order_batch
                     )
                     recovering_response = recovering_length or recovering_timeout
                     execution_request = recovering_response or execution_mode or transcribe_now
@@ -2442,7 +2460,11 @@ class MinimalAgent(BaseAgent):
                         and any(set(re.findall(r'\b[A-Z0-9_]+\b', note["to_do"])) & x11_reason_codes
                                 for note in x11_planned_records)
                     )
-                    if approval_batch:
+                    if order_batch:
+                        request_tools = [order_tool_for(order_batch['evidence'], order_batch['policy'])]
+                        completion_options['tool_choice'] = {'type': 'function', 'function': {'name': 'apply_order_batch'}}
+                        request_messages[0] = {'role': 'system', 'content': ORDER_PROMPT + order_repair}
+                    elif approval_batch:
                         request_tools = [APPROVAL_TOOL]
                         completion_options['tool_choice'] = {'type': 'function', 'function': {'name': 'apply_approval_batch'}}
                         request_messages[0] = {'role': 'system', 'content': (
@@ -2501,7 +2523,7 @@ class MinimalAgent(BaseAgent):
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": output_tool}}
                     choice_option = completion_options.get("tool_choice")
                     required_tool = choice_option["function"]["name"] if isinstance(choice_option, dict) else None
-                    max_tokens = 4096 if approval_batch else (8192 if thinking_allowed or execution_request else 4096)
+                    max_tokens = 4096 if approval_batch or order_batch else (8192 if thinking_allowed or execution_request else 4096)
                     if remote_desktop and phase == "work" and not recovering_response:
                         max_tokens = min(max_tokens, 4096)
                     queued = clock()
@@ -2706,6 +2728,36 @@ class MinimalAgent(BaseAgent):
                     web_plan_required = verify_web_plan and web_plan_path is None
                     for call, assistant_call in zip(calls, assistant_calls, strict=True):
                         started = clock()
+                        if order_batch:
+                            try:
+                                arguments = json.loads(call.function.arguments)
+                            except (TypeError, ValueError):
+                                arguments = {}
+                            if call.function.name == 'apply_order_batch' and isinstance(arguments, dict):
+                                result = await run_orders(
+                                    environment, web_helper, 'apply', source=order_batch['source'],
+                                    requests=arguments.get('requests'), updates=arguments.get('updates'),
+                                    policy=order_batch['policy'] or arguments.get('policy'), cookie=order_batch['cookie'],
+                                )
+                            else:
+                                result = {'ok': False, 'message': 'Cần gọi apply_order_batch với requests và updates.'}
+                            output = json.dumps(result, ensure_ascii=False)
+                            step['tool_calls'].append({'tool_call_id': call.id, 'function_name': call.function.name,
+                                                       'arguments': arguments})
+                            step['observation']['results'].append({'source_call_id': call.id, 'content': output})
+                            messages.append({'role': 'tool', 'tool_call_id': call.id, 'content': output})
+                            output_check_current = False
+                            reconciliation_verified = result.get('ok', False)
+                            order_terminal = result.get('terminal', False)
+                            if reconciliation_verified:
+                                context.metadata['verified_orders'] = result['orders']
+                                context.metadata['verified_order_replies'] = result['replies']
+                            elif not order_terminal:
+                                order_repair = ' Sửa kế hoạch cho lỗi sau trước khi gọi lại: ' + str(result.get('message', ''))
+                            write_trajectory(path, trajectory, context, api_key)
+                            if reconciliation_verified or order_terminal:
+                                break
+                            continue
                         if approval_batch:
                             try:
                                 arguments = json.loads(call.function.arguments)
@@ -3165,6 +3217,9 @@ class MinimalAgent(BaseAgent):
                         break
                     if approval_terminal:
                         context.metadata['stop_reason'] = 'approval_state_mismatch'
+                        break
+                    if order_terminal:
+                        context.metadata['stop_reason'] = 'order_state_mismatch'
                         break
                     if images:
                         messages.append({"role": "user", "content": images})

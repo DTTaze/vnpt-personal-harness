@@ -19,17 +19,25 @@ from harbor.models.model_api_format import ModelApiFormat
 from openai import APIConnectionError, APITimeoutError, AsyncOpenAI, InternalServerError, RateLimitError
 from pydantic import Field
 
+from .credit_ledger import (
+    CREDIT_LEDGER_TOOL, apply_observed_limit, check_credit_ledger, confirmed_credit_order, credit_decision_request,
+    credit_ledger_inputs, credit_ledger_tool_for, credit_modal_button, credit_queue_return, customer_reference_batch,
+    matches_observed_order, modal_reason_field, observed_credit_order, observed_credit_readback, observed_order_customer,
+    pending_credit_orders, quoted_pending_status, visible_credit_sources, visible_customer_limit,
+)
 from .desktop_progress import (
-    DESKTOP_PROGRESS_TOOL, decision_panel, desktop_checkpoint_message, desktop_progress_message,
-    invalid_decision_control, rejected_document_marks, remember_desktop_checkpoints, required_document_field,
+    DESKTOP_PROGRESS_TOOL, decision_panel, desktop_checkpoint_message, desktop_progress_message, document_text_message,
+    invalid_decision_control, rejected_document_marks, remember_confirmation_readback, remember_desktop_checkpoints,
+    remember_document_text, required_document_field,
     update_desktop_progress,
-    uses_decision_panel,
+    uses_decision_panel, visible_balance_rows,
 )
 from .file_tools import PDF_INDEX_TOOL, PDF_MATCHES_TOOL, SCREEN_DECISIONS_TOOL, SCREEN_TOOL
 from .gateway_budget import estimate_tokens, shared_budget
 from .remote_desktop import (
     INSPECT_LINKS_TOOL, REMOTE_SCREEN_TOOL, declared_body_enums, declared_desktop, desktop_action_arguments,
-    matching_task_labels, remote_action_list, same_page_controls, same_screen, visible_start_url,
+    matching_task_labels, pending_queue_action, remote_action_list, same_page_controls, same_screen,
+    stop_before_preview_history, visible_start_url, wrapped_record_open,
 )
 from .tool_runtime import (
     IMAGE_TEXT_TOOL, TOOLS, WEB_FORM_TOOL, WEB_JSON_TOOL, WEB_PLAN_TOOL, WEB_ROWS_TOOL, WEB_STATE_TOOL, check_outputs,
@@ -1230,7 +1238,7 @@ class MinimalAgent(BaseAgent):
         return "vnpt-personal-minimal"
 
     def version(self):
-        return "0.177.0"
+        return "0.196.0"
 
     async def setup(self, environment):
         self.logs_dir.mkdir(parents=True, exist_ok=True)
@@ -1320,6 +1328,8 @@ class MinimalAgent(BaseAgent):
             origin = remote_desktop["origin"]
             remote_only = all(url == origin or url.startswith(origin + "/") for url in TASK_URL.findall(instruction))
         remote_json_workflow = remote_only and bool(json_outputs) and len(json_outputs) == len(expected_outputs)
+        credit_review = remote_json_workflow and all(term in task_text for term in ("hóa đơn", "khoản thu", "hạn mức"))
+        credit_pending_status = quoted_pending_status(instruction) if credit_review else None
 
         initial_reason = "gateway_default"
         if self.options.initial_model:
@@ -1529,7 +1539,9 @@ class MinimalAgent(BaseAgent):
         elif remote_desktop:
             file_work = (
                 "Dùng record_desktop_progress để giữ dữ kiện theo mã, việc cần làm và trạng thái đã đọc lại. "
-                "Dùng build_json để tính toán và ghi báo cáo. "
+                "Dùng build_json để tính toán và ghi báo cáo. Với báo cáo quyết định trong lượt, lưu danh sách mã "
+                "đang chờ ban đầu thuộc phạm vi. Chỉ tổng hợp quyết định đã lưu cho các mã trong danh sách đó, "
+                "kể cả khi màn hình sau cùng hiện thêm các quyết định lịch sử của cùng bộ phận. "
                 if remote_json_workflow else "Dùng run_shell để tính toán và làm việc với tệp đầu ra. "
             )
             system_prompt = (
@@ -1545,35 +1557,78 @@ class MinimalAgent(BaseAgent):
                 "dùng return_to_start khi công cụ đọc được địa chỉ làm việc ban đầu. "
                 "Dùng click_label với cụm chữ đang thấy. Dùng click_link cho hàng liên kết gạch chân khi chữ trùng nhãn "
                 "menu hoặc tiêu đề. link_labels cho nhãn và tọa độ của các liên kết đã nhận diện. "
+                "controls cho tâm các nút và ô nhập trên ảnh mới nhất. Dùng click_control với nhãn nút đã thấy hoặc "
+                "bấm chính xác tâm trong controls. Dùng fill_label với nhãn bên trái ô, hoặc fill tại tâm ô nhập. "
+                "Sau khi cuộn, dùng tọa độ mới. Tránh ước lượng khi đã có tâm điều khiển. "
                 "Khi có nhiều tâm khớp, chọn đúng vùng region hoặc tâm được trả về. "
                 "Nếu chữ cần chưa thấy vì ở ngoài màn hình, find_text tìm trên trang và cuộn tới chữ. Sau đó kiểm ảnh để bấm. "
                 "Dùng Ctrl+- để thu màn hình bảng dài, Ctrl+0 để trở về cỡ gốc, PageDown hoặc End để đọc phần bên dưới. "
                 "Nếu lần bấm chưa mở đúng mục, dùng vùng ảnh chứa điều khiển để xác định lại tọa độ trước khi bấm. "
                 "Mỗi lần chụp có đường dẫn PNG. Dùng view_image hoặc ocr_image với đường dẫn đó để đọc lại nội dung cũ "
                 "mà vẫn đứng ở trang hiện tại. Nếu ảnh đính kèm đã hiển thị trong thư, đọc trực tiếp vùng số liệu, chữ ký "
-                "và dấu ở đó. Khi đã đọc đủ quy chế, tóm tắt bằng record_rules nếu có công cụ này, rồi quay lại ứng dụng. "
+                "và dấu ở đó. Nếu mép dưới screenshot cắt mất ô cần kiểm tra, cuộn xuống với dy dương hoặc dùng End, "
+                "rồi xem lại. Chỉ kết luận thiếu chữ ký hoặc dấu khi đã thấy toàn bộ ô cần xét. Với ô hiện đầy đủ và "
+                "để trống phía dưới nhãn, ghi bằng chứng đó rồi tiếp tục xử lý. Một ảnh phóng toàn bộ hàng chữ ký đủ để "
+                "so sánh vị trí chữ ký và dấu khi toàn bộ ô đã rõ. "
+                "Khi đã đọc đủ quy chế, tóm tắt bằng record_rules nếu có công cụ này, rồi quay lại ứng dụng. "
+                "Khi trang có vẻ giống ảnh trước, đọc thanh địa chỉ, tiêu đề và mã hàng hiện tại. Nếu có trang xác nhận "
+                "riêng, đối chiếu mã bản ghi và giá trị trong bảng xem trước, bấm nút xác nhận và đọc trạng thái đã lưu. "
+                "Kết thúc lô ở nút lưu hoặc xác nhận để đọc kết quả trên ảnh mới. Sau khi xác nhận đã lưu, đối chiếu mã "
+                "và quyết định trong JSON rồi về danh sách bằng liên kết đang thấy. Với báo cáo theo mã, dùng "
+                "build_json ngay khi đã đọc trạng thái sau lưu để giữ kết quả và cập nhật thêm sau mỗi mục. "
+                "Tránh dùng Back qua các trang gửi form. "
                 "Trước khi mở chi tiết, dùng liên kết đang thấy dẫn thẳng tới hàng đợi hoặc phạm vi trong đề. Dùng "
                 "task_label_matches để tìm nhãn trùng cụm của đề và các ô same_row. Nếu chỉ có bộ lọc đang hiện Tất cả, "
                 "mở menu và chọn trạng thái đề yêu cầu trước khi mở hàng. Kiểm số hàng và phạm vi trên ảnh mới vì "
                 "tiêu đề trang có thể giữ nguyên. "
+                "Nếu bảng có ô tìm và nút lọc, có thể nhập nguyên cụm phạm vi; đọc lại các cột phạm vi và trạng thái "
+                "sau khi lọc. Nếu có nút hoặc liên kết mở thẳng hàng đợi theo trạng thái trong đề, bấm mục đó trước khi "
+                "thử bộ lọc. Ghi số dòng và mã đang chờ sau khi mở hàng đợi. Nếu bảng có phân trang, kiểm hết các trang "
+                "trong phạm vi. "
                 "Khi phạm vi đã nằm ngay trong bảng nhìn thấy thì mở liên kết mã của đúng hàng, đừng dò bộ lọc khác. "
-                "Ghi lại quy tắc, mã, số liệu "
-                "và kết quả đã xác minh theo từng bản ghi, ưu tiên ghi vào /tmp khi có nhiều trang. Nếu các quyết định "
+                "Nếu trang chi tiết có dữ liệu đầu trang và lịch, giấy tờ hoặc form ở dưới, dùng open_detail với tâm "
+                "liên kết và mã đã thấy. Khi click_link mở mã xuống dòng thuộc hàng trong phạm vi, công cụ có thể tự "
+                "chụp đầu và cuối. Đọc cả hai ảnh, xử lý bản ghi đang mở và dùng ảnh cũ nếu cần đối chiếu. "
+                "Ghi lại quy tắc, mã, số liệu và kết quả đã xác minh theo từng bản ghi, ưu tiên ghi vào /tmp khi có nhiều "
+                "trang. Khi so với hạn mức đã tính, đọc đúng dấu so sánh trong quy chế và kiểm riêng trường hợp bằng hạn. "
+                "Với bảng số dư, đối chiếu từng số với tiêu đề cột. Nếu có balance_rows, đối chiếu các số OCR với ảnh "
+                "và kiểm phép trừ trước khi đưa ra quyết định. Giữ số dư trước khi lưu làm căn cứ kiểm điều kiện. "
+                "Số dư sau khi ghi chỉ dùng để xác minh thay đổi. Chỉ ghi mã có trạng thái đã xác nhận vào báo cáo. "
+                "Với đối chiếu công nợ theo khách, mở hồ sơ khách và dùng các liên kết hóa đơn, khoản thu đã lọc theo mã "
+                "trên chính hồ sơ. Dùng Back để trở lại hồ sơ từ trang tra cứu chỉ đọc. Giữ số liệu theo mã hóa đơn và "
+                "mã khoản thu đã phân bổ, tránh tính lại từ tổng dư nợ chốt đầu ngày. Đọc hết trang cuối quy chế để lấy "
+                "ngưỡng ngày, thứ tự xử lý, ngoại lệ và mã lý do. Khi đang ở hồ sơ khách và đã thấy cả hai liên kết, "
+                "dùng inspect_visible_links với scroll_detail=false cho hóa đơn và khoản thu trong cùng một lô, "
+                "dùng mã khách làm list_label. "
+                "Nếu nhãn cũng có ở menu, giới hạn region vào hai liên kết trong hồ sơ. Ghi lại số liệu một lần cho "
+                "mọi đơn cùng khách. Đối chiếu thanh toán theo từng hóa đơn và dùng ngày xét ghi trong đề. "
+                "Nếu các quyết định "
                 "phụ thuộc một số dư hoặc thứ tự chung, tính theo quy chế trên toàn nhóm liên quan trước khi lưu. "
                 "Với các bản ghi độc lập, lưu và kiểm lại từng bản ghi ngay khi có đủ căn cứ, rồi mới khảo sát mục tiếp theo. "
+                "Nếu trang đầu báo quyết định đã lưu, ghi nhận theo mã và đi thẳng qua liên kết danh sách. "
+                "Tiếp tục mã còn chờ trong ghi chép, kể cả khi trang danh sách có thay đổi thứ tự. "
                 "Gộp thao tác đã biết. Để xem chi tiết rồi quay về danh sách cùng tab, dùng click, capture, back trong "
                 "cùng lô. Với 2–3 liên kết đọc chi tiết đã thấy trên cùng danh sách, dùng inspect_visible_links và chỉ rõ nhãn "
-                "để kiểm tra đã trở lại danh sách. Dừng lô khi cần nhìn điều khiển mới. "
-                "Với form, dùng choose_option khi đã biết nhãn lựa chọn và menu đang đóng. Nếu nhãn menu gốc của trình "
+                "để kiểm tra đã trở lại danh sách. Nếu ảnh chứng từ kéo dài xuống dưới, dùng inspect_visible_links một "
+                "liên kết với scroll_detail=true để đọc cả đầu và cuối trang. Dừng lô khi cần nhìn điều khiển mới. "
+                "Với form, dùng choose_option khi đã biết nhãn lựa chọn và menu đang đóng. Bỏ region nếu chưa thấy "
+                "vùng menu sau khi mở. Nếu nhãn menu gốc của trình "
                 "duyệt khó OCR, sau khi nhìn rõ menu có thể gõ ký tự đầu duy nhất rồi Enter. Kiểm giá trị hiển thị và mã "
                 "bản ghi trước khi lưu. Bấm đúng nút Lưu, hoặc dùng phím tắt lưu mà giao diện đã ghi rõ. "
+                "Khi cần từ chối kèm mã, điền mã bằng fill_label hoặc fill trước khi bấm nút từ chối. Đọc lại mã ở "
+                "ô vừa điền hoặc trang xem trước. Nếu trang xác nhận thiếu mã đã tính, quay lại sửa trường đó. "
                 "Với thư trả lời, "
                 "xác định thư gốc đúng theo đề. Nếu trang chi tiết không có nút trả lời, về danh sách thư và tìm form soạn, "
                 "có thể nằm phía dưới. Khi đã thấy ô đầu và thứ tự các ô, dùng fill với x, y và values theo thứ tự Tab. "
                 "Giữ nguyên UTF-8, xuống dòng và nhãn theo yêu cầu. Mã viết hoa trong mẫu thư phải chép nguyên văn, "
                 "kể cả khi mã có nghĩa giống một từ tiếng Việt. Kiểm cả phần form ở cuối trang. "
-                "Nếu danh sách có ô trạng thái sửa trực tiếp, kiểm đúng mã hàng rồi chọn giá trị theo chú thích, "
-                "kiểm tra lại các ô và dùng nút Lưu trên danh sách. "
+                "Nếu danh sách hoặc trang chi tiết có ô trạng thái sửa trực tiếp, kiểm đúng mã rồi chọn giá trị theo "
+                "chú thích. Có thể gộp choose_option và fill khi đã biết cả hai tâm điều khiển. Nếu ô lý do đã trống, "
+                "giữ nguyên ô khi duyệt. Nếu đổi trạng thái thất bại, kiểm lại menu và chọn đúng trạng thái trước khi lưu. "
+                "Khi ảnh trả về cho thấy "
+                "các giá trị đã đúng và giao diện báo có thay đổi chờ lưu, dùng nút hoặc phím tắt Lưu ngay trong lượt "
+                "tiếp theo rồi đọc lại. "
+                "Nếu trang chi tiết chỉ hiển thị chứng từ, đọc ảnh rồi quay về bảng để sửa đúng hàng. "
                 "Kiểm tra người nhận, tiêu đề, mã thư gốc và nội dung trước khi gửi. Xử lý hộp thoại xác nhận nếu có. "
                 "Sau thao tác ghi, đọc lại trạng thái hoặc thư đã gửi trước khi thử lại, vì thao tác có thể đã thành công. "
                 "Khi đã đối chiếu đủ dữ kiện, gọi build_json trong cùng lượt với thao tác desktop tiếp theo để sớm có báo cáo. "
@@ -1587,6 +1642,13 @@ class MinimalAgent(BaseAgent):
                 "Với quyết định khó hoàn tác, kiểm số liệu và mã lý do trên từng bản ghi trong kế hoạch trước khi gửi. "
                 "Dùng cùng giá trị đã kiểm cho trường gửi và báo cáo. Nếu dịch vụ đã cập nhật, đọc lại từng giá trị "
                 "đã lưu và ghi tệp ngay trong cùng lệnh kiểm tra."
+            )
+        if credit_review:
+            system_prompt += (
+                " Dùng check_credit_ledger cho từng khách sau khi đã đọc hết hóa đơn, các phân bổ khoản thu và đơn chờ. "
+                "Lấy ngày xét từ đề. Lấy ngưỡng quá hạn, ngoại lệ hạng khách, điều kiện trả trước và các mã từ quy chế "
+                "đã đọc. Chỉ ghi phân bổ hợp lệ tới từng hóa đơn. Kiểm tổng gốc, số còn lại và số lũy kế trước khi lưu "
+                "quyết định theo thứ tự giờ đặt. Ghi kết quả đã xác nhận theo từng mã ngay khi đọc lại trạng thái."
             )
         messages = [
             {"role": "system", "content": system_prompt},
@@ -1633,6 +1695,8 @@ class MinimalAgent(BaseAgent):
             available_tools[:0] = (REMOTE_SCREEN_TOOL, INSPECT_LINKS_TOOL)
             if remote_json_workflow:
                 available_tools.extend((IMAGE_TEXT_TOOL, DESKTOP_PROGRESS_TOOL))
+                if credit_review:
+                    available_tools.append(CREDIT_LEDGER_TOOL)
         image_transcription = bool(expected_outputs) and not desktop
         planned_keys = json_requirements.get(json_outputs[0], ()) if len(json_outputs) == 1 else ()
         if isinstance(planned_keys, dict):
@@ -1701,8 +1765,23 @@ class MinimalAgent(BaseAgent):
         desktop_progress = {}
         desktop_checkpoints = {}
         desktop_unchanged_clicks = 0
+        desktop_crop_reads = {}
         unchanged_remote_actions = None
         observed_desktop_documents = set()
+        credit_policy_text = {}
+        credit_policy_scrolled = False
+        credit_sources_attempted = set()
+        credit_source_rows = {}
+        credit_pending_orders = {}
+        credit_calculated_orders = {}
+        credit_profile_limits = {}
+        credit_order_readbacks = {}
+        credit_resume_requested = False
+        credit_sources_read = set()
+        credit_queue_attempts = set()
+        credit_calculation_for = None
+        credit_calculation_attempts = 0
+        credit_input_repairs = set()
         recorded_desktop_documents = set()
         x11_require_action = False
         x11_empty_recovery_used = False
@@ -2042,6 +2121,8 @@ class MinimalAgent(BaseAgent):
                             description += f" Thanh tác vụ desktop bắt đầu ở y={panel}. Cuộn để xem nội dung bên dưới."
                         if result.get("coordinates"):
                             description += " Các vạch ở viền hiển thị tọa độ pixel gốc."
+                        if controls := result.get("controls"):
+                            description += " Điều khiển đang thấy: " + json.dumps(controls[:12], ensure_ascii=False)
                         if labels := result.get("labels"):
                             description += " Nhãn OCR và tọa độ tâm theo pixel: " + json.dumps(labels, ensure_ascii=False)
                             if result.get("link_labels"):
@@ -2049,6 +2130,14 @@ class MinimalAgent(BaseAgent):
                             if remote_desktop and (matches := matching_task_labels(instruction, labels, result.get("link_labels", ()))):
                                 result["task_label_matches"] = matches
                                 description += " Các nhãn trùng cụm từ được nhấn mạnh trong đề: " + json.dumps(matches, ensure_ascii=False)
+                        if remote_json_workflow and (initial_path := result.get("path")):
+                            scope_rows = [" | ".join(cell["text"] for cell in match.get("same_row", ()))
+                                          for match in result.get("task_label_matches", ()) if match.get("same_row")]
+                            before = f"\n\nẢnh trước mọi thao tác: {initial_path}. "
+                            if scope_rows:
+                                before += "Các hàng OCR trùng cụm phạm vi trong đề, gồm cả trạng thái có sẵn: "
+                                before += "\n" + "\n".join(scope_rows)[:1200]
+                            messages[1] = {"role": "user", "content": messages[1]["content"] + before}
                         messages.append({"role": "user", "content": [
                             {"type": "text", "text": description},
                             {"type": "image_url", "image_url": {"url": f"data:{result['media_type']};base64,{encoded}"}},
@@ -2057,6 +2146,37 @@ class MinimalAgent(BaseAgent):
                         "initial_read": {"tool": screenshot.name, "arguments": arguments, "result": result},
                     })
                     write_trajectory(path, trajectory, context, api_key)
+                    if remote_json_workflow and (jump := pending_queue_action(instruction, result)):
+                        queue_call = SimpleNamespace(name="view_remote_screen", arguments=json.dumps({"actions": [jump]}))
+                        queue_connection = {**remote_desktop, "locate_page": credit_review}
+                        arguments, queue = await run_tool(environment, queue_call, remote_desktop=queue_connection)
+                        encoded = queue.pop("image_base64", None)
+                        if encoded and queue.get("frame_sha256"):
+                            remote_view = queue
+                            matches = matching_task_labels(instruction, queue.get("labels", ()), queue.get("link_labels", ()))
+                            queue["task_label_matches"] = matches
+                            if credit_pending_status:
+                                for entry in pending_credit_orders(queue, credit_pending_status):
+                                    credit_pending_orders[entry["id"]] = entry
+                                if credit_pending_orders and (queue_url := visible_start_url(queue.get("initial_browser_url"))):
+                                    location = urlsplit(queue_url)
+                                    # A cropped OCR address can contain only the prefix of a filter value.
+                                    if not location.query and location[:2] == urlsplit(remote_desktop.get("start_url", ""))[:2]:
+                                        remote_desktop["start_url"] = queue_url
+                            if self.options.desktop_trace_frames:
+                                preserve_desktop_frame(self.logs_dir, queue, encoded, name="initial-queue")
+                            description = ("Ảnh sau khi mở liên kết hoặc lối tắt trạng thái được nêu trong đề. "
+                                           "Kiểm tiêu đề, tổng số và trạng thái các hàng trước khi xét. "
+                                           + json.dumps({key: queue.get(key) for key in ("path", "link_labels", "task_label_matches")},
+                                                        ensure_ascii=False))
+                            messages.append({"role": "user", "content": [
+                                {"type": "text", "text": description},
+                                {"type": "image_url", "image_url": {"url": f"data:{queue['media_type']};base64,{encoded}"}},
+                            ]})
+                        add_step(trajectory, "system", "Mở hàng đợi theo trạng thái trong đề.", extra={
+                            "initial_read": {"tool": queue_call.name, "arguments": arguments, "result": queue},
+                        })
+                        write_trajectory(path, trajectory, context, api_key)
                 for turn in range(1, self.max_turns + 1):
                     deadline = align_wall_deadline(timeout, wall_deadline)
                     remaining = self.max_turns - turn
@@ -2238,6 +2358,17 @@ class MinimalAgent(BaseAgent):
                     )
                     if saved_checkpoints:
                         request_messages.insert(2, saved_checkpoints)
+                    if credit_review and (policy_text := document_text_message(credit_policy_text)):
+                        request_messages.insert(2, policy_text)
+                    if credit_pending_orders:
+                        queue_rows = [{**entry, "saved_status": credit_order_readbacks[record]}
+                                      if record in credit_order_readbacks else entry
+                                      for record, entry in credit_pending_orders.items()]
+                        request_messages.insert(2, {"role": "user", "content": (
+                            "Các đơn đã đọc từ hàng đợi ban đầu và trạng thái đã kiểm lại sau lưu, nếu có. "
+                            "Hoàn thành các đơn còn chờ và ghi JSON theo bằng chứng. "
+                            + json.dumps(queue_rows, ensure_ascii=False)
+                        )})
                     if (remote_json_workflow or local_desktop) and (progress := desktop_progress_message(desktop_progress)):
                         request_messages.insert(2, progress)
                     if x11_decision_panel:
@@ -2276,6 +2407,19 @@ class MinimalAgent(BaseAgent):
                         request_tools = [*request_tools, IMAGE_TEXT_TOOL]
                     if pending_reminder:
                         reminders.append(pending_reminder)
+                    if credit_calculation_for and remaining >= 3:
+                        reminders.append(
+                            f"Hai ảnh bảng nguồn của {credit_calculation_for} vừa được chụp và giữ theo mã khách. "
+                            "Gọi check_credit_ledger với hóa đơn, phân bổ, ngày và các đơn đã đối chiếu trên ảnh. "
+                            "Khai báo theo dữ liệu đọc được để công cụ kiểm độ đầy đủ trước khi xét."
+                        )
+                        if (ocr_rows := credit_source_rows.get(credit_calculation_for)) is not None:
+                            reminders.append("OCR đã nối các dòng nguồn. Kiểm số trên ảnh và dùng các dòng này. "
+                                             "Công cụ sẽ điền hóa đơn và phân bổ theo mã khách đã đọc. "
+                                             + json.dumps(ocr_rows, ensure_ascii=False))
+                        if (base_limit := credit_profile_limits.get(credit_calculation_for)) is not None:
+                            reminders.append(f"Hạn mức đọc trên hồ sơ khách là {base_limit} đồng. "
+                                             "Dùng mức đã đọc hoặc trích điều khoản cho phép điều chỉnh.")
                     if unread_handwritten:
                         reminders.append(
                             "Ảnh đã liệt kê và chưa xem: " + ", ".join(unread_handwritten) + ". "
@@ -2287,6 +2431,11 @@ class MinimalAgent(BaseAgent):
                             "Các cú bấm gần đây chưa đổi danh sách. Dùng nhãn của liên kết đúng mục đã thấy với "
                             "click_label hoặc inspect_visible_links. Các liên kết ở ảnh mới nhất là "
                             + json.dumps(links, ensure_ascii=False)
+                        )
+                    if remote_view and desktop_crop_reads.get(remote_view.get("path"), 0) >= 2:
+                        reminders.append(
+                            "Đã phóng ảnh màn hình hiện tại nhiều lần. Nếu đã thấy toàn bộ ô cần xét, ghi nhận bằng "
+                            "chứng và tiếp tục thao tác. Nếu ô bị cắt, cuộn hoặc đổi cỡ trang rồi chụp vị trí mới."
                         )
                     if remote_view and (document_label := remote_view.get("document_label")):
                         if document_label in recorded_desktop_documents:
@@ -2302,6 +2451,22 @@ class MinimalAgent(BaseAgent):
                                 "Ảnh đang hiển thị tài liệu PDF. Đọc document_text cùng ảnh. Chụp phần còn thiếu nếu cần. "
                                 "Khi đã đọc đủ, ghi quy tắc vào record_rules để dùng sau khi quay lại tab ứng dụng."
                             )
+                    if credit_review and credit_pending_orders and remote_desktop.get("start_url"):
+                        reminders.append(
+                            "Sau khi lưu và ghi nhận quyết định, dùng return_to_start để quay về danh sách. "
+                            "Harness sẽ mở lại hàng đợi khi thấy lối tắt đúng trạng thái."
+                        )
+                        if remote_view and (confirmed := remote_view.get("confirmed_credit_order")):
+                            reminders.append(f"Đã đọc lại trạng thái cuối của {confirmed}. "
+                                             "Dùng return_to_start để mở đơn còn chờ hoặc build_json nếu đã xử lý đủ.")
+                    if credit_review and (modal_button := credit_modal_button(remote_view)):
+                        x, y = modal_button["center"]
+                        reminders.append(f"Nút {modal_button['text']} trong hộp thoại hiện tại ở x={x}, y={y}. "
+                                         "Kiểm mã đơn và trường đang nhập trước khi bấm. Đọc lại trạng thái sau lưu.")
+                        if reason_point := modal_reason_field(remote_view, modal_button):
+                            x, y = reason_point
+                            reminders.append(f"Ô Mã lý do ở x={x}, y={y}, ngay dưới nhãn. "
+                                             "Điền nguyên văn mã quy chế vào ô này trước khi gửi.")
                     if uses_reason_codes and turn > 1:
                         reminders.append(
                             "Khi ghi mã lý do, dùng nguyên văn mã của trường hợp tương ứng trong quy định. "
@@ -2554,6 +2719,7 @@ class MinimalAgent(BaseAgent):
                     if service_report_due and seconds_left <= 75:
                         request_timeout = min(request_timeout, 22)
                     completion_options = {"timeout": min(request_timeout, max(1, seconds_left - 15))}
+                    credit_request_for = None
                     x11_planned_records = [note for note in desktop_progress.values() if note.get("observed")
                                            and note.get("to_do") and not note.get("read_back")]
                     x11_batch_due = (
@@ -2595,6 +2761,16 @@ class MinimalAgent(BaseAgent):
                         )}
                     elif remote_desktop and turn == 1 and initial_picture:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "view_remote_screen"}}
+                    elif credit_calculation_for and remaining >= 3:
+                        credit_request_for = credit_calculation_for
+                        rows = credit_source_rows.get(credit_request_for)
+                        base_limit = credit_profile_limits.get(credit_request_for)
+                        request_tools = [credit_ledger_tool_for(rows, base_limit)]
+                        completion_options["tool_choice"] = "required"
+                        credit_calculation_attempts += 1
+                        if credit_calculation_attempts >= 2:
+                            credit_calculation_for = None
+                            credit_calculation_attempts = 0
                     elif x11_batch_due or (
                         x11_decision_panel and verified_outputs and not x11_saved_decision and not x11_report_only_recovery
                     ):
@@ -2673,6 +2849,8 @@ class MinimalAgent(BaseAgent):
                                      "quota_total_tokens_reserved": reserved.total_tokens_at_admission}
                     if saved_checkpoints:
                         request_trace["desktop_checkpoint_chars"] = len(saved_checkpoints["content"])
+                    if credit_request_for:
+                        request_trace["credit_ledger_customer"] = credit_request_for
                     context.metadata["model_requests"] += 1
                     requests_by_model = context.metadata["requests_by_model"]
                     requests_by_model[request_model] = requests_by_model.get(request_model, 0) + 1
@@ -2756,6 +2934,13 @@ class MinimalAgent(BaseAgent):
                     write_trajectory(path, trajectory, context, api_key)
 
                     if choice is None or finish_reason in {"length", "content_filter"}:
+                        if credit_request_for and remaining:
+                            recovering_length = bool(credit_calculation_for and finish_reason == "length")
+                            pending_reminder = (
+                                "Lượt đối chiếu vừa rồi chưa trả đối số hợp lệ. Truyền JSON ngắn cho check_credit_ledger. "
+                                "Dùng dữ liệu nguồn đã đọc và điền các trường còn yêu cầu."
+                            )
+                            continue
                         if finish_reason == "length" and remaining and (
                             not recovering_length or web_workflow and service_write and not web_execution_without_reasoning
                         ):
@@ -2786,7 +2971,13 @@ class MinimalAgent(BaseAgent):
                     if transcribe_now:
                         transcription_requested = True
                     calls = [call for call in choice.message.tool_calls or [] if call.type == "function"]
+                    if credit_request_for and any(call.function.name == "check_credit_ledger" for call in calls):
+                        credit_calculation_for = None
+                        credit_calculation_attempts = 0
                     if not calls:
+                        if credit_request_for and remaining:
+                            pending_reminder = "Gọi check_credit_ledger với đối số ngắn từ hàng đợi và hai ảnh nguồn đã đọc."
+                            continue
                         if shop_batch and remaining:
                             shop_batch = None
                             continue
@@ -2810,6 +3001,12 @@ class MinimalAgent(BaseAgent):
                                 "Kiểm tra đầu ra trước khi dừng phát hiện " + json.dumps(output_issues, ensure_ascii=False)
                                 + ". Đối chiếu yêu cầu và lưu hoặc sửa tệp cần thiết, rồi kiểm tra lại."
                             )
+                            continue
+                        if (remaining and not credit_resume_requested
+                            and (unchecked := credit_pending_orders.keys() - credit_order_readbacks.keys())):
+                            credit_resume_requested = True
+                            pending_reminder = ("Còn đơn trong hàng đợi chưa có ảnh trạng thái cuối. Kiểm tra các mã "
+                                                + ", ".join(sorted(unchecked)) + " và cập nhật báo cáo theo trạng thái đã lưu.")
                             continue
                         if (verify_web_report and not output_issues and web_helper and web_record_batches
                                 and remaining and deadline - clock() > SERVICE_OUTPUT_RESERVE_SECONDS
@@ -2996,6 +3193,43 @@ class MinimalAgent(BaseAgent):
                                 web_page_batches.clear()
                         shell_call = call.function.name == "run_shell"
                         remote_call = call.function.name == "view_remote_screen" and remote_desktop is not None
+                        credit_check = None
+                        credit_arguments = None
+                        if remote_call and credit_review and credit_pending_orders:
+                            try:
+                                credit_arguments = json.loads(call.function.arguments)
+                            except (TypeError, ValueError):
+                                pass
+                            if decision := credit_decision_request(remote_view, credit_arguments, credit_pending_orders):
+                                record, approve = decision
+                                customer = credit_pending_orders[record].get("customer")
+                                calculation = credit_calculated_orders.get(record)
+                                if calculation is None and customer in credit_sources_read:
+                                    credit_calculation_for = customer
+                                    credit_check = {"ok": False, "customer": customer, "order": credit_pending_orders[record],
+                                                    "message": "Tính theo hóa đơn và phân bổ đã ghi nhận trước khi lưu đơn."}
+                                elif calculation and approve == (calculation["overdue"] or calculation["above_limit"]):
+                                    credit_check = {"ok": False, "calculation": calculation,
+                                                    "message": "Thao tác không khớp kết quả đối chiếu vừa tính. Kiểm lại quy chế và ảnh."}
+                            if (remote_view and remote_view.get("confirmed_credit_order") and remote_desktop.get("start_url")
+                                and (return_to_queue := credit_queue_return(credit_arguments))):
+                                function = {"name": call.function.name, "arguments": json.dumps(return_to_queue)}
+                                assistant_call["function"] = function
+                                call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
+                                step["extra"]["credit_queue_return_after"] = remote_view["confirmed_credit_order"]
+                        if remote_call and remote_json_workflow and (safe := stop_before_preview_history(
+                            call.function.arguments, remote_view,
+                        )):
+                            function = {"name": call.function.name, "arguments": json.dumps(safe, ensure_ascii=False)}
+                            assistant_call["function"] = function
+                            call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
+                            step["extra"]["preview_history_navigation_deferred"] = True
+                        if remote_call and remote_json_workflow and (opened := wrapped_record_open(
+                            call.function.arguments, remote_view, instruction,
+                        )):
+                            function = {"name": call.function.name, "arguments": json.dumps(opened, ensure_ascii=False)}
+                            assistant_call["function"] = function
+                            call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
                         x11_call = call.function.name in {"view_screen", "apply_screen_decisions"} and local_desktop
                         pointer = None
                         x11_click = None
@@ -3022,7 +3256,9 @@ class MinimalAgent(BaseAgent):
                                 pass
                         elif shell_call:
                             x11_unchanged_click = None
-                        if document_workflow and call.function.name == "view_image" and len(images) >= 8:
+                        if credit_check:
+                            arguments, result = credit_arguments, credit_check
+                        elif document_workflow and call.function.name == "view_image" and len(images) >= 8:
                             arguments = {"requested_arguments": call.function.arguments}
                             result = {
                                 "ok": False, "error": "image_batch_limit",
@@ -3062,6 +3298,50 @@ class MinimalAgent(BaseAgent):
                             message = ("Điểm bấm vừa dùng chưa đổi màn hình. Dùng click_label hoặc đọc lại tọa độ OCR "
                                        "trên ảnh mới nhất rồi chọn điểm khác." if x11_call else REMOTE_NO_CHANGE)
                             result = {"ok": False, "error": "unchanged_screen", "message": message}
+                        elif credit_review and call.function.name == "check_credit_ledger":
+                            try:
+                                arguments = json.loads(call.function.arguments)
+                            except (TypeError, ValueError):
+                                arguments = {}
+                            if isinstance(arguments, dict) and isinstance(customer := arguments.get("customer"), str):
+                                arguments = credit_ledger_inputs(arguments, credit_source_rows.get(customer, {}))
+                                policy = (entry["text"] for parts in credit_policy_text.values() for entry in parts)
+                                arguments, limit_error = apply_observed_limit(arguments, credit_profile_limits.get(customer), policy)
+                                result = limit_error or check_credit_ledger(arguments)
+                            else:
+                                result = check_credit_ledger(arguments)
+                            if result.get("ok"):
+                                related_ids = {item["id"] for item in credit_pending_orders.values()
+                                               if item.get("customer") == result["customer"]}
+                                submitted_ids = {item["id"] for item in arguments["orders"]}
+                                if not related_ids <= submitted_ids:
+                                    result = {"ok": False, "missing_orders": sorted(related_ids - submitted_ids),
+                                              "message": "Tính cùng các đơn đang chờ ban đầu của khách theo giờ đặt."}
+                            if result.get("ok"):
+                                for order in arguments["orders"]:
+                                    if (observed := credit_pending_orders.get(order["id"])) and not matches_observed_order(
+                                        order, observed, result["customer"],
+                                    ):
+                                        result = {"ok": False, "observed_order": observed,
+                                                  "message": "Số liệu đơn khác ảnh hàng đợi. Đối chiếu rồi gọi tính lại."}
+                                        break
+                            if result.get("ok"):
+                                credit_calculated_orders.update((order["id"], order) for order in result["orders"])
+                                credit_input_repairs.discard(result["customer"])
+                                if current_order := observed_credit_order(remote_view, result["customer"]):
+                                    result["current_order"] = current_order
+                                    result["next_step"] = "Áp kết quả cho đơn đang mở, lưu và đọc lại trạng thái của đơn."
+                                elif remote_desktop.get("start_url"):
+                                    result["next_step"] = "Dùng return_to_start rồi mở đơn chưa xử lý từ hàng đợi."
+                                summary = {key: result[key] for key in ("balance", "limit", "overdue_invoice_ids", "orders")}
+                                update_desktop_progress(desktop_progress, {"items": [{
+                                    "item": f"Đối chiếu công nợ {result['customer']}",
+                                    "observed": json.dumps(summary, ensure_ascii=False)[:880],
+                                    "to_do": "Áp quy chế cho các kết quả tính, lưu từng đơn trong phạm vi, kiểm lại và cập nhật JSON.",
+                                }]})
+                            elif credit_request_for and credit_request_for not in credit_input_repairs:
+                                credit_input_repairs.add(credit_request_for)
+                                credit_calculation_for = credit_request_for
                         elif (remote_json_workflow or local_desktop) and call.function.name == "record_desktop_progress":
                             try:
                                 arguments = json.loads(call.function.arguments)
@@ -3106,18 +3386,114 @@ class MinimalAgent(BaseAgent):
                                 item.get("after_row") and item["after_row"] != item.get("before_row")
                                 and not item.get("action_error") for item in result.get("outcomes", ())
                             )
+                        if (remote_desktop and call.function.name == "view_image" and result.get("ok")
+                                and arguments.get("region") and (crop_path := arguments.get("path"))):
+                            desktop_crop_reads[crop_path] = desktop_crop_reads.get(crop_path, 0) + 1
+                        if remote_call and credit_review and (related := customer_reference_batch(result)):
+                            customer, references = related
+                            if customer not in credit_sources_attempted:
+                                credit_sources_attempted.add(customer)
+                                origin_order = observed_credit_order(remote_view, customer)
+                                related_call = SimpleNamespace(name="view_remote_screen", arguments=json.dumps(references))
+                                related_connection = {**remote_desktop, "viewport": result.get("size"), "reference_tables": True,
+                                                      "taskbar_top": result.get("taskbar_top")}
+                                visited, related_result = await run_tool(environment, related_call, remote_desktop=related_connection)
+                                evidence = {"customer": customer, "arguments": visited, "ok": related_result.get("ok"),
+                                            "opened_from": result.get("path"), "opening_actions_applied": result.get("actions_applied"),
+                                            "visible_base_limit": visible_customer_limit(result)}
+                                if evidence["visible_base_limit"] is not None:
+                                    credit_profile_limits[customer] = evidence["visible_base_limit"]
+                                if related_result.get("frame_sha256"):
+                                    for frame in related_result.get("checkpoints", ()):
+                                        if label := frame.get("target_label"):
+                                            frame["target_label"] = f"{customer} · {label}"
+                                    result = related_result
+                                    if evidence["ok"] and len(result.get("checkpoints", ())) == 2:
+                                        credit_sources_read.add(customer)
+                                        credit_calculation_for = customer
+                                        if (normalized := visible_credit_sources(customer, *result["checkpoints"])) is not None:
+                                            evidence["ocr_rows"] = normalized
+                                            credit_source_rows[customer] = normalized
+                                        if origin_order and observed_credit_order(result, customer) is None:
+                                            back = SimpleNamespace(name="view_remote_screen", arguments='{"actions":[{"type":"back"}]}')
+                                            reverted, order_frame = await run_tool(environment, back, remote_desktop=related_connection)
+                                            if order_frame.get("frame_sha256"):
+                                                evidence["returned_to_order"] = {
+                                                    "arguments": reverted, "record": origin_order,
+                                                    "matches": observed_credit_order(order_frame, customer) == origin_order,
+                                                }
+                                                order_frame["checkpoints"] = result["checkpoints"]
+                                                result = order_frame
+                                result["customer_reference_read"] = evidence
+                        if (remote_call and credit_review and not credit_policy_scrolled and result.get("document_text")
+                            and result.get("document_label") and result.get("size") and not result.get("region")):
+                            credit_policy_scrolled = True
+                            width, height = result["size"]
+                            scroll = {"type": "scroll", "x": width // 2, "y": height * 2 // 3, "dy": 2}
+                            policy_call = SimpleNamespace(name="view_remote_screen", arguments=json.dumps({
+                                "actions": [scroll, {"type": "capture"}, scroll],
+                            }))
+                            requested, policy_end = await run_tool(environment, policy_call, remote_desktop=screen_connection)
+                            if policy_end.get("frame_sha256") and policy_end.get("document_text"):
+                                policy_end["checkpoints"] = [result, *policy_end.get("checkpoints", ())]
+                                policy_end["document_continuation"] = {"arguments": requested, "source": result.get("path")}
+                                result = policy_end
+                        if remote_call and credit_review and (frame_hash := result.get("frame_sha256")):
+                            if frame_hash not in credit_queue_attempts and (jump := pending_queue_action(instruction, result)):
+                                credit_queue_attempts.add(frame_hash)
+                                queue_call = SimpleNamespace(name="view_remote_screen", arguments=json.dumps({"actions": [jump]}))
+                                queue_connection = {**remote_desktop, "viewport": result.get("size"),
+                                                    "taskbar_top": result.get("taskbar_top")}
+                                requested, queue = await run_tool(environment, queue_call, remote_desktop=queue_connection)
+                                origin = {"arguments": requested, "ok": queue.get("ok"), "previous_path": result.get("path")}
+                                if queue.get("frame_sha256"):
+                                    result = queue
+                                result["pending_queue_open"] = origin
                         if remote_call and result.get("frame_sha256"):
+                            if credit_pending_status:
+                                for entry in pending_credit_orders(result, credit_pending_status):
+                                    record = credit_pending_orders.get(entry["id"], {})
+                                    credit_pending_orders[entry["id"]] = {**record, **entry}
+                                if identity := observed_order_customer(result):
+                                    record, customer = identity
+                                    pending_order = credit_pending_orders.get(record)
+                                    if pending_order and "customer" not in pending_order:
+                                        pending_order["customer"] = customer
+                                        if customer in credit_sources_read and record not in credit_calculated_orders:
+                                            credit_calculation_for = customer
                             unchanged = same_screen(remote_view, result)
+                            actions = remote_action_list(arguments.get("actions", [])) or []
                             if remote_json_workflow:
+                                for frame in [*result.get("checkpoints", []), result]:
+                                    if balances := visible_balance_rows(frame.get("labels", ())):
+                                        frame["balance_rows"] = balances
+                                    if credit_review:
+                                        remember_document_text(credit_policy_text, frame)
                                 remember_desktop_checkpoints(desktop_checkpoints, result)
+                                if remember_confirmation_readback(desktop_checkpoints, remote_view, result, actions):
+                                    result["screen_notice"] = (
+                                        "Đã ghi nhớ ảnh xem trước và trạng thái của bản ghi sau xác nhận. "
+                                        "Đọc lại trạng thái rồi cập nhật báo cáo đang làm."
+                                    )
+                                    if credit_review:
+                                        checkpoint = next(reversed(desktop_checkpoints.values()))
+                                        if saved := confirmed_credit_order(checkpoint, credit_pending_orders):
+                                            result["confirmed_credit_order"] = saved
+                                            credit_order_readbacks[saved] = checkpoint["read_back_ocr"].partition(":")[2].strip()
+                                if credit_review and (readback := observed_credit_readback(result, credit_pending_orders)):
+                                    saved, status = readback
+                                    result["confirmed_credit_order"] = saved
+                                    result["credit_order_status"] = status
+                                    credit_order_readbacks[saved] = status
+                                    desktop_checkpoints.setdefault(saved, {"link_label": saved, "path": result["path"],
+                                                                           "read_back_ocr": status})
                             if result.get("region") and remote_view and (panel := remote_view.get("taskbar_top")) is not None:
                                 result["taskbar_top"] = panel
                             observed_desktop_documents.update(
                                 frame["document_label"] for frame in [*result.get("checkpoints", []), result]
                                 if frame.get("document_label")
                             )
-                            actions = remote_action_list(arguments.get("actions", [])) or []
-                            clicked = any(action["type"] in {"click", "click_label", "click_link", "double_click"}
+                            clicked = any(action["type"] in {"click", "click_label", "click_link", "click_control", "double_click"}
                                           for action in actions)
                             if clicked and (unchanged or same_page_controls(remote_view, result)):
                                 desktop_unchanged_clicks += 1
@@ -3201,6 +3577,10 @@ class MinimalAgent(BaseAgent):
                                 if remote_call and frame is result and frame.get("link_labels"):
                                     links = [f"{link['text'][:64]} tại {link['center']}" for link in frame["link_labels"][:10]]
                                     description += " Liên kết đang thấy: " + " | ".join(links)
+                                if remote_call and frame.get("controls"):
+                                    controls = [f"{item.get('text') or ('Ô nhập' if item['kind'] == 'field' else 'Nút')} "
+                                                f"tại {item['center']}" for item in frame["controls"][:12]]
+                                    description += " Tâm điều khiển trong ảnh này: " + " | ".join(controls)
                                 if remote_call and self.options.desktop_trace_frames and (turn <= 3 or turn % 4 == 0):
                                     name = f"{turn:03}-{len(step['tool_calls']) + 1:02}-{number:02}"
                                     preserve_desktop_frame(self.logs_dir, frame, encoded, name=name)

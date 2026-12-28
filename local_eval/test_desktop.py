@@ -74,6 +74,84 @@ class DesktopScoringTests(unittest.TestCase):
                 (artifact / ANSWER).unlink()
                 self.assertEqual(self.result(), (0, 'missing_output'))
 
+    def test_leave_requires_the_right_reason_and_balance_for_the_scoped_requests(self):
+        table, pending = desktop.DECISIONS[desktop.LEAVE]
+        first = {'id': 'A', 'status': pending, 'reason_code': None, 'note': None}
+        second = {**first, 'id': 'B'}
+        approved = {'table': table, 'op': 'update', 'old': first,
+                    'row': {**first, 'status': 'Đã duyệt'}}
+        rejected = {'table': table, 'op': 'update', 'old': second,
+                    'row': {**second, 'status': 'Từ chối', 'reason_code': 'LIMIT'}}
+        balance = {'table': 'leave_balances', 'op': 'update', 'old': {'employee_id': 'E', 'used': 3},
+                   'row': {'employee_id': 'E', 'used': 5}}
+        report = {'da_duyet': ['A'], 'tu_choi': {'B': 'LIMIT'}}
+        artifact = self.prepare(desktop.LEAVE, report, [approved, rejected, balance])
+        self.assertEqual(self.result(), (1, 'pass'))
+
+        snapshot(artifact / STATE, [balance, {**rejected, 'row': {**rejected['row'], 'note': 'Reviewed'}}, approved])
+        store(artifact / ANSWER, '{"tu_choi":{"B":"LIMIT"}, "da_duyet":["A"]}', raw=True)
+        self.assertEqual(self.result(), (1, 'pass'))
+
+        wrong_reason = {**rejected, 'row': {**rejected['row'], 'reason_code': 'OTHER'}}
+        wrong_balance = {**balance, 'row': {**balance['row'], 'used': 6}}
+        outside = {**approved, 'old': {**first, 'id': 'C'}, 'row': {**approved['row'], 'id': 'C'}}
+        for changes in ([approved, wrong_reason, balance], [approved, rejected, wrong_balance],
+                        [approved, rejected, balance, outside]):
+            snapshot(artifact / STATE, changes)
+            self.assertEqual(self.result(), (0, 'wrong_output'))
+
+        snapshot(artifact / STATE, [approved, rejected, balance])
+        store(artifact / ANSWER, {**report, 'tu_choi': {'B': 'OTHER'}})
+        self.assertEqual(self.result(), (0, 'wrong_output'))
+        (artifact / ANSWER).unlink()
+        self.assertEqual(self.result(), (0, 'missing_output'))
+        store(artifact / ANSWER, report)
+        store(artifact / ACTION_LOG, '{"seq":1,"ok":true,"action":{"type":"click"}}\n', raw=True)
+        self.assertEqual(self.result(), (None, 'evidence_missing'))
+
+    def test_credit_requires_the_pending_order_decisions_and_preserves_customer_and_invoices(self):
+        table, pending = desktop.DECISIONS[desktop.CREDIT]
+        first = {'id': 'A', 'status': pending, 'reason_code': None, 'credit_note': None}
+        second = {**first, 'id': 'B'}
+        approved = {'table': table, 'op': 'update', 'old': first,
+                    'row': {**first, 'status': 'Đã duyệt'}}
+        rejected = {'table': table, 'op': 'update', 'old': second,
+                    'row': {**second, 'status': 'Từ chối', 'reason_code': 'LIMIT'}}
+        audit = {'table': 'audit_log', 'op': 'insert', 'row': {
+            'id': 5, 'created_at': 'original', 'action': 'order.reject', 'detail': '{"order":"B","reason":"LIMIT"}',
+        }}
+        report = {'da_duyet': ['A'], 'tu_choi': {'B': 'LIMIT'}}
+        changes = [approved, rejected, audit]
+        artifact = self.prepare(desktop.CREDIT, report, changes)
+        self.assertEqual(self.result(), (1, 'pass'))
+
+        equivalent_audit = {**audit, 'row': {**audit['row'], 'id': 6, 'created_at': 'later'}}
+        equivalent_rejection = {**rejected, 'row': {**rejected['row'], 'credit_note': 'Reviewed'}}
+        snapshot(artifact / STATE, [equivalent_audit, equivalent_rejection, approved])
+        store(artifact / ANSWER, '{"tu_choi": {"B": "LIMIT"}, "da_duyet": ["A"]}', raw=True)
+        self.assertEqual(self.result(), (1, 'pass'))
+
+        old = {'id': 'C', 'status': 'Đã giao', 'reason_code': None}
+        outside = {'table': table, 'op': 'update', 'old': old, 'row': {**old, 'status': 'Đã duyệt'}}
+        wrong_reason = {**rejected, 'row': {**rejected['row'], 'reason_code': 'OTHER'}}
+        for name in ('customers', 'invoices', 'receipts'):
+            source_edit = {'table': name, 'op': 'update', 'old': {'id': 1, 'amount': 10},
+                           'row': {'id': 1, 'amount': 11}}
+            snapshot(artifact / STATE, [*changes, source_edit])
+            self.assertEqual(self.result(), (0, 'wrong_output'))
+        for state in ([*changes, outside], [approved, wrong_reason, audit], [approved, rejected]):
+            snapshot(artifact / STATE, state)
+            self.assertEqual(self.result(), (0, 'wrong_output'))
+
+        snapshot(artifact / STATE, changes)
+        store(artifact / ANSWER, {**report, 'tu_choi': {'B': 'OTHER'}})
+        self.assertEqual(self.result(), (0, 'wrong_output'))
+        (artifact / ANSWER).unlink()
+        self.assertEqual(self.result(), (0, 'missing_output'))
+        store(artifact / ANSWER, report)
+        store(artifact / ACTION_LOG, '{"seq":1,"ok":true,"action":{"type":"click"}}\n', raw=True)
+        self.assertEqual(self.result(), (None, 'evidence_missing'))
+
     def test_supplier_one_reply_with_required_labels_and_parent(self):
         report = {'de_xuat': 'A', 'tong_gia_tri': 135000, 'bi_loai': {'B': 'PAST', 'C': 'LATE'}}
         body = 'Nhà cung cấp đề xuất: A\nTổng giá trị: 135000 đồng\nBáo giá bị loại: C, B'

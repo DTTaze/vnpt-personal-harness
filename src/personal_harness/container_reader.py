@@ -529,7 +529,7 @@ def single_character_error(observed, expected):
 def screen_label_positions(tsv, query=None, *, allow_ocr_typo=False, max_labels=48, search_region=None,
                            include_bounds=False, whole_label=False, include_line_text=False, menu_edge=False):
     lines = {}
-    for row in csv.DictReader(tsv.splitlines(), delimiter='\t'):
+    for row in csv.DictReader(tsv.splitlines(), delimiter='\t', quoting=csv.QUOTE_NONE):
         word = row.get('text')
         if not word or float(row['conf']) < 25:
             continue
@@ -607,7 +607,9 @@ def underlined_links(rgb, width, height, labels):
             for x in range(max(x0, 0), min(x1, width)):
                 offset = 3 * (y * width + x)
                 red, green, blue = rgb[offset:offset + 3]
-                if blue >= 110 and blue - green >= 32 and (blue - red >= 30 or red - green >= 25):
+                blue_link = blue >= 110 and blue - green >= 32 and (blue - red >= 30 or red - green >= 25)
+                teal_link = min(green, blue) >= 85 and abs(green - blue) <= 26 and min(green, blue) - red >= 55
+                if blue_link or teal_link:
                     run += 1
                     coverage += 1
                     longest = max(longest, run)
@@ -619,6 +621,22 @@ def underlined_links(rgb, width, height, labels):
                 link_labels.append({key: label[key] for key in ('text', 'center')})
                 break
     return link_labels[:24]
+
+
+def wrapped_link_codes(links):
+    """Rejoin the prefix and numeric suffix of a short link wrapped at its hyphen."""
+    prefixes = [label for label in links if re.fullmatch(r'[A-Z]{1,8}-', label['text'])]
+    suffixes = [label for label in links if re.fullmatch(r'[0-9]{2,16}', label['text'])]
+    pairs = []
+    for prefix in prefixes:
+        x, y = prefix['center']
+        for suffix in suffixes:
+            sx, sy = suffix['center']
+            if abs(sx - x) <= 12 and 8 <= sy - y <= 24:
+                pairs.append((prefix, suffix))
+    return [{'text': prefix['text'] + suffix['text'], 'center': suffix['center'],
+             'row_y': (prefix['center'][1] + suffix['center'][1]) // 2}
+            for prefix, suffix in pairs if sum(a is prefix for a, _ in pairs) == 1 and sum(b is suffix for _, b in pairs) == 1]
 
 
 def desktop_panel_top(rgb, width, height):
@@ -730,7 +748,9 @@ def screen_image(path, *, region, coordinates, labels, label_language='eng', cro
                         if not rgb.returncode and len(rgb.stdout) == 3 * width * height:
                             clickable = sorted((label for label in positions if label['center'][1] >= 85),
                                                key=lambda label: label['center'][1])
-                            image['link_labels'] = underlined_links(rgb.stdout, width, height, clickable)
+                            links = underlined_links(rgb.stdout, width, height, clickable)
+                            image['link_labels'] = sorted([*links, *wrapped_link_codes(links)],
+                                                          key=lambda item: item.get('row_y', item['center'][1]))
                             if (panel := desktop_panel_top(rgb.stdout, width, height)) is not None:
                                 image['taskbar_top'] = panel
                     except (OSError, subprocess.TimeoutExpired):

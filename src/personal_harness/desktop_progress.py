@@ -196,6 +196,53 @@ def desktop_progress_message(notes, limit=3000):
     return {"role": "user", "content": heading + "\n" + "\n".join(reversed(records))}
 
 
+def visible_balance_rows(labels):
+    """Associate adjacent entitlement columns with OCR numbers from the same visible row."""
+    aliases = {
+        'allocated': {'duoc huong', 'allocated', 'entitlement'},
+        'used': {'da dung', 'used'},
+        'remaining': {'con lai', 'remaining'},
+    }
+
+    def heading(text):
+        text = unicodedata.normalize('NFD', text.casefold().replace('đ', 'd'))
+        return re.sub(r'[^a-z ]+', '', text).strip()
+
+    headers = {key: [item for item in labels if heading(item['text']) in variants]
+               for key, variants in aliases.items()}
+    numbers = [item for item in labels if re.fullmatch(r'[0-9]{1,4}', item['text'])]
+    summaries = []
+    for allocated in headers['allocated']:
+        x, y = allocated['center']
+        used = [item for item in headers['used'] if abs(item['center'][1] - y) <= 5 and item['center'][0] > x + 85]
+        if len(used) != 1:
+            continue
+        used_x = used[0]['center'][0]
+        remaining = [item for item in headers['remaining'] if abs(item['center'][1] - y) <= 5
+                     and item['center'][0] > used_x + 85]
+        if len(remaining) > 1:
+            continue
+        assigned = [item for item in numbers if abs(item['center'][0] - x) <= 65
+                    and 12 <= item['center'][1] - y <= 48]
+        for total in assigned:
+            row_y = total['center'][1]
+            spent = [item for item in numbers if abs(item['center'][0] - used_x) <= 65
+                     and abs(item['center'][1] - row_y) <= 4]
+            if len(spent) != 1:
+                continue
+            initial, used_value = int(total['text']), int(spent[0]['text'])
+            balance = {'allocated': initial, 'used': used_value}
+            if remaining:
+                right = remaining[0]['center'][0]
+                rest = [item for item in numbers if abs(item['center'][0] - right) <= 65
+                        and abs(item['center'][1] - row_y) <= 4]
+                if len(rest) == 1:
+                    balance['remaining_visible'] = int(rest[0]['text'])
+            balance['allocated_minus_used'] = initial - used_value
+            summaries.append(balance)
+    return summaries
+
+
 def remember_desktop_checkpoints(evidence, result):
     for frame in result.get("checkpoints", ()):
         label, path = frame.get("target_label"), frame.get("path")
@@ -207,9 +254,56 @@ def remember_desktop_checkpoints(evidence, result):
         if len(text) > 920:
             text = text[:285].rsplit(" | ", 1)[0] + " | … | " + text[-630:].split(" | ", 1)[-1]
         evidence.pop(label, None)
-        evidence[label] = {"link_label": label, "path": path, "ocr": text}
+        record = {"link_label": label, "path": path, "ocr": text}
+        if balances := frame.get("balance_rows"):
+            record["balance_rows"] = balances
+        evidence[label] = record
         if len(evidence) > 16:
             evidence.pop(next(iter(evidence)))
+
+
+def remember_confirmation_readback(evidence, before, after, actions):
+    if not before or before.get('region') or after.get('region') or not after.get('ok') or len(actions) != 1:
+        return False
+
+    def fold(text):
+        return ''.join(char for char in unicodedata.normalize('NFD', text.casefold().replace('đ', 'd'))
+                       if not unicodedata.combining(char))
+
+    previous = [item['text'] for item in before.get('labels', ()) if 85 <= item['center'][1] < 680]
+    if not any(fold(text) in {'xac nhan thao tac', 'confirm action'} for text in previous):
+        return False
+    action, = actions
+    buttons = [button for button in before.get('controls', ()) if button['kind'] == 'button'
+               and fold(button.get('text', '')) in {'xac nhan', 'confirm'}]
+    if len(buttons) != 1:
+        return False
+    if action.get('type') == 'click':
+        left, top, right, bottom = buttons[0]['bounds']
+        if not (left <= action['x'] < right and top <= action['y'] < bottom):
+            return False
+    elif action.get('type') != 'click_control' or fold(action['text']) not in {'xac nhan', 'confirm'}:
+        return False
+    keys = {text for text in previous if re.fullmatch(r'[A-Z][A-Z0-9]{0,9}-[0-9]{2,16}', text)}
+    if len(keys) != 1:
+        return False
+    record, = keys
+    labels = after.get('labels', ())
+    record_text = re.compile(r'(?<![\w-])' + re.escape(record) + r'(?![\w-])')
+    titles = [item for item in labels if 100 <= item['center'][1] <= 225
+              and item['text'] != record and record_text.search(item['text'])]
+    if not titles:
+        return False
+    status = next((item['text'] for item in labels if 20 <= item['center'][1] - titles[-1]['center'][1] <= 300
+                   and re.match(r'(?:tinh trang|trang thai|status)\s*:', fold(item['text']))), None)
+    if not status:
+        return False
+    evidence.pop(record, None)
+    evidence[record] = {"link_label": record, "path": after['path'], "confirmation_path": before['path'],
+                        "confirmation_ocr": " | ".join(previous)[:580], "read_back_ocr": status}
+    if len(evidence) > 16:
+        evidence.pop(next(iter(evidence)))
+    return True
 
 
 def desktop_checkpoint_message(evidence, limit=4100):
@@ -231,3 +325,50 @@ def desktop_checkpoint_message(evidence, limit=4100):
                    "Nếu cần đọc dấu, số hoặc ký tự còn mơ hồ, dùng view_image với path ngay tại màn hình hiện tại.\n"
                    + "\n".join(reversed(records)),
     }
+
+
+def remember_document_text(notes, frame):
+    label = frame.get('document_label', '')
+    text = frame.get('document_text', '').strip()
+    if not text or not frame.get('path'):
+        return
+    match = re.search(r'([^/\\?#]+\.pdf)\b', label, re.I)
+    if not match:
+        return
+    name = match[1].strip().casefold()
+    excerpts = notes.setdefault(name, [])
+    text = text[:2300]
+    if any(text == entry['text'] for entry in excerpts):
+        return
+    record = {'title': name, 'path': frame['path'], 'text': text}
+    if len(excerpts) == 3:
+        excerpts.pop(1)
+    excerpts.append(record)
+    if len(notes) > 2:
+        notes.pop(next(iter(notes)))
+
+
+def document_text_message(notes):
+    if not notes:
+        return None
+    excerpts = [entry for parts in notes.values() for entry in parts]
+    retained = []
+    remaining = 3900
+    for entry in [excerpts[0], *reversed(excerpts[1:])]:
+        if remaining < 250:
+            break
+        encoded = json.dumps({**entry, 'text': entry['text'][:remaining - 150]}, ensure_ascii=False)
+        retained.append(encoded)
+        remaining -= len(encoded)
+    merged = ' '.join(entry['text'] for entry in excerpts)
+    normalized = re.sub(r'[ \t]*_[ \t]*', '_', merged)
+    codes = set(re.findall(r'\b[A-Z]{2,}(?:_[A-Z]{2,})+\b', normalized))
+    for match in re.finditer(r'(?i:\bmã(?: lý do)?[\s:]+)([A-Z]{2,}(?:[ \t]+[A-Z]{2,})+_[A-Z_]+)\b', normalized):
+        fragment = match[1].split()[-1]
+        codes.discard(fragment)
+        codes.add('_'.join(match[1].split()))
+    code_list = ', '.join(sorted(codes))
+    codes_note = f" Mã in hoa đọc từ PDF: {code_list}. Kiểm từng ký tự và dấu gạch dưới trên ảnh." if codes else ''
+    return {'role': 'user', 'content': 'Các đoạn OCR từ PDF đã mở trên desktop. Đối chiếu ảnh nếu ký tự chưa rõ.'
+                                       + codes_note + '\n'
+                                       + '\n'.join(retained)}

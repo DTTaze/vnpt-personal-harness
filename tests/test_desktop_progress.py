@@ -1,7 +1,9 @@
 from unittest import TestCase
 
 from personal_harness.desktop_progress import (
-    desktop_checkpoint_message, desktop_progress_message, remember_desktop_checkpoints, update_desktop_progress,
+    desktop_checkpoint_message, desktop_progress_message, remember_confirmation_readback, remember_desktop_checkpoints,
+    update_desktop_progress,
+    visible_balance_rows,
 )
 
 
@@ -36,6 +38,43 @@ class DesktopProgressTests(TestCase):
         self.assertEqual(notes, {"Hồ sơ A": {
             "observed": "Tài liệu khớp mã 12", "read_back": "Ứng dụng hiện Đã đóng",
         }})
+
+    def test_keeps_column_values_and_calculation_for_the_same_visible_row(self):
+        labels = [{'text': text, 'center': [x, y]} for text, x, y in [
+            ('Được hưởng', 670, 280), ('Đã dùng', 895, 279), ('Còn lại', 1080, 280),
+            ('20', 710, 307), ('13', 920, 308), ('7', 1100, 306), ('19', 931, 364),
+        ]]
+        values = {'allocated': 20, 'used': 13, 'remaining_visible': 7, 'allocated_minus_used': 7}
+        self.assertEqual(visible_balance_rows(labels), [values])
+        without_remaining = {key: value for key, value in values.items() if key != 'remaining_visible'}
+        self.assertEqual(visible_balance_rows([*labels[:5], labels[-1]]), [without_remaining])
+        ambiguous = {'text': '12', 'center': [912, 306]}
+        self.assertEqual(visible_balance_rows([*labels, ambiguous]), [])
+        evidence = {}
+        frame = {'target_label': 'REQ-18', 'path': '/tmp/record.png', 'labels': labels, 'balance_rows': [values]}
+        remember_desktop_checkpoints(evidence, {'checkpoints': [frame]})
+        self.assertIn('"allocated_minus_used": 7', desktop_checkpoint_message(evidence)['content'])
+
+    def test_stores_confirmation_readback_only_for_the_same_record_and_confirm_button(self):
+        before = {'path': '/tmp/preview.png', 'labels': [
+            {'text': 'Xác nhận thao tác', 'center': [100, 170]},
+            {'text': 'REF-438', 'center': [600, 320]},
+            {'text': 'LIMIT_EXCEEDED', 'center': [630, 360]},
+        ], 'controls': [{'text': 'Xác nhận', 'kind': 'button', 'bounds': [300, 230, 390, 260]}]}
+        after = {'path': '/tmp/detail.png', 'ok': True, 'labels': [
+            {'text': 'Hồ sơ REF-438', 'center': [100, 150]},
+            {'text': 'Tình trạng: Từ chối', 'center': [101, 250]},
+        ]}
+        action = {'type': 'click', 'x': 322, 'y': 244}
+        evidence = {}
+        self.assertFalse(remember_confirmation_readback(evidence, before, after, [{**action, 'y': 280}]))
+        self.assertFalse(remember_confirmation_readback(evidence, before, {**after, 'labels': after['labels'][1:]}, [action]))
+        self.assertTrue(remember_confirmation_readback(evidence, before, after, [action]))
+        message = desktop_checkpoint_message(evidence)['content']
+        self.assertIn('LIMIT_EXCEEDED', message)
+        self.assertIn('Tình trạng: Từ chối', message)
+        self.assertIn('/tmp/preview.png', message)
+        self.assertIn('/tmp/detail.png', message)
 
     def test_rejects_the_whole_batch_if_an_item_is_invalid(self):
         notes = {"Hồ sơ A": {"observed": "Đã mở"}}

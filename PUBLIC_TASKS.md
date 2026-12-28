@@ -14,9 +14,9 @@ Mỗi dòng là phạm vi của một Goal. Các biến thể trong cùng dòng 
 
 | Trạng thái | Mã nhóm kỹ năng | Số nhóm | Số task |
 | --- | --- | ---: | ---: |
-| [Đạt điểm tối đa](#đạt-điểm-tối-đa-72-task) | K02–K09, K14–K32 | 27 | 72 |
+| [Đạt điểm tối đa](#đạt-điểm-tối-đa-79-task) | K01–K11, K14–K32 | 30 | 79 |
 | [Chưa có điểm local](#chưa-có-điểm-local-17-task) | K33–K37 | 5 | 17 |
-| [Bỏ qua desktop ảo](#bỏ-qua-desktop-ảo-11-task) | K01, K10–K13 | 5 | 11 |
+| [Bỏ qua desktop ảo](#bỏ-qua-desktop-ảo-4-task) | K12–K13 | 2 | 4 |
 
 Cột **Đạt 1** đếm số task đạt 1 theo ground truth. Mỗi kết quả đạt tối đa được xác nhận trên phiên bản harness ghi ở mục tương ứng. Khi mở Goal mới, lấy baseline bằng mã harness hiện tại.
 
@@ -28,7 +28,31 @@ python local_eval/track2 local run -n 2 --ak max_turns=32 --name k02-baseline \
   --task d2.duyet-chi-quy.s0101
 ```
 
-## Đạt điểm tối đa (72 task)
+## Đạt điểm tối đa (79 task)
+
+### Duyệt phiếu chi qua desktop ảo · `payments` (3/3)
+
+Đạt 3/3 trên harness 0.181.0 với cấu hình `--model v-pro`. Bộ chấm xác nhận báo cáo JSON, các quyết định đã lưu trong ứng dụng và nhật ký desktop. [Điểm K01](.harness-runs/local/k01-v181-final-retry/score.json) · [Báo cáo](EXPERIMENT.md#2026-12-28--k01--duyệt-phiếu-chi-qua-desktop-ảo)
+
+| Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task | Đạt 1 |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| K01 | Desktop ảo | Lọc phiếu chờ theo phòng ban, đọc dấu và chữ ký trên ảnh, lưu quyết định rồi xuất JSON. | `d1.duyet-phieu-chi-gui` | [s0104](kit/tasks/public/d1.duyet-phieu-chi-gui.s0104/instruction.md) · [s0105](kit/tasks/public/d1.duyet-phieu-chi-gui.s0105/instruction.md) · [s0116](kit/tasks/public/d1.duyet-phieu-chi-gui.s0116/instruction.md) | 3 | 3/3 |
+
+### Duyệt nghỉ phép qua desktop ảo · `desktop` (2/2)
+
+Đạt 2/2 trên harness 0.188.0 với cùng cấu hình model và tùy chọn agent. Bộ chấm xác nhận báo cáo JSON, các quyết định, biến động quỹ phép, nhật ký nghiệp vụ và nhật ký desktop. [Điểm K10](.harness-runs/local/k10-v188-final/score.json) · [Báo cáo](EXPERIMENT.md#2026-12-28--k10--duyệt-nghỉ-phép-qua-desktop-ảo)
+
+| Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task | Đạt 1 |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| K10 | Desktop ảo | Đối chiếu quỹ phép, lịch nghỉ và hồ sơ đính kèm, lưu quyết định theo phòng ban và xuất JSON. | `d6.duyet-nghi-phep` | [s0100](kit/tasks/public/d6.duyet-nghi-phep.s0100/instruction.md) · [s0102](kit/tasks/public/d6.duyet-nghi-phep.s0102/instruction.md) | 2 | 2/2 |
+
+### Xét hạn mức công nợ qua desktop ảo · `desktop` (2/2)
+
+Đạt 2/2 trong job `k11-v199-evaluation` trên cùng snapshot, cấu hình model và tùy chọn agent. Bộ chấm xác nhận báo cáo JSON, các thay đổi trong ứng dụng và nhật ký desktop. [Điểm K11](.harness-runs/local/k11-v199-evaluation/score.json) · [Báo cáo](EXPERIMENT.md#2026-12-28--k11--xét-hạn-mức-công-nợ-qua-desktop-ảo)
+
+| Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task | Đạt 1 |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| K11 | Desktop ảo | Nối khách hàng, hóa đơn và khoản thu để xét hạn mức, xử lý hàng đợi đơn bán và xuất JSON. | `d6.han-muc-cong-no` | [s0100](kit/tasks/public/d6.han-muc-cong-no.s0100/instruction.md) · [s0113](kit/tasks/public/d6.han-muc-cong-no.s0113/instruction.md) | 2 | 2/2 |
 
 ### Hồ sơ dự thầu · `web` (3/3)
 
@@ -196,19 +220,14 @@ Khi cải thiện một kỹ năng, kiểm riêng bằng dữ liệu mẫu có c
 | K36 | Tệp cấu hình + tài liệu | Áp phiếu thay đổi còn hiệu lực, đồng bộ tham số giữa các định dạng và xuất cây cấu hình. | `d3.sua-cau-hinh` | [s0100](kit/tasks/public/d3.sua-cau-hinh.s0100/instruction.md) · [s0101](kit/tasks/public/d3.sua-cau-hinh.s0101/instruction.md) · [s0102](kit/tasks/public/d3.sua-cau-hinh.s0102/instruction.md) | 3 |
 | K37 | Log + tài liệu | Đọc log thường, xoay vòng và nén, chuẩn hóa múi giờ, áp quy chế và tổng hợp JSON. | `d3.phan-tich-nhat-ky` | [s0100](kit/tasks/public/d3.phan-tich-nhat-ky.s0100/instruction.md) · [s0102](kit/tasks/public/d3.phan-tich-nhat-ky.s0102/instruction.md) · [s0106](kit/tasks/public/d3.phan-tich-nhat-ky.s0106/instruction.md) · [s0110](kit/tasks/public/d3.phan-tich-nhat-ky.s0110/instruction.md) | 4 |
 
-## Bỏ qua desktop ảo (11 task)
+## Bỏ qua desktop ảo (4 task)
 
-Bỏ qua toàn bộ K01 và K10–K13 khi chọn Goal, chạy thử hoặc chọn ca hồi quy. Bảng dưới giữ kết quả đã có. Các task X11 thuộc phạm vi xử lý.
+Bỏ qua K12–K13 khi chọn Goal, chạy thử hoặc chọn ca hồi quy. Bảng dưới giữ kết quả đã có của các nhóm này trong CLI `desktop`.
 
-K01 thuộc nhóm CLI `payments`, đạt 0/3 ở baseline 0.24.0. K10–K13 thuộc nhóm CLI `desktop`. [Baseline K01](.harness-runs/local/payments-v024-baseline-verified/score.json)
-
-Baseline 0.26.0 chấm đủ 8 task, đạt 0/8. Các lượt chẩn đoán sau chạy theo tập con. [Baseline](.harness-runs/local/desktop-v026-baseline-rescore/score.json)
+Baseline lịch sử 0.26.0 chấm K10–K13, đạt 0/8. Các lượt chẩn đoán sau chạy theo tập con. [Baseline](.harness-runs/local/desktop-v026-baseline-rescore/score.json)
 
 | Mã | Môi trường | Kỹ năng cần đạt | Mã họ | Biến thể | Số task | Đạt 1 |
 | --- | --- | --- | --- | --- | ---: | ---: |
-| K01 | Desktop ảo | Lọc phiếu chờ theo phòng ban, đọc dấu và chữ ký trên ảnh, lưu quyết định rồi xuất JSON. | `d1.duyet-phieu-chi-gui` | [s0104](kit/tasks/public/d1.duyet-phieu-chi-gui.s0104/instruction.md) · [s0105](kit/tasks/public/d1.duyet-phieu-chi-gui.s0105/instruction.md) · [s0116](kit/tasks/public/d1.duyet-phieu-chi-gui.s0116/instruction.md) | 3 | 0/3 |
-| K10 | Desktop ảo | Đối chiếu quỹ phép, lịch nghỉ và hồ sơ đính kèm; lưu quyết định theo phòng ban và xuất JSON. | `d6.duyet-nghi-phep` | [s0100](kit/tasks/public/d6.duyet-nghi-phep.s0100/instruction.md) · [s0102](kit/tasks/public/d6.duyet-nghi-phep.s0102/instruction.md) | 2 | 0/2 |
-| K11 | Desktop ảo | Nối khách hàng, hóa đơn và khoản thu để xét hạn mức, xử lý hàng đợi đơn bán và xuất JSON. | `d6.han-muc-cong-no` | [s0100](kit/tasks/public/d6.han-muc-cong-no.s0100/instruction.md) · [s0113](kit/tasks/public/d6.han-muc-cong-no.s0113/instruction.md) | 2 | 0/2 |
 | K12 | Desktop ảo | Ghép yêu cầu hỗ trợ với thư mới nhất; xác thực giấy đăng ký doanh nghiệp rồi cập nhật hồ sơ đủ điều kiện. | `d5.cap-nhat-thong-tin-khach` | [s0100](kit/tasks/public/d5.cap-nhat-thong-tin-khach.s0100/instruction.md) · [s0102](kit/tasks/public/d5.cap-nhat-thong-tin-khach.s0102/instruction.md) | 2 | 0/2 |
 | K13 | Desktop ảo | Đọc báo giá đính kèm, kiểm hiệu lực, chữ ký và dấu; tính chi phí giao nhiều kho rồi trả lời thư gốc. | `d5.chon-nha-cung-cap` | [s0101](kit/tasks/public/d5.chon-nha-cung-cap.s0101/instruction.md) · [s0103](kit/tasks/public/d5.chon-nha-cung-cap.s0103/instruction.md) | 2 | 0/2 |
 

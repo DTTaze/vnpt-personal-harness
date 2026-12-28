@@ -123,20 +123,49 @@ class PaymentsScoringTests(unittest.TestCase):
         self.assertEqual(self.score(), (0, 'wrong_output'))
 
     def test_desktop_requires_persisted_state_and_complete_action_log(self):
-        old = {'id': 'V-2', 'status': 'Pending', 'reason_code': None, 'amount': 50}
-        rows = [{'table': 'payment_vouchers', 'op': 'update', 'old': old,
-                 'row': {**old, 'status': payments.APPROVED}}]
-        report = {'da_duyet': ['V-2'], 'tu_choi': {}, 'tong_tien_duyet': 50}
+        def decide(voucher, amount, status, reason=None):
+            old = {'id': voucher, 'status': 'Pending', 'reason_code': None, 'amount': amount}
+            return {'table': 'payment_vouchers', 'op': 'update', 'old': old,
+                    'row': {**old, 'status': status, 'reason_code': reason}}
+
+        first = decide('V-1', 40, payments.APPROVED)
+        second = decide('V-2', 50, payments.APPROVED)
+        rejected = decide('V-3', 60, payments.REJECTED, 'LIMIT')
+        rows = [first, second, rejected]
+        report = {'da_duyet': ['V-1', 'V-2'], 'tu_choi': {'V-3': 'LIMIT'}, 'tong_tien_duyet': 90}
         actions = [{'seq': 1, 'action': {'type': 'click'}, 'ok': True}]
         artifact = self.create_trials(payments.VOUCHER_DESKTOP, report, rows, actions=actions)
         self.assertEqual(self.score(), (1, 'pass'))
+
+        store(artifact / ANSWER, '{"tu_choi":{"V-3":"LIMIT"}, "tong_tien_duyet":90, "da_duyet":["V-2","V-1"]}',
+              raw=True)
+        snapshot(artifact / STATE, list(reversed(rows)))
+        snapshot(artifact / payments.ACTION_LOG, [{'seq': 1, 'action': {'type': 'key'}, 'ok': True}])
+        self.assertEqual(self.score(), (1, 'pass'))
+
+        for wrong in ({**report, 'tong_tien_duyet': 89}, {**report, 'tu_choi': {'V-3': 'OTHER'}},
+                      {**report, 'da_duyet': ['V-1', 'V-2', 'V-2']}):
+            store(artifact / ANSWER, wrong)
+            self.assertEqual(self.score(), (0, 'wrong_output'))
+        (artifact / ANSWER).unlink()
+        self.assertEqual(self.score(), (0, 'missing_output'))
+        store(artifact / ANSWER, report)
+
+        outside = decide('V-outside', 70, payments.APPROVED)
+        wrong_reason = decide('V-3', 60, payments.REJECTED, 'OTHER')
+        for wrong in (rows[:2], [first, second, wrong_reason], [*rows, outside]):
+            snapshot(artifact / STATE, wrong)
+            self.assertEqual(self.score(), (0, 'wrong_output'))
+        (artifact / STATE).unlink()
+        self.assertEqual(self.score(), (None, 'evidence_missing'))
+        snapshot(artifact / STATE, rows)
+
         snapshot(artifact / payments.ACTION_LOG, [{'seq': 1, 'action': {'type': 'scroll'}, 'ok': True}])
         self.assertEqual(self.score(), (0, 'wrong_output'))
+        store(artifact / payments.ACTION_LOG, '{"seq":1,"action":{"type":"click"},"ok":true}\n', raw=True)
+        self.assertEqual(self.score(), (None, 'evidence_missing'))
         (artifact / payments.ACTION_LOG).unlink()
         self.assertEqual(self.score(), (None, 'evidence_missing'))
-        snapshot(artifact / payments.ACTION_LOG, actions)
-        snapshot(artifact / STATE, [])
-        self.assertEqual(self.score(), (0, 'wrong_output'))
 
     def test_cash_desktop_checks_saved_decisions_scope_and_report(self):
         def decide(voucher, amount, status, reason=None):

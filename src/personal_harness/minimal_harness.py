@@ -66,7 +66,7 @@ from .web_warranties import WARRANTY_PROMPT, WARRANTY_TOOL, run_warranties, warr
 from .web_tenders import TENDER_PROMPT, TENDER_TOOL, prepare_tender, run_tenders, tender_scope
 from .tree_index import (check_config_changes, check_report_overlap, config_review, config_root, copy_command,
                          copy_tool, prepare_tree, source_roots)
-from .version_selection import version_tool
+from .version_selection import forbidden_statuses, version_tool
 from .tree_classification import classification_tool, incomplete_labels, supplement_labels, validate_direct_labels
 from .operation_skills import SKILLS, VerifiedPlan, complete_plan, duplicate_field
 from .log_events import apply_maintenance, explicit_level, log_tool, log_command, maintenance_updates
@@ -2036,6 +2036,9 @@ class MinimalAgent(BaseAgent):
                             elif versioned:
                                 version_groups = duplicate_field(instruction, planned_keys)
                                 tool = version_tool(directories[0], planned_keys, version_groups)
+                                banned = forbidden_statuses(documents)
+                                if banned:
+                                    system_prompt += f" Khi chọn phiên bản, công cụ tự loại trạng thái bị cấm theo tài liệu: {banned}. "
                             else:
                                 tables = index.get("archive_timeline", {})
                                 if layered_tar and len(tables) == 1 and not index.get("partial"):
@@ -4016,6 +4019,11 @@ class MinimalAgent(BaseAgent):
                                 arguments = json.loads(call.function.arguments)
                                 if not isinstance(arguments, dict):
                                     raise ValueError("Invalid plan")
+                                if plan_writer == "select_versions" and banned:
+                                    phrases = arguments.setdefault("exclude_phrases", [])
+                                    if not isinstance(phrases, list):
+                                        raise ValueError("Expected a list of exclusions")
+                                    phrases.extend(s for s in banned if s not in phrases)
                                 if version_groups:
                                     arguments["duplicates_key"] = version_groups
                                     report = arguments.get("report")

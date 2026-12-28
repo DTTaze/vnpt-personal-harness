@@ -1,5 +1,34 @@
 # Thử nghiệm harness
 
+## 2026-12-28 · Operations 0.75.0 đạt 17/17 trong một lượt
+
+[operations-v075-single](.harness-runs/local/operations-v075-single/score.json) chạy tuần tự trong 22 phút 50 giây. Một job, 17 task khác nhau, 17 trial và 17 trajectory. Mỗi task một lần, Harbor max_retries=0, cả 17 trajectory ghi gateway_retries=0, use_latest_completed_attempt=false. Đạt 4/4 dọn thư mục, 3/3 khôi phục sao lưu, 4/4 phân tích nhật ký, 3/3 rà soát dữ liệu cá nhân và 3/3 sửa cấu hình. Một lần đo chưa xác nhận độ ổn định qua nhiều lượt.
+
+Sau khi nhập code main, bổ sung trích trạng thái bị cấm rõ ràng từ tài liệu tham chiếu và nhắc mô hình đọc cả phụ lục khi chọn phiên bản. K33 s0100 đã đạt, mô hình cũng tự đưa trạng thái cần loại vào kế hoạch nên chưa tách được tác động riêng của bộ trích.
+
+Lệnh chạy với PYTHONPATH trỏ đến src và Python của môi trường kit (dùng tên job mới khi đo lại).
+
+```powershell
+python -B local_eval/track2 local run --group operations --single-pass -n 1 --ak max_turns=24 --ak specialist_model=vnptai-hackathon-2026/v-pro --ak gateway_retries=0 --name operations-v075-single
+```
+
+SHA-256 mã agent `40ae521493a107e3fddd36151fe2bb5b886396714ad3152ffecafa26d3a63d53`.
+
+## 2026-12-28 · Lỗi API của public 0.74.0
+
+Job `v074-1228b` chạy 100 task với hai luồng. Đối chiếu [trước resume](.harness-runs/public074/before-resume.csv) và [sau resume](.harness-runs/public074/after-resume.csv) với [danh mục kỹ năng](PUBLIC_TASKS.md). Có 6 task gặp lỗi API ban đầu, 5 còn ghi nhận lỗi trong bộ đóng gói. Đây là trạng thái thực thi, chưa có điểm từ cổng nộp bài.
+
+| Kỹ năng | Nhóm local | Task | Lỗi ban đầu | Sau resume |
+| --- | --- | --- | --- | --- |
+| K01 Duyệt phiếu chi trên desktop | payments | d1.duyet-phieu-chi-gui.s0116 | HTTP 401 | Giữ nguyên |
+| K07 Nhập kho theo phiếu giao | inventory | d1.nhap-kho-theo-giao-hang.s0106 | HTTP 401 | Giữ nguyên |
+| K08 Đối chiếu và điều chỉnh tồn | inventory | d1.dieu-chinh-ton-kho.s0105 | APIConnectionError | Chỉ ghi trong trajectory |
+| K26 Tổng hợp theo tháng | spreadsheets | d2.cong-theo-thang.s0100 | RateLimitError | Chỉ ghi trong trajectory |
+| K29 Đọc hóa đơn và cộng theo cửa hàng | documents | d4.tong-theo-cua-hang.s0104 | APIConnectionError | Chạy bù, model_finished |
+| K33 Chọn phiên bản và dọn thư mục | operations | d3.don-thu-muc-chung.s0100 | HTTP 401 | Giữ nguyên |
+
+Kit chỉ nhận K29 để chạy bù. AuthenticationError nằm ngoài danh sách lỗi hạ tầng của kit. K08 và K26 không có exception ở Harbor. Hai ca dừng vì không lấy được ngân sách gateway trong thời gian còn lại (K07 s0112, K25 s0100) được tính riêng. Không ghi nhận timeout. Chỉ K33 nằm trong 17 task Operations. Lỗi xác thực của K33 trên public khác với lỗi chọn phiên bản trong lượt local 0.74.0.
+
 ## 2026-12-28 · Operations 0.74.0
 
 Từng job độc lập dùng 17 task, chạy tuần tự, tối đa 24 lượt, V Pro bổ trợ, một trial mỗi task, tắt retry cả Harbor lẫn gateway. Mỗi dòng dưới đây lấy điểm riêng từ một job.

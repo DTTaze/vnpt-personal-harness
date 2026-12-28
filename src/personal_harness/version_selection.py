@@ -1,4 +1,29 @@
 """A model-configured operation over an indexed collection of dated documents."""
+import re
+
+
+def forbidden_statuses(documents):
+    """Extract only explicit blanket bans from the supplied reference documents."""
+    pattern = re.compile(
+        r"\b(?:mọi|tất cả(?: các)?) (?:văn bản|tài liệu|hồ sơ|bản ghi) "
+        r"(?:(?:ghi nhận|có|mang) )?(?:tình trạng|trạng thái)[: ]+"
+        r'["“]?([\w-]+(?: [\w-]+){0,11}?)["”]?'
+        r"(?: \([^().;]{1,70}\))? (?:tuyệt đối |đều )?không được (?:chọn|lưu|sao chép)\b",
+        re.I,
+    )
+    conditional = re.compile(r"\b(?:nếu|trừ|ngoại lệ|khi có điều kiện|gạch|tích chọn|ô chọn|hoặc)\b", re.I)
+    statuses = []
+    for text in documents.values():
+        for sentence in re.split(r"[.!?;]", " ".join(text.split())):
+            for match in pattern.finditer(sentence):
+                if conditional.search(sentence[match.start():]) or re.search(
+                    r"\b(?:nếu|ngoại lệ|trừ khi)\b", sentence[:match.start()], re.I
+                ):
+                    continue
+                status = match[1]
+                if not re.search(r"\b(?:khi|và|nhưng)\b", status, re.I) and status not in statuses:
+                    statuses.append(status)
+    return statuses
 
 
 def version_tool(folder, keys, group_field=None):
@@ -14,7 +39,8 @@ def version_tool(folder, keys, group_field=None):
         "categories": {"type": "object", "description": "Ánh xạ cụm từ nguyên văn trong tài liệu sang mã loại đích."},
         "cutoffs": {"type": "object", "description": "Ánh xạ mã nhóm có ngày chốt sang YYYY-MM-DD, {} nếu không có."},
         "exclude_phrases": {"type": "array", "items": {"type": "string"},
-                            "description": "Chỉ cụm từ loại vô điều kiện. Không điền chữ trên con dấu có thể "
+                            "description": "Liệt kê nguyên văn mọi trạng thái bị loại vô điều kiện kể cả ở phụ lục. "
+                                           "Không điền chữ trên con dấu có thể "
                                            "bị gạch hoặc có ô chọn, vì OCR vẫn đọc được dấu hết hiệu lực."},
         "omit": {"type": "array", "items": {"type": "string"}, "uniqueItems": True,
                  "description": "Mặc định []. Chỉ liệt kê ngoại lệ có bằng chứng trực tiếp khác quy tắc chữ. "

@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 from unittest.mock import Mock, patch
 
 from personal_harness.tree_index import COPY_PROGRAM, INDEX_PROGRAM, READER_PROGRAM, copy_command, source_roots
-from personal_harness.version_selection import VERSION_PROGRAM
+from personal_harness.version_selection import VERSION_PROGRAM, forbidden_statuses
 from personal_harness.tree_classification import CLASSIFY_PROGRAM, classification_complete, classification_tool
 from personal_harness.tree_classification import incomplete_labels, supplement_labels, validate_direct_labels
 from personal_harness.tree_index import proxy_review
@@ -311,6 +311,13 @@ class TreeIndexTests(unittest.TestCase):
         plan["visual_labels"] = {"x/note": ["orange"], "other": [], "scan": []}
         scope["classify_tree"](plan, data)
         self.assertEqual(plan["report"]["take"], [{"path": "note", "tags": ["orange"]}])
+    def test_status_bans_require_unconditional_reference_clause(self):
+        docs = {"a": "Loại trừ hồ sơ: Mọi hồ sơ ghi nhận tình trạng Chưa kiểm tra (tạm thời)\ntuyệt đối không được chọn.",
+                "b": "Mọi hồ sơ có trạng thái Tạm khóa không được lưu nếu chưa ký.",
+                "c": "Mọi tài liệu có trạng thái Chờ duyệt không được chọn, trừ bản có dấu.",
+                "d": "Mọi tài liệu mang trạng thái Bị hủy không được sao chép."}
+        self.assertEqual(forbidden_statuses(docs), ["Chưa kiểm tra", "Bị hủy"])
+
     def test_select_versions_uses_label_cutoff_and_relative_duplicate_groups(self):
         scope = {"__name__": "reader"}
         exec(READER_PROGRAM + INDEX_PROGRAM + COPY_PROGRAM + VERSION_PROGRAM, scope)

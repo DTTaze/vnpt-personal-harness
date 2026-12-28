@@ -12,6 +12,7 @@ import json
 import re
 import sys
 import tempfile
+import unicodedata
 from email.message import Message
 from email.utils import parseaddr
 from html.parser import HTMLParser
@@ -20,15 +21,26 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from xml.etree import ElementTree
 
 MAX_BODY_BYTES = 8 * 1024 * 1024
 POST_RECEIPTS = Path('/tmp/harness-web-post-receipts')
+DEFAULT_COOKIE_FILES = {}
+AUTO_CONFIRM_POSTS = {}
+CONFIRM_FIELD_LABELS = {
+    'ma': 'số chứng từ',
+    'ma_ly_do': 'mã lý do',
+    'nguoi_nhan': 'người nhận',
+    'tieu_de': 'tiêu đề',
+    'tra_loi': 'trả lời thư số',
+    'noi_dung': 'nội dung',
+}
 JAVASCRIPT_ROUTE = re.compile(r"([`\"'])(/(?!/)[\w][^`\"'\r\n<>]{0,155})\1")
 JAVASCRIPT_METHOD = re.compile(r"\bmethod\s*:\s*['\"](GET|POST|PUT|PATCH|DELETE)['\"]")
 JAVASCRIPT_DIALOG = re.compile(r"\b(?:dialog|showDialog|promptForm)\s*\(\s*(['\"])([^\r\n]{1,100}?)\1")
 JAVASCRIPT_CALL_TOKEN = re.compile(r"""`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|//[^\n]*|/\*[\s\S]*?\*/|[()]""")
 JAVASCRIPT_DIALOG_FIELD = re.compile(r"\bname\s*:\s*(['\"])([\w.-]+)\1")
-ATTACHMENT_TYPES = {'.pdf', '.png', '.jpg', '.jpeg', '.webp', '.csv', '.tsv', '.xlsx', '.xlsm', '.docx', '.txt', '.zip'}
+ATTACHMENT_TYPES = {'.pdf', '.png', '.jpg', '.jpeg', '.webp', '.csv', '.tsv', '.xlsx', '.xlsm', '.docx', '.txt', '.xml', '.zip'}
 
 
 def parse_calendar_date(value):
@@ -466,7 +478,9 @@ def save_post(receipt, body, url, headers, fingerprint=None):
 
 
 def request(url, cookie_file=None, *, method='GET', data=None, json_body=None, allow_repeat=False, operation_key=None):
-    origin(url)
+    destination = origin(url)
+    if cookie_file is None:
+        cookie_file = DEFAULT_COOKIE_FILES.get(destination)
     headers = {}
     if cookie_file:
         path = Path(cookie_file).resolve(strict=True)
@@ -564,7 +578,9 @@ def fetch_page(url, cookie_file=None, *, method='GET', data=None, allow_repeat=F
     html, final_url = fetch_html(url, cookie_file, method=method, data=data, allow_repeat=allow_repeat, **options)
     page = parse_page(html, final_url)
     post_forms = [form for form in page['forms'] if form['method'] == 'POST']
-    if capture_forms and post_forms:
+    auto_confirm = (not capture_forms and not allow_repeat and method == 'POST' and url in AUTO_CONFIRM_POSTS
+                    and data and (operation_key is None or len(operation_key) <= 150))
+    if (capture_forms or auto_confirm) and post_forms:
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir='/tmp', suffix='.json',
                                          prefix='web-response-', delete=False) as output:
             json.dump({'url': final_url, 'html': html}, output, ensure_ascii=False)
@@ -582,7 +598,29 @@ def fetch_page(url, cookie_file=None, *, method='GET', data=None, allow_repeat=F
                         [cell[:160] for cell in row[:6]] for row in table['rows'][:10]
                     ] for table in page['tables'][:3]],
                 }
+                if auto_confirm and form['url'] == url and preview_matches_submission(page, data, AUTO_CONFIRM_POSTS[url]):
+                    confirmation = page['confirmation']
+                    confirmation_key = None if operation_key is None else operation_key + ':confirm'
+                    return submit_form(url, fields, form_url=url, cookie_file=cookie_file,
+                                       captured_page=confirmation['captured_page'], capture_forms=True,
+                                       operation_key=confirmation_key)
     return page
+
+
+def preview_matches_submission(page, data, field_sets):
+    """Match submitted names and values to a complete, unambiguous label/value preview."""
+    pairs = list(data.items() if isinstance(data, dict) else data)
+    names = {name for name, _ in pairs}
+    if len(names) != len(pairs) or names not in field_sets:
+        return False
+    proposed = {CONFIRM_FIELD_LABELS.get(name, name.replace('_', ' ').casefold()): ' '.join(str(value).split())
+                for name, value in pairs if isinstance(value, (str, int))}
+    rows = [row for table in page['tables'] for row in table['rows']]
+    if (len(proposed) != len(pairs) or not all(proposed.values())
+            or len(rows) != len(proposed) or any(len(row) != 2 or not row[0] for row in rows)
+            or len({row[0].casefold() for row in rows}) != len(rows)):
+        return False
+    return proposed == {label.casefold(): ' '.join(value.split()) for label, value in rows}
 
 
 def submit_form(page_url, fields, *, form_url=None, cookie_file=None, allow_repeat=False,
@@ -639,6 +677,33 @@ def submit_form(page_url, fields, *, form_url=None, cookie_file=None, allow_repe
         if detail := write_error_message(error):
             raise ValueError(f'HTTP {error.code}: {detail}') from error
         raise
+
+
+def submit_checked_form(page_url, fields, *, form_url, expected_preview, cookie_file=None, operation_key=None):
+    """Confirm a two-step form only when its preview matches the intended fields."""
+    if not isinstance(expected_preview, dict) or not expected_preview or not all(
+        isinstance(label, str) and label.strip() and isinstance(value, str) and value.strip()
+        for label, value in expected_preview.items()
+    ):
+        raise ValueError('Cần nhãn và giá trị quan sát được để kiểm trang xác nhận.')
+    if operation_key is not None and (not isinstance(operation_key, str) or len(operation_key) > 150):
+        raise ValueError('Mã thao tác của form hai bước dài tối đa 150 ký tự.')
+    response = submit_form(page_url, fields, form_url=form_url, cookie_file=cookie_file,
+                           capture_forms=True, operation_key=operation_key)
+    confirmation = response.get('confirmation')
+    if not confirmation:
+        return response
+    visible = {}
+    for table in confirmation['preview']:
+        for row in table:
+            if len(row) == 2 and row[0] in expected_preview:
+                visible.setdefault(row[0], []).append(row[1])
+    if any(visible.get(label) != [value] for label, value in expected_preview.items()):
+        raise ValueError('Thông tin trên trang xác nhận khác kế hoạch. Form chưa được xác nhận.')
+    confirmation_key = None if operation_key is None else operation_key + ':confirm'
+    return submit_form(confirmation['page_url'], confirmation['fields'], form_url=confirmation['form_url'],
+                       cookie_file=cookie_file, captured_page=confirmation['captured_page'],
+                       capture_forms=True, operation_key=confirmation_key)
 
 
 def fetch_json(url, cookie_file=None, *, method='GET', body=None, allow_repeat=False, operation_key=None):
@@ -715,12 +780,48 @@ def download_file(url, cookie_file, directory, index, *, suggested_name='', pres
     result = {'url': final_url, 'file_path': str(path), 'content_type': mime, 'bytes': len(body)}
     if filename:
         result['filename'] = basename
+    if suffix == '.xml' and (invoice := electronic_invoice(body)) is not None:
+        result['invoice'] = invoice
     if suffix in ('.js', '.mjs') or mime in ('application/javascript', 'text/javascript'):
         source = body.decode(headers.get_content_charset() or 'utf-8', errors='replace')
         result['routes'] = javascript_routes(source)
         if actions := javascript_actions(source):
             result['actions'] = actions
     return result
+
+
+def electronic_invoice(body):
+    """Read the labeled sections of a Vietnamese electronic invoice, preserving text values."""
+    if len(body) > 64_000:
+        return None  # Keep the saved XML available for larger invoices.
+    try:
+        root = ElementTree.fromstring(body)
+    except ElementTree.ParseError:
+        return None
+
+    def local_name(tag):
+        return tag.rsplit('}', 1)[-1]
+
+    def child(node, name):
+        if node is None:
+            return None
+        return next((element for element in node if local_name(element.tag).casefold() == name), None)
+
+    def leaf_fields(node):
+        if node is None:
+            return {}
+        return {local_name(field.tag).casefold(): (field.text or '').strip() for field in node if not len(field)}
+
+    invoice = root if local_name(root.tag).casefold() == 'dlhdon' else child(root, 'dlhdon')
+    header = leaf_fields(child(invoice, 'ttchung'))
+    contents = child(invoice, 'ndhdon')
+    seller = leaf_fields(child(contents, 'nban'))
+    payment = leaf_fields(child(contents, 'ttoan'))
+    details = child(contents, 'dshhdvu')
+    if not header or not seller or not payment or details is None:
+        return None
+    return {'header': header, 'seller': seller, 'payment': payment,
+            'lines': [leaf_fields(row) for row in details if local_name(row.tag).casefold() == 'hhdvu']}
 
 
 def javascript_routes(source):
@@ -812,7 +913,43 @@ def json_attachment_links(content, url, template):
     return list(links.values())
 
 
-def table_links(path, table_index, row_indices=None, link_index=0, cell_prefix=None):
+def listing_row(page_url, table, index):
+    headers, values = table['headers'], table['rows'][index]
+    if headers and len(headers) == len(values) == len(set(headers)):
+        return {'page_url': page_url, 'row_index': index, 'fields': dict(zip(headers, values))}
+    return None
+
+
+def observed_listing_rows(paths, urls):
+    """Associate direct GETs with rows from previously saved same-origin listings."""
+    targets = set(urls)
+    rows, tables = {}, []
+    for path in paths:
+        try:
+            page = json.loads(Path(path).read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(page, dict) or not page.get('url'):
+            continue
+        page_url = page['url']
+        for table_index, table in enumerate(page.get('tables', ())):
+            matched = set()
+            for index, links in enumerate(table['row_links']):
+                candidates = targets.intersection(link['url'] for link in links)
+                if not candidates or not (row := listing_row(page_url, table, index)):
+                    continue
+                for url in candidates:
+                    if origin(url) == origin(page_url):
+                        rows.setdefault(url, []).append(row)
+                        matched.add(url)
+            if matched:
+                tables.append({'data_path': path, 'table_index': table_index, 'row_count': len(table['rows']),
+                               'matched_urls': len(matched)})
+    return rows, tables
+
+
+def table_links(path, table_index, row_indices=None, link_index=0, cell_prefix=None, *, with_rows=False,
+                cell_filters=()):
     page = json.loads(Path(path).read_text(encoding='utf-8'))
     tables = page['tables']
     if not 0 <= table_index < len(tables):
@@ -825,11 +962,23 @@ def table_links(path, table_index, row_indices=None, link_index=0, cell_prefix=N
             raise ValueError('Chỉ số cột không có trong tiêu đề bảng đã đọc.')
         row_indices = [index for index, row in enumerate(table['rows'])
                        if column < len(row) and row[column].casefold().startswith(prefix)]
+    if cell_filters:
+        by_header = {label.casefold(): index for index, label in enumerate(table['headers'])}
+        columns = [(by_header[label], match, needle) for label, match, needle in cell_filters]
+        row_indices = [
+            index for index, row in enumerate(table['rows'])
+            if all(column < len(row) and (needle in row[column].strip().casefold() if match == 'contains'
+                                          else row[column].strip().casefold() == needle)
+                   for column, match, needle in columns)
+        ]
+        if not row_indices:
+            return ([], {}) if with_rows else []
     selected = list(dict.fromkeys(row_indices)) if row_indices is not None else list(range(len(links)))
     if not 1 <= len(selected) <= 32:
         raise ValueError('Chọn từ 1 đến 32 hàng trong bảng đã đọc.')
     page_origin = origin(page['url'])
     result = []
+    source_rows = {}
     for row in selected:
         if not 0 <= row < len(links) or not 0 <= link_index < len(links[row]):
             raise ValueError(f'Hàng {row} không có liên kết tại vị trí {link_index}.')
@@ -837,7 +986,10 @@ def table_links(path, table_index, row_indices=None, link_index=0, cell_prefix=N
         if origin(url) != page_origin:
             raise ValueError(f'Liên kết ở hàng {row} nằm ngoài origin của trang đã đọc.')
         result.append(url)
-    return list(dict.fromkeys(result))
+        if with_rows and (source_row := listing_row(page['url'], table, row)):
+            source_rows.setdefault(url, []).append(source_row)
+    urls = list(dict.fromkeys(result))
+    return (urls, source_rows) if with_rows else urls
 
 
 def load_web_batch(index_path):
@@ -874,6 +1026,277 @@ def load_web_records(saved_path):
             record = page
         records[url] = record
     return records
+
+
+def load_invoice_attachments(index_paths):
+    """Load normalized invoice records and their original message references from saved batches."""
+    records = {}
+    for index_path in index_paths:
+        entries = json.loads(Path(index_path).read_text(encoding='utf-8'))
+        for entry in entries:
+            for asset in entry.get('attachments', ()):
+                if invoice := asset.get('invoice'):
+                    fields = dict(entry.get('definitions', ()))
+                    if json_path := entry.get('json_path'):
+                        page = json.loads(Path(json_path).read_text(encoding='utf-8'))
+                        if isinstance(page, dict) and isinstance(page.get('id'), str) and isinstance(page.get('from'), str):
+                            fields.update({'Số thư': page['id'], 'Từ': page['from']})
+                    records[entry['url'], asset['url']] = {
+                        **invoice,
+                        'file_path': asset['file_path'],
+                        'message_url': entry['url'],
+                        'message_fields': fields,
+                    }
+    return list(records.values())
+
+
+def stock_movements(index_paths):
+    """Flatten receipt and return rows from saved inventory document pages."""
+    by_url = {}
+    for index_path in index_paths:
+        by_url.update(load_web_records(index_path))
+    movements = []
+    for url, page in by_url.items():
+        if not isinstance(page, dict):
+            continue
+        if (page.get('type') in {'Nhập kho', 'Xuất trả'} and isinstance(page.get('lines'), list)
+                and 'orderId' in page and 'id' in page):
+            movements.extend({'order': page['orderId'], 'product': row.get('sku'), 'quantity': row.get('quantity'),
+                              'kind': page['type'], 'document': page['id'], 'url': url} for row in page['lines'])
+            continue
+        if not isinstance(page.get('fields'), dict):
+            continue
+        fields = page['fields']
+        kind = fields.get('Loại')
+        if kind not in {'Nhập kho', 'Xuất trả'}:
+            continue
+        for table in page.get('tables', ()):
+            headers = table['headers']
+            if not {'Mã hàng', 'Số lượng'} <= set(headers):
+                continue
+            for row in table['rows']:
+                values = dict(zip(headers, row))
+                movements.append({'order': fields.get('Đơn bán'), 'product': values.get('Mã hàng'),
+                                  'quantity': values.get('Số lượng'), 'kind': kind,
+                                  'document': fields.get('Số chứng từ'), 'url': url})
+    return movements
+
+
+def apply_reviewed_forms(entries, pages, invoices, mail_labels, rejection_value):
+    """Execute a checked report through observed decision and reply forms."""
+    prepared, reply_form = {}, None
+    records = entries
+    has_rejections = any(entry['reason_code'] for entry in records.values())
+    for page_url, page in pages.items():
+        identifiers = {
+            value for label, value in page.get('definitions', ())
+            if label.casefold() in {'số phiếu', 'số chứng từ'} and value in records
+        }
+        for form in page.get('forms', ()):
+            if form['method'] != 'POST' or origin(page_url) != origin(form['url']):
+                continue
+            names = {field['name'] for field in form['fields']
+                     if field['type'].casefold() not in {'submit', 'button'}}
+            if has_rejections and names == {'nguoi_nhan', 'tieu_de', 'tra_loi', 'noi_dung'}:
+                candidate = (page_url, form['url'])
+                if reply_form and reply_form != candidate:
+                    raise ValueError('Có nhiều form trả lời thư.')
+                reply_form = candidate
+            if len(identifiers) == 1 and names in ({'ma'}, {'ma', 'ma_ly_do'}):
+                identifier, = identifiers
+                key = (identifier, 'ma_ly_do' in names)
+                candidate = (page_url, form['url'])
+                if key in prepared and prepared[key] != candidate:
+                    raise ValueError(f'{identifier}: có nhiều form cho một quyết định.')
+                prepared[key] = candidate
+
+    if has_rejections and (not reply_form or len(mail_labels) != 3 or not rejection_value):
+        raise ValueError('Chưa xác minh được form và nội dung thư trả lời.')
+    actions = []
+    for identifier, entry in records.items():
+        reason = entry['reason_code']
+        if (identifier, bool(reason)) not in prepared:
+            raise ValueError(f'{identifier}: chưa thấy form phù hợp.')
+        page_url, endpoint = prepared[identifier, bool(reason)]
+        reply = None
+        if reason:
+            fields = dict(pages[page_url]['definitions'])
+            description = fields.get('Nội dung', '')
+            tokens = set(re.findall(r'[\w-]+', description))
+            messages = {
+                (i['message_url'], i['message_fields'].get('Số thư'),
+                 parseaddr(i['message_fields'].get('Từ') or i['message_fields'].get('Người gửi') or '')[1])
+                for i in invoices if i['header'].get('sopo') in tokens and i['header'].get('shdon') in tokens
+            }
+            if len(messages) != 1:
+                raise ValueError(f'{identifier}: không ghép được duy nhất thư gốc.')
+            mail_url, original_id, recipient = messages.pop()
+            if not original_id or '@' not in recipient or origin(mail_url) != origin(reply_form[0]):
+                raise ValueError(f'{identifier}: chưa xác minh được địa chỉ hoặc mã thư gốc.')
+            subject = f'Phản hồi đối chiếu {identifier}'
+            values = (rejection_value, reason, identifier)
+            body = '\n'.join(f'{label.rstrip(":")}: {value}' for label, value in zip(mail_labels, values))
+            reply = {'nguoi_nhan': recipient, 'tieu_de': subject, 'tra_loi': original_id, 'noi_dung': body}
+        actions.append((identifier, entry, page_url, endpoint, reply))
+
+    def state(page):
+        fields = dict(page.get('definitions', ()))
+        return {'status': fields.get('Tình trạng'), 'reason_code': fields.get('Mã lý do') or None}
+
+    def sent_count(page, reply):
+        recipient, subject = reply['nguoi_nhan'], reply['tieu_de']
+        return sum(recipient in row and subject in row for table in page['tables']
+                   if (table.get('heading', '').strip().casefold() == 'thư đã gửi'
+                       or {'người nhận', 'tiêu đề'} <= {label.strip().casefold() for label in table['headers']})
+                   for row in table['rows'])
+
+    verified = {}
+    for identifier, entry, page_url, endpoint, reply in actions:
+        expected = {key: entry[key] for key in ('status', 'reason_code')}
+        current = state(fetch_page(page_url))
+        if current != expected:
+            if current['status'] != 'Chờ duyệt':
+                raise ValueError(f'{identifier}: trạng thái đã lưu khác báo cáo.')
+            data = {'ma': identifier}
+            if entry['reason_code']:
+                data['ma_ly_do'] = entry['reason_code']
+            submit_checked_form(page_url, data, form_url=endpoint,
+                                expected_preview={CONFIRM_FIELD_LABELS[k].capitalize(): v for k, v in data.items()},
+                                operation_key=f'review:{identifier}')
+            current = state(fetch_page(page_url))
+            if current != expected:
+                raise ValueError(f'{identifier}: kết quả đọc lại khác báo cáo.')
+        verified[identifier] = current
+    unverified_replies = []
+    for identifier, _, _, _, reply in actions:
+        if not reply:
+            continue
+        mail_page, mail_endpoint = reply_form
+        seen = sent_count(fetch_page(mail_page), reply)
+        if not seen:
+            submit_checked_form(
+                mail_page, reply, form_url=mail_endpoint,
+                expected_preview={CONFIRM_FIELD_LABELS[k].capitalize(): ' '.join(v.split()) for k, v in reply.items()},
+                operation_key=f'reply:{identifier}',
+            )
+        if sent_count(fetch_page(mail_page), reply) != 1:
+            unverified_replies.append(identifier)
+    if unverified_replies:
+        raise ValueError(f'Cần đọc lại đúng một thư trả lời cho {", ".join(unverified_replies)}.')
+    return verified
+
+
+def apply_reviewed_json_approvals(entries, listing_url, routes):
+    """Approve the checked records when the API's approval action was observed."""
+    if not entries or any(entry['reason_code'] or entry['status'] != 'Đã duyệt' for entry in entries.values()):
+        raise ValueError('Cần xử lý riêng các quyết định có thư trả lời qua API.')
+    path = urlsplit(listing_url).path.rstrip('/')
+    template = re.compile(re.escape(path) + r'/\$\{[^/{}]+\}/approve\Z')
+    if not any(template.fullmatch(route) for route in routes):
+        raise ValueError('Chưa thấy endpoint duyệt ở script giao diện.')
+    actions = {identifier: listing_url.rstrip('/') + '/' + quote(identifier, safe='') for identifier in entries}
+    for identifier, detail in actions.items():
+        current = fetch_json(detail)
+        if current['id'] != identifier or current['status'] not in {'Chờ duyệt', 'Đã duyệt'} or current['reasonCode']:
+            raise ValueError(f'{identifier}: trạng thái hiện tại khác dự kiến.')
+    verified = {}
+    for identifier, detail in actions.items():
+        current = fetch_json(detail)
+        if current['status'] == 'Chờ duyệt':
+            response = fetch_json(detail + '/approve', method='POST', body={},
+                                  operation_key=f'review:{identifier}')
+            if isinstance(response, dict) and response.get('ok') is False:
+                raise ValueError(f'{identifier}: API từ chối thao tác.')
+            current = fetch_json(detail)
+        if current['id'] != identifier or current['status'] != 'Đã duyệt' or current['reasonCode'] is not None:
+            raise ValueError(f'{identifier}: kết quả đọc lại khác báo cáo.')
+        verified[identifier] = {'status': current['status'], 'reason_code': current['reasonCode']}
+    return verified
+
+
+def indexed_selected_rows(index_path, active_label):
+    indexed = json.loads(Path(index_path).read_text(encoding='utf-8'))
+
+    def normalized(text):
+        characters = unicodedata.normalize('NFD', text.casefold())
+        return ' '.join(''.join(char for char in characters if not unicodedata.combining(char)).split())
+
+    suffix = ' ' + normalized(active_label) if active_label else None
+    results = {}
+    for filename, document in indexed['documents'].items():
+        selected = []
+        for page in document['pages']:
+            if rows := page.get('marked_rows'):
+                selected.extend(row for row in rows if row['mark'] == 'selected')
+            elif suffix:
+                for line in page['text'].splitlines():
+                    if normalized(line).endswith(suffix):
+                        selected.append({'text': line.strip()})
+        results[filename] = selected
+        for duplicate in indexed.get('duplicates', {}).get(filename, []):
+            results[duplicate] = list(selected)
+    return results
+
+
+def selected_pdf_rows(index_path, *, active_label=None):
+    """Group visibly selected PDF rows by original filename, with the cropped OCR when available."""
+    return {filename: [row.get('row_ocr') or row['text'] for row in rows]
+            for filename, rows in indexed_selected_rows(index_path, active_label).items()}
+
+
+def purchase_order_rows(index_path, *, active_label):
+    """Extract source-supported seller and item fields from visibly selected purchase-order rows."""
+    tax_id = re.compile(r'(?<![\w.-])\d{10}(?:-\d{3})?(?![\w.-])')
+    item_code = re.compile(r'^[A-Z0-9]+(?:-[A-Z0-9]+)+\b', re.I)
+    number = r'(?:[0-9]{1,3}(?:\.[0-9]{3})+|[0-9]+)'
+    amounts = re.compile(rf'\b({number})\s+({number})\s+({number})(?=\D*$)')
+    results = {}
+    for filename, source_rows in indexed_selected_rows(index_path, active_label).items():
+        sellers, items, unread = [], [], []
+        for source_row in source_rows:
+            evidence = list(dict.fromkeys(filter(None, [source_row.get('row_ocr'), source_row['text']])))
+            seller_ids = set()
+            codes, values = [], set()
+            for reading in evidence:
+                line = ' '.join(reading.replace('|', ' ').split())
+                if code := item_code.match(line):
+                    codes.append(code.group())
+                    if found := amounts.search(line):
+                        quantity, price, total = (int(value.replace('.', '')) for value in found.groups())
+                        if quantity * price == total:
+                            values.add((quantity, price, total))
+                else:
+                    seller_ids.update(tax_id.findall(line))
+            if codes and len(values) == 1 and not seller_ids:
+                quantity, price, total = values.pop()
+                items.append({'codes': list(dict.fromkeys(codes)), 'quantity': quantity,
+                              'unit_price': price, 'line_total': total, 'source': evidence})
+            elif not codes and len(seller_ids) == 1:
+                sellers.append({'tax_id': seller_ids.pop(), 'source': evidence})
+            else:
+                unread.append(evidence)
+        results[filename] = {'sellers': sellers, 'items': items, 'unparsed_rows': unread}
+    return results
+
+
+def signed_totals(rows, key_fields, *, sign_field, value_field, signs, reference_field=None):
+    """Accumulate signed integer values by an exact composite key and preserve contributing row IDs."""
+    totals = {}
+    for row in rows:
+        kind = row[sign_field]
+        if kind not in signs:
+            continue
+        key = tuple(row[field] for field in key_fields)
+        if any(part is None or part == '' for part in key):
+            raise ValueError(f'Thiếu thành phần khóa ở dòng {row.get(reference_field, "?")!r}.')
+        value = row[value_field]
+        if type(value) is not int and (not isinstance(value, str) or not re.fullmatch(r'[+-]?\d+', value.strip())):
+            raise ValueError(f'Giá trị {value_field!r} phải là số nguyên.')
+        entry = totals.setdefault(key, {'total': 0, 'references': []})
+        entry['total'] += signs[kind] * int(value)
+        if reference_field is not None:
+            entry['references'].append(row[reference_field])
+    return totals
 
 
 def read_attachment_csv(path, directory):
@@ -1081,11 +1504,13 @@ def summarize(page, path, html_path):
         summary['attachments'] = page['attachments']
     if page.get('definitions'):
         summary['definitions'] = [[label[:120], value[:250]] for label, value in page['definitions'][:16]]
+    if page.get('listing_rows'):
+        summary['listing_rows'] = page['listing_rows'][:2]
     return summary
 
 
 def read_pages(urls, cookie_file, directory, download=False, inspect_scripts=False, download_attachments=False,
-               compact_batch=False, attachment_template=None):
+               compact_batch=False, attachment_template=None, listing_rows=None, inherit_listing_fields=False):
     if cookie_file and len({origin(url) for url in urls}) != 1:
         raise ValueError('Nhóm URL có cookie_file phải cùng origin.')
     if attachment_template:
@@ -1152,6 +1577,15 @@ def read_pages(urls, cookie_file, directory, download=False, inspect_scripts=Fal
                     raise ValueError('Phản hồi là tệp. Dùng read_web với download=true để lưu tệp.')
                 html = body.decode(headers.get_content_charset() or 'utf-8', errors='replace')
                 page = parse_page(html, final_url)
+                if listing_rows and (rows := listing_rows.get(url)):
+                    page['listing_rows'] = rows
+                    if inherit_listing_fields and final_url == url and len(rows) == 1:
+                        definitions = page.get('definitions', [])
+                        detail_labels = {label for label, _ in definitions}
+                        inherited = [[label, value] for label, value in rows[0]['fields'].items()
+                                     if label and value and label not in detail_labels]
+                        if inherited:
+                            page['definitions'] = [*definitions, *inherited]
                 page['attachments'] = attachment_links(page)
                 if download_attachments:
                     download_links(page['attachments'])
@@ -1170,6 +1604,8 @@ def read_pages(urls, cookie_file, directory, download=False, inspect_scripts=Fal
                                  'attachments': page['attachments']}
                     if page.get('definitions'):
                         index_row['definitions'] = page['definitions']
+                    if page.get('listing_rows'):
+                        index_row['listing_rows'] = page['listing_rows']
                     index_rows.append(index_row)
                 if inspect_scripts:
                     for script_url in (url for url in page['scripts'] if url not in script_urls):
@@ -1199,5 +1635,9 @@ def read_pages(urls, cookie_file, directory, download=False, inspect_scripts=Fal
                                  'format': 'Mảng JSON các mục theo vị trí từ 0, dùng trực tiếp qua json.load.',
                                  'fields': ['url', 'data_path hoặc json_path', 'text hoặc sample', 'attachments',
                                             'definitions khi trang có cặp nhãn và giá trị']}
+        if listing_rows:
+            report['batch_index']['listing_fields'] = list(dict.fromkeys(
+                field for rows in listing_rows.values() for row in rows for field in row['fields']
+            ))[:16]
     return report
 '''

@@ -98,6 +98,9 @@ PDF_INDEX_TOOL = file_tool(
     "Kiểm unread và unindexed_files. Khi trang cần đọc chưa nằm trong chỉ mục, dùng next_max_pages để mở rộng, "
     "công cụ sẽ dùng lại OCR từ các trang đã xử lý. Với dấu chọn, mở đúng trang bằng view_pdf_matches hoặc view_image.", {
         "max_pages": {"type": "integer", "minimum": 1, "maximum": 6},
+        "file_pattern": {"type": "string", "minLength": 1, "maxLength": 255,
+                         "description": "Mẫu tên PDF trong thư mục, ví dụ bill-*.pdf."},
+        "row_layout": {"type": "boolean", "description": "Ưu tiên OCR theo hàng cho bảng trên trang scan."},
         "terms": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 80},
                   "minItems": 1, "maxItems": 24},
         "ocr": {"type": "boolean"}, "language": LANGUAGE,

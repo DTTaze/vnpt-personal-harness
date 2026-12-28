@@ -68,6 +68,8 @@ Có thể lặp `--job` khi dùng các lượt baseline cùng cấu hình đã c
 
 Khi chạy lại một task, ghi job cũ trước và job chạy lại sau, rồi thêm `--latest-completed` để chọn trial hoàn tất ở job được liệt kê sau. Chế độ này yêu cầu mã agent, model và tham số agent giống nhau. Có thể dùng `-n 1` khi chạy lại riêng một task gặp lỗi gateway.
 
+Runner lưu `model-options.json` với danh sách model VNPT đã cấu hình. Khi gộp lượt, runner kiểm cả danh sách này nếu có, địa chỉ gateway, giao thức API và tham số agent. Tệp model chỉ chứa tên model công khai.
+
 Để chạy lại với cấu hình xác nhận 0.24.0, dùng 32 yêu cầu model và hai task đồng thời. Giữ `--ak max_turns=32` cho các lượt chạy lại riêng. [Kết quả từng task và các lần thử](../EXPERIMENT.md#xác-nhận-1616-trên-0240)
 
 ```bash

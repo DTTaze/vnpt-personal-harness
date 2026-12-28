@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import runpy
 from tempfile import TemporaryDirectory
@@ -6,6 +7,31 @@ from unittest.mock import MagicMock, patch
 
 
 class LocalRunTests(unittest.TestCase):
+    def test_latest_completed_rejects_different_gateway_or_fallback_models(self):
+        cli = runpy.run_path(str(Path(__file__).with_name('track2')))
+        config = {'agents': [{'model_name': 'v-flash', 'base_url': 'https://one.example/v1', 'kwargs': {'max_turns': 12}}]}
+        with TemporaryDirectory() as root:
+            runs = [Path(root) / name for name in ('first', 'retry')]
+            jobs = [run / 'jobs/public' for run in runs]
+            models = ['vnptai-hackathon-2026/v-flash', 'vnptai-hackathon-2026/v-swift']
+            for run, job in zip(runs, jobs):
+                job.mkdir(parents=True)
+                (run / 'agent-source.sha256').write_text('source', encoding='ascii')
+                (job / 'config.json').write_text(json.dumps(config), encoding='utf-8')
+                (run / 'model-options.json').write_text(json.dumps({'models': models}), encoding='utf-8')
+            cli['require_matching_run_options'](jobs)
+            env_file = Path(root) / 'team.env'
+            env_file.write_text('VNPTAI_API_KEY=fixture-secret\nexport VNPTAI_MODELS="' + ', '.join(models) + '"\n')
+            self.assertEqual(cli['configured_models'](env_file), models)
+            (runs[-1] / 'model-options.json').write_text(json.dumps({'models': models[:1]}), encoding='utf-8')
+            with self.assertRaises(ValueError):
+                cli['require_matching_run_options'](jobs)
+            (runs[-1] / 'model-options.json').unlink()
+            config['agents'][0]['base_url'] = 'https://two.example/v1'
+            (jobs[-1] / 'config.json').write_text(json.dumps(config), encoding='utf-8')
+            with self.assertRaises(ValueError):
+                cli['require_matching_run_options'](jobs)
+
     def test_reuses_a_saved_agent_package_without_changing_the_original(self):
         cli = runpy.run_path(str(Path(__file__).with_name('track2')))
         with TemporaryDirectory() as root:

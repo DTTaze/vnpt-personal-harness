@@ -29,6 +29,7 @@ AGENT = 'personal_harness.minimal_harness:MinimalAgent'
 DEFAULT_OPTIONS = ('max_turns=24', 'specialist_model=vnptai-hackathon-2026/v-pro')
 UPSTREAM = [sys.executable, '-m', 'track2']
 MODEL_PREFIX = 'vnptai-hackathon-2026/'
+ALLOWED_MODELS = {f'{MODEL_PREFIX}{family}' for family in ('v-flash', 'v-swift', 'v-pro')}
 TASKS = inventory.TASKS | payments.TASKS | desktop.TASKS | spreadsheets.TASKS | documents.TASKS | x11.TASKS | web.TASKS
 GROUPS = {inventory.GROUP: inventory.TASKS, payments.GROUP: payments.TASKS, desktop.GROUP: desktop.TASKS,
           spreadsheets.GROUP: spreadsheets.TASKS, documents.GROUP: documents.TASKS, x11.GROUP: x11.TASKS,
@@ -116,6 +117,8 @@ def collect(directory, args, tasks):
     kit, snapshot = stage_run(directory, args, tasks)
     jobs = directory / 'jobs'
     env_file = args.env_file.resolve() if args.env_file else args.kit.resolve() / '.env.team'
+    if models := configured_models(env_file):
+        write_report(directory / 'model-options.json', {'models': models})
     task_path = kit / 'tasks/public'
     if len(tasks) == 1:
         task_path /= tasks[0]
@@ -158,15 +161,33 @@ def write_report(path, report):
     temporary.replace(path)
 
 
+def configured_models(env_file):
+    # Match the starter CLI's env-file syntax while recording only known public model names.
+    models = []
+    if env_file.is_file():
+        for line in env_file.read_text(encoding='utf-8-sig').splitlines():
+            name, separator, value = re.sub(r'^export\s+', '', line.strip()).partition('=')
+            if separator and name.strip() == 'VNPTAI_MODELS':
+                models = [item.strip() for item in value.strip().strip("'\"").split(',') if item.strip()]
+    return models if set(models) <= ALLOWED_MODELS else []
+
+
 def require_matching_run_options(jobs):
     fingerprints = set()
+    model_lists = set()
     for job in jobs:
-        digest = (job.parent.parent / 'agent-source.sha256').read_text(encoding='ascii').strip()
+        directory = job.parent.parent
+        digest = (directory / 'agent-source.sha256').read_text(encoding='ascii').strip()
         config = json.loads((job / 'config.json').read_text(encoding='utf-8'))
-        agents = [{key: agent.get(key) for key in ('name', 'import_path', 'model_name', 'kwargs')}
+        fields = ('name', 'import_path', 'model_name', 'model_api_format', 'base_url', 'kwargs',
+                  'override_timeout_sec', 'max_timeout_sec')
+        agents = [{key: agent.get(key) for key in fields}
                   for agent in config['agents']]
         fingerprints.add((digest, json.dumps(agents, sort_keys=True)))
-    if len(fingerprints) != 1:
+        metadata = directory / 'model-options.json'
+        if metadata.is_file():
+            model_lists.add(tuple(json.loads(metadata.read_text(encoding='utf-8'))['models']))
+    if len(fingerprints) != 1 or len(model_lists) > 1:
         raise ValueError('Các job chạy lại phải có cùng mã agent, model và tùy chọn agent.')
 
 

@@ -1,5 +1,274 @@
 # Thử nghiệm harness
 
+## 2026-12-28 · K04 · Đối chiếu công tác phí qua web
+
+K04 tăng từ **0/4 (0%)** lên **4/4 (100%)** trên harness 0.166.0. Báo cáo chốt gộp job sửa ba ca lỗi và job xác nhận `s0101` bằng `track2 local score --latest-completed`. Hai job có cùng mã agent SHA-256 `8b9b9198fc45a1f06dc8bcfcb7e6895967353957143f39997004c66a8e046a72` và tùy chọn agent. Bộ chấm xác nhận đủ JSON, 14 quyết định đã lưu, nhật ký giao dịch và phạm vi thao tác. [Baseline](.harness-runs/local/k04-baseline/score.json) · [Điểm chốt](.harness-runs/local/k04-v166-final/score.json)
+
+| Task | Baseline | Cuối | Pha agent baseline → cuối (giây) | Yêu cầu baseline → cuối | Token baseline → cuối | Đọc lại trạng thái cuối |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `d6.cong-tac-phi.s0100` | 0 | 1 | 172,094 → 124,389 | 10 → 3 | 90.960 → 3.735 | 3 phiếu qua form HTML |
+| `d6.cong-tac-phi.s0101` | 0 | 1 | 532,580 → 4,733 | 16 → 1 | 153.466 → 3.780 | 3 phiếu qua form HTML có xác nhận |
+| `d6.cong-tac-phi.s0102` | 0 | 1 | 510,877 → 6,436 | 17 → 1 | 238.287 → 5.366 | 4 phiếu qua API JSON |
+| `d6.cong-tac-phi.s0103` | 0 | 1 | 542,570 → 65,662 | 32 → 2 | 675.960 → 5.552 | 4 phiếu qua form bảng |
+
+Hai job cuối chạy `-n 1`, lần lượt mất 252,9 và 21,1 giây. V Swift xử lý 7 yêu cầu với 18.433 token có usage. Ba lỗi 429 được thử lại sau khoảng 60 giây mỗi lần. Thời gian chờ bộ giới hạn trước yêu cầu là 0,000 giây, với 0 lỗi kết nối và 0 timeout API. Baseline và bản cuối dùng `max_turns=32`, cùng gateway BTC và cùng cấu hình model với V Swift mặc định. AsyncOpenAI đặt timeout 60 giây mỗi yêu cầu, 40 giây khi phục hồi và tối đa hai lần thử lại 429 liên tiếp trong ngân sách pha agent 600 giây. [Job sửa lỗi](.harness-runs/local/k04-v166-focused/score.json) · [Job xác nhận](.harness-runs/local/k04-v166-confirmation/score.json)
+
+Baseline và bản cuối dùng cùng SHA-256 của manifest ground truth `69a0ad33dc15c41d64bec0cea94f45cfd93f3313d2d837a0946c6be7edb05a68`, rubric chung `8cb692f9ac1ebd01e4bb8bcc6daac86c6fbd83c3bdb6447ee0d8055ad57120df` và rubric `payments` `6642650125c8ff6fcb69cd7b5694d96b5d4776cbb6dff18fbd6d028e12202de9`.
+
+Rubric `payments` chấm báo cáo JSON, quyết định và nhật ký đã lưu từ diff hoàn chỉnh của dịch vụ `erp`. Cả bốn artifact tham chiếu tự chấm đạt 1. Kiểm thử host xác nhận thay đổi thứ tự, khoảng trắng JSON, ghi chú tùy chọn và ID hoặc thời điểm nhật ký tự sinh vẫn đạt. Số tiền sai, mã lý do sai, thao tác ngoài phạm vi, báo cáo thiếu và diff thiếu hoặc chưa hoàn chỉnh đều bị phát hiện. [Tự kiểm ground truth](.harness-runs/local/k04-reference-check/score.json)
+
+Chấm lại bốn trial lịch sử của harness 0.24.0 theo cùng rubric được 2/4. `s0102` có báo cáo đúng nhưng một số tiền đã lưu cao hơn tham chiếu 50.000 đồng. `s0103` chưa hoàn thành do mất nhiều lượt thử bộ lọc và chưa đi hết danh sách phân trang. Baseline K04 lấy từ mã workspace lúc mở Goal, harness 0.164.0 với SHA-256 `48a2f6d127163aa713d43736b24081aaf56a18284e964e65be954d5815aa0ccb`. [Điểm lịch sử chấm lại](.harness-runs/local/k04-historical-v024/score.json)
+
+Baseline mới đạt **0/4 (0%)** trong một job Harbor ở `-n 2` và `max_turns=32`. Cả bốn trial có diff hoàn chỉnh với 0 dòng thao tác và thiếu `answer.json`. Ba trial đầu dừng sau lỗi 429 trước khi ghi. `s0101` còn gặp phản hồi model bị cắt và lặp lập chỉ mục PDF. `s0103` mất nhiều lượt duyệt phân trang rồi tìm hồ sơ nhân sự đã hiển thị ở trang chi tiết, sau đó hết 32 yêu cầu. [Điểm baseline](.harness-runs/local/k04-baseline/score.json)
+
+Job baseline mất 1.113,8 giây. Có 75 yêu cầu, 1.158.673 token có usage, 888,2 giây chờ hạn mức cộng qua bốn trial, 15 lỗi 429, một lỗi kết nối, 13 lần thử lại và 0 timeout API. V Swift dùng 33 yêu cầu và 467.774 token. V Flash dùng 26 yêu cầu và 528.554 token. V Pro dùng 16 yêu cầu và 162.345 token. Các lượt sau chuyển sang `-n 1` sau khi hai trial chờ hạn mức hơn 300 giây.
+
+0.165.0 đọc toàn bộ các trang danh sách đã công bố trên giao diện hoặc theo con trỏ JSON. Harness chỉ tải PDF cho các hồ sơ đang chờ thuộc đúng bộ phận và tính ngày hạn từ điều khoản đọc được. Một kế hoạch theo mã tạo JSON từ các khoản nguyên đồng. Công cụ kiểm lại phạm vi, chọn form hoặc action từ giao diện, kiểm bản xem trước nếu có và GET lại từng hồ sơ. Bản này đạt **1/4**. `s0100` lấy nguyên khoản tiền phòng vượt trần, `s0102` dùng sai phụ cấp, còn `s0103` dùng sai trần phòng và mã lý do ưu tiên. Diff `s0103` xác nhận thao tác đầu đã lưu 5.320.000 đồng theo kế hoạch sai. Bước đọc lại bỏ sót trạng thái dạng mã của bảng, khiến agent thử lại nhiều lần trên phiếu đã quyết định. Job mất 422,7 giây, dùng 35 yêu cầu, 202.728 token, 6 lỗi 429, 5 lần thử lại và 0 timeout API. [Điểm 0.165.0](.harness-runs/local/k04-v165/score.json)
+
+0.166.0 trích vùng, đơn giá theo ngày và trần theo chức danh từ chính quy chế. Công cụ dùng chức danh của hồ sơ phần mềm, ngày công tác và số đêm có hóa đơn để kiểm hai khoản đầu trước khi ghi. Với quy chế xác định mã nộp muộn có ưu tiên cao nhất, kế hoạch cũng phải khớp mã đó. Luồng đọc lại dùng nhãn trạng thái của ô hoặc dòng cùng mã trên trang danh sách. Bộ đọc kết quả công cụ tách các dòng log POST khỏi JSON. `s0103` đọc 21 trang, lọc 4 trong 7 phiếu chờ và đọc lại đúng cả 4 quyết định sau khi lưu. [Trajectory API JSON](.harness-runs/local/k04-v166-focused/jobs/public/d6.cong-tac-phi.s0102__CtzBvDX/agent/trajectory.json) · [Trajectory form bảng](.harness-runs/local/k04-v166-focused/jobs/public/d6.cong-tac-phi.s0103__Ji3GJqU/agent/trajectory.json)
+
+### Đối chứng model trên s0103
+
+Lỗi ở 0.165.0 cho thấy model có thể diễn giải sai trần phòng và ưu tiên từ chối dù đã đọc đủ nguồn. Ba lượt mới kiểm tra mức phụ thuộc vào model sau khi đưa các phép tính và điều kiện này vào harness. Cả ba dùng cùng snapshot 0.166.0, task, gateway, rubric, ground truth, `max_turns=32` và `-n 1`. Mỗi job khóa một model, tắt chuyển model dự phòng và cách job trước ít nhất 60 giây. [V Flash](.harness-runs/local/k04-v166-compare-v-flash/score.json) · [V Swift](.harness-runs/local/k04-v166-compare-v-swift/score.json) · [V Pro](.harness-runs/local/k04-v166-compare-v-pro/score.json)
+
+| Model | Điểm | Pha agent (giây) | Job (giây) | Yêu cầu | Token | Chờ bộ giới hạn (giây) | 429 | Timeout | Retry |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| V Flash | 1 | 6,957 | 24,168 | 1 | 5.547 | 0,000 | 0 | 0 | 0 |
+| V Swift | 1 | 65,981 | 82,526 | 2 | 5.542 | 0,000 | 1 | 0 | 1 |
+| V Pro | 1 | 14,432 | 30,009 | 1 | 5.547 | 0,000 | 0 | 0 | 0 |
+
+Cả ba model đều đạt 1. Pha agent của V Swift gồm một lần chờ thử lại 60 giây sau lỗi 429. Giữ routing hiện tại vì ba lượt có cùng điểm và mỗi model mới có một phép đo. Đối chứng được thực hiện riêng cho K04 trên bản chốt.
+
+### Kiểm thử và tái lập K04
+
+290 kiểm thử harness và 45 kiểm thử host đạt trong WSL. Fixture kiểm điều kiện kích hoạt theo yêu cầu và mẫu báo cáo, phân trang cùng origin, đối soát trường ẩn, duyệt qua JSON, kiểm tập mã trước khi ghi, đọc lại trạng thái, lưu JSON và thử lại sau khi đã ghi. Replay phần tính hạn, phụ cấp và trần tiền phòng từ các nguồn đã đọc của cả bốn biến thể khớp dữ liệu tham chiếu. Phạm vi xác minh Harbor gồm bốn biến thể K04. PDF thiếu lớp chữ, quy chế nằm ngoài dạng bảng nhận diện và giao diện duyệt khác đi theo luồng web tổng quát. Các trường hợp đó chưa được kiểm chứng trên Harbor trong Goal này.
+
+Mã harness K04 thay đổi ở `src/personal_harness/minimal_harness.py` và `src/personal_harness/web_approval.py`. Kiểm thử nằm ở `tests/test_agent_runtime.py`, `tests/test_web_approval.py` và `local_eval/test_payments.py`. Báo cáo và tiến độ được cập nhật trong `EXPERIMENT.md` và `PUBLIC_TASKS.md`. Các job K04 dùng runner `track2 local` với rubric `payments` hiện hữu và tham số `--task` lặp lại.
+
+Chạy từ gốc repo trong WSL bằng Python của Track 2.
+
+```bash
+runs=.harness-runs/local
+tasks=(--task d6.cong-tac-phi.s0100 --task d6.cong-tac-phi.s0101 --task d6.cong-tac-phi.s0102 --task d6.cong-tac-phi.s0103)
+python local_eval/track2 local run -n 2 --ak max_turns=32 --name k04-baseline-repro "${tasks[@]}" \
+  --agent-source "$runs/k04-baseline/agent-src/personal_harness"
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k04-v166-repro "${tasks[@]}" \
+  --agent-source "$runs/k04-v166-focused/agent-src/personal_harness"
+python local_eval/track2 local score --latest-completed --name k04-v166-rescore "${tasks[@]}" \
+  --job "$runs/k04-v166-focused/jobs/public" --job "$runs/k04-v166-confirmation/jobs/public"
+for model in v-flash v-swift v-pro; do
+  sleep 60
+  python local_eval/track2 local run -n 1 --ak max_turns=32 --model "$model" --name "k04-v166-model-repro-$model" \
+    --task d6.cong-tac-phi.s0103 --agent-source "$runs/k04-v166-focused/agent-src/personal_harness"
+done
+PYTHONPATH=src python -m unittest discover -s tests
+python -m unittest discover -s local_eval
+```
+
+## 2026-12-27 · K03 · Đối chiếu chứng từ và quyết định thanh toán qua web
+
+### Kết quả chốt
+
+K03 tăng từ **0/3 (0%)** lên **3/3 (100%)**. Cả ba trial cuối dùng harness 0.164.0 với SHA-256 `48a2f6d127163aa713d43736b24081aaf56a18284e964e65be954d5815aa0ccb`. `track2 local score --latest-completed` gộp job chạy bản sửa với job xác nhận hai biến thể còn lại, giữ đường dẫn từng trial. Bộ chấm xác nhận đúng JSON, diff ứng dụng và checksum cây tệp nguồn cho cả ba. [Baseline chấm lại](.harness-runs/local/k03-baseline-config-rescore/score.json) · [Điểm cuối](.harness-runs/local/k03-v164-combined/score.json)
+
+| Task | Baseline | Cuối | Pha agent cuối (giây) | Yêu cầu model | Token | Đọc lại trạng thái |
+| --- | ---: | ---: | ---: | --- | ---: | --- |
+| `d5.doi-chieu-ba-ben.s0100` | 0 | 1 | 24,145 | 1 V Swift | 18.119 | 4 phiếu qua HTML |
+| `d5.doi-chieu-ba-ben.s0101` | 0 | 1 | 40,047 | 1 V Pro + 1 V Swift | 49.213 | 8 phiếu qua HTML |
+| `d5.doi-chieu-ba-ben.s0102` | 0 | 1 | 24,393 | 1 V Swift | 14.700 | 4 phiếu qua API |
+| **Tổng** | **0/3** | **3/3** | **88,585** | **4** | **82.032** | **16 phiếu** |
+
+Baseline và bản cuối dùng cùng gateway BTC `https://api.genai.vnpt.vn/llm/v1`, V Swift mặc định, V Pro cho ảnh hoặc rà soát và V Flash dự phòng. Cả hai dùng `max_turns=32` và ngân sách 600 giây cho mỗi pha agent. Client đặt timeout 60 giây mỗi yêu cầu, 40 giây khi phục hồi và cho tối đa hai retry 429 liên tiếp trong ngân sách còn lại. Baseline bắt đầu ở `-n 2`. Các job cuối chạy `-n 1` sau khi hai trial đồng thời chờ bộ giới hạn hơn 400 giây mỗi ca. Thời gian hai job cuối là 52,587 và 105,606 giây. V Swift dùng 3 yêu cầu và 57.513 token, V Pro dùng 1 yêu cầu và 24.519 token. Bộ giới hạn chờ tổng 0,004 giây. Có 0 lỗi 429, timeout và retry.
+
+Baseline và bản cuối dùng cùng manifest ground truth SHA-256 `69a0ad33dc15c41d64bec0cea94f45cfd93f3313d2d837a0946c6be7edb05a68`, rubric chung `8cb692f9ac1ebd01e4bb8bcc6daac86c6fbd83c3bdb6447ee0d8055ad57120df` và rubric `payments` `6642650125c8ff6fcb69cd7b5694d96b5d4776cbb6dff18fbd6d028e12202de9`.
+
+Harness lập và kiểm báo cáo trước khi lưu quyết định. Hai biến thể HTML xác nhận qua form và đọc lại từng phiếu. Biến thể JSON tìm các endpoint trong script giao diện đã đọc, ghi qua API rồi GET lại cả bốn phiếu. [Trajectory s0100](.harness-runs/local/k03-v164-confirmation/jobs/public/d5.doi-chieu-ba-ben.s0100__GWWk7Ph/agent/trajectory.json) · [Trajectory s0101](.harness-runs/local/k03-v164-confirmation/jobs/public/d5.doi-chieu-ba-ben.s0101__bubM4Vf/agent/trajectory.json) · [Trajectory s0102](.harness-runs/local/k03-v164-sequential/jobs/public/d5.doi-chieu-ba-ben.s0102__98PXp6e/agent/trajectory.json)
+
+### Đánh giá ban đầu và các vòng sửa
+
+K03 có ba biến thể `d5.doi-chieu-ba-ben.s0100`, `d5.doi-chieu-ba-ben.s0101` và `d5.doi-chieu-ba-ben.s0102`. Rubric `payments` kiểm báo cáo JSON, diff đầy đủ của ứng dụng, nhật ký quyết định và gửi thư, cùng SHA-256 của toàn bộ cây `/app/files`. Ba artifact tham chiếu tự chấm đạt 1. Kiểm thử host xác nhận việc đổi thứ tự tương đương của danh sách, dòng thư và diff vẫn đạt. Các trường hợp sai số hóa đơn có số 0 đầu, trùng thư, sai người nhận hoặc mã thư gốc, đổi bản ghi ngoài phạm vi, thiếu báo cáo hoặc diff và đổi tệp nguồn đều mất điểm hoặc thiếu bằng chứng. [Tự kiểm ground truth](.harness-runs/local/k03-reference-check/score.json)
+
+Job lịch sử 0.24.0 có snapshot mã `8518373ca81e302e93d44afba3b56d169cc0efd30ad4ac9b4852b0dd9575494b`, model khởi đầu V Swift và `max_turns=32`. Chấm lại ba trial hoàn tất với rubric hiện tại được **0/3**. Baseline mới dùng snapshot 0.147.0 từ commit `9ba1ff5`, mã `f6e768ea8b4be02d5cff12a0f0e3860e547bbd8965fbdac45df1a8f4782c673e`, cùng `max_turns=32` và chạy ba task trong một job Harbor ở `-n 2`. [Điểm lịch sử chấm lại](.harness-runs/local/k03-historical-v024/score.json)
+
+Trong baseline mới, `s0100` mất nhiều lượt tìm cách tải XML vì liên kết có đuôi `.xml` chưa được nhận diện. Script sau đó chép hai số lượng nhập thành 2 và 4 thay cho 5 và 3 trong bảng chi tiết, dẫn đến từ chối nhầm một phiếu. Agent chỉ mở trang xác nhận gửi thư. Diff không có quyết định hay thư được lưu. `s0101` đọc lại từng ảnh sau khi chỉ mục chưa ghép được các cột dấu, rồi hết thời gian trước khi ghi báo cáo và ứng dụng. Hai trial giữ đúng checksum nguồn. [Trajectory s0100](.harness-runs/local/k03-baseline-v147/jobs/public/d5.doi-chieu-ba-ben.s0100__YTT2EbV/agent/trajectory.json) · [Trajectory s0101](.harness-runs/local/k03-baseline-v147/jobs/public/d5.doi-chieu-ba-ben.s0101__qq7dps9/agent/trajectory.json)
+
+Baseline 0.147.0 đạt **0/3 (0%)**. Job `-n 2` bị ngắt ở `s0102` trước khi Harbor thu artifact. Lượt chạy lại riêng dùng đúng snapshot, cài đặt model và `max_turns=32`. `track2 local score --latest-completed` giữ cả lần bị ngắt và lần hoàn tất. Ở `s0102`, điểm vào nạp dữ liệu qua JavaScript. Agent đã đọc XML và bảng kho nhưng các phản hồi sinh script bị cắt, nên chưa lưu báo cáo hay quyết định. [Điểm baseline gộp](.harness-runs/local/k03-baseline-v147-combined/score.json) · [Trajectory s0102 chạy lại](.harness-runs/local/k03-baseline-v147-retry/jobs/public/d5.doi-chieu-ba-ben.s0102__hbQYDLD/agent/trajectory.json)
+
+| Biến thể `d5.doi-chieu-ba-ben` | Điểm baseline | Pha agent (giây) | Yêu cầu | Token | Chờ hạn mức (giây) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `s0100` | 0 | 580,3 | 28 | 601.877 | 419,9 |
+| `s0101` | 0 | 580,1 | 24 | 556.436 | 406,6 |
+| `s0102` | 0 | 462,6 | 32 | 795.042 | 186,4 |
+
+Ba trial baseline được chọn dùng 84 yêu cầu và 1.953.355 token. V Flash dùng 35 yêu cầu và 876.232 token, V Swift dùng 31 và 685.549, V Pro dùng 18 và 391.574. Có 0 lỗi 429, một timeout API ở V Pro và 0 retry gateway. Hai trial đầu chạy đồng thời và chờ hạn mức hơn 400 giây mỗi trial. Job chạy lại `-n 1` mất 481,2 giây. Lượt 0.148.0 chạy `-n 1` để giảm tranh chấp hạn mức.
+
+0.148.0 nhận diện liên kết XML cùng origin khi đọc thư và giữ tệp với trang gốc trong chỉ mục tải. Lượt đọc đầu lập chỉ mục các PDF theo mẫu tên trong đề, đọc CSV được nêu và mở liên kết điều hướng tương ứng khi nhãn ứng dụng viết tắt. Bộ đọc PDF nhận dấu ở các cột riêng biệt. OCR từng dòng được chọn bổ sung các ô ngắn trên bảng nhiều cột dấu. Fixture Docker với Poppler, ImageMagick và Tesseract phân biệt cả bốn dấu trên từng tài liệu của lô tám PDF, đồng thời đọc lại các số lượng bị thiếu trong OCR toàn trang. Harness hướng dẫn nối theo khóa gốc, ghi báo cáo từ cùng phép tính dùng để gửi quyết định và đọc lại trạng thái đã lưu.
+
+247 kiểm thử harness và 44 kiểm thử bộ chấm đạt, gồm tải XML qua trang thư, prefetch theo mẫu PDF, tách ảnh panel khỏi JSON của trajectory và nhận dấu ở các cột độc lập. Cấu hình model và timeout giữ theo 0.147.0. Những lỗi quan sát được liên quan đến đọc nguồn, phép nối, sinh script và xác nhận thao tác. Các lần thử giữ routing hiện có và không dùng đối chứng model từ nhóm khác.
+
+Ở `s0100` trên 0.148.0, các liên kết XML tải được thành một lô, và bước `build_json` tính đúng cả bốn quyết định. Script kết thúc bằng dòng `EOF` gây `NameError` trước khi công cụ ghi tệp đích. Những lần thử sau tiếp tục đọc dữ liệu đã có. Trial đạt 0 sau 552,4 giây với 32 yêu cầu và 923.468 token, gồm 292,3 giây chờ hạn mức, 0 lỗi 429 và 0 timeout API. [Trajectory s0100](.harness-runs/local/k03-v148-sequential/jobs/public/d5.doi-chieu-ba-ben.s0100__uTXbFyV/agent/trajectory.json)
+
+Ở `s0101` trên 0.148.0, chỉ mục nhận đủ dấu trên 8 PDF và agent ghi JSON. Script dùng sai chữ hoa trong tên thẻ ký hiệu XML, dẫn đến khóa ghép rỗng và bỏ sót các dòng sổ ở cả tám phiếu. Lượt ghi ứng dụng nhập lại hàm từ `task_web`, bỏ qua hàm đã nhận cookie trong namespace và gặp HTTP 401. Từ 0.149.0, helper nhập trực tiếp cũng tìm cookie theo origin đã quan sát. Prompt yêu cầu kiểm thành phần khóa rỗng và rà một cặp chứng từ khi phép nối không trả bản ghi trên cả lô. [Trajectory s0101](.harness-runs/local/k03-v148-sequential/jobs/public/d5.doi-chieu-ba-ben.s0101__iVdQxYf/agent/trajectory.json)
+
+0.148.0 đạt **0/3**. `s0102` đã ghi qua API, gồm bốn quyết định và một thư, nhưng từ chối sai một phiếu. Ba số dư của phiếu được duyệt là `null` dù đề yêu cầu số nguyên. Job tuần tự mất 1.643,7 giây, dùng 96 yêu cầu và 2.666.096 token, gồm V Flash 41 yêu cầu và 1.150.432 token, V Swift 34 và 907.725, V Pro 21 và 607.939. Tổng chờ hạn mức 833,7 giây, 0 lỗi 429, timeout API hoặc retry gateway. [Điểm 0.148.0](.harness-runs/local/k03-v148-sequential/score.json) · [Trajectory s0102](.harness-runs/local/k03-v148-sequential/jobs/public/d5.doi-chieu-ba-ben.s0102__qkYwExr/agent/trajectory.json)
+
+0.149.0 bỏ dòng `EOF` rời trước khi chạy Python nếu cú pháp xác nhận đây là tham chiếu duy nhất ở cuối script. Với PDF dạng bảng, OCR theo hàng phục hồi nhãn hiệu lực bị sót, và kết quả prefetch hiển thị dòng nhận dạng khi lô nhỏ. Harness yêu cầu `build_json` sớm khi đã có chỉ mục PDF, XML đã tải và lô bản ghi chi tiết. Khi model nhầm chỉ mục các trang với `data_path` của bảng, công cụ trả các đường dẫn bảng đã quan sát. Fixture Docker trên 16 PDF nguồn đọc được cả hai dòng áp dụng ở từng PDF và giữ vị trí dấu ở lô tám PDF có checkbox.
+
+Fixture hồi quy dùng 25 PDF bảo hành có một cột dấu. 0.147.0 và 0.149.0 cùng đọc đủ 25 tệp và khớp trang, tọa độ, phân loại dấu cùng nội dung sau khi chuẩn hóa khoảng trắng. Thời gian lập chỉ mục trong fixture lần lượt là 18,4 và 19,3 giây. Fixture kiểm trực tiếp bộ đọc PDF dùng chung. Phép đo này chỉ bao phủ bước đọc tài liệu của nhóm bảo hành.
+
+251 kiểm thử harness và 44 kiểm thử bộ chấm đạt trên mã 0.149.0. Kiểm thử bổ sung xác nhận cookie đi theo origin đã đọc khi helper được nhập trực tiếp và không đi sang cổng khác. Bộ chấm và manifest ground truth dùng để so điểm giữ cùng SHA-256 qua các lượt K03.
+
+Trên 0.149.0, `s0100` đã ghi được báo cáo đúng và xác nhận ba phiếu. Một lời gọi xác nhận dùng nhầm đường dẫn trang của phiếu khác. Trong lượt rà lại, model tính lại báo cáo nhiều lần rồi xác nhận một quyết định từ chối mâu thuẫn với báo cáo đã ghi. Trace xác định lỗi ở liên kết giữa kế hoạch, trang xác nhận và trạng thái đã lưu. [Trajectory s0100 trên 0.149.0](.harness-runs/local/k03-v149-sequential/jobs/public/d5.doi-chieu-ba-ben.s0100__7sYTJZC/agent/trajectory.json)
+
+Job 0.149.0 đạt **0/3** sau 1.514,1 giây ở `-n 1`. Hai biến thể còn lại tính đúng số dư và dòng sổ, nhưng ghép thiếu số lượng từ chứng từ kho. `s0101` gửi các yêu cầu mở trang xác nhận và diff vẫn rỗng. `s0102` cũng chưa lưu thay đổi. Job dùng 96 yêu cầu và 2.605.972 token, gồm V Flash 42 yêu cầu và 1.191.140 token, V Swift 32 và 812.154, V Pro 22 và 602.678. Tổng chờ hạn mức 540,3 giây, 0 lỗi 429, timeout hoặc retry. [Điểm 0.149.0](.harness-runs/local/k03-v149-sequential/score.json)
+
+0.150.0 lập chỉ mục các phần của XML hóa đơn khi tải, giữ riêng trường người bán và giữ số hóa đơn nguyên dạng chuỗi. Kiểm tra JSON nhận biết cấu trúc có bảng theo mã kèm danh sách ở cấp gốc, phát hiện số dư `null`, số dạng chuỗi và danh sách thiếu kiểu trước bước ghi ứng dụng. So cấu trúc nhận diện của 71 đề có đầu ra JSON cho thấy thay đổi tập trung ở ba biến thể K03. Helper có thể gửi tiếp form hai bước khi nhãn và giá trị trên trang xác nhận khớp dữ liệu dự kiến. Khi script đã đọc lại đủ bản ghi theo báo cáo, harness kết thúc vòng làm việc trong cùng lượt. Fixture kiểm cả trường hợp sai bản ghi, sai mã lý do, thiếu bản ghi và kiểu số không hợp lệ. 255 kiểm thử harness và 44 kiểm thử bộ chấm đạt.
+
+Fixture HTTP loopback trên snapshot 0.150.0 xác nhận cookie được giữ trong cả hai bước, chặn xác nhận khi mã hiển thị khác mã dự kiến, và ghi đúng một lần khi gửi lại cùng thao tác đã xác nhận.
+
+0.150.0 đạt **1/3 (33,3%)**. `s0102` đạt cả JSON, diff ứng dụng và checksum nguồn. `s0100` đạt diff và checksum nguồn, còn JSON liệt kê thừa một dòng sổ sau ngày chốt. `s0101` nạp được các bảng chi tiết nhưng một số trang chi tiết thiếu mã đơn đã có trên danh sách. Một lần đọc lại hộp thư làm đường dẫn bảng cũ không còn được nhận diện. Trial dùng hết lượt khi chưa ghi báo cáo hoặc quyết định. Job mất 1.157,4 giây, dùng 77 yêu cầu và 2.012.886 token, với tổng chờ hạn mức 501,0 giây. V Flash dùng 35 yêu cầu và 942.690 token, V Swift dùng 26 và 625.262, V Pro dùng 16 và 444.934. Có 0 lỗi 429, timeout hoặc retry gateway. [Điểm 0.150.0](.harness-runs/local/k03-v150-sequential/score.json)
+
+0.151.0 lưu các cột hàng nguồn cùng trang chi tiết khi đọc bằng `read_web_rows`. Link gốc giữ khóa nối ngay cả khi trang chi tiết chỉ có số lượng. Đọc lại một URL giữ đường dẫn bảng đã quan sát để các lô đọc tiếp theo dùng được cùng dữ liệu. `selected_pdf_rows` gom các dòng được chọn từ chỉ mục và `signed_totals` cộng hoặc trừ trên khóa ghép do script cung cấp, giữ mã của cả các dòng triệt tiêu. Fixture kiểm hai chứng từ cùng đơn, trường hợp thiếu thành phần khóa, khóa có số 0 đầu và hai dòng có tổng bằng 0. Harness kiểm mã tham chiếu theo ngày chốt khi đề và tiêu đề sổ cung cấp đủ thông tin. Kiểm trên host cho thấy phép kiểm nhận cả ba báo cáo tham chiếu và chỉ ra đúng dòng sau ngày chốt ở artifact `s0100` trên 0.150.0. [Điểm s0100](.harness-runs/local/k03-v150-s0100-check/score.json)
+
+`track2 local` lưu danh sách model công khai của lượt chạy và kiểm gateway, giao thức API, model, thông số agent khi gộp job. Kiểm thử xác nhận từ chối gộp khi gateway hoặc danh sách model bổ trợ khác nhau. Bộ chấm nghiệp vụ giữ nguyên. 261 kiểm thử harness và 45 kiểm thử host đạt.
+
+Ở `s0100` trên 0.151.0, script chỉ đọc `definitions` của trang chi tiết khi tính thực nhập. Các trang phiếu nhập chỉ có mã đơn trên hàng danh sách. Script bỏ các phiếu nhập, rồi agent xác nhận quyết định từ chối trước khi đọc lại phép nối. Báo cáo cuối và checksum nguồn đạt. Diff sai vì các quyết định đã lưu. Pha agent dùng 468,4 giây, 32 yêu cầu và 889.906 token, với 176,8 giây chờ hạn mức và 0 lỗi 429, timeout hoặc retry gateway. [Trajectory s0100 trên 0.151.0](.harness-runs/local/k03-v151-sequential/jobs/public/d5.doi-chieu-ba-ben.s0100__wXJi3vi/agent/trajectory.json)
+
+Job 0.151.0 đạt **0/2** sau 1.085,5 giây ở `-n 1`. `s0101` sai JSON và diff, đạt checksum nguồn, dùng 580,5 giây, 31 yêu cầu và 921.366 token. Tổng hai task dùng 63 yêu cầu và 1.811.272 token. V Swift dùng 21 yêu cầu và 567.850 token, V Flash dùng 28 và 839.873, V Pro dùng 14 và 403.549. Tổng chờ hạn mức 466,8 giây, có một timeout V Swift, 0 lỗi 429 và 0 retry gateway. Cả ba model đều có lượt lặp lại lỗi xử lý dữ liệu hoặc chọn form. Giữ cấu hình routing để kiểm bản sửa đọc và ghi. [Điểm 0.151.0](.harness-runs/local/k03-v151-sequential/score.json)
+
+0.152.0 bổ sung các trường còn thiếu từ đúng một hàng danh sách vào bản ghi chi tiết trong luồng đọc hóa đơn XML. Trường có sẵn trên trang chi tiết được ưu tiên. Trang chuyển hướng hoặc được nhiều hàng trỏ đến giữ nguyên phần trường chi tiết. Chạy lại phần script cộng số lượng của 0.151.0 trên dữ liệu đọc đã ghi trong trajectory, snapshot 0.151.0 chỉ tính được một phiếu trả. Snapshot 0.152.0 tính đủ năm phiếu nhập và một phiếu trả, cho bốn tổng ròng lần lượt là 13, 13, 6 và 6. Kiểm thử hồi quy có khóa cha thiếu, trường trùng, nhiều hàng trỏ cùng URL và trang chuyển hướng. 262 kiểm thử harness và 45 kiểm thử host đạt.
+
+Trajectory `s0101` trên 0.151.0 cho thấy công cụ đã tải và nhận diện tám hóa đơn. Script vẫn tự đọc XML nhiều lần, lấy sai nhánh chứa người bán và tổng thanh toán, rồi tạo báo cáo có tổng thanh toán gốc bằng 0. Script gửi thư chọn trang chi tiết thư, còn form soạn thư nằm trên trang danh sách. 0.153.0 nạp trực tiếp các bản ghi đã nhận diện vào biến `invoices` trong công cụ Python, kể cả lô chỉ có một hóa đơn. Mỗi bản ghi giữ URL thư gốc, trường đã đọc trên trang thư và đường dẫn tệp. Bước ghi hiển thị lại các trang chứa form đã quan sát. Chạy lại dữ liệu đã thu trên host thu được tám khóa ghép phân biệt, tám tổng tiền dương, tám tham chiếu thư gốc và giữ số 0 đầu trong cả tám số hóa đơn. 264 kiểm thử harness và 45 kiểm thử host đạt. Lượt Harbor kế tiếp dùng 0.153.0, gồm cả bản sửa khóa nối đã xác minh bằng fixture trên 0.152.0. [Trajectory s0101 trên 0.151.0](.harness-runs/local/k03-v151-sequential/jobs/public/d5.doi-chieu-ba-ben.s0101__nKtehpt/agent/trajectory.json)
+
+Ở `s0100` trên 0.153.0, dữ liệu chi tiết giữ đúng mã đơn và agent tính đủ số lượng kho. Agent xác nhận từ chối trước khi lập báo cáo vì đã đưa một dòng sổ sau ngày chốt vào phép tính. 0.154.0 yêu cầu báo cáo JSON qua kiểm tra cấu trúc và mã dòng theo ngày chốt trước các thao tác ghi web mà harness nhận diện trong luồng XML. Lượt ghi bị chặn sẽ đưa agent trở lại bước lập báo cáo khi đủ nguồn. Kiểm thử xác nhận các lời gọi ghi qua form, script và shell bị chặn khi báo cáo chưa qua kiểm tra, trong khi thao tác đọc vẫn chạy. [Trajectory s0100 trên 0.153.0](.harness-runs/local/k03-v153-sequential/jobs/public/d5.doi-chieu-ba-ben.s0100__HUgzevL/agent/trajectory.json)
+
+`s0101` trên 0.153.0 mở trực tiếp các URL chi tiết và bỏ sót phiếu khi suy mã từ dải số. 0.155.0 ghép cả các trang mở trực tiếp với hàng danh sách đã quan sát theo URL cùng origin. Nếu một lô tải lỗi, công cụ chỉ lại bảng gốc để chọn đủ liên kết thật. Fixture xác nhận không ghép URL chưa quan sát hoặc link sang origin khác. Kiểm thử tích hợp dùng một báo cáo có dòng sổ không hợp lệ, xác nhận POST bị chặn, ghi lại báo cáo rồi cho đúng một POST đi qua. 267 kiểm thử harness và 45 kiểm thử host đạt. Job kế tiếp dùng 0.155.0 để xác minh đồng thời cơ chế kiểm trước ghi từ 0.154.0 và phép nối URL. [Trajectory s0101 trên 0.153.0](.harness-runs/local/k03-v153-sequential/jobs/public/d5.doi-chieu-ba-ben.s0101__PJBV6Se/agent/trajectory.json)
+
+Job 0.153.0 đạt **0/2** sau 1.022,8 giây ở `-n 1`. Hai ca đạt checksum nguồn và sai JSON cùng diff. `s0100` dùng 425,2 giây, 32 yêu cầu và 796.742 token. `s0101` dùng 545,5 giây, 32 yêu cầu và 989.006 token. V Swift dùng 22 yêu cầu và 596.293 token, V Flash dùng 28 và 797.538, V Pro dùng 14 và 391.917. Tổng chờ hạn mức 532,5 giây, 0 lỗi 429, timeout hoặc retry gateway. Điểm đủ ba biến thể cao nhất đã xác nhận là **1/3** trên 0.150.0. [Điểm 0.153.0](.harness-runs/local/k03-v153-sequential/score.json)
+
+Trên 0.155.0, `s0100` có bốn thao tác ghi bị chặn trước báo cáo. Script lập báo cáo đã lấy được số dư và mã bút toán theo ngày chốt, nhưng để trống mã số thuế của người bán từ đơn mua. Kết quả là gán sai mã từ chối cho cả lô. 0.156.0 nạp trực tiếp các dòng đơn mua có hiệu lực đã tách mã số thuế, số lượng, đơn giá và thành tiền. Nếu OCR cho hai cách đọc mã hàng thì giữ cả hai để đối chiếu. Công cụ cũng nạp các dòng sổ đã lọc ngày chốt, giữ nguyên cột và kiểu dữ liệu nguồn cho bước lọc trạng thái. Kiểm lại dữ liệu đã thu từ ba trajectory nhận được 16/16 người bán và 16/16 dòng hàng khớp tích số lượng và đơn giá. Có bốn dòng hàng trong lô checkbox cần đối chiếu mã vì hai lần OCR cho cách đọc khác nhau. 268 kiểm thử harness và 45 kiểm thử host đạt. [Trajectory s0100 trên 0.155.0](.harness-runs/local/k03-v155-sequential/jobs/public/d5.doi-chieu-ba-ben.s0100__mSp5Lj8/agent/trajectory.json)
+
+Job 0.155.0 đạt **0/2** sau 864,7 giây ở `-n 1`. `s0100` dùng 579,4 giây, 29 yêu cầu và 905.316 token. `s0101` dùng 236,7 giây, 15 yêu cầu và 397.430 token. `s0101` ghép lại được trường trên trang kho, nhưng báo cáo thiếu các dòng sổ đã dùng. Agent dừng ở lời nhắn sẽ kiểm lại trạng thái. V Swift dùng 15 yêu cầu và 391.386 token, V Flash dùng 18 và 579.163, V Pro dùng 11 và 332.197. Tổng chờ hạn mức 231,1 giây, một timeout V Swift, 0 lỗi 429 và 0 retry gateway. [Điểm 0.155.0](.harness-runs/local/k03-v155-sequential/score.json)
+
+Trong job 0.156.0, `s0100` nhận 429 ở hai yêu cầu V Swift đầu tiên. Sau hai lần chờ 60 giây, request kế tiếp qua được. Script sau đó ghi JSON rỗng vì tự đọc lại XML với namespace không có trong tài liệu và ghi đè dữ liệu đã nạp. 0.157.0 truyền các nguồn đã chuẩn hóa trong `source_data`. Nếu đề nêu nhóm và trạng thái chờ duyệt, harness kiểm các mã phiếu thuộc phạm vi từ toàn bộ bảng đã lưu, kể cả các dòng khuất trong phần xem trước. Khi model dừng bằng lời trong khi chưa xác minh trạng thái ứng dụng, harness thử lại bước đọc và ghi phần còn thiếu tối đa một lần trong ngân sách. 269 kiểm thử harness và 45 kiểm thử host đạt. [Trajectory s0100 trên 0.156.0](.harness-runs/local/k03-v156-sequential/jobs/public/d5.doi-chieu-ba-ben.s0100__jDWV2fN/agent/trajectory.json)
+
+Một thử nghiệm muộn của `s0100` trên 0.156.0 in bốn mục, trong đó ba mục khớp ground truth và một mục sai quyết định vì chưa cộng hết các chứng từ kho. Script in dữ liệu nhưng gán sai biến đầu ra, nên bản in chỉ dùng để chẩn đoán. 0.158.0 nạp dòng chi tiết kho và tổng lượng ròng theo khóa đơn mua, mã hàng vào `source_data`. Lượt đọc lại cùng URL được hợp nhất, nhiều dòng trong một chứng từ vẫn được giữ. Replay lô sáu dòng đã thu trên 0.155.0 cho đúng bốn tổng lượng, gồm một tổng tính từ hai phiếu nhập và một phiếu trả. 270 kiểm thử harness và 45 kiểm thử host đạt.
+
+Trên `s0101` với 0.156.0, báo cáo được bước cập nhật nạp lại khớp cả tám mục và danh sách số hóa đơn. 13 POST đầu của lượt cập nhật đều trả HTTP 200, nhưng đọc lại cho thấy các quyết định vẫn chờ duyệt. 0.159.0 có thể xác nhận POST từ script cập nhật sau kiểm báo cáo khi điểm gửi và tên trường khớp form đã quan sát, và mỗi nhãn cùng giá trị trên trang xem trước khớp dữ liệu gửi. Form tự xử lý qua `capture_forms=True` vẫn dùng lần xác nhận do script chỉ định. Fixture HTTP loopback giữ cookie, chặn khi trang xem trước hiển thị sai mã và chỉ ghi một lần khi thử lại thao tác khớp. 271 kiểm thử harness và 45 kiểm thử host đạt. Lượt Harbor kế tiếp dùng 0.159.0, gồm cả các thay đổi 0.157.0 và 0.158.0. [Trajectory s0101 trên 0.156.0](.harness-runs/local/k03-v156-sequential/jobs/public/d5.doi-chieu-ba-ben.s0101__q3yPGte/agent/trajectory.json)
+
+Job 0.156.0 đạt **0/2** sau 1.183,6 giây ở `-n 1`. `s0100` dùng 578,3 giây, 20 yêu cầu và 380.915 token. `s0101` dùng 559,2 giây, 29 yêu cầu và 658.196 token, đạt JSON và checksum nhưng sai diff. V Swift dùng 21 yêu cầu và 379.357 token, V Flash dùng 16 và 437.582, V Pro dùng 12 và 222.172. Tổng chờ bộ giới hạn trước request là 223,5 giây, có 10 lần 429 và 10 lần retry gateway, 0 timeout API. [Điểm 0.156.0](.harness-runs/local/k03-v156-sequential/score.json)
+
+Trên 0.159.0, `s0100` đạt 1 với JSON đủ bốn mục, bốn phê duyệt đã lưu và checksum nguồn khớp. Harness chặn báo cáo rỗng ở lần lập đầu. Lần lập tiếp theo đọc dữ liệu đã thu để ghi đúng số dư, đủ dòng sổ và quyết định. Agent đọc lại các form chi tiết, xác nhận từng phiếu và kiểm trạng thái. Pha agent dùng 578,1 giây, 26 yêu cầu và 643.510 token với 138,5 giây chờ bộ giới hạn, 4 lần 429, 4 retry và 0 timeout API. [Trajectory s0100 trên 0.159.0](.harness-runs/local/k03-v159-sequential/jobs/public/d5.doi-chieu-ba-ben.s0100__ftguVpS/agent/trajectory.json)
+
+Ở `s0101` trên 0.159.0, script tự nối sổ và bỏ hết bút toán dù có hóa đơn và sổ đã tải. Hai POST cho mỗi form quyết định đã đi qua nhưng dựa trên báo cáo sai. 0.160.0 kiểm số dư và tập mã dòng sổ khi hóa đơn ghép duy nhất với một phiếu danh sách theo mã đơn và số hóa đơn, và sổ dùng định dạng khóa XML nhận diện được. Khóa đối chiếu giữ nguyên mã số thuế, ký hiệu và số hóa đơn. Phép tính giữ bút toán chi và đảo đã ghi sổ đến hết ngày chốt, kể cả khi triệt tiêu. Replay trên host khớp 4/4 và 8/8 số dư, khớp lần lượt 6 và 21 mã dòng trong hai biến thể HTML. Không có phép ghép duy nhất thì chưa có phép kiểm số dư từ nguồn này. 272 kiểm thử harness và 45 kiểm thử host đạt. [Trajectory s0101 trên 0.159.0](.harness-runs/local/k03-v159-sequential/jobs/public/d5.doi-chieu-ba-ben.s0101__azScwyA/agent/trajectory.json)
+
+Job 0.159.0 đạt **1/2** sau 1.215,7 giây ở `-n 1`. `s0101` dùng 577,9 giây, 31 yêu cầu và 861.785 token. V Swift dùng 22 yêu cầu và 448.924 token, V Flash dùng 23 và 701.731, V Pro dùng 12 và 354.640. Tổng chờ bộ giới hạn 326,6 giây, 6 lần 429 và 6 retry gateway, 0 timeout API. [Điểm 0.159.0](.harness-runs/local/k03-v159-sequential/score.json)
+
+Ở `s0101` trên 0.160.0, agent mất thêm lượt tìm URL chi tiết và gọi đọc hàng trên trang đã là chi tiết. 0.161.0 nạp trước chi tiết từ các bảng nguồn nhận diện được, tối đa 32 hàng mỗi bảng. Với phiếu duyệt, chỉ nạp hàng đúng bộ phận và trạng thái. Với hộp thư, chỉ nạp hàng có tệp XML. Lượt đọc và các đường dẫn nguồn được lưu trong trajectory. Fixture kiểm phép lọc đồng thời hai cột, trường hợp không có hàng khớp và bảng vượt giới hạn. 274 kiểm thử harness và 45 kiểm thử host đạt. [Trajectory s0101 trên 0.160.0](.harness-runs/local/k03-v160-sequential/jobs/public/d5.doi-chieu-ba-ben.s0101__LVj7cwB/agent/trajectory.json)
+
+Job 0.160.0 đạt **0/1** sau 422,4 giây ở `-n 1`. Pha agent dùng 386,3 giây và 16 yêu cầu. Có 5 lần 429, 4 retry và 0 timeout API. V Pro dùng 3 yêu cầu và 44.721 token, V Swift dùng 9 và 108.865, V Flash dùng 4 và 93.002. Bộ giới hạn trước request chờ 81,1 giây. `s0101` hết số retry liên tiếp khi chưa lưu báo cáo. [Điểm 0.160.0](.harness-runs/local/k03-v160-sequential/score.json)
+
+0.161.0 đã nạp đủ 13 trang kho, 8 phiếu trong phạm vi và 8 thư có hóa đơn cho `s0101`. Agent nhiều lần tự nối dữ liệu và tạo số dư sai. Bộ kiểm chặn các báo cáo này trước bước ghi. 0.162.0 cho model truyền thứ tự và mã lý do từ quy chế vào công cụ lập báo cáo. Các phép nối và tính lại dùng dữ liệu đã thu gồm mã hàng, số lượng, đơn giá, mã số thuế, số tiền phiếu và các dòng sổ. Công cụ yêu cầu hóa đơn khớp duy nhất và đủ dòng đã xác định của đơn mua. Replay trên host khớp toàn bộ JSON của hai biến thể HTML, gồm sáu dòng chứng từ kho ở `s0100` và 13 dòng ở `s0101`. Fixture kiểm thứ tự ưu tiên và cách chọn mã hàng khi OCR có hai cách đọc. 275 kiểm thử harness đạt. [Trajectory s0101 trên 0.161.0](.harness-runs/local/k03-v161-sequential/jobs/public/d5.doi-chieu-ba-ben.s0101__UHv6Apg/agent/trajectory.json)
+
+Job 0.161.0 đạt **0/1** sau 597,1 giây ở `-n 1`. Pha agent dùng 577,6 giây, 19 yêu cầu và 626.406 token. V Pro dùng 2 yêu cầu và 59.808 token, V Swift dùng 9 và 265.769, V Flash dùng 8 và 300.829. Bộ giới hạn trước request chờ 146,2 giây. Hai lỗi 429 đều ở V Swift, có 2 retry và 0 timeout API. [Điểm 0.161.0](.harness-runs/local/k03-v161-sequential/score.json)
+
+0.162.0 tạo báo cáo `s0101` ở yêu cầu model thứ hai. Các lượt cập nhật tiếp theo nhầm cấu trúc trường trên trang hoặc thiếu phép nối thư gốc. 0.163.0 thực thi theo báo cáo đã kiểm nếu quan sát được form phù hợp cho từng phiếu và ghép được đúng một thư gốc cho mỗi lượt từ chối. Hai bước POST đối chiếu trường trên trang xem trước. Harness đọc lại từng quyết định, tìm thư đã gửi theo người nhận và tiêu đề, dùng mã thao tác ổn định để tránh gửi lại. Fixture chạy hai lần cùng báo cáo và chỉ ghi một thư. 276 kiểm thử harness và 45 kiểm thử host đạt. [Trajectory s0101 trên 0.162.0](.harness-runs/local/k03-v162-sequential/jobs/public/d5.doi-chieu-ba-ben.s0101__2nUZTdg/agent/trajectory.json)
+
+Job 0.162.0 đạt **0/1** sau 556,2 giây ở `-n 1`. `s0101` đạt JSON và checksum nguồn, sai diff. Pha agent dùng 525,7 giây, 22 yêu cầu và 524.074 token. V Pro dùng 8 yêu cầu và 146.445 token, V Swift dùng 8 và 186.199, V Flash dùng 6 và 191.430. Bộ giới hạn trước request chờ 156,8 giây, có 5 lần 429, 4 retry và 0 timeout API. [Điểm 0.162.0](.harness-runs/local/k03-v162-sequential/score.json)
+
+0.163.0 đạt **1/1** với `s0101`. Sau một yêu cầu đọc ảnh quy chế và một yêu cầu lấy thứ tự mã lý do, harness lập JSON rồi gửi tám quyết định và năm thư trả lời qua form. Có 26 phản hồi HTTP ghi, tương ứng hai bước cho từng thao tác. Bước đọc lại xác minh cả tám phiếu. Bộ chấm xác nhận đủ JSON, diff và checksum nguồn. Pha agent dùng 46,3 giây, V Pro một yêu cầu và 24.493 token, V Swift một yêu cầu và 24.668 token. Tổng chờ bộ giới hạn 0,003 giây, 0 lỗi 429, timeout hoặc retry API. Job tuần tự mất 68,0 giây. [Điểm 0.163.0 trên s0101](.harness-runs/local/k03-v163-sequential/score.json)
+
+Job xác nhận 0.163.0 dùng cùng snapshot và đạt **1/2** sau 552,3 giây ở `-n 1`. `s0100` đạt đủ ba điều kiện với 32,3 giây, một yêu cầu và 18.070 token. `s0102` dùng 463,9 giây, 32 yêu cầu và 782.715 token. Script dùng form với JSON, rồi dùng API để ghi các từ chối dựa trên báo cáo ghép sai mã thuế và bút toán. Hai task dùng tổng 33 yêu cầu. V Swift dùng 11 yêu cầu và 238.507 token, V Flash dùng 15 và 373.473, V Pro dùng 7 và 188.805. Bộ giới hạn trước request chờ 223,5 giây, 0 lỗi 429, timeout hoặc retry. [Điểm xác nhận 0.163.0](.harness-runs/local/k03-v163-confirmation/score.json)
+
+0.164.0 nhận diện các endpoint danh sách, chi tiết và tệp đính kèm từ script giao diện đã tải. Bộ nối kiểm toàn bộ bộ phiếu và chứng từ từ phản hồi JSON trước khi áp cùng phép tính. Với lô duyệt, harness chỉ gọi action thấy trên script rồi GET từng phiếu để xác nhận trạng thái. Nếu có quyết định cần thư qua API, luồng hiện tại trả cho agent để thực hiện qua endpoint đã đọc. Replay từ lô JSON đã thu của `s0102` khớp cả bốn mục và danh sách số hóa đơn trong ground truth. 279 kiểm thử harness đạt. [Trajectory s0102 trên 0.163.0](.harness-runs/local/k03-v163-confirmation/jobs/public/d5.doi-chieu-ba-ben.s0102__wMoTEzT/agent/trajectory.json)
+
+Trên 0.164.0, `s0102` đạt 1, với bốn phê duyệt đã lưu, JSON đúng và checksum nguồn khớp. Pha agent mất 24,4 giây, dùng một yêu cầu V Swift và 14.700 token, với 0,001 giây chờ bộ giới hạn và 0 lỗi 429, timeout hoặc retry. Job mất 52,6 giây ở `-n 1`. [Điểm s0102 trên 0.164.0](.harness-runs/local/k03-v164-sequential/score.json)
+
+### Đối chứng model trên s0101
+
+Nhiều lỗi 429 xuất hiện sau lượt đọc ảnh và trước bước ghi trên các bản trước. Ba lượt đối chứng dùng cùng snapshot 0.163.0, cùng task, gateway, ground truth, rubric và `max_turns=32`. Mỗi lượt chỉ dùng một model, chạy `-n 1` và cách lượt tiếp theo 60 giây. Không dùng kết quả đối chứng từ Goal khác.
+
+| Model | Điểm | Pha agent (giây) | Job Harbor (giây) | Yêu cầu | Token | Chờ bộ giới hạn (giây) | 429 | Timeout | Retry |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| V Flash | 1 | 34,7 | 59,5 | 2 | 49.137 | 0,002 | 0 | 0 | 0 |
+| V Swift | 1 | 39,9 | 60,9 | 2 | 49.173 | 0,002 | 0 | 0 | 0 |
+| V Pro | 1 | 91,3 | 119,5 | 2 | 49.145 | 44,8 | 0 | 0 | 0 |
+
+Ba model cùng đạt đủ điều kiện trên ca HTML. Chênh lệch thời gian gồm thời gian chờ bộ giới hạn của V Pro. Giữ routing hiện tại vì mới có một phép đo mỗi model và chưa có khác biệt về điểm. Kết quả này áp dụng cho luồng HTML dùng cùng bộ đọc và cùng công cụ lập báo cáo ở 0.164.0. Đường ghi JSON của 0.164.0 được xác minh riêng qua lượt Harbor chính. [V Flash](.harness-runs/local/k03-v163-compare-v-flash/score.json) · [V Swift](.harness-runs/local/k03-v163-compare-v-swift/score.json) · [V Pro](.harness-runs/local/k03-v163-compare-v-pro/score.json)
+
+### Điểm theo phiên bản
+
+| Biến thể | Baseline 0.147.0 | Job đủ ba biến thể 0.150.0 | 0.153.0 | 0.155.0 | 0.156.0 | 0.159.0 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `s0100` | 0 | 0 | 0 | 0 | 0 | 1 |
+| `s0101` | 0 | 0 | 0 | 0 | 0 | 0 |
+| `s0102` | 0 | 1 | — | — | — | — |
+| **Tỷ lệ đạt trên tập đã chạy** | **0/3** | **1/3** | **0/2** | **0/2** | **0/2** | **1/2** |
+
+Các file harness đã sửa gồm `minimal_harness.py`, `tool_runtime.py`, `web_reader.py`, `container_reader.py` và `file_tools.py`. Các kiểm thử hồi quy nằm trong `tests/test_agent_runtime.py`, `tests/test_document_reader.py` và `tests/test_web_reader.py`. Phần host gồm `local_eval/track2`, `local_eval/README.md`, `local_eval/test_cli.py` và `local_eval/test_payments.py`. `PUBLIC_TASKS.md` ghi nhận điểm chốt K03.
+
+### Kiểm thử hồi quy trên bản cuối
+
+279 kiểm thử harness và 45 kiểm thử host đạt trong WSL. Các fixture kiểm tải tệp cùng origin, giữ đường dẫn bảng sau khi đọc lại, đối chiếu dòng đã chọn trong PDF, xác nhận form hai bước, ngăn ghi khi báo cáo chưa đạt và đọc lại trạng thái sau khi ghi. Replay trên host kiểm các phép nối và báo cáo theo cả hai kiểu giao diện. K03 kiểm thực tế cả thao tác gửi thư qua HTML và phê duyệt qua API. Nhánh từ chối cần gửi thư qua API vẫn do agent thực hiện và chưa có ca Harbor xác minh trong K03.
+
+Ca đại diện ngoài Goal là `d5.tra-cuu-bao-hanh.s0103` vì dùng lại bộ đọc trang, tải tệp đính kèm cùng origin và gửi form trả lời. Artifact lịch sử trên 0.136.0 chấm lại được 1 theo rubric và ground truth hiện tại. Lượt đầu trên 0.164.0 đạt 0. Model cộng 8 và 10 ngày sửa chữa thay vì hợp nhất hai khoảng giao nhau thành 14 ngày. Việc này làm sai báo cáo và một thư, dù ticket được đóng và workbook giữ nguyên. So sánh trajectory hai lượt xác nhận các dòng PDF chính sách, mẫu workbook, URL và văn bản trang đọc ban đầu cùng checksum workbook khớp. Cả hai trajectory có quy tắc hợp nhất khoảng trong phần PDF đã đọc. Lượt đầu trên 0.164.0 dùng 7 yêu cầu, 108.969 token, 1 lỗi 429 có retry và 0 timeout. Pha agent mất 128,0 giây, job `-n 1` mất 149,4 giây. [Điểm lịch sử chấm lại](.harness-runs/local/k03-k21-historical-current-rubric/score.json) · [Điểm lượt đầu](.harness-runs/local/k03-v164-k21-regression/score.json) · [Trajectory lượt đầu](.harness-runs/local/k03-v164-k21-regression/jobs/public/d5.tra-cuu-bao-hanh.s0103__K46Hhqj/agent/trajectory.json)
+
+Lượt chạy lại giữ nguyên snapshot 0.164.0, model và tùy chọn agent, đạt **1/1**. Model hợp nhất đúng hai khoảng và lưu đúng báo cáo, thư và trạng thái. Pha agent mất 130,3 giây, job `-n 1` mất 158,9 giây. V Swift dùng 5 yêu cầu và 71.722 token, V Pro dùng 1 yêu cầu và 18.825 token, V Flash dùng 2 yêu cầu và 42.116 token. Tổng chờ bộ giới hạn 14,2 giây, có 1 lỗi 429, 1 retry và 0 timeout. Kết quả gộp giữ lần trượt và lần đạt. Bằng chứng quy lỗi lượt đầu cho phép tính của model với dữ liệu đã đọc đầy đủ. Hai lượt cho thấy kết quả tác vụ vẫn có thể dao động giữa các lần chạy. Phạm vi hồi quy Harbor ngoài K03 gồm đúng ca đại diện này. [Điểm hồi quy gộp](.harness-runs/local/k03-v164-k21-combined/score.json) · [Trajectory chạy lại](.harness-runs/local/k03-v164-k21-retry/jobs/public/d5.tra-cuu-bao-hanh.s0103__vNBQNgz/agent/trajectory.json)
+
+### Tái lập K03
+
+Chạy từ gốc repo trong WSL bằng môi trường Python của Track 2. Các lượt chạy lấy cấu hình gateway từ `kit/.env.team`.
+
+```bash
+tasks=(--task d5.doi-chieu-ba-ben.s0100 --task d5.doi-chieu-ba-ben.s0101 --task d5.doi-chieu-ba-ben.s0102)
+runs=.harness-runs/local
+python local_eval/track2 local run -n 2 --ak max_turns=32 --name k03-baseline-repro "${tasks[@]}" \
+  --agent-source "$runs/k03-baseline-v147/agent-src/personal_harness"
+python local_eval/track2 local score --latest-completed --name k03-baseline-rescore "${tasks[@]}" \
+  --job "$runs/k03-baseline-v147/jobs/public" --job "$runs/k03-baseline-v147-retry/jobs/public"
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k03-v148-repro "${tasks[@]}" \
+  --agent-source "$runs/k03-v148-sequential/agent-src/personal_harness"
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k03-v149-repro "${tasks[@]}" \
+  --agent-source "$runs/k03-v149-sequential/agent-src/personal_harness"
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k03-v150-repro "${tasks[@]}" \
+  --agent-source "$runs/k03-v150-sequential/agent-src/personal_harness"
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k03-v151-repro \
+  --task d5.doi-chieu-ba-ben.s0100 --task d5.doi-chieu-ba-ben.s0101 \
+  --agent-source "$runs/k03-v151-sequential/agent-src/personal_harness"
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k03-v153-repro "${tasks[@]}" \
+  --agent-source .harness-runs/k03-v153-updated-source/personal_harness
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k03-v155-repro "${tasks[@]}" \
+  --agent-source .harness-runs/k03-v155-source/personal_harness
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k03-v156-repro "${tasks[@]}" \
+  --agent-source .harness-runs/k03-v156-source/personal_harness
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k03-v159-repro "${tasks[@]}" \
+  --agent-source .harness-runs/k03-v159-source/personal_harness
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k03-v160-repro "${tasks[@]}" \
+  --agent-source .harness-runs/k03-v160-source/personal_harness
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k03-v161-repro "${tasks[@]}" \
+  --agent-source .harness-runs/k03-v161-source/personal_harness
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k03-v162-repro "${tasks[@]}" \
+  --agent-source .harness-runs/k03-v162-source/personal_harness
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k03-v163-repro "${tasks[@]}" \
+  --agent-source .harness-runs/k03-v163-source/personal_harness
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k03-v164-repro "${tasks[@]}" \
+  --agent-source .harness-runs/k03-v164-source/personal_harness
+python local_eval/track2 local score --latest-completed --name k03-v164-rescore "${tasks[@]}" \
+  --job "$runs/k03-v164-sequential/jobs/public" --job "$runs/k03-v164-confirmation/jobs/public"
+python local_eval/track2 local run -n 1 --ak max_turns=32 --name k03-v164-k21-repro \
+  --task d5.tra-cuu-bao-hanh.s0103 --agent-source .harness-runs/k03-v164-source/personal_harness
+python local_eval/track2 local score --latest-completed --name k03-v164-k21-rescore \
+  --task d5.tra-cuu-bao-hanh.s0103 --job "$runs/k03-v164-k21-regression/jobs/public" \
+  --job "$runs/k03-v164-k21-retry/jobs/public"
+for model in v-flash v-swift v-pro; do
+  python local_eval/track2 local run -n 1 --ak max_turns=32 --model "$model" --name "k03-model-repro-$model" \
+    --task d5.doi-chieu-ba-ben.s0101 --agent-source "$runs/k03-v163-sequential/agent-src/personal_harness"
+  if [ "$model" != v-pro ]; then sleep 60; fi
+done
+PYTHONPATH=src python -m unittest discover -s tests
+python -m unittest discover -s local_eval
+```
+
 ## 2026-12-27 · K02 · Duyệt chi quỹ qua X11
 
 K02 gồm hai biến thể `d2.duyet-chi-quy.s0100` và `d2.duyet-chi-quy.s0101`. Rubric `payments` đối chiếu toàn bộ diff của dịch vụ `gui`, kể cả thay đổi ngoài phạm vi, cùng hai giá trị trong `answer.json`. Cả hai artifact tham chiếu tự chấm đạt 1. Kiểm thử trên host chấp nhận thứ tự dòng diff, thứ tự khóa và khoảng trắng JSON tương đương. Các ca thiếu báo cáo, thiếu diff hoàn chỉnh, sai trạng thái, sai mã lý do và thay đổi ngoài phạm vi đều không đạt 1. [Tự kiểm ground truth](.harness-runs/local/k02-reference-check/score.json)

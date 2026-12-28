@@ -104,6 +104,23 @@ class PaymentsScoringTests(unittest.TestCase):
         self.assertEqual(self.score(), (0, 'wrong_output'))
         snapshot(artifact / STATE, rows[:1])
         self.assertEqual(self.score(), (0, 'wrong_output'))
+        outside = {**old, 'id': 'V-outside'}
+        snapshot(artifact / STATE, [*rows, {'table': 'payment_vouchers', 'op': 'update',
+                                            'old': outside, 'row': {**outside, 'status': payments.APPROVED}}])
+        self.assertEqual(self.score(), (0, 'wrong_output'))
+        snapshot(artifact / STATE, rows)
+        report['hoa_don_lech'] = ['1']
+        store(artifact / ANSWER, report)
+        self.assertEqual(self.score(), (0, 'wrong_output'))
+        report['hoa_don_lech'] = ['0001']
+        (artifact / ANSWER).unlink()
+        self.assertEqual(self.score(), (0, 'missing_output'))
+        store(artifact / ANSWER, report)
+        (artifact / STATE).unlink()
+        self.assertEqual(self.score(), (None, 'evidence_missing'))
+        snapshot(artifact / STATE, rows)
+        store(artifact / 'app/files/policy.txt', 'Modified', raw=True)
+        self.assertEqual(self.score(), (0, 'wrong_output'))
 
     def test_desktop_requires_persisted_state_and_complete_action_log(self):
         old = {'id': 'V-2', 'status': 'Pending', 'reason_code': None, 'amount': 50}
@@ -156,15 +173,47 @@ class PaymentsScoringTests(unittest.TestCase):
         (artifact / STATE).unlink()
         self.assertEqual(self.score(), (None, 'evidence_missing'))
 
-    def test_travel_accepts_free_form_note_but_preserves_approved_amount(self):
+    def test_travel_checks_report_decisions_audit_and_scope(self):
         old = {'id': 'T-3', 'status': 'Pending', 'approved_amount': None, 'note': None, 'reason_code': None}
         row = {**old, 'status': payments.APPROVED, 'approved_amount': 125, 'note': 'Approved per policy'}
         change = {'table': 'expense_claims', 'op': 'update', 'old': old, 'row': row}
-        artifact = self.create_trials(payments.TRAVEL, {'tong_duyet': 125, 'tu_choi': {}}, [change])
+        pending = {**old, 'id': 'T-4'}
+        refusal = {'table': 'expense_claims', 'op': 'update', 'old': pending,
+                   'row': {**pending, 'status': payments.REJECTED, 'reason_code': 'LATE'}}
+        audit = {'table': 'audit_log', 'op': 'insert', 'row': {
+            'id': 1, 'action': 'approve', 'created_at': 'now', 'detail': '{"amount":125,"id":"T-3"}'}}
+        rows = [change, refusal, audit]
+        report = {'tong_duyet': 125, 'tu_choi': {'T-4': 'LATE'}}
+        artifact = self.create_trials(payments.TRAVEL, report, rows)
         self.assertEqual(self.score(), (1, 'pass'))
-        row['note'] = 'Reviewed'
-        snapshot(artifact / STATE, [change])
+
+        equivalent = copy.deepcopy(rows)
+        equivalent[0]['row']['note'] = 'Reviewed'
+        equivalent[2]['row'].update(id=9, created_at='later', detail='{"id":"T-3", "amount":125}')
+        snapshot(artifact / STATE, list(reversed(equivalent)))
+        store(artifact / ANSWER, '{ "tu_choi": {"T-4":"LATE"}, "tong_duyet": 125 }', raw=True)
         self.assertEqual(self.score(), (1, 'pass'))
-        row['approved_amount'] = 126
-        snapshot(artifact / STATE, [change])
-        self.assertEqual(self.score(), (0, 'wrong_output'))
+
+        for index, patch in ((0, {'approved_amount': 126}), (1, {'reason_code': 'OTHER'}),
+                             (2, {'detail': '{"amount":126,"id":"T-3"}'})):
+            wrong = copy.deepcopy(rows)
+            wrong[index]['row'].update(patch)
+            snapshot(artifact / STATE, wrong)
+            self.assertEqual(self.score(), (0, 'wrong_output'))
+        outside = {**old, 'id': 'T-outside'}
+        for wrong in (rows[:1], [*rows, {**change, 'old': outside, 'row': {**row, 'id': outside['id']}}]):
+            snapshot(artifact / STATE, wrong)
+            self.assertEqual(self.score(), (0, 'wrong_output'))
+
+        snapshot(artifact / STATE, rows)
+        for wrong in ({**report, 'tong_duyet': '125'}, {**report, 'tu_choi': {}}, {'tong_duyet': 125}):
+            store(artifact / ANSWER, wrong)
+            self.assertEqual(self.score(), (0, 'wrong_output'))
+        (artifact / ANSWER).unlink()
+        self.assertEqual(self.score(), (0, 'missing_output'))
+        store(artifact / ANSWER, report)
+        lines = (artifact / STATE).read_text(encoding='utf-8').splitlines()
+        store(artifact / STATE, '\n'.join(lines[:-1]), raw=True)
+        self.assertEqual(self.score(), (None, 'evidence_missing'))
+        (artifact / STATE).unlink()
+        self.assertEqual(self.score(), (None, 'evidence_missing'))

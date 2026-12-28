@@ -19,6 +19,7 @@ import codecs
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import csv
+from fnmatch import fnmatchcase
 import hashlib
 import importlib.util
 import io
@@ -45,7 +46,7 @@ IMAGE_FORMATS = {'.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.tif': 'tiff',
                  '.tiff': 'tiff', '.bmp': 'bmp', '.webp': 'webp'}
 WORD_NAMESPACE = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 DEPENDENCIES = Path('__EXCEL_DEPENDENCIES__')
-PDF_OCR_CACHE = Path('/tmp/vnpt-pdf-ocr-index-v2')
+PDF_OCR_CACHE = Path('/tmp/vnpt-pdf-ocr-index-v3')
 
 
 class ReadError(Exception):
@@ -1122,7 +1123,7 @@ def normalized_search_text(text):
 def ocr_text_lines(tsv):
     lines = {}
     for word in csv.DictReader(io.StringIO(tsv), delimiter='\t', quoting=csv.QUOTE_NONE):
-        if word['level'] != '5' or not word['text']:
+        if word['level'] != '5' or not (word['text'] or '').strip():
             continue
         block = tuple(word[key] for key in ('block_num', 'par_num', 'line_num'))
         top, height = int(word['top']), int(word['height'])
@@ -1167,12 +1168,19 @@ def pdf_mark_boxes(image):
         return []
     components = [tuple(map(int, match.groups())) for match in re.finditer(
         r'(\d+)x(\d+)\+(\d+)\+(\d+)\s+[\d.]+,[\d.]+\s+(\d+)\s+gray\(0\)', objects)]
-    boxes = [(w, h, x, y) for w, h, x, y, area in components
+    boxes = [(x, y, w, h) for w, h, x, y, area in components
              if 12 <= w <= 80 and 0.8 * w <= h <= 1.2 * w and 0.15 * w * h <= area <= 0.5 * w * h]
+
+    def aligned(first, second):
+        x, y, width, height = first
+        other_x, other_y, other_width, _ = second
+        return (abs(x - other_x) < width * 0.15 and abs(width - other_width) < width * 0.2
+                and height * 0.9 < abs(y - other_y) < height * 8)
+
     marked = []
-    for w, h, x, y in boxes:
-        if not any(abs(x - xx) < w * 0.15 and abs(ww - w) < w * 0.2 and h * 0.9 < abs(y - yy) < h * 8
-                   for ww, _, xx, yy in boxes):
+    for box in boxes:
+        x, y, w, h = box
+        if not any(aligned(box, other) for other in boxes):
             continue
         inner = [(iw, ih, ix, iy) for iw, ih, ix, iy, _ in components
                  if 0.32 * w < iw <= 0.81 * w and 0.30 * h < ih <= 0.82 * h
@@ -1188,13 +1196,9 @@ def pdf_mark_boxes(image):
             continue
         if len(crop.stdout) != iw * ih or not (status := boxed_mark(crop.stdout, iw, ih)):
             continue
-        marked.append({'mark': status, 'box': [x, y, w, h]})
-    if len(marked) >= 2:
-        first_x, _, first_width, _ = marked[0]['box']
-        if all(abs(item['box'][0] - first_x) < first_width * 0.15
-               and abs(item['box'][2] - first_width) < first_width * 0.2 for item in marked[1:]):
-            return sorted(marked, key=lambda item: item['box'][1])
-    return []
+        marked.append({'mark': status, 'box': list(box)})
+    paired = [item for item in marked if any(aligned(item['box'], other['box']) for other in marked)]
+    return sorted(paired, key=lambda item: (item['box'][1], item['box'][0]))
 
 
 def pdf_marked_rows(image, lines):
@@ -1207,6 +1211,27 @@ def pdf_marked_rows(image, lines):
             if text:
                 marked.append({**item, 'text': text})
     return marked
+
+
+def read_selected_row_crops(image, marked, language):
+    if not marked:
+        return
+    first_x, _, first_width, _ = marked[0]['box']
+    if all(abs(row['box'][0] - first_x) < first_width * 0.2 for row in marked):
+        return
+    # Whole-page OCR can omit short cells in a ruled table. Read the selected row as one line.
+    selected = [row for row in marked if row['mark'] == 'selected'][:8]
+    for row in selected:
+        x, y, _, height = row['box']
+        top = max(0, y - height // 4)
+        if x < height or any(other is not row and abs(other['box'][1] - y) < height for other in marked):
+            continue
+        try:
+            text = image_text(image, language, 7, [0, top, x, height + height // 2], timeout=5)
+        except (OSError, ReadError, subprocess.TimeoutExpired):
+            continue
+        if text.strip():
+            row['row_ocr'] = text.strip()
 
 
 def read_document(path, *, page=1, max_pages=1, start_line=1, max_lines=100, ocr=False, language='vie+eng'):
@@ -1238,9 +1263,13 @@ def read_document(path, *, page=1, max_pages=1, start_line=1, max_lines=100, ocr
     return result
 
 
-def index_pdfs(directory, *, max_pages=4, terms=(), ocr=True, language='vie+eng', visual_check=False):
+def index_pdfs(directory, *, max_pages=4, terms=(), ocr=True, language='vie+eng', visual_check=False,
+               file_pattern='*', row_layout=False):
     """Index original page text and OCR only pages that need it."""
-    files = sorted(path for path in directory.iterdir() if path.is_file() and path.suffix.casefold() == '.pdf')
+    if not file_pattern or '/' in file_pattern or '\\' in file_pattern:
+        raise ReadError('invalid_arguments', 'file_pattern chỉ nhận mẫu tên tệp trong thư mục đã chọn.')
+    files = sorted(path for path in directory.iterdir()
+                   if path.is_file() and path.suffix.casefold() == '.pdf' and fnmatchcase(path.name, file_pattern))
     if not 1 <= len(files) <= 32:
         raise ReadError('invalid_arguments', 'Cần từ 1 đến 32 PDF trong thư mục. Chia lô nếu có nhiều hơn.')
     documents = {}
@@ -1274,7 +1303,7 @@ def index_pdfs(directory, *, max_pages=4, terms=(), ocr=True, language='vie+eng'
         else:
             def ocr_page(item):
                 path, page, fingerprint = item
-                cache = PDF_OCR_CACHE / f'{fingerprint}-{language}-{page["page"]}-{int(visual_check)}.json'
+                cache = PDF_OCR_CACHE / f'{fingerprint}-{language}-{page["page"]}-{int(visual_check)}-{int(row_layout)}.json'
                 try:
                     saved = json.loads(cache.read_text(encoding='utf-8'))
                 except (OSError, ValueError):
@@ -1291,10 +1320,18 @@ def index_pdfs(directory, *, max_pages=4, terms=(), ocr=True, language='vie+eng'
                 try:
                     with tempfile.TemporaryDirectory(prefix='vnpt-pdf-', dir='/tmp') as temporary:
                         image = render_pdf_page(path, page['page'], Path(temporary) / 'page')
-                        tsv = execute(['env', 'OMP_THREAD_LIMIT=1', 'tesseract', str(image), 'stdout',
-                                       '-l', language, '--psm', '3', 'tsv'], timeout=12)
+                        command = ['env', 'OMP_THREAD_LIMIT=1', 'tesseract', str(image), 'stdout', '-l', language, '--psm']
+                        segmentation = '6' if row_layout and not visual_check else '3'
+                        tsv = execute([*command, segmentation, 'tsv'], timeout=12)
                         lines = ocr_text_lines(tsv)
                         marked = pdf_marked_rows(image, lines) if visual_check else []
+                        read_selected_row_crops(image, marked, language)
+                        if row_layout and visual_check and not marked:
+                            try:
+                                table_lines = ocr_text_lines(execute([*command, '6', 'tsv'], timeout=8))
+                            except (ReadError, subprocess.TimeoutExpired):
+                                table_lines = []
+                            lines = table_lines or lines
                 except (ReadError, subprocess.TimeoutExpired) as error:
                     page['error'] = str(error)[:250]
                 else:
@@ -1347,8 +1384,11 @@ def index_pdfs(directory, *, max_pages=4, terms=(), ocr=True, language='vie+eng'
         if marked := [{'page': page['page'], 'rows': page['marked_rows']} for page in document['pages']
                       if page.get('marked_rows')]:
             document['marked_pages'] = marked
-        summary.append({'file': name, **{key: document[key] for key in ('page_count', 'hits', 'sample', 'unread', 'marked_pages')
-                                          if key in document}})
+        entry = {'file': name, **{key: document[key] for key in ('page_count', 'hits', 'sample', 'unread', 'marked_pages')
+                                  if key in document}}
+        if row_layout and len(documents) <= 8 and document['page_count'] == 1 and not entry.get('marked_pages'):
+            entry['row_preview'] = document['pages'][0]['text'][:1100]
+        summary.append(entry)
     with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir='/tmp', suffix='.json',
                                      prefix='pdf-index-', delete=False) as output:
         json.dump({'directory': str(directory), 'documents': documents, 'duplicates': duplicates}, output,
@@ -1359,7 +1399,8 @@ def index_pdfs(directory, *, max_pages=4, terms=(), ocr=True, language='vie+eng'
                   'Trong tệp index_path, dùng index["documents"].items() để lấy tên và dữ liệu PDF. '
                   'Trong cả phản hồi và tệp, marked_pages lưu số trang và các dòng đã ghép dấu. '
                   'Trong tệp, pages lưu toàn văn, mỗi trang có page, text và có thể có marked_rows. '
-                  'Chọn các dòng có mark=selected cho điều kiện dấu tích.'
+                  'Chọn các dòng có mark=selected cho điều kiện dấu tích. '
+                  'Nếu có row_ocr, dùng lần đọc phóng riêng dòng để đối chiếu các ô nhỏ bị sót.'
               )}
     if any(document['page_count'] > max_pages for document in documents.values()):
         total_pages = max(document['page_count'] for document in documents.values())

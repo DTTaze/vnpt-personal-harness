@@ -50,6 +50,36 @@ class DocumentReaderTests(unittest.TestCase):
         ])
         self.assertEqual([(row['mark'], row['text']) for row in rows], [('selected', 'Item A'), ('selected', 'Item B')])
 
+    def test_pdf_mark_boxes_keeps_separate_aligned_columns_and_excludes_isolated_boxes(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        boxes = [(100, 20), (100, 60), (130, 120), (130, 160), (190, 160)]
+        components = '\n'.join(line for x, y in boxes for line in (
+            f'  1: 20x20+{x}+{y} 1.0,1.0 100 gray(0)',
+            f'  2: 10x10+{x + 5}+{y + 5} 1.0,1.0 35 gray(0)',
+        ))
+        reader['shutil'] = SimpleNamespace(which=Mock(return_value='convert'))
+        reader['execute'] = Mock(return_value=components)
+        reader['subprocess'] = SimpleNamespace(run=Mock(return_value=SimpleNamespace(stdout=b' ' * 100)))
+        reader['boxed_mark'] = Mock(side_effect=['selected', 'crossed', 'crossed', 'selected'])
+        rows = reader['pdf_mark_boxes'](Path('/tmp/source.png'))
+        self.assertEqual([(row['mark'], tuple(row['box'][:2])) for row in rows],
+                         list(zip(['selected', 'crossed', 'crossed', 'selected'], boxes[:4])))
+
+    def test_pdf_selected_row_crop_recovers_omitted_cells_in_separate_tables(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        image = Path('/tmp/document.png')
+        reader['image_text'] = Mock(side_effect=['row | 8 | 12 | 96', 'supplier | 012345'])
+        rows = [{'mark': 'selected', 'box': [200, 20, 20, 20], 'text': 'row 12 96'},
+                {'mark': 'crossed', 'box': [200, 50, 20, 20], 'text': 'invalid'},
+                {'mark': 'selected', 'box': [250, 110, 20, 20], 'text': 'supplier 012345'}]
+        reader['read_selected_row_crops'](image, rows, 'vie+eng')
+        self.assertEqual(rows[0]['row_ocr'], 'row | 8 | 12 | 96')
+        self.assertNotIn('row_ocr', rows[1])
+        self.assertEqual(rows[2]['row_ocr'], 'supplier | 012345')
+        self.assertEqual(reader['image_text'].call_args.args, (image, 'vie+eng', 7, [0, 105, 250, 30]))
+
     def test_ocr_image_renders_only_the_requested_pdf_page_and_passes_the_region(self):
         reader = {'__name__': 'test_reader'}
         exec(READER_PROGRAM, reader)
@@ -99,7 +129,8 @@ class DocumentReaderTests(unittest.TestCase):
             reader['PDF_OCR_CACHE'] = path / 'ocr-cache'
             for name in ('a.pdf', 'copy.pdf'):
                 (path / name).write_bytes(b'identical')
-            result = reader['index_pdfs'](path, terms=['hiệu lực'], visual_check=True)
+            (path / 'unrelated.PDF').write_bytes(b'outside the declared pattern')
+            result = reader['index_pdfs'](path, terms=['hiệu lực'], visual_check=True, file_pattern='*.pdf')
             output = Path(result['index_path'])
             self.addCleanup(output.unlink)
             index = json.loads(output.read_bytes())
@@ -114,6 +145,30 @@ class DocumentReaderTests(unittest.TestCase):
         self.assertEqual(index['documents']['a.pdf']['marked_pages'], marked_pages)
         self.assertEqual(index['documents']['a.pdf']['pages'][1]['marked_rows'], marked)
         reader['ensure_ocr'].assert_called_once_with('vie+eng')
+
+    def test_pdf_index_reads_table_rows_as_a_block_when_visual_marks_are_absent(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        reader['pdf_page_count'] = Mock(return_value=1)
+        reader['pdf_text'] = Mock(return_value='')
+        reader['ensure_ocr'] = Mock()
+        reader['render_pdf_page'] = Mock(side_effect=lambda path, page, prefix: prefix.with_suffix('.png'))
+        reader['pdf_marked_rows'] = Mock(return_value=[])
+        header = 'level\tblock_num\tpar_num\tline_num\ttop\theight\ttext\n'
+        reader['execute'] = Mock(side_effect=[header + '5\t1\t1\t1\t20\t10\trow\n',
+                                             header + '5\t1\t1\t1\t20\t10\trow is active\n'])
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            reader['ROOTS'] = (folder.resolve(),)
+            reader['PDF_OCR_CACHE'] = folder / 'cache'
+            (folder / 'source.pdf').write_bytes(b'scanned table')
+            result = reader['index_pdfs'](folder, visual_check=True, row_layout=True)
+            index = Path(result['index_path'])
+            self.addCleanup(index.unlink)
+            page = json.loads(index.read_text(encoding='utf-8'))['documents']['source.pdf']['pages'][0]
+        self.assertEqual(result['documents'][0]['row_preview'], 'row is active')
+        self.assertEqual(page['text'], 'row is active')
+        self.assertEqual([call.args[0][-2] for call in reader['execute'].call_args_list], ['3', '6'])
 
     def test_pdf_index_reuses_ocr_and_reports_remaining_pages(self):
         reader = {'__name__': 'test_reader'}

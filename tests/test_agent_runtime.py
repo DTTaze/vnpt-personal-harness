@@ -17,16 +17,65 @@ from personal_harness.desktop_progress import (
 )
 from personal_harness.file_tools import run_file_tool
 from personal_harness.minimal_harness import (MinimalAgent, align_wall_deadline, bounded_messages, compact_prefetched_inbox,
-                                              declared_mail_labels, initial_reads, named_web_links, needs_web_plan, observed_post_forms,
-                                              reads_web_attachments, requested_inbox_day, solving_messages,
+                                              declared_mail_labels, initial_reads, ledger_reference_rule, named_web_links,
+                                              needs_web_plan, observed_post_forms, pending_report_scope,
+                                              observed_mail_table, reads_web_attachments, reconciliation_api_reads,
+                                              reconciliation_listing_reads,
+                                              remember_web_batch, requested_inbox_day,
+                                              saved_web_sources, solving_messages,
                                               watch_wall_deadline, web_ocr_visual_source)
-from personal_harness.tool_runtime import (BUILD_JSON, CHECK_OUTPUTS, UPDATE_WEB_STATE, document_package_catalog, json_output_requirements,
+from personal_harness.tool_runtime import (BUILD_JSON, CHECK_OUTPUTS, JSON_OUTPUT_CHECK, RECONCILIATION_FACTS, UPDATE_WEB_STATE,
+                                           document_package_catalog, json_output_requirements,
                                            json_tool_for, output_paths, package_output_path, package_report_code_fields,
                                            run_shell, run_tool)
 from personal_harness.trajectory import record_usage, redact_secrets
 
 
 class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_web_reconciliation_waits_for_a_checked_report_before_writing(self):
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='done', stderr='')))
+        cases = [
+            ('submit_web_form', {'page_url': 'https://example.test/row'}),
+            ('update_web_state', {'script': 'submit_form(url, fields)'}),
+            ('run_shell', {'command': "curl -X POST 'https://example.test/row'"}),
+            ('build_json', {'script': 'submit_form(url, fields)\nresult = {}'}),
+        ]
+        for name, args in cases:
+            with self.subTest(name=name):
+                call = SimpleNamespace(name=name, arguments=json.dumps(args))
+                _, blocked = await run_tool(environment, call, web_report_required=True)
+                self.assertEqual(blocked['error'], 'web_report_required')
+        environment.exec.assert_not_awaited()
+        for required, command in ((True, "curl 'https://example.test/row'"),
+                                  (False, "curl -X POST 'https://example.test/row'")):
+            call = SimpleNamespace(name='run_shell', arguments=json.dumps({'command': command}))
+            _, result = await run_tool(environment, call, web_report_required=required)
+            self.assertTrue(result['ok'])
+        self.assertEqual(environment.exec.await_count, 2)
+
+    def test_single_saved_invoice_batch_is_available_for_report_building(self):
+        path = '/tmp/harness-web/pages-index.json'
+        page = {'url': 'https://example.test/inbox/one', 'attachments': [
+            {'file_path': '/tmp/harness-web/invoice.xml', 'invoice': {'header': {'shdon': '000001'}}},
+        ]}
+        batches = {}
+        remember_web_batch(batches, {'batch_index': {'path': path, 'count': 1}, 'pages': [page]})
+        self.assertEqual(batches[path]['count'], 1)
+        self.assertTrue(batches[path]['invoices'])
+
+    async def test_build_json_removes_only_a_stray_shell_terminator(self):
+        output = '/app/output/report.json'
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(return_code=0, stdout='done', stderr='')))
+        for script, expected in (("result = {'status': 'EOF'}\nEOF\n", "result = {'status': 'EOF'}\n"),
+                                 ('EOF = 1\nresult = {"number": EOF}\nEOF\n',
+                                  'EOF = 1\nresult = {"number": EOF}\nEOF\n')):
+            call = SimpleNamespace(name='build_json', arguments=json.dumps({'script': script}))
+            _, result = await run_tool(environment, call, json_outputs=(output,))
+            command = shlex.split(environment.exec.await_args.args[0])
+            self.assertIn(expected, command)
+            self.assertEqual(result.get('removed_shell_terminator', False), expected != script)
+
     def test_x11_document_requirement_parses_amount_and_policy_priority(self):
         codes = {"DA_HUY", "THIEU_BIEN_LAI", "VUOT_SO_DU"}
         policy = ('Hồ sơ có số tiền trên 4.000.000 đ phải kèm biên lai (ghi ở ô "Biên lai kèm theo" trên phiếu). '
@@ -324,8 +373,21 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(reads_web_attachments('Đọc thư và các tệp đính kèm.'))
         self.assertTrue(reads_web_attachments('Dữ liệu nằm trong tệp đính kèm, mở từ thư.'))
         self.assertTrue(reads_web_attachments('Số nguồn nằm trên tem thiết bị đính kèm, mở từ thư.'))
+        self.assertTrue(reads_web_attachments('Hóa đơn XML `bill_*.xml` đính kèm thư, mở từ thư.'))
+        self.assertFalse(reads_web_attachments('Không mở hóa đơn XML `bill_*.xml` đính kèm thư.'))
         self.assertFalse(reads_web_attachments('Đọc nội dung thư. Không mở các tệp đính kèm.'))
         self.assertFalse(reads_web_attachments('Ghi danh sách tên tệp đính kèm.'))
+
+    def test_web_start_indexes_only_the_declared_pdf_pattern_and_reads_the_named_ledger(self):
+        instruction = ('Mở https://app.local với cookie `/app/.session`.\n'
+                       'Đọc `/app/files/orders/order-*.pdf` và `/app/files/ledger.csv`.\n'
+                       'Hóa đơn XML `bill_*.xml` đính kèm thư, mở từ thư.\n'
+                       'Ghi `/app/output/report.json`.')
+        reads = {read.name: json.loads(read.arguments) for read in initial_reads(instruction, web_workflow=True)}
+        self.assertEqual(reads['index_pdfs'], {'path': '/app/files/orders', 'file_pattern': 'order-*.pdf',
+                                               'max_pages': 3, 'visual_check': True, 'row_layout': True})
+        self.assertEqual(reads['read_table'], {'path': '/app/files/ledger.csv', 'max_rows': 5})
+        self.assertNotIn('read_document', reads)
 
     def test_mail_prefetch_requires_one_explicit_received_day(self):
         self.assertEqual(str(requested_inbox_day('Đọc các thư nhận được trong ngày 5/6/2026.')), '2026-06-05')
@@ -353,7 +415,7 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         fields = package_report_code_fields(instruction, name)
         self.assertEqual(fields, ['included', 'expired'])
         ns = {}
-        exec(CHECK_OUTPUTS.split('import json', 1)[0], ns)
+        exec(JSON_OUTPUT_CHECK, ns)
         shape = {'root_keys': ['included', 'expired', 'duplicate_files'], 'catalog_fields': fields,
                  'catalog_codes': ['A01', 'B01']}
         report = {'included': ['A01'], 'expired': [], 'duplicate_files': [['a.pdf', 'b.pdf']]}
@@ -466,6 +528,10 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result['ok'])
         payload = json.loads(shlex.split(environment.exec.await_args.args[0])[-1])
         self.assertEqual(payload['table']['cell_prefix'], prefix)
+        await run_tool(environment, call, web_sources=sources, inherit_listing_fields=True)
+        payload = json.loads(shlex.split(environment.exec.await_args.args[0])[-1])
+        self.assertIs(payload.pop('inherit_listing_fields'), True)
+        self.assertEqual(payload['table']['cell_prefix'], prefix)
 
     async def test_read_web_rows_accepts_positions_in_the_prefetched_mail_index(self):
         index = '/tmp/batch/pages-index.json'
@@ -517,7 +583,8 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_web_rows_reuse_an_observed_batch_from_a_regular_read(self):
         index = '/tmp/records/pages-index.json'
-        page = {'url': 'http://app.local/records/1', 'data_path': '/tmp/records/page-1.json'}
+        table = {'index': 0, 'headers': ['Code'], 'row_count': 3}
+        page = {'url': 'http://app.local/records/1', 'data_path': '/tmp/records/page-1.json', 'tables': [table]}
         batch = {index: {'arguments': {'urls': [page['url']]}, 'result': {
             'ok': True, 'helper_dir': '/tmp/records', 'pages': [page], 'batch_index': {'path': index, 'count': 1},
         }}}
@@ -527,6 +594,10 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         _, saved = await run_tool(environment, call, observed_web_batches=batch)
         self.assertEqual(saved['pages'], [page])
         self.assertTrue(saved['reused_prefetch'])
+        call.arguments = json.dumps({**args, 'row_indices': [1, 2]})
+        _, wrong_index = await run_tool(environment, call, observed_web_batches=batch)
+        self.assertEqual(wrong_index['page_count'], 1)
+        self.assertEqual(wrong_index['table_sources'], [page])
         call.arguments = json.dumps({**args, 'download_attachments': True})
         _, not_downloaded = await run_tool(environment, call, observed_web_batches=batch)
         self.assertEqual(not_downloaded['error'], 'attachments_not_downloaded')
@@ -534,6 +605,24 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         _, unknown = await run_tool(environment, call, observed_web_batches=batch)
         self.assertEqual(unknown['error'], 'unobserved_page')
         environment.exec.assert_not_awaited()
+
+    async def test_read_web_rows_can_reuse_already_observed_listing_after_rereading_same_url(self):
+        url = 'http://mail.local/inbox'
+        first_path, second_path = '/tmp/read-first/page-1.json', '/tmp/read-second/page-1.json'
+        table = {'index': 0, 'headers': ['Người gửi', 'Tiêu đề']}
+        first = saved_web_sources([{'url': url, 'data_path': first_path, 'tables': [table]}], '/app/.session')
+        updated = saved_web_sources([{'url': url, 'data_path': second_path, 'tables': [table]}], '/app/.session', first)
+        args = {'data_path': first_path, 'table_index': 0, 'download_attachments': True}
+        self.assertTrue(observed_mail_table(args, updated))
+        self.assertFalse(observed_mail_table({**args, 'data_path': '/tmp/unseen/page-1.json'}, updated))
+        read = AsyncMock(return_value={'ok': True})
+        with patch('personal_harness.tool_runtime.collect_web_pages', read):
+            call = SimpleNamespace(name='read_web_rows', arguments=json.dumps(args))
+            _, result = await run_tool(SimpleNamespace(), call, web_sources=updated)
+        self.assertTrue(result['ok'])
+        self.assertEqual(read.await_args.args[1]['table']['path'], first_path)
+        self.assertEqual(read.await_args.args[1]['cookie_file'], '/app/.session')
+        self.assertEqual(updated[url]['data_path'], second_path)
 
     async def test_read_web_allows_large_page_batches_with_one_origin(self):
         urls = [f'http://mail.local/message/{index}' for index in range(25)]
@@ -753,10 +842,18 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         fetch = MagicMock(return_value={'amount': 6})
         load_batch = MagicMock(return_value={url: {'amount': 4}})
         load_records = MagicMock(return_value={url: {'fields': {'Record ID': 'R-4'}}})
+        load_invoices = MagicMock(return_value=[{'header': {'shdon': '000041'}}])
+        load_purchase_rows = MagicMock(return_value={'purchase.pdf': {'items': [{'quantity': 3}]}})
+        load_stock = MagicMock(return_value=[])
         expiry = MagicMock(return_value='2026-01-31')
         helper = SimpleNamespace(fetch_json=fetch, fetch_json_pages=MagicMock(), fetch_page=MagicMock(),
-                                 submit_form=MagicMock(), load_web_batch=load_batch, load_web_records=load_records,
-                                 calendar_expiry=expiry,
+                                 submit_form=MagicMock(), submit_checked_form=MagicMock(),
+                                 load_web_batch=load_batch, load_web_records=load_records,
+                                 load_invoice_attachments=load_invoices,
+                                 purchase_order_rows=load_purchase_rows,
+                                 stock_movements=load_stock,
+                                 calendar_expiry=expiry, DEFAULT_COOKIE_FILES={}, selected_pdf_rows=MagicMock(),
+                                 signed_totals=MagicMock(),
                                  origin=lambda url: 'example.test')
         with tempfile.TemporaryDirectory() as directory:
             output_root = Path(directory)
@@ -770,18 +867,23 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
             script = (f'result = {{"before": load_json({url!r})["amount"], "after": fetch_json({url!r})["amount"], '
                       f'"batch": load_web_batch({index!r})[{url!r}]["amount"], '
                       f'"record": load_web_records({index!r})[{url!r}]["fields"]["Record ID"], '
-                      '"expiry": calendar_expiry("2025-01-31", 12), "checks": plan["checks"]}')
+                      '"expiry": calendar_expiry("2025-01-31", 12), "checks": plan["checks"], '
+                      '"number": source_data["invoices"][0]["header"]["shdon"], '
+                      '"quantity": source_data["purchase_orders"]["purchase.pdf"]["items"][0]["quantity"]}')
             args = ['build_json', str(output), directory, script, json.dumps(sources),
-                    '["before", "after", "batch", "record", "expiry", "checks"]', str(saved_plan)]
+                    '["before", "after", "batch", "record", "expiry", "checks", "number", "quantity"]',
+                    str(saved_plan), json.dumps({'invoice_batches': [index], 'pdf_index': 'purchase-index'})]
             program = BUILD_JSON.replace("Path('/app/output')", f"Path({directory!r})")
             with patch.dict(sys.modules, {'task_web': helper}), patch.object(sys, 'argv', args), patch.object(sys, 'path', sys.path.copy()):
                 exec(program, {})
             self.assertEqual(json.loads(output.read_bytes()),
                              {'before': 4, 'after': 6, 'batch': 4, 'record': 'R-4', 'expiry': '2026-01-31',
-                              'checks': ['Matched source number.']})
+                              'checks': ['Matched source number.'], 'number': '000041', 'quantity': 3})
         fetch.assert_called_once_with(url, cookie_file='/app/.session', method='GET', body=None, allow_repeat=False)
         load_batch.assert_called_once_with(index)
         load_records.assert_called_once_with(index)
+        load_invoices.assert_called_once_with([index])
+        load_purchase_rows.assert_called_once_with('purchase-index', active_label='Áp dụng')
         expiry.assert_called_once_with('2025-01-31', 12)
 
     async def test_failed_json_builder_reports_the_saved_python_for_repair(self):
@@ -809,8 +911,10 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         url = 'https://example.test/records'
         submit = MagicMock()
         helper = SimpleNamespace(fetch_json=MagicMock(), fetch_json_pages=MagicMock(), fetch_page=MagicMock(),
-                                 submit_form=submit, load_web_batch=MagicMock(), load_web_records=MagicMock(),
-                                 calendar_expiry=MagicMock(), origin=lambda url: 'example.test')
+                                 submit_form=submit, submit_checked_form=MagicMock(),
+                                 load_web_batch=MagicMock(), load_web_records=MagicMock(),
+                                 calendar_expiry=MagicMock(), origin=lambda url: 'example.test', DEFAULT_COOKIE_FILES={},
+                                 selected_pdf_rows=MagicMock(), signed_totals=MagicMock())
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'report.json'
             sources = {url: {'cookie_file': '/app/.session'}}
@@ -828,13 +932,14 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(output.read_text(encoding='utf-8'), content)
         submit.assert_called_once_with(url, {'amount': 4}, form_url=None, cookie_file='/app/.session',
                                        allow_repeat=False, operation_key='record-adjustment')
+        self.assertEqual(helper.DEFAULT_COOKIE_FILES, {'example.test': '/app/.session'})
 
     async def test_web_update_uses_the_saved_report_when_the_model_also_sends_a_report(self):
         path = '/app/output/report.json'
         script = 'print(report["amount"])'
         injected = {'amount': 87654321}
         call = SimpleNamespace(name='update_web_state', arguments=json.dumps({
-            'script': script, 'report': injected, 'timeout_sec': 120,
+            'script': script, 'report': injected, 'timeout_sec': 600,
         }))
         environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
             return_code=0, stdout='4', stderr='',
@@ -948,6 +1053,236 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
                         exec(builder, {})
                     self.assertEqual(json.loads(output.read_bytes()), body)
 
+    def test_report_with_dynamic_entries_and_sibling_lists_requires_nonnull_integer_entries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'report.json'
+            instruction = (f'Ghi `{output}`.\n\n```json\n'
+                           '{"records":{"ID-...":{"decision":"OK" | "REJECTED", "reason":null | "...", '
+                           '"balance":<số đồng nguyên>, "sources":[<mã>, ...]}}, "rejects":["0000..."]}\n```')
+            shape = json_output_requirements(instruction, [str(output)], dynamic_maps=True)[str(output)]
+            self.assertEqual(shape['entry_integers'], ['balance'])
+            self.assertEqual(shape['root_lists'], ['rejects'])
+            self.assertEqual(shape['entry_enums'], {'decision': ['OK', 'REJECTED']})
+            self.assertIn('số nguyên', json_tool_for([str(output)], {str(output): shape})['function']['description'])
+            builder = BUILD_JSON.replace("Path('/app/output')", f'Path({directory!r})')
+            row = {'decision': 'REJECTED', 'reason': 'RULE', 'balance': 0, 'sources': ['ENTRY-1']}
+            good = {'records': {'ID-1': row}, 'rejects': ['00001']}
+            invalid = [
+                {**good, 'records': {'ID-1': {**row, 'balance': value}}} for value in (None, True, '0', 0.0)
+            ]
+            invalid.extend(({**good, 'records': {'ID-1': {**row, 'sources': None}}}, {**good, 'rejects': None}))
+            with patch('builtins.print'):
+                with patch.object(sys, 'argv', ['build', str(output), '', f'result = {good!r}', '{}', json.dumps(shape)]):
+                    exec(builder, {})
+                for candidate in invalid:
+                    args = ['build', str(output), '', f'result = {candidate!r}', '{}', json.dumps(shape)]
+                    with patch.object(sys, 'argv', args), self.assertRaisesRegex(ValueError, 'invalid_entries|invalid_lists'):
+                        exec(builder, {})
+            self.assertEqual(json.loads(output.read_bytes()), good)
+
+    def test_web_update_marks_full_readback_only_when_every_reported_decision_matches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'report.json'
+            entries = {'ID-1': {'status': 'DONE', 'reason_code': None},
+                       'ID-2': {'status': 'REJECTED', 'reason_code': 'RULE'}}
+            output.write_text(json.dumps({'records': entries}), encoding='utf-8')
+            shape = {'container_key': 'records', 'key_prefix': 'ID-', 'entry_fields': ['status', 'reason_code'],
+                     'entry_enums': {'status': ['DONE', 'REJECTED']}}
+            program = UPDATE_WEB_STATE.replace("Path('/app/output')", f'Path({directory!r})')
+            for verified, matches in ((entries, True), ({'ID-1': entries['ID-1']}, False),
+                                      ({**entries, 'ID-2': {**entries['ID-2'], 'reason_code': None}}, False)):
+                args = ['update', str(output), '', f'verified_records = {verified!r}', '{}', json.dumps(shape)]
+                with patch.object(sys, 'argv', args), patch('builtins.print') as printer:
+                    exec(program, {})
+                found = any(call.args[0] == 'HARNESS_VERIFIED_RECORDS=2' for call in printer.call_args_list)
+                self.assertEqual(found, matches)
+
+    def test_explicit_cutoff_checks_reported_ledger_references_before_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'report.json'
+            ledger = Path(directory) / 'ledger.csv'
+            ledger.write_text('entry_id,posting_date\nR-1,2026-03-13\nR-2,2026-03-14\nR-3,2026-03-15\n')
+            instruction = (f'Đối chiếu tại ngày chốt **2026-03-14**. Ghi `{output}`.\n\n```json\n'
+                           '{"records":{"ID-...":{"sources":[<mã dòng sổ đã tính>, ...]}}, "rejects":[]}\n```')
+            shape = json_output_requirements(instruction, [str(output)], dynamic_maps=True)[str(output)]
+            table = {'path': str(ledger), 'rows': [{'values': ['entry_id', 'posting_date']}]}
+            rule = ledger_reference_rule(instruction, shape, table)
+            self.assertEqual(rule['cutoff'], '2026-03-14')
+            self.assertIsNone(ledger_reference_rule(instruction.replace('ngày chốt', 'ngày lập'), shape, table))
+            shape['dated_references'] = rule
+            builder = BUILD_JSON.replace("Path('/app/output')", f'Path({directory!r})')
+            with patch('builtins.print'):
+                for codes, passed in ((['R-1', 'R-2'], True), (['R-2', 'R-3'], False),
+                                      (['UNKNOWN'], False), (['R-2', 'R-2'], False)):
+                    report = {'records': {'ID-1': {'sources': codes}}, 'rejects': []}
+                    args = ['build', str(output), '', f'result = {report!r}', '{}', json.dumps(shape)]
+                    with patch.object(sys, 'argv', args):
+                        if passed:
+                            exec(builder, {})
+                        else:
+                            with self.assertRaisesRegex(ValueError, 'invalid_ledger_references'):
+                                exec(builder, {})
+            self.assertEqual(json.loads(output.read_bytes())['records']['ID-1']['sources'], ['R-1', 'R-2'])
+
+    def test_pending_scope_checks_all_saved_rows_even_when_the_preview_truncates(self):
+        headers = ['Số phiếu', 'Bộ phận', 'Tình trạng']
+        table = {'index': 0, 'headers': headers, 'sample_rows': [['ID-1', 'Phòng A', 'Chờ duyệt']]}
+        rows = [
+            ['ID-1', 'Phòng A', 'Chờ duyệt'],
+            ['ID-2', 'Phòng B', 'Chờ duyệt'],
+            ['ID-3', 'Phòng A', 'Đã duyệt'],
+            ['ID-4', 'Phòng A', 'Chờ duyệt'],
+        ]
+        scope = {'container_key': 'records', 'key_prefix': 'ID-', 'entry_fields': ['result']}
+        instruction = 'Xử lý mọi phiếu đang chờ duyệt của **Phòng A**.'
+        with tempfile.TemporaryDirectory() as directory:
+            saved = Path(directory) / 'page.json'
+            saved.write_text(json.dumps({'tables': [{'headers': headers, 'rows': rows}]}), encoding='utf-8')
+            pages = [{'data_path': str(saved), 'tables': [table]}]
+            rule = pending_report_scope(instruction, scope, pages)
+            self.assertIsNone(pending_report_scope('Xử lý một số phiếu.', scope, pages))
+            requirements = {**scope, 'listing_scope': rule}
+            namespace = {}
+            exec(JSON_OUTPUT_CHECK, namespace)
+            verify = namespace['output_shape']
+            self.assertEqual(verify({'records': {}}, requirements),
+                             {'status': 'missing_observed_records', 'missing': ['ID-1', 'ID-4']})
+            report = {'records': {'ID-1': {'result': 'ok'}, 'ID-4': {'result': 'ok'}}}
+            self.assertEqual(verify(report, requirements)['status'], 'ok')
+
+    def test_reconciliation_prefetch_selects_observed_inventory_invoices_and_only_pending_scope(self):
+        def table(headers, count):
+            return {'index': 0, 'headers': headers, 'row_count': count,
+                    'first_row_links': [{'url': 'https://example.test/detail'}]}
+
+        pages = [
+            {'data_path': '/tmp/vouchers.json', 'tables': [table(['Số phiếu', 'Bộ phận', 'Tình trạng'], 9)]},
+            {'data_path': '/tmp/warehouse.json', 'tables': [table(['Số chứng từ', 'Loại', 'Đơn bán'], 13)]},
+            {'data_path': '/tmp/inbox.json', 'tables': [table(['Người gửi', 'Tiêu đề', 'Tệp kèm'], 8)]},
+            {'data_path': '/tmp/oversized.json', 'tables': [table(['Người gửi', 'Tiêu đề', 'Tệp kèm'], 55)]},
+        ]
+        scope = {'path': '/tmp/vouchers.json', 'table_index': 0, 'scope_column': 'bộ phận',
+                 'scope_value': 'phòng a', 'state_column': 'tình trạng', 'state': 'chờ duyệt'}
+        result = list(reconciliation_listing_reads(pages, scope))
+        self.assertEqual(result, [
+            ({'data_path': '/tmp/vouchers.json', 'table_index': 0},
+             [('bộ phận', 'equals', 'phòng a'), ('tình trạng', 'equals', 'chờ duyệt')]),
+            ({'data_path': '/tmp/warehouse.json', 'table_index': 0}, []),
+            ({'data_path': '/tmp/inbox.json', 'table_index': 0, 'download_attachments': True},
+             [('tệp kèm', 'contains', '.xml')]),
+        ])
+
+    def test_pending_scope_can_read_complete_json_collection(self):
+        instruction = 'Xử lý mọi phiếu đang chờ duyệt của **Phòng A**.'
+        rows = [{'id': 'ID-1', 'purpose': 'Invoice 0001', 'amount': 18, 'department': 'Phòng A', 'status': 'Chờ duyệt'},
+                {'id': 'ID-2', 'purpose': 'Invoice 0002', 'amount': 20, 'department': 'Phòng B', 'status': 'Chờ duyệt'}]
+        payload = {'items': rows, 'total': 2, 'nextOffset': None}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'page.json'
+            path.write_text(json.dumps(payload), encoding='utf-8')
+            page = {'url': 'https://example.test/api', 'json_path': str(path), 'sample': json.dumps(payload)}
+            rule = pending_report_scope(instruction, {'key_prefix': 'ID-'}, [page])
+            namespace = {}
+            exec(JSON_OUTPUT_CHECK, namespace)
+            read = namespace['observed_record_rows']
+            self.assertEqual(read(rule, named=True), {'ID-1': {'nội dung': 'Invoice 0001', 'số tiền': '18'}})
+            path.write_text(json.dumps({**payload, 'nextOffset': 2}), encoding='utf-8')
+            self.assertEqual(read(rule, named=True), {})
+
+    def test_json_reconciliation_discovers_prefixes_only_from_visible_client_routes(self):
+        origin = 'https://example.test/start'
+        routes = {
+            '/gateway/payment-vouchers', '/gateway/stock-documents', '/gateway/mails',
+            '/gateway/stock-documents/${encodeURIComponent(row.id)}', '/gateway/mails/${id}',
+            '/download/files/${encodeURIComponent(mail.attachment)}',
+            '/download/files/${encodeURIComponent(record.attachment)}', 'https://other.test/gateway/mails',
+        }
+        self.assertEqual(reconciliation_api_reads(origin, routes), [
+            ('vouchers', 'https://example.test/gateway/payment-vouchers', None, None),
+            ('stock', 'https://example.test/gateway/stock-documents', 'https://example.test/gateway/stock-documents/{id}', None),
+            ('attachments', 'https://example.test/gateway/mails', 'https://example.test/gateway/mails/{id}',
+             'https://example.test/download/files/{filename}'),
+        ])
+        self.assertEqual(reconciliation_api_reads(origin, routes - {'/gateway/mails/${id}'}), [])
+
+    def test_ledger_totals_require_every_matching_posted_row_even_when_the_net_is_zero(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            ledger = folder / 'ledger.csv'
+            ledger.write_text(
+                'entry_id,mst_ban,ky_hieu,so_hoa_don,posting_date,trang_thai,loai,so_tien\n'
+                'L-1,0100000001,SY,0005,2026-03-14,DA_GHI_SO,CHI,20\n'
+                'L-2,0100000001,SY,0005,2026-03-14,DA_GHI_SO,DAO,20\n'
+                'L-3,0100000002,SY,0005,2026-03-14,DA_GHI_SO,CHI,25\n'
+                'L-4,0100000001,SY,0005,2026-03-15,DA_GHI_SO,CHI,30\n'
+                'L-5,0100000001,SY,0005,2026-03-14,NHAP,CHI,40\n'
+                'L-6,0100000001,XX,0005,2026-03-14,DA_GHI_SO,CHI,50\n', encoding='utf-8',
+            )
+            listing = folder / 'listing.json'
+            listing.write_text(json.dumps({'tables': [{'headers': ['Mã', 'Bộ phận', 'Tình trạng', 'Nội dung'],
+                'rows': [['ID-1', 'Phòng A', 'Chờ duyệt', 'Đơn ORD-1 theo hóa đơn 0005']]}]}), encoding='utf-8')
+            index = folder / 'pages-index.json'
+            invoice = {'header': {'sopo': 'ORD-1', 'shdon': '0005', 'khhdon': 'SY'},
+                       'seller': {'mst': '0100000001'}, 'payment': {'tgtttbso': '100'}}
+            index.write_text(json.dumps([{'url': 'https://example.test/mail', 'attachments': [
+                {'url': 'https://example.test/invoice.xml', 'invoice': invoice},
+            ]}]), encoding='utf-8')
+            requirements = {
+                'container_key': 'records', 'key_prefix': 'ID-', 'entry_fields': ['remaining', 'ledger'],
+                'entry_integers': ['remaining'], 'entry_lists': ['ledger'], 'invoice_indexes': [str(index)],
+                'listing_scope': {'path': str(listing), 'table_index': 0, 'key_prefix': 'ID-',
+                                  'scope_column': 'bộ phận', 'scope_value': 'phòng a',
+                                  'state_column': 'tình trạng', 'state': 'chờ duyệt'},
+                'dated_references': {'path': str(ledger), 'delimiter': ',', 'field': 'ledger',
+                                     'reference_column': 'entry_id', 'date_column': 'posting_date',
+                                     'cutoff': '2026-03-14', 'electronic_invoice_keys': True},
+            }
+            scope = {}
+            exec(JSON_OUTPUT_CHECK, scope)
+            for amount, refs, message in ((100, ['L-2', 'L-1'], 'ok'), (100, [], 'invalid_ledger_totals'),
+                                          (75, ['L-1', 'L-2'], 'invalid_ledger_totals'),
+                                          (75, ['L-3'], 'invalid_ledger_totals'),
+                                          (70, ['L-4'], 'invalid_ledger_references')):
+                candidate = {'records': {'ID-1': {'remaining': amount, 'ledger': refs}}}
+                self.assertEqual(scope['output_shape'](candidate, requirements)['status'], message)
+
+    def test_reconciliation_facts_match_item_codes_and_apply_supplied_rule_priority(self):
+        invoice = {
+            'header': {'sopo': 'ORD-1', 'shdon': '00005', 'khhdon': 'SY'},
+            'seller': {'mst': '0100000011'}, 'payment': {'tgtttbso': '7500'},
+            'lines': [{'mhhdvu': 'W-1', 'sluong': '3', 'dgia': '2500'}],
+        }
+        source_data = {
+            'invoices': [invoice], 'settlements': {'PAY-1': {'remaining': 0, 'references': ['L-1']}},
+            'purchase_orders': {'ORD-1.pdf': {'sellers': [{'tax_id': '0100000022'}], 'unparsed_rows': [],
+                'items': [{'codes': ['VV-1', 'W-1'], 'quantity': 3, 'unit_price': 2500, 'line_total': 7500}]}},
+            'stock_totals': {('ORD-1', 'W-1'): {'total': 2}},
+        }
+        requirements = {
+            'listing_scope': {}, 'container_key': 'payments',
+            'entry_fields': ['status', 'reason_code', 'amount', 'refs'], 'entry_integers': ['amount'],
+            'dated_references': {'field': 'refs'}, 'root_lists': ['rejected'],
+        }
+        namespace = {}
+        exec(JSON_OUTPUT_CHECK + RECONCILIATION_FACTS, namespace)
+        namespace['observed_record_rows'] = lambda scope, named: {
+            'PAY-1': {'nội dung': 'ORD-1, hóa đơn 00005', 'số tiền': '7.500 đ'},
+        }
+        facts = namespace['reconciliation_facts'](source_data, requirements)
+        self.assertTrue(facts['PAY-1']['quantity_mismatch'])
+        rules = [
+            {'condition': 'seller_mismatch', 'code': 'SELLER'},
+            {'condition': 'zero_remaining', 'code': 'PAID'},
+            {'condition': 'quantity_mismatch', 'code': 'STOCK'},
+            {'condition': 'amount_mismatch', 'code': 'PRICE'},
+        ]
+        report = namespace['apply_reconciliation_rules'](facts, rules, requirements)
+        self.assertEqual(report, {'payments': {'PAY-1': {
+            'status': 'Từ chối', 'reason_code': 'SELLER', 'amount': 0, 'refs': ['L-1'],
+        }}, 'rejected': ['00005']})
+        self.assertEqual(namespace['apply_reconciliation_rules'](facts, list(reversed(rules)), requirements)
+                         ['payments']['PAY-1']['reason_code'], 'PRICE')
+
     def test_web_prefetch_only_uses_same_origin_navigation_requested_in_the_task(self):
         base = 'http://example.local:8080'
         pages = [{'url': base + '/', 'links': [
@@ -961,6 +1296,15 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(named_web_links('Kiểm hộp thư và đơn hàng. Đọc trước khi đăng xuất.', pages),
                          [base + '/sales', base + '/mail'])
         self.assertEqual(named_web_links('Kiểm đơn hàng. Không truy cập hộp thư.', pages), [base + '/sales'])
+
+    def test_web_prefetch_matches_inventory_document_and_mail_navigation_labels(self):
+        base = 'http://example.local:8080'
+        pages = [{'url': base + '/', 'links': [
+            {'url': base + '/mail', 'text': 'Thư'},
+            {'url': base + '/movement', 'text': 'Chứng từ kho'},
+        ]}]
+        self.assertEqual(named_web_links('Kiểm phiếu kho và hộp thư.', pages), [base + '/mail', base + '/movement'])
+        self.assertEqual(named_web_links('Kiểm phiếu kho và không mở hộp thư.', pages), [base + '/movement'])
 
     def test_context_preserves_call_ids_and_recent_messages(self):
         messages = [{"role": "system", "content": "instructions"}]
@@ -1233,6 +1577,44 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(step['arguments']['cookie_file'] == '/app/.session' for step in initial_reads))
         self.assertIn('/tmp/web/page-1.json', requests.await_args_list[0].kwargs['messages'][1]['content'])
 
+    async def test_scoped_approval_uses_one_plan_and_records_the_saved_state(self):
+        entry = 'http://app.local:8080/reviews'
+        report = '/app/output/report.json'
+        policy = '/app/files/policy.pdf'
+        request = f'''Hãy xử lý **tất cả yêu cầu đang chờ duyệt của Phòng Vận hành** trên ứng dụng {entry}.
+Dùng cookie từ `/app/.session`. Đối chiếu PDF đính kèm và hồ sơ nhân sự theo `{policy}`.
+Duyệt với số tiền theo quy chế và từ chối với mã lý do tương ứng. Không thực hiện thao tác nào khác.
+Ghi `{report}` theo mẫu sau.
+
+```json
+{{"total": <tổng số tiền đã duyệt>, "rejected": {{"<mã>": "<mã lý do>"}}}}
+```
+'''
+        source = {'ok': True, 'path': policy, 'lines': ['Nộp chậm nhất 2 ngày sau ngày kết thúc.']}
+        index = {'ok': True, 'helper_dir': '/tmp/web', 'pages': [{'url': entry, 'data_path': '/tmp/web/page-1.json'}]}
+        batch = {'ok': True, 'review_path': '/tmp/approval/review.json', 'records': [
+            {'id': 'R-7', 'service': {'Đến': '2026-04-03', 'Ngày nộp': '2026-04-04'}, 'pdf': {'text': 'Khoản 350'}},
+        ]}
+        saved = {'ok': True, 'verified': {'R-7': 350}, 'report': {'total': 350, 'rejected': {}}, 'output': report}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result), stderr='')
+            for result in (source, index, batch, saved, [{'path': report, 'status': 'ok'}])
+        ]))
+        args = {'entries': [{'id': 'R-7', 'components': [350]}]}
+        function = {'name': 'apply_approval_batch', 'arguments': json.dumps(args)}
+        call = MagicMock(id='review-batch', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
+        requests, trace = await self.run_agent([self.response(tool_calls=[call])], environment, turns=8, instruction=request)
+        self.assertEqual(requests.await_count, 1)
+        options = requests.await_args.kwargs
+        self.assertEqual(options['tool_choice']['function']['name'], 'apply_approval_batch')
+        self.assertEqual([tool['function']['name'] for tool in options['tools']], ['apply_approval_batch'])
+        self.assertIn('2026-04-05', options['messages'][1]['content'])
+        apply_args = json.loads(shlex.split(environment.exec.await_args_list[3].args[0])[-1])
+        self.assertEqual(apply_args, {**args, 'review_path': batch['review_path'], 'cookie': '/app/.session', 'checks': {}})
+        self.assertEqual(trace['extra']['run_metadata']['verified_approval_records'], saved['verified'])
+        self.assertEqual(trace['extra']['run_metadata']['output_checks'], [{'path': report, 'status': 'ok'}])
+
     async def test_web_row_reads_default_to_downloading_only_when_the_task_requests_attachments(self):
         url, page, report = 'http://app.local:8080/', '/tmp/page.json', '/app/output/result.json'
         response = {'ok': True, 'helper_dir': '/tmp/web', 'pages': [{'url': url, 'data_path': page, 'tables': [
@@ -1467,6 +1849,95 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(requests.await_args_list[3].kwargs['tool_choice'], update['tool_choice'])
         state_step = next(s for s in trace['steps'] if s.get('extra', {}).get('app_state_pending'))
         self.assertTrue(state_step['extra']['execution_without_reasoning'])
+
+    async def test_web_xml_reconciliation_moves_to_report_when_source_batches_are_ready(self):
+        url = 'http://app.local:8080/'
+        output = '/app/output/report.json'
+        stock_path = '/tmp/stock/pages-index.json'
+        mail_path = '/tmp/messages/pages-index.json'
+        pdf_index = '/tmp/pdf-index-orders.json'
+        stock = {'ok': True, 'helper_dir': '/tmp/stock', 'batch_index': {
+            'path': stock_path, 'count': 2, 'definition_labels': ['Order'],
+        }, 'pages': [{'url': url, 'data_path': '/tmp/stock/page-1.json', 'definitions': [['Order', 'A']],
+                      'tables': [{'index': 0, 'headers': ['Units'], 'row_count': 1}]}]}
+        indexed = {'ok': True, 'path': '/app/files/orders', 'index_path': pdf_index,
+                   'documents': [{'file': 'order-a.pdf', 'unread': []}]}
+        mail = {'ok': True, 'helper_dir': '/tmp/messages', 'batch_index': {'path': mail_path, 'count': 2},
+                'pages': [{'url': url + 'message/1', 'data_path': '/tmp/messages/page-1.json',
+                           'attachments': [{'file_path': '/tmp/messages/invoice.xml'}]}]}
+        replies = [stock, indexed, mail, [{'path': output, 'status': 'ok'}]]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(value), stderr='') for value in replies
+        ]))
+        tool = {'name': 'read_web', 'arguments': json.dumps({'urls': [url + 'message/1']})}
+        call = MagicMock(id='read-mail', type='function', function=SimpleNamespace(**tool))
+        call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': tool}
+        instruction = (f'Cập nhật hồ sơ tại {url} dùng cookie `/app/.session`. Đọc `/app/files/orders/order-*.pdf`. '
+                       f'Hóa đơn XML đính kèm thư, mở từ thư. Ghi `{output}`.')
+        requests, trace = await self.run_agent([self.response(tool_calls=[call]), self.response(), self.response()],
+                                               environment, turns=8, instruction=instruction)
+        request = requests.await_args_list[1].kwargs
+        self.assertEqual(request['tool_choice'], {'type': 'function', 'function': {'name': 'build_json'}})
+        for path in (pdf_index, stock_path, mail_path):
+            self.assertIn(path, request['messages'][0]['content'])
+        self.assertTrue(trace['extra']['run_metadata']['web_record_build_requested'])
+
+    async def test_web_xml_reconciliation_repairs_invalid_report_before_requesting_application_write(self):
+        url = 'http://app.local/'
+        output = '/app/output/report.json'
+        page = {'ok': True, 'helper_dir': '/tmp/web', 'pages': [{'url': url, 'data_path': '/tmp/web/page-1.json'}]}
+        invalid = [{'path': output, 'status': 'invalid_entries', 'invalid_keys': ['R-1']}]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(value), stderr='') for value in (page, invalid)
+        ]))
+        instruction = (f'Cập nhật hồ sơ tại {url} dùng cookie `/app/.session`. '
+                       f'Hóa đơn XML đính kèm thư, mở từ thư. Ghi `{output}`.')
+        requests, trace = await self.run_agent([self.response(), self.response()], environment, turns=2,
+                                               instruction=instruction)
+        request = requests.await_args_list[0].kwargs
+        self.assertEqual(request['tool_choice'], {'type': 'function', 'function': {'name': 'build_json'}})
+        self.assertIn('R-1', request['messages'][0]['content'])
+        step = next(step for step in trace['steps'] if step.get('source') == 'agent')
+        self.assertTrue(step['extra']['execution_without_reasoning'])
+
+    async def test_web_xml_reconciliation_blocks_a_post_until_the_saved_ledger_report_passes(self):
+        url, output = 'http://app.local/', '/app/output/report.json'
+        ledger_path = '/app/files/ledger.csv'
+        page = {'ok': True, 'helper_dir': '/tmp/web',
+                'pages': [{'url': url, 'data_path': '/tmp/web/page-1.json'}]}
+        ledger = {'ok': True, 'path': ledger_path, 'rows': [{'values': ['entry_id', 'posting_date']}]}
+        rejected = [{'path': output, 'status': 'invalid_ledger_references', 'invalid_keys': ['ID-1']}]
+        checked = [{'path': output, 'status': 'ok'}]
+        replies = [page, ledger, rejected, rejected, 'wrote report', checked, 'post completed', checked]
+
+        def call(call_id, name, args):
+            fn = {'name': name, 'arguments': json.dumps(args)}
+            tool = MagicMock(id=call_id, type='function', function=SimpleNamespace(**fn))
+            tool.model_dump.return_value = {'id': call_id, 'type': 'function', 'function': fn}
+            return tool
+
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(value), stderr='') for value in replies
+        ]))
+        post = {'command': f'curl -d "value=1" {url}'}
+        instruction = (
+            f'Cập nhật hồ sơ tại {url} dùng cookie `/app/.session`. Hóa đơn XML đính kèm thư, mở từ thư. '
+            f'Đối chiếu tại ngày chốt **2026-03-14**. Đọc `{ledger_path}`. Ghi `{output}`.\n\n'
+            '```json\n{"records":{"ID-...":{"sources":[<mã dòng sổ đã tính>, ...]}}, "rejects":[]}\n```'
+        )
+        _, trace = await self.run_agent(
+            [self.response(tool_calls=[call('early-post', 'run_shell', post)]),
+             self.response(tool_calls=[call('report', 'build_json', {
+                 'script': 'result = {"records": {"ID-1": {"sources": ["R-1"]}}, "rejects": []}',
+             })]),
+             self.response(tool_calls=[call('checked-post', 'run_shell', post)]), self.response()],
+            environment, turns=4, instruction=instruction,
+        )
+        results = {item['source_call_id']: json.loads(item['content'])
+                   for step in trace['steps'] for item in step.get('observation', {}).get('results', [])}
+        self.assertEqual(results['early-post']['error'], 'web_report_required')
+        self.assertTrue(results['checked-post']['ok'])
+        self.assertEqual(sum('curl -d' in call.args[0] for call in environment.exec.await_args_list), 1)
 
     async def test_scoped_web_workflow_sends_only_after_the_plan_has_been_returned(self):
         url, report_path = 'http://app.local:8080/', '/app/output/report.json'
@@ -2313,6 +2784,31 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('panels', parts[-2]['text'])
         self.assertEqual(parts[-1]['image_url']['url'], 'data:image/png;base64,test-image')
         self.assertNotIn('test-image', json.dumps(trace))
+
+    async def test_prefetched_pdf_keeps_panel_metadata_and_sends_the_image_separately(self):
+        url, output = 'http://app.local/', '/app/output/report.json'
+        folder, index = '/app/files/orders', '/tmp/pdf-index-example.json'
+        panels = [{'label': 1, 'file': 'order-first.pdf', 'page': 1}]
+        replies = [
+            {'ok': True, 'pages': [{'url': url, 'data_path': '/tmp/page.json'}], 'helper_dir': '/tmp'},
+            {'ok': True, 'path': folder, 'index_path': index, 'checkpoints': [
+                {'panels': panels, 'media_type': 'image/png', 'image_base64': 'panel-data'}]},
+            [{'path': output, 'status': 'ok'}],
+        ]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(reply)) for reply in replies
+        ]))
+        requests, trace = await self.run_agent([self.response()], environment, turns=1,
+                                               instruction=f'Đọc {url} với cookie `/app/.session`. '
+                                               f'Kiểm `{folder}/order-*.pdf`. Ghi `{output}`.')
+        messages = requests.await_args.kwargs['messages']
+        images = [part['image_url']['url'] for message in messages if isinstance(message['content'], list)
+                  for part in message['content'] if part['type'] == 'image_url']
+        self.assertEqual(images, ['data:image/png;base64,panel-data'])
+        self.assertIn(index, messages[1]['content'])
+        self.assertIn('order-first.pdf', messages[1]['content'])
+        self.assertNotIn('panel-data', messages[1]['content'])
+        self.assertNotIn('panel-data', json.dumps(trace))
 
     async def test_web_write_review_uses_an_executable_state_check_even_when_report_exists(self):
         url = 'http://shop.local:8080/'

@@ -31,7 +31,7 @@ def version_tool(folder, keys, group_field=None):
         "root": "Thư mục nguồn tuyệt đối chứa các bản, không chứa quy định.",
         "group_regex": "Regex Python lấy mã nhóm trong văn bản, ví dụ ABC-\\d+, không dùng tên tệp.",
         "date_label": "Nhãn đứng ngay trước ngày cần so sánh, không gồm giá trị ngày.",
-        "template": "Đường dẫn tương đối, dùng {group}, {category}, {ext} (đã có chấm), {name} (tên gốc).",
+        "template": f"Đường dẫn tương đối dưới {folder}, dùng {{group}}, {{category}}, {{ext}} (đã có chấm), {{name}} (tên gốc).",
         "duplicates_key": "Khóa báo cáo liệt kê nhóm đường dẫn tương đối giống byte, chuỗi rỗng nếu không cần.",
     }
     props = {name: {"type": "string", "description": desc} for name, desc in fields.items()}
@@ -82,10 +82,15 @@ def similarity(label, text):
                 for i in range(len(words))), default=0)
 
 
-def select_versions(plan, source_data):
+def select_versions(plan, source_data, folder):
     root = Path(plan['root'])
+    output_template = Path(plan['template'])
+    if '..' in output_template.parts or (output_template.is_absolute() and folder not in output_template.parents):
+        raise ValueError(f'Mẫu đích phải nằm trong {folder}.')
+    if output_template.is_absolute():
+        output_template = output_template.relative_to(folder)
     # Path.suffix already includes the separator. Leave literal dots elsewhere intact.
-    template = plan['template'].replace('.{ext}', '{ext}')
+    template = str(output_template).replace('.{ext}', '{ext}')
     pattern = re.compile(plan['group_regex'], re.I)
     groups, hashes, skipped = {}, {}, []
     omit = {str(Path(name)) for name in plan['omit']}

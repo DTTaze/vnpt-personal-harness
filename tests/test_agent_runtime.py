@@ -185,12 +185,13 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         )))
         for arguments in ({"display": ":99", "option": "RETURN"}, {"display": ":99", "whole_label": True},
                           {"display": ":99", "clicks": [[10, 20], [10, 40]], "capture_each_click": True},
-                          {"display": ":99", "option": "RETURN", "option_region": [50, 75, 100, 125],
-                           "commit_click": [80, 201]}):
+                          {"display": ":99", "option": "RETURN", "commit_click": [80, 201]},
+                          {"display": ":99", "option_region": [50, 75, 100, 125], "commit_click": [80, 201]}):
             result = json.loads(await run_file_tool(environment, "view_screen", arguments))
             self.assertEqual(result["error"], "invalid_arguments")
         environment.exec.assert_not_awaited()
-        arguments = {"display": ":99", "option": "RETURN", "option_region": [50, 75, 100, 125]}
+        arguments = {"display": ":99", "option": "RETURN", "option_region": [50, 75, 100, 125],
+                     "commit_click": [80, 201]}
         self.assertEqual(await run_file_tool(environment, "view_screen", arguments), '{"ok":true}')
         self.assertEqual(json.loads(shlex.split(environment.exec.await_args.args[0])[-1]), arguments)
 
@@ -2668,7 +2669,8 @@ Ghi báo cáo `{report}`:
             frame(first, 'image-a'), recorded, frame(second, 'image-b'), recorded, check,
         ]))
         requests, trace = await self.run_agent(
-            [*(self.response(tool_calls=[read]) for read in reads), self.response()], environment, turns=8,
+            [*(self.response(tool_calls=[read]) for read in reads), *(self.response() for _ in range(5))],
+            environment, turns=8,
             instruction=f'Đọc biểu mẫu viết tay trong `{first}` và `{second}`. Ghi `{output}`.',
         )
 

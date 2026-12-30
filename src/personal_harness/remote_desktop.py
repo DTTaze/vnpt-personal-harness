@@ -1,9 +1,11 @@
 """Bind a remote desktop tool to the endpoints declared in the instruction."""
 
+import base64
 import json
 import re
 import shlex
 import unicodedata
+import zlib
 from urllib.parse import parse_qsl, urlsplit
 
 from .container_reader import READER_PROGRAM, exec_in_container
@@ -24,6 +26,8 @@ SUBMIT_CONTROL = re.compile(
 )
 MAX_ACTIONS = 12
 MAX_CHECKPOINTS = 3
+MAX_SCROLL_STEPS = 10
+POSITIONED_LABEL_ACTIONS = {'click_label', 'click_link', 'click_control', 'open_detail'}
 PIXEL = {"type": "integer", "minimum": 0, "maximum": 20_000}
 KEYS = {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 24},
         "minItems": 1, "maxItems": 4}
@@ -34,14 +38,15 @@ ACTION_FIELDS = {
     "type": ("text",), "scroll": ("x", "y", "dy"), "wait": (), "back": (), "click_label": ("text",),
     "capture": (), "switch_tab": ("index",), "find_text": ("text",), "fill": ("x", "y", "values"),
     "click_link": ("text",), "click_control": ("text",), "fill_label": ("text", "values"), "restore_browser": (),
-    "return_to_start": (), "choose_option": ("x", "y", "text"),
+    "return_to_start": (), "choose_option": ("x", "y"),
     "open_detail": ("text",),
     "visit_links": ("values", "text"),
 }
 ACTION_PROPERTIES = {
     "type": {"type": "string", "enum": list(ACTION_FIELDS)},
     "x": PIXEL, "y": PIXEL, "keys": KEYS,
-    "dy": {"type": "integer", "minimum": -10, "maximum": 10},
+    "center": {"type": "array", "items": PIXEL, "minItems": 2, "maxItems": 2},
+    "dy": {"type": "integer", "minimum": -MAX_SCROLL_STEPS, "maximum": MAX_SCROLL_STEPS},
     "text": {"type": "string", "minLength": 1, "maxLength": 600},
     "ms": WAIT_MS,
     "region": REGION,
@@ -49,6 +54,7 @@ ACTION_PROPERTIES = {
     "index": TAB_INDEX,
     "scroll_detail": {"type": "boolean"},
     "verify_records": {"type": "boolean"},
+    "capture": {"type": "boolean"},
     "values": {"type": "array", "minItems": 1, "maxItems": 4,
                "items": {"type": "string", "maxLength": 600}},
 }
@@ -64,20 +70,24 @@ REMOTE_SCREEN_TOOL = {
                 "actions": {"type": "array", "minItems": 1, "maxItems": MAX_ACTIONS, "items": {
                     "type": "object", "properties": ACTION_PROPERTIES, "required": ["type"],
                     "additionalProperties": False,
-                    "description": "click/double_click cần cả x và y theo pixel gốc. key cần keys, ví dụ "
+                    "description": "click/double_click cần cả x và y hoặc center theo pixel gốc. key cần keys, ví dụ "
                                    "[\"alt\",\"left\"], [\"ctrl\",\"-\"], [\"enter\"]. type cần text UTF-8. "
-                                   "scroll cần x, y và dy khác 0. dy dương cuộn xuống, dy âm cuộn lên. "
-                                   "wait nhận ms, mặc định 450. back quay lại cùng tab. "
+                                   "scroll dùng dy là số nấc, từ -10 đến 10 và khác 0. dy dương cuộn xuống, "
+                                   "dy âm cuộn lên. Dùng x, y hoặc center đã thấy, hoặc bỏ tọa độ để cuộn giữa màn hình. "
+                                   "wait nhận ms từ 0 đến 2000, mặc định 450. back quay lại cùng tab. "
                                    "restore_browser đưa trình duyệt về trước khi cửa sổ bị thu nhỏ. "
-                                   "return_to_start mở lại địa chỉ ban đầu đã đọc từ thanh trình duyệt nếu trang làm việc bị đóng. "
+                                   "return_to_start mở lại địa chỉ làm việc đã đọc từ thanh trình duyệt, nhận ms tùy chọn. "
                                    "switch_tab nhận index của tab đã thấy, tính từ 1. click_label nhận text đang thấy "
                                    "và region tùy chọn để chọn đúng vùng. click_link chỉ chọn liên kết gạch chân. "
-                                   "click_control bấm một nút có nhãn text đã thấy. fill_label điền ô bên phải nhãn "
+                                   "click_control bấm một nút có nhãn text đã thấy. click_label, click_link và click_control "
+                                   "nhận x và y hoặc center để phân biệt các vị trí có cùng nhãn. fill_label điền ô bên phải nhãn "
                                    "text trên cùng hàng, rồi theo Tab cho các values còn lại. Cả hai nhận region tùy chọn. "
                                    "find_text tìm chữ trên trang bằng Chromium. "
                                    "fill dùng x, y của ô đầu đã thấy và values theo thứ tự Tab, thay nội dung mà chưa gửi. "
                                    "Giá trị rỗng sẽ xóa nội dung của ô tương ứng. "
-                                   "choose_option mở ô chọn đang đóng tại x, y rồi tìm nhãn text gần ô. Có thể thêm region của menu. "
+                                   "choose_option mở ô chọn đang đóng tại x, y. Có text thì tìm nhãn trên menu, "
+                                   "bỏ text thì chụp cận menu để đọc. Có thể thêm region của menu. "
+                                   "Sau khi sửa các ô, kiểm lại ảnh và dùng click_control với nhãn nút Lưu vừa hiện. "
                                    "open_detail bấm liên kết có mã text ở tâm x,y đã thấy hoặc tìm liên kết theo mã, "
                                    "xác nhận mã ở tiêu đề chi tiết, "
                                    "chụp đầu trang, cuộn End và để nguyên trang ở cuối. region tùy chọn chỉ vùng tiêu đề. "
@@ -86,7 +96,7 @@ REMOTE_SCREEN_TOOL = {
                                    "index là tab gốc nếu đã biết chi tiết sẽ mở tab mới. Dùng region để giới hạn nơi tìm liên kết. "
                                    "scroll_detail=true với đúng một liên kết để chụp cả đầu và cuối trang trước khi quay lại. "
                                    "Mỗi lô tối đa 16 thao tác thực sau khi mở rộng fill và find_text. "
-                                   "capture để chụp trước thao tác tiếp theo, "
+                                   "capture để chụp trước thao tác tiếp theo, có thể đặt capture=true ngay trên thao tác. "
                                    "tối đa ba lần giữa lô. Công cụ luôn chụp sau lô.",
                 }},
                 "region": REGION,
@@ -141,9 +151,17 @@ def declared_desktop(instruction):
 def normalize_action(action):
     if not isinstance(action, dict):
         return action
+    if action.keys() == {'keys'}:
+        action = {**action, 'type': 'key'}
     point = action.get('x')
     if action.get('type') in ('click', 'double_click') and 'y' not in action and isinstance(point, list) and len(point) == 2:
         action = {**action, 'x': point[0], 'y': point[1]}
+    if (action.get('type') in POSITIONED_LABEL_ACTIONS | {'click', 'double_click', 'scroll', 'choose_option', 'fill'}
+            and not {'x', 'y'} & action.keys()):
+        center = action.get('center')
+        if isinstance(center, list) and len(center) == 2:
+            action = {**action, 'x': center[0], 'y': center[1]}
+            action.pop('center')
     if action.get('type') == 'key' and isinstance(action.get('keys'), str):
         try:
             keys = json.loads(action['keys'])
@@ -159,14 +177,30 @@ def normalize_action(action):
     if action.get('type') == 'fill' and 'values' not in action and isinstance(action.get('text'), str):
         action = {**action, 'values': [action['text']]}
         action.pop('text')
+    if (action.get('type') == 'visit_links' and 'labels' in action
+            and action.get('values', action['labels']) == action['labels']):
+        action = {**action, 'values': action['labels']}
+        action.pop('labels')
+    if (action.get('type') == 'fill_label' and 'values' not in action
+            and isinstance(action.get('label'), str) and len(action.keys() & {'text', 'value'}) == 1):
+        value = action.get('value', action.get('text'))
+        if isinstance(value, str):
+            action = {**action, 'text': action['label'], 'values': [value]}
+            action.pop('label')
+            action.pop('value', None)
     if action.get('type') in ('click_label', 'click_link', 'click_control', 'fill_label') and 'text' not in action:
         if isinstance(action.get('label'), str):
             action = {**action, 'text': action['label']}
             action.pop('label')
         elif action.keys() == {'type', 'x', 'y'} and action['type'] == 'click_link':
             action = {**action, 'type': 'click'}
-    return {key: int(value) if key in ('x', 'y', 'dy', 'ms', 'index') and isinstance(value, str)
-            and re.fullmatch(r'-?[0-9]{1,6}', value) else value for key, value in action.items()}
+    normalized = {key: int(value) if key in ('x', 'y', 'dy', 'ms', 'index') and isinstance(value, str)
+                  and re.fullmatch(r'-?[0-9]{1,6}', value) else value for key, value in action.items()}
+    if normalized.get('type') == 'scroll' and type(normalized.get('dy')) is int:
+        normalized['dy'] = max(-MAX_SCROLL_STEPS, min(MAX_SCROLL_STEPS, normalized['dy']))
+    if normalized.get('type') == 'wait' and type(normalized.get('ms')) is int:
+        normalized['ms'] = min(WAIT_MS['maximum'], normalized['ms'])
+    return normalized
 
 
 def remote_action_list(value):
@@ -175,7 +209,19 @@ def remote_action_list(value):
             value = json.loads(value)
         except ValueError:
             return None
-    return [normalize_action(action) for action in value] if isinstance(value, list) else None
+    if not isinstance(value, list):
+        return None
+    actions = []
+    for index, action in enumerate(value):
+        inline_capture = isinstance(action, dict) and type(action.get('capture')) is bool
+        if not inline_capture:
+            actions.append(normalize_action(action))
+            continue
+        capture = action['capture']
+        actions.append(normalize_action({key: item for key, item in action.items() if key != 'capture'}))
+        if capture and index + 1 < len(value) and value[index + 1] != {'type': 'capture'}:
+            actions.append({'type': 'capture'})
+    return actions
 
 
 def desktop_action_arguments(name, arguments):
@@ -196,8 +242,8 @@ def desktop_action_arguments(name, arguments):
             return None
         value = {fields[key]: item for key, item in value.items()}
         name = 'visit_links'
-    action = normalize_action({'type': name, **value})
-    return {'actions': [action]} if valid_action(action) else None
+    actions = remote_action_list([{'type': name, **value}])
+    return {'actions': actions} if all(valid_action(action) for action in actions) else None
 
 
 def visible_start_url(value):
@@ -227,14 +273,15 @@ def valid_action(action):
     if fields is None:
         return False
     required = {'type', *fields}
-    allowed = required | {'wait': {'ms'}, 'capture': {'region'}, 'click_label': {'region'}, 'click_link': {'region'},
-                          'click_control': {'region'}, 'fill_label': {'region'}, 'choose_option': {'region'},
-                          'open_detail': {'region', 'x', 'y'},
+    allowed = required | {'wait': {'ms'}, 'return_to_start': {'ms'}, 'capture': {'region'},
+                          'fill_label': {'region'}, 'choose_option': {'region', 'text'},
                           'visit_links': {'region', 'index', 'scroll_detail', 'verify_records', 'return_region'}}.get(kind, set())
+    if kind in POSITIONED_LABEL_ACTIONS:
+        allowed |= {'region', 'x', 'y'}
     return (required <= action.keys() <= allowed
             and all(valid_field(action[field], ACTION_PROPERTIES[field]) for field in action.keys() - {'type'})
             and action.get('dy', 1) != 0 and ('region' not in action or min(action['region'][2:]) > 0)
-            and (kind != 'open_detail' or ('x' in action) == ('y' in action))
+            and (kind not in POSITIONED_LABEL_ACTIONS or ('x' in action) == ('y' in action))
             and (kind != 'visit_links' or all(value.strip() for value in action['values'])
                  and len(action['values']) <= (1 if action.get('scroll_detail') else MAX_CHECKPOINTS)))
 
@@ -242,8 +289,11 @@ def valid_action(action):
 def physical_actions(action, *, start_url=None):
     kind = action['type']
     if kind == 'return_to_start' and start_url:
-        return [{'type': 'focus_address'}, {'type': 'key', 'keys': ['ctrl', 'l']}, {'type': 'type', 'text': start_url},
-                {'type': 'key', 'keys': ['enter']}]
+        actions = [{'type': 'focus_address'}, {'type': 'key', 'keys': ['ctrl', 'l']},
+                   {'type': 'type', 'text': start_url}, {'type': 'key', 'keys': ['enter']}]
+        if action.get('ms'):
+            actions.append({'type': 'wait', 'ms': action['ms']})
+        return actions
     if kind == 'find_text':
         return [{'type': 'key', 'keys': ['ctrl', 'f']}, {'type': 'key', 'keys': ['ctrl', 'a']},
                 {'type': 'type', 'text': action['text']}, {'type': 'wait', 'ms': 250},
@@ -252,8 +302,10 @@ def physical_actions(action, *, start_url=None):
         x, y = action['x'], action['y']
         left, top = max(0, x - 260), max(0, y - 100)
         region = action.get('region', [left, top, x - left + 260, y - top + 105])
+        target = ({'type': 'select_label', 'text': action['text'], 'region': region} if 'text' in action
+                  else {'type': 'capture', 'region': region})
         return [{'type': 'focus_select', 'x': x, 'y': y}, {'type': 'wait', 'ms': 250},
-                {'type': 'select_label', 'text': action['text'], 'region': region}]
+                target]
     if kind == 'open_detail':
         opening = ({'type': 'click', 'x': action['x'], 'y': action['y']} if 'x' in action
                    else {'type': 'click_link', 'text': action['text']})
@@ -350,8 +402,8 @@ def pending_queue_action(instruction, screen):
         text = unicodedata.normalize('NFD', text.casefold().replace('đ', 'd'))
         return ' '.join(re.findall(r'[a-z0-9]+', ''.join(c for c in text if not unicodedata.combining(c))))
 
-    states = {normalize(text) for text in QUOTED_TEXT.findall(instruction)}
-    states = {text for text in states if re.match(r'(?:cho|pending|awaiting) ', text)}
+    states = {folded: text for text in QUOTED_TEXT.findall(instruction)
+              if re.match(r'(?:cho|pending|awaiting) ', folded := normalize(text))}
     if len(states) != 1:
         return None
     state, = states
@@ -366,12 +418,14 @@ def pending_queue_action(instruction, screen):
     if not records:
         return None
     limit = min(item['center'][1] for item in records) - 35
-    names = {state, *(f'{prefix} {state}' for prefix in ('don', 'ho so', 'danh sach', 'orders', 'records'))}
-    candidates = [item for item in links if normalize(item['text']) in names and 92 <= item['center'][1] < limit]
+    names = [states[state], *(f'{prefix} {states[state]}' for prefix in ('Đơn', 'Hồ sơ', 'Danh sách', 'Orders', 'Records'))]
+    normalized_names = {normalize(name): name for name in names}
+    shortcuts = [item for item in links if 92 <= item['center'][1] < limit]
+    candidates = [item for item in shortcuts if normalize(item['text']) in normalized_names]
     if not candidates:
         for label in labels:
             x, y = label['center']
-            if not 92 <= y < limit or normalize(label['text']) not in names:
+            if not 92 <= y < limit or normalize(label['text']) not in normalized_names:
                 continue
             neighbors = [item for item in labels if abs(item['center'][1] - y) <= 6]
             if any(normalize(item['text']) in {'trang thai', 'tinh trang', 'status'} for item in neighbors):
@@ -382,9 +436,26 @@ def pending_queue_action(instruction, screen):
                     candidates.append(label)
                     break
     points = {tuple(item['center']) for item in candidates}
-    if len(points) != 1:
+    if len(points) == 1:
+        x, y = points.pop()
+        return {'type': 'click', 'x': x, 'y': y}
+    if points or not screen.get('size'):
         return None
-    x, y = points.pop()
+
+    # Two underlined fragments on one row can identify the same queue link.
+    fragments = [(text, *item['center']) for item in shortcuts if len((text := normalize(item['text'])).split()) >= 2]
+    split_matches = set()
+    for head, x, y in fragments:
+        for tail, next_x, next_y in fragments:
+            if not 15 <= next_x - x <= 180 or abs(next_y - y) > 5:
+                continue
+            for normalized, name in normalized_names.items():
+                missing_chars = len(normalized) - len(head) - len(tail)
+                if 0 <= missing_chars <= 4 and normalized.startswith(head) and normalized.endswith(tail):
+                    split_matches.add((name, x, y, next_x, next_y))
+    if len(split_matches) != 1:
+        return None
+    _, x, y, _, _ = split_matches.pop()
     return {'type': 'click', 'x': x, 'y': y}
 
 
@@ -413,6 +484,11 @@ def wrapped_record_open(arguments, screen, instruction):
     if len(matches) != 1 or 'row_y' not in matches[0]:
         return None
     link, = matches
+    if action['type'] == 'click_link' and 'x' in action:
+        x, y = action['x'], action['y']
+        link_x, link_y = link['center']
+        if abs(link_x - x) > 10 or min(abs(link_y - y), abs(2 * link['row_y'] - link_y - y)) > 4:
+            return None
     scope = matching_task_labels(instruction, screen.get('labels', ()), links)
     if any(link in row.get('same_row', ()) for row in scope):
         return {**requested, 'actions': [{'type': 'open_detail', 'text': link['text']}]}
@@ -456,6 +532,30 @@ def stop_before_submit_history(actions):
         } in ({'alt', 'left'}, {'alt', 'right'})):
             return actions[:last_submit + 1]
     return actions
+
+
+def return_to_queue_after_save(arguments, *, observed_links=None):
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            return None
+    if not isinstance(arguments, dict) or arguments.keys() - {'actions', 'delay_ms'}:
+        return None
+    actions = remote_action_list(arguments.get('actions'))
+    if not actions or not all(valid_action(action) for action in actions):
+        return None
+    interactions = [action for action in actions if action['type'] not in {'wait', 'capture'}]
+    first = interactions[0] if interactions else None
+    if first and (first['type'] == 'back'
+                  or first['type'] == 'key' and {key.lower() for key in first['keys']} == {'alt', 'left'}
+                  or first['type'] == 'click' and 8 <= first['x'] <= 40 and 47 <= first['y'] <= 79):
+        return {**arguments, 'actions': [{'type': 'return_to_start'}]}
+    if observed_links is not None and len(interactions) == 1 and first['type'] == 'click_link' and 'x' not in first:
+        label = first['text'].strip().casefold()
+        if not any(label in link['text'].casefold() for link in observed_links):
+            return {**arguments, 'actions': [{'type': 'return_to_start'}]}
+    return None
 
 
 def stop_before_preview_history(arguments, screen):
@@ -547,6 +647,10 @@ def compose_form_anchor(labels):
     return None
 
 
+def has_document_prose(text):
+    return any(len(re.findall(r'[^\W\d_]{2,}', line)) >= 6 for line in text.splitlines())
+
+
 def capture_frame(opener, origin, headers, language, region, timeout=8, *, max_labels=72, compose_fields=False):
     png = fetch_screen(opener, origin, headers, timeout)
     path = Path(tempfile.mkdtemp(prefix='vnpt-remote-screen-', dir='/tmp' if os.path.isdir('/tmp') else None)) / 'screen.png'
@@ -575,12 +679,24 @@ def capture_frame(opener, origin, headers, language, region, timeout=8, *, max_l
                 view['document_label'] = filename
                 width, height = view['size']
                 top = round(height * 0.18)
+                bottom = view.get('taskbar_top', height)
+                if not top < bottom <= height:
+                    bottom = height
+                body = ''
                 try:
-                    body = image_text(path, language, 6, (0, top, width, height - top), timeout=8).strip()
-                    if body:
-                        view['document_text'] = body[:3200]
+                    body = image_text(path, language, 6, (0, top, width, bottom - top), timeout=8).strip()
                 except (ReadError, OSError, subprocess.TimeoutExpired):
                     pass
+                if not has_document_prose(body):
+                    positions = sorted(view.get('labels', ()), key=lambda label: (label['center'][1], label['center'][0]))
+                    lines = [label['text'] for label in positions
+                             if top <= label['center'][1] < bottom and has_document_prose(label['text'])]
+                    if lines:
+                        body = '\n'.join(lines)
+                    else:
+                        view['document_text_unreadable'] = True
+                if body:
+                    view['document_text'] = body[:3200]
         return {'path': str(path), 'frame_sha256': sha256(png).hexdigest(), **view}
     finally:
         path.with_name('coordinate-guide.png').unlink(missing_ok=True)
@@ -679,8 +795,14 @@ def split_pdf_link(text, links):
         closest = max(neighbors, key=lambda item: item['center'][0])
         overlap = set(screen_tokens(closest['text'])) & stem
         if len(overlap) >= 2 and len(overlap) * 2 >= len(stem):
-            recovered.append(suffix)
+            recovered.append({**suffix, 'pdf_span': [closest['center'][0], x]})
     return recovered
+
+
+def near_screen_label(match, x, y):
+    center_x, center_y = match['center']
+    left, right = match.get('pdf_span', (center_x, center_x))
+    return left - 45 <= x <= right + 45 and abs(center_y - y) <= 12
 
 
 def find_screen_labels(png, text, language, search_region, deadline, *, link_only=False):
@@ -739,21 +861,6 @@ def find_screen_labels(png, text, language, search_region, deadline, *, link_onl
     return visible_matches(matches)
 
 
-def screen_pixels(png):
-    if len(png) < 24:
-        return None
-    width, height = unpack('!II', png[16:24])
-    converter = shutil.which('magick') or shutil.which('convert')
-    if not converter or not 0 < width * height <= 3_000_000:
-        return None
-    rgb = subprocess.run([converter, 'png:-', '-background', 'white', '-alpha', 'remove',
-                          '-colorspace', 'sRGB', '-depth', '8', 'rgb:-'], input=png, capture_output=True,
-                         timeout=3, check=False)
-    if rgb.returncode == 0 and len(rgb.stdout) == width * height * 3:
-        return rgb.stdout, width, height
-    return None
-
-
 def color_runs(rgb, width, y):
     line = rgb[3 * y * width:3 * (y + 1) * width]
     right = 0
@@ -798,15 +905,16 @@ def filled_control_boxes(rgb, width, height, *, start_y=86):
     return sorted(boxes, key=lambda item: (item[1], item[0]))[:8]
 
 
-def outlined_control_boxes(rgb, width, height, *, start_y=87, max_height=48, min_width=35):
+def outlined_control_boxes(rgb, width, height, *, start_y=87, max_height=48, min_width=35,
+                           end_y=None, max_edge=218):
     """Locate light controls bounded by a short rectangular border."""
     def color_at(x, y):
         return pixel_color(rgb, width, x, y)
 
     boxes = []
-    for top in range(start_y, height - 42):
+    for top in range(start_y, min(end_y if end_y is not None else height, height - 42)):
         for left, right, edge in color_runs(rgb, width, top):
-            if not (min_width <= right - left <= 620 and 95 <= min(edge) <= 218 and max(edge) - min(edge) <= 65):
+            if not (min_width <= right - left <= 620 and 95 <= min(edge) <= max_edge and max(edge) - min(edge) <= 65):
                 continue
             x = (left + right) // 2
             background = color_at(left + 6, top + 4)
@@ -918,6 +1026,16 @@ def control_matches(png, action, language, deadline):
                    and 0 <= x - item['bounds'][0] <= 90 and 3 <= item['bounds'][1] - y <= 25]
         if len(stacked) == 1:
             matches.append({**stacked[0], 'text': label['text']})
+    if not matches and len(labels) == 1 and screen_tokens(labels[0]['text']) == screen_tokens(text):
+        label, = labels
+        x, y = label['center']
+        if data := screen_pixels(png):
+            boxes = outlined_control_boxes(*data, start_y=max(87, y - 30), end_y=y,
+                                          min_width=60, max_edge=235)
+            matches = [{'text': label['text'], 'kind': 'field', 'bounds': [left, top, right, bottom],
+                        'center': [(left + right) // 2, (top + bottom) // 2]}
+                       for left, top, right, bottom, _ in boxes
+                       if top <= y < bottom and 5 <= left - x <= 360]
     return matches
 
 
@@ -943,6 +1061,24 @@ def send_screen_action(opener, origin, headers, action, timeout):
     return isinstance(received, dict) and received.get('ok') is True
 
 
+def prepare_remote_ocr(compose_fields):
+    started = time.monotonic()
+    try:
+        ensure_ocr('vie+eng', update_timeout=48 if compose_fields else 20,
+                   install_timeout=55 if compose_fields else 58, skip_metadata=True)
+    except (ReadError, OSError, subprocess.TimeoutExpired) as error:
+        message = 'Chuẩn bị OCR gặp lỗi. Dùng ảnh và OCR sẵn có: ' + str(error)[-200:]
+        quick_failure = time.monotonic() - started <= 35 and not shutil.which('tesseract')
+        if not isinstance(error, subprocess.TimeoutExpired) or not (quick_failure or compose_fields):
+            return message
+        try:
+            ensure_ocr('vie+eng', update_timeout=25, install_timeout=30, skip_metadata=True)
+        except (ReadError, OSError, subprocess.TimeoutExpired) as retry_error:
+            return message + ' Thử lại một lần: ' + str(retry_error)[-150:]
+        return 'OCR đã sẵn sàng sau một lần thử lại cập nhật gói.'
+    return None
+
+
 def remote_desktop(origin, token_path, actions=(), region=None, delay_ms=450, prepare_ocr=False, reference_tables=False,
                    locate_page=False, compose_fields=False):
     token_file = safe_path(token_path)
@@ -951,22 +1087,7 @@ def remote_desktop(origin, token_path, actions=(), region=None, delay_ms=450, pr
     token = token_file.read_text(encoding='utf-8').strip()
     if not token or '\n' in token or '\r' in token:
         raise ReadError('invalid_token', 'Tệp token desktop không có token một dòng.')
-    label_error = None
-    if prepare_ocr:
-        try:
-            if compose_fields:
-                ensure_ocr('vie+eng', update_timeout=48, install_timeout=55, skip_metadata=True)
-            else:
-                ensure_ocr('vie+eng', update_timeout=20, install_timeout=58)
-        except (ReadError, OSError, subprocess.TimeoutExpired) as error:
-            label_error = 'Chuẩn bị OCR gặp lỗi. Dùng ảnh và OCR sẵn có: ' + str(error)[-200:]
-            if compose_fields and isinstance(error, subprocess.TimeoutExpired):
-                try:
-                    ensure_ocr('vie+eng', update_timeout=25, install_timeout=30, skip_metadata=True)
-                except (ReadError, OSError, subprocess.TimeoutExpired) as retry_error:
-                    label_error += ' Thử lại một lần: ' + str(retry_error)[-150:]
-                else:
-                    label_error = 'OCR đã sẵn sàng sau một lần thử lại cập nhật gói.'
+    label_error = prepare_remote_ocr(compose_fields) if prepare_ocr else None
     language = 'eng'
     if shutil.which('tesseract'):
         try:
@@ -978,6 +1099,7 @@ def remote_desktop(origin, token_path, actions=(), region=None, delay_ms=450, pr
     headers = {'Authorization': 'Bearer ' + token}
     applied = 0
     action_error = None
+    failed_menu_selection = False
     checkpoints = []
     resolved_clicks = []
     ambiguous_labels = []
@@ -1056,6 +1178,7 @@ def remote_desktop(origin, token_path, actions=(), region=None, delay_ms=450, pr
         elif action['type'] in ('click_label', 'click_link', 'require_label', 'require_record', 'click_control',
                                 'focus_label', 'select_label'):
             must_see = action['type'] in ('require_label', 'require_record')
+            displaced_labels = []
             try:
                 if must_see:
                     sleep(0.20)
@@ -1065,6 +1188,15 @@ def remote_desktop(origin, token_path, actions=(), region=None, delay_ms=450, pr
                     matches = control_matches(png, action, language, args[-1])
                 else:
                     matches = find_screen_labels(*args, link_only=action['type'] == 'click_link')
+                if (not matches and action['type'] == 'click_label' and action.get('list_link')
+                        and re.fullmatch(r'[A-Z][A-Z0-9]{0,9}-[0-9]{2,16}', action['text'])
+                        and next_action_by - time.monotonic() >= 2):
+                    matches = find_screen_labels(*args[:-1], min(next_action_by, time.monotonic() + 5), link_only=True)
+                if action['type'] in ('click_link', 'click_label', 'click_control') and 'x' in action:
+                    detected = matches
+                    matches = [match for match in matches if near_screen_label(match, action['x'], action['y'])]
+                    if not matches:
+                        displaced_labels = detected[:8]
                 if action['type'] == 'select_label':
                     if before_select is None:
                         matches = []
@@ -1090,6 +1222,23 @@ def remote_desktop(origin, token_path, actions=(), region=None, delay_ms=450, pr
             if len(matches) != 1:
                 ambiguous_labels = matches[:8]
                 action_error = f'Có {len(matches)} vị trí khớp nhãn. Dùng region hoặc tâm của đúng nhãn trong ảnh.'
+                if displaced_labels:
+                    ambiguous_labels = displaced_labels
+                    points = ', '.join(str(label['center']) for label in displaced_labels)
+                    target = 'liên kết' if action['type'] == 'click_link' else 'điều khiển'
+                    action_error = (f'Tọa độ {target} đã đổi. Nhãn khớp đang ở {points}. '
+                                    'Kiểm tra hàng và dùng tâm mới từ ảnh hiện tại.')
+                if action['type'] == 'select_label':
+                    failed_menu_selection = True
+                    action_error = (f'Có {len(matches)} nhãn khớp trong menu. Đọc ảnh cận menu và bấm đúng lựa chọn '
+                                    'đang mở. Nếu menu đã đóng, mở lại bằng tọa độ của ô chọn.')
+                    remaining = next_action_by - time.monotonic()
+                    if remaining > 1 and len(checkpoints) < 3:
+                        try:
+                            frame = capture_frame(opener, origin, headers, language, action['region'], min(4, remaining))
+                            checkpoints.append({'after_action': applied, **frame})
+                        except (OSError, ValueError, ReadError, subprocess.TimeoutExpired):
+                            pass
                 break
             x, y = matches[0]['center']
             if action.get('list_link'):
@@ -1116,6 +1265,8 @@ def remote_desktop(origin, token_path, actions=(), region=None, delay_ms=450, pr
     result = {'ok': not action_error, 'actions_applied': applied}
     if action_error:
         result['action_error'] = action_error
+    if failed_menu_selection:
+        result['error'] = 'menu_option_unresolved'
     if label_error:
         result['label_error'] = label_error
     if resolved_clicks:
@@ -1142,6 +1293,17 @@ print(json.dumps(result, ensure_ascii=False))
 '''
 
 
+def remote_python_command(program, arguments):
+    # Keep the decoder and the actual Python arguments below Docker's per-argument limit.
+    payload = base64.b64encode(zlib.compress(program.encode('utf-8'))).decode('ascii')
+    decoder = (
+        "import base64,sys,zlib;"
+        "source=zlib.decompress(base64.b64decode(sys.argv.pop(1)));"
+        "exec(compile(source,'<remote_desktop>','exec'))"
+    )
+    return shlex.join(['python3', '-X', 'utf8', '-c', decoder, payload, json.dumps(arguments)])
+
+
 async def run_remote_screen(environment, desktop, arguments):
     actions = remote_action_list(arguments.get('actions', []))
     region = arguments.get('region')
@@ -1152,11 +1314,27 @@ async def run_remote_screen(environment, desktop, arguments):
         return {'ok': False, 'error': 'invalid_arguments', 'message': 'Dùng đúng trường cho từng loại thao tác.'}
     viewport = desktop.get('viewport')
     taskbar_top = desktop.get('taskbar_top')
+    if viewport:
+        width, height = viewport
+        content_bottom = min(height, taskbar_top) if taskbar_top is not None else height
+        actions = [{**action, 'x': width // 2, 'y': content_bottom // 2}
+                   if isinstance(action, dict) and action.get('type') == 'scroll' and action.keys() == {'type', 'dy'}
+                   else action for action in actions]
     start_url = visible_start_url(desktop.get('start_url'))
     for index, action in enumerate(actions, 1):
         if not valid_action(action):
-            return {'ok': False, 'error': 'invalid_arguments', 'invalid_action': index,
-                    'message': 'Thao tác sai trường. click cần cả x và y. key cần keys. Chưa chạy hành động nào.'}
+            message = 'Thao tác sai trường. click cần cả x và y. key cần keys. Chưa chạy hành động nào.'
+            if isinstance(action, dict) and action.get('type') == 'visit_links':
+                message = ('Mở 1–3 liên kết đọc bằng values và text của danh sách. Với scroll_detail=true, '
+                           'mỗi lần gọi chỉ mở một liên kết để chụp đầu và cuối trang. Chưa mở liên kết nào.')
+            elif isinstance(action, dict) and action.get('type') == 'click_link':
+                message = 'Dùng text của liên kết, kèm đủ x và y hoặc center nếu cần. Chưa bấm liên kết.'
+            elif isinstance(action, dict) and action.get('type') == 'scroll':
+                message = ('Truyền dy là số nấc khác 0, cùng đủ x và y hoặc bỏ cả hai khi đã thấy màn hình. '
+                           'Chưa cuộn trang.')
+            elif isinstance(action, dict) and action.get('type') == 'wait':
+                message = 'Thao tác wait chỉ nhận ms là số nguyên không âm. Chưa chạy hành động nào.'
+            return {'ok': False, 'error': 'invalid_arguments', 'invalid_action': index, 'message': message}
         if viewport and 'x' in action and not (action['x'] < viewport[0] and action['y'] < viewport[1]):
             return {'ok': False, 'error': 'outside_viewport', 'invalid_action': index, 'size': viewport,
                     'message': 'Tọa độ ở ngoài màn hình. Cuộn tới điều khiển rồi chụp lại để lấy vị trí mới.'}
@@ -1189,8 +1367,7 @@ async def run_remote_screen(environment, desktop, arguments):
     program = READER_PROGRAM.rsplit("if __name__ == '__main__':", 1)[0] + REMOTE_PROGRAM
     connection = {key: value for key, value in desktop.items()
                   if key not in ('viewport', 'body_enums', 'start_url', 'taskbar_top')}
-    command = shlex.join(['python3', '-X', 'utf8', '-c', program,
-                          json.dumps({**connection, **arguments, 'actions': steps})])
+    command = remote_python_command(program, {**connection, **arguments, 'actions': steps})
     try:
         timeout = 55
         if desktop.get('prepare_ocr'):
@@ -1210,6 +1387,21 @@ async def run_remote_screen(environment, desktop, arguments):
                 if type(applied) is int and len(steps) != len(actions):
                     observation['steps_applied'] = applied
                     observation['actions_applied'] = sum(end <= applied for end in action_ends)
+                if (observation.get('error') == 'menu_option_unresolved' and type(applied) is int
+                        and 0 <= applied < len(steps) and not observation.get('region')):
+                    failed_action = actions[observation['actions_applied']]
+                    x, y = failed_action['x'], failed_action['y']
+                    fields = [field for field in observation.get('controls', ()) if field['kind'] == 'field']
+                    aligned = [field for field in fields if field['bounds'][0] <= x < field['bounds'][2]]
+                    if aligned and not any(field['bounds'][1] <= y < field['bounds'][3] for field in aligned):
+                        nearest = sorted(aligned, key=lambda field: abs(field['center'][1] - y))[:3]
+                        centers = ', '.join(f'({field["center"][0]}, {field["center"][1]})' for field in nearest)
+                        observation['menu_position_hint'] = {'requested': [x, y], 'visible_fields': nearest}
+                        observation['action_error'] = (
+                            f'Điểm ({x}, {y}) nằm ngoài các ô trong cùng cột trên ảnh mới. '
+                            f'Tâm ô đang thấy: {centers}. Đối chiếu đúng ô chọn trên ảnh và dùng tâm mới. '
+                            'Kiểm lại vị trí các ô điền và nút lưu trước khi chạy phần còn lại.'
+                        )
                 if history_deferred:
                     observation['history_navigation_deferred'] = (
                         'Đã dừng trước thao tác lịch sử. Đọc ảnh xác nhận kết quả rồi dùng liên kết đang hiển thị.'

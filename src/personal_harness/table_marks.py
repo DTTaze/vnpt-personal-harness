@@ -117,7 +117,7 @@ def checkbox_rows(rows):
     return results
 
 
-def read_marked_rows(path):
+def read_marked_rows(path, *, include_cross_text=False):
     raw = subprocess.run(['convert', str(path), '-resize', '1700x1300>', '-depth', '8', 'pgm:-'],
                          timeout=4, capture_output=True, check=True).stdout
     header = re.match(rb'P5\s+(\d+)\s+(\d+)\s+255\s', raw)
@@ -130,7 +130,7 @@ def read_marked_rows(path):
     rows = [pixels[i:i+width] for i in range(0, len(pixels), width)]
     result = []
     for top, bottom, left, right, mark in checkbox_rows(rows)[:15]:
-        if mark == 'cross':
+        if mark == 'cross' and not include_cross_text:
             result.append([mark, ''])
             continue
         # Strip the grid without erasing strokes that occupy only part of the row.

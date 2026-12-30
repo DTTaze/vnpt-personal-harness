@@ -92,6 +92,10 @@ def classification_tool(folder, keys, *, joins=False, direct=False):
         "additionalProperties": {"type": "array", "items": {"type": "string"}},
     }
     props["extra_fields"] = {"type": "object", "description": "Các trường bổ sung theo đề, không lặp khóa đã tính."}
+    if keys:
+        props["selected_key"]["enum"] = list(keys)
+        props["excluded_key"]["enum"] = ["", *keys]
+        props["extra_fields"].update({"properties": dict.fromkeys(keys, {}), "additionalProperties": False})
     return {"type": "function", "function": {
         "name": "classify_tree",
         "description": f"Phân loại toàn bộ cây, tạo báo cáo theo các khóa {list(keys)}, tự sao chép tệp có nhãn "
@@ -153,7 +157,7 @@ def interval_labels(joins, rule):
     return sorted(labels)
 
 
-def classify_tree(plan, source_data):
+def classify_tree(plan, source_data, report_keys=()):
     from collections import Counter
     root = Path(plan['root'])
     rows = {str(Path(name).relative_to(root)): name for name in source_data if Path(name).is_relative_to(root)}
@@ -193,6 +197,9 @@ def classify_tree(plan, source_data):
             unclassified.append(rel)
         if not isinstance(labels, (list, tuple, set)) or not all(isinstance(v, str) and v for v in labels):
             raise ValueError('Expected a list of labels for ' + rel)
+        if Path(source).suffix.casefold() in {'.csv', '.tsv', '.xlsx', '.xlsm'} and not source_data[source].get('joins'):
+            labels = set(labels).difference(source_data[source].get('excluded_number_labels', ()),
+                                            source_data[source].get('excluded_phone_labels', ()))
         if labels:
             selected.append({plan['path_key']: rel, plan['labels_key']: sorted(set(labels))})
             files.append({'source': source, 'target': rel})
@@ -201,7 +208,8 @@ def classify_tree(plan, source_data):
     plan['files'] = files
     if not isinstance(plan.get('extra_fields', {}), dict) or plan['path_key'] == plan['labels_key']:
         raise ValueError('Invalid report fields')
-    report = dict(plan.get('extra_fields', {}))
+    report = {key: value for key, value in plan.get('extra_fields', {}).items()
+              if not report_keys or key in report_keys}
     for key, values in ((plan['selected_key'], selected), (plan['excluded_key'], excluded)):
         if key:
             if key in report:

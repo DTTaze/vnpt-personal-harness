@@ -6,11 +6,12 @@ import json
 import os
 import re
 import shlex
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from pathlib import PurePosixPath
 from time import time
 from types import SimpleNamespace
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, quote, urljoin, urlsplit
 
 from harbor.agents.agent_auth_resolution import ModelConnectionSpec, ProviderAccess
 from harbor.agents.base import AgentCapabilities, BaseAgent
@@ -20,40 +21,61 @@ from openai import APIConnectionError, APITimeoutError, AsyncOpenAI, InternalSer
 from pydantic import Field
 
 from .credit_ledger import (
-    CREDIT_LEDGER_TOOL, apply_observed_limit, check_credit_ledger, confirmed_credit_order, credit_decision_request,
-    credit_ledger_inputs, credit_ledger_tool_for, credit_modal_button, credit_queue_return, customer_reference_batch,
-    matches_observed_order, modal_reason_field, observed_credit_order, observed_credit_readback, observed_order_customer,
-    pending_credit_orders, quoted_pending_status, visible_credit_sources, visible_customer_limit,
+    CREDIT_LEDGER_TOOL, apply_observed_limit, check_credit_ledger, confirmed_credit_order, credit_customer_heading,
+    credit_decision_request,
+    credit_ledger_inputs, credit_ledger_tool_for, credit_modal_button, credit_readback_report_script, credit_report_decision,
+    customer_reference_batch,
+    matches_observed_order, modal_reason_field, next_credit_order_link, observed_credit_order, observed_credit_readback, observed_order_customer,
+    pending_credit_orders, pending_customer_link, positioned_credit_decision, quoted_pending_status, visible_credit_sources,
+    visible_customer_limit,
 )
 from .desktop_correspondence import (
-    case_reply_plan, check_compose_draft, closed_ticket_edit, compose_guide, compose_submit_action, correspondence_list,
+    case_reply_plan, check_compose_draft, closed_ticket_edit, compose_guide, compose_parent_visible, compose_submit_action,
+    correspondence_list,
     correspondence_next_action,
-    correspondence_ready, correspondence_report_images, correspondence_task, observed_correspondence_visits,
+    correspondence_ready, correspondence_report, correspondence_report_images, correspondence_report_tool,
+    correspondence_task, observed_correspondence_visits,
     observed_inbox_rows, observed_support_rows,
     preview_correspondence_draft, remember_correspondence_frames, safe_correspondence_reads, support_status_codes,
     support_close_action, support_row_saved, support_ticket_closed, visible_sent_replies,
 )
-from .desktop_quotations import collect_quotation_evidence, quotation_task, send_quotation_reply, supplier_reply
+from .desktop_quotations import (
+    collect_quotation_evidence, observed_quotation_reply, quotation_report, quotation_report_tool,
+    quotation_source_facts, quotation_task, send_quotation_reply, supplier_reply,
+)
 from .desktop_progress import (
-    DESKTOP_PROGRESS_TOOL, decision_panel, desktop_checkpoint_message, desktop_progress_message, document_text_message,
-    invalid_decision_control, rejected_document_marks, remember_confirmation_readback, remember_desktop_checkpoints,
-    remember_document_text, required_document_field,
+    DESKTOP_PROGRESS_TOOL, approval_checkpoint_report, approval_checkpoint_script, approval_report_cleanup_script,
+    approval_report_department, approval_report_readback, attempted_approval_records,
+    confirmation_preview_summary, decision_panel, desktop_checkpoint_message,
+    final_approval_confirmation,
+    desktop_progress_message, document_text_message, fill_visible_reason_first,
+    invalid_decision_control, observed_x11_option_commit, observed_x11_table_maximum, rejected_document_marks, remember_approval_detail,
+    remember_confirmation_readback, remember_desktop_checkpoints,
+    remember_document_text, repeated_desktop_confirmation, required_document_field, scoped_review_rows, stop_before_visible_undo,
     update_desktop_progress,
     uses_decision_panel, visible_balance_rows,
 )
+from .document_tables import (
+    filtered_purchase_table, receipt_field_update_command, receipt_number_observation, receipt_payer_observation,
+    receipt_payer_update_command, receipt_reason_observation,
+    receipt_workbook_command, receipt_workbook_rows, receipt_workbook_scope,
+)
 from .file_tools import PDF_INDEX_TOOL, PDF_MATCHES_TOOL, SCREEN_DECISIONS_TOOL, SCREEN_TOOL
 from .gateway_budget import estimate_tokens, shared_budget
+from .payroll import payroll_workbook_command
 from .remote_desktop import (
     INSPECT_LINKS_TOOL, REMOTE_SCREEN_TOOL, declared_body_enums, declared_desktop, desktop_action_arguments,
-    matching_task_labels, pending_queue_action, remote_action_list, same_page_controls, same_screen,
+    matching_task_labels, pending_queue_action, remote_action_list, return_to_queue_after_save, same_page_controls, same_screen,
     stop_before_preview_history, visible_start_url, wrapped_record_open,
 )
 from .tool_runtime import (
-    IMAGE_TEXT_TOOL, TOOLS, WEB_FORM_TOOL, WEB_JSON_TOOL, WEB_PLAN_TOOL, WEB_ROWS_TOOL, WEB_STATE_TOOL, check_outputs,
-    RECONCILIATION_RULES_TOOL,
+    IMAGE_TEXT_TOOL, STOCK_REPORT_TOOL, TOOLS, WEB_FORM_TOOL, WEB_JSON_TOOL, WEB_PLAN_TOOL, WEB_ROWS_TOOL, WEB_STATE_TOOL, check_outputs,
+    collect_web_pages,
     document_package_catalog, excerpt, is_web_write_attempt, json_output_requirements, json_tool_for,
     observed_table_source, output_directories, output_paths, output_writer_tool_for,
-    package_output_path, package_report_code_fields, prefetch_reconciliation_json, read_web_rows, rules_tool_for, run_tool,
+    package_output_path, package_report_code_fields, prefetch_reconciliation_json, read_web_rows,
+    reconciliation_rules_tool, rules_tool_for, run_tool,
+    workbook_output_requirements,
 )
 from .trajectory import add_step, record_usage, write_trajectory
 from .web_approval import APPROVAL_TOOL, approval_scope, filing_deadlines, reimbursement_checks, run_approval
@@ -64,12 +86,13 @@ from .web_promotions import (
 from .web_refunds import REFUND_PROMPT, REFUND_TOOL, refund_policy, refund_scope, run_refunds
 from .web_warranties import WARRANTY_PROMPT, WARRANTY_TOOL, run_warranties, warranty_scope
 from .web_tenders import TENDER_PROMPT, TENDER_TOOL, prepare_tender, run_tenders, tender_scope
-from .tree_index import (check_config_changes, check_report_overlap, config_review, config_root, copy_command,
-                         copy_tool, prepare_tree, source_roots)
+from .tree_index import (RESTORE_DENIAL_KEYS, check_config_assignments, check_config_changes, check_report_overlap,
+                         config_assignment_candidates, config_review, config_root, copy_command, copy_tool, prepare_tree,
+                         source_roots, temporary_restore_denials)
 from .version_selection import forbidden_statuses, version_tool
 from .tree_classification import classification_tool, incomplete_labels, supplement_labels, validate_direct_labels
 from .operation_skills import SKILLS, VerifiedPlan, complete_plan, duplicate_field, tree_intent, tree_writer
-from .log_events import apply_maintenance, explicit_level, log_tool, log_command, maintenance_updates
+from .log_events import apply_maintenance, apply_transcribed_aliases, explicit_level, log_tool, log_command, maintenance_updates
 
 
 MAX_TURNS = 16
@@ -274,6 +297,47 @@ WEB_STATE_PROMPT = (
     "Dùng mã thư, người nhận và giá trị đã xác nhận. Kiểm mẫu trước khi chạy cả lô, rồi chỉ gửi phần còn thiếu. "
     "Nếu mọi thao tác đã hoàn tất hoặc dữ liệu dẫn đến không có thay đổi hợp lệ, xác nhận bằng dữ liệu ứng dụng."
 )
+WEB_RECORD_BATCH_PROMPT = (
+    "Thực hiện tác vụ bằng dữ liệu và giao diện dịch vụ trong đề. Giữ nguyên nguồn. "
+    "Chỉ gửi cookie cho origin của dịch vụ đã quan sát. Ưu tiên URL, action và trường từ HTML hoặc JavaScript "
+    "đã đọc. Dùng read_web mở trang có form hoặc API, đọc một mẫu nhỏ để biết lược đồ rồi lập lô nguồn. "
+    "Với JSON, tên trường lấy từ bản ghi thực. Với HTML, đọc tables, row_links, definitions và forms "
+    "từ data_path. Khi có danh sách dài, dùng bộ lọc trên giao diện hoặc đọc hết phân trang. "
+    "Dùng submit_form giữ trường ẩn. Nếu có trang xác nhận, so mã và giá trị xem trước rồi xác nhận đúng form đó. "
+    "Với API JSON, chỉ gửi trường và phương thức đã thấy trong JavaScript. Dùng operation_key ổn định theo bản ghi "
+    "cho các thao tác đã biết, đọc lại khi lần ghi trước chưa rõ kết quả. "
+    "Dùng dialog_fields và json_writes trong actions của tệp JavaScript đã đọc nếu có. Kiểm trường có điều kiện "
+    "trên giao diện và dùng route kèm phương thức đã trích để tránh đọc lại toàn bộ script. "
+    "Dùng công cụ đọc tài liệu và ảnh để lấy quy chế và dữ liệu. Với bảng trên ảnh, chép mã, số liệu, dấu và ghi "
+    "chú theo từng dòng. Dùng record_image_text nếu có để giữ bản chép và mở lại vùng mơ hồ. "
+    "Với báo cáo JSON, truyền Python vào build_json và gán result. Có thể đọc, ghi ứng dụng, đối soát và lưu JSON "
+    "ngay trong cùng script. Chỉ trả tóm tắt từ script."
+)
+WEB_RECORD_BATCH_GUIDANCE = (
+    "Khi JSON có phân trang, dùng fetch_json_pages từ task_web với tên trường đã quan sát, hoặc read_web với "
+    "pagination={rows_key,next_key,cursor_key} và mở mảng records.path. Sau khi đọc một lô, in ngay tên trường "
+    "từ bản ghi mẫu trước khi viết phép nối. "
+    "Sau khi read_web trả helper_dir, run_shell và write_outputs có thể import task_web. Với GET đơn lẻ "
+    "dùng fetch_page hoặc fetch_json với cookie_file. Dùng json_path của trang mẫu để lấy khóa thật và tái sử dụng lô đã lưu; "
+    "chỉ in số dòng, tên trường và các khóa bị thiếu. Dùng thư viện chuẩn và các hàm web có sẵn. "
+    "Lập một kế hoạch theo khóa duy nhất của bản ghi, gồm giá trị hiện tại, giá trị mới và căn cứ; "
+    "kiểm tập khóa đầu vào bằng tập khóa đã xử lý, kể cả các mục giữ nguyên. Nếu dùng mã của nhiều đơn vị, "
+    "nối bằng mã cùng nhà cung cấp hoặc địa điểm theo quy chế. Khi đối chiếu tại ngày chốt, "
+    "dùng parse_calendar_date từ task_web để đọc DD.MM.YYYY, DD/MM/YYYY và ISO; đếm riêng ngày không đọc được, "
+    "xác minh phạm vi trang và ngày trước khi kết luận không có biến động. "
+    "Tách tạo chứng từ, thêm dòng và đóng hồ sơ thành các thao tác riêng. Chỉ đóng khi có căn cứ theo điều kiện đóng. "
+    "Kiểm đủ các ngoại lệ trước khi gửi lô. Gộp lần ghi theo lô đã xác minh và GET lại để lập danh sách giá trị đã lưu. "
+    "Tạo JSON bằng chính tập giá trị trước và sau, lý do và mã đã đọc lại trong script cập nhật. Nếu một bản ghi có "
+    "nhiều trường, phân loại theo đúng trường mà đề hỏi. Khi gửi lại, chỉ xử lý bản ghi thiếu."
+)
+X11_FORM_GUIDANCE = (
+    "Với form một dòng mỗi ô, lấy tọa độ pixel gốc ở bên trong từng ô. Dùng fields của view_screen "
+    "để thay toàn bộ giá trị Unicode của từng ô trong một lô. Với nhãn và ô nằm cùng dòng, đối chiếu y của dòng "
+    "từ OCR rồi chọn x ở giữa ô nhập nhìn thấy. So các giá trị trên ảnh trả về với kế hoạch, "
+    "sửa riêng ô sai, rồi gọi riêng view_screen để bấm Lưu. Xác nhận form đã lưu đúng giá trị hoặc mở lại để kiểm. "
+    "Nếu cần thử lại, xem trạng thái hiện tại trước để tránh ghi trùng và nối vào nội dung cũ."
+)
+SIGNER_REQUEST = re.compile(r"\b(?:người ký|người kí|ký công văn|chữ ký|signatory)\b", re.I)
 WORKBOOK_PROMPT = (
     "Hoàn thành workbook trong container bằng đề, dữ liệu và tài liệu quy định được cấp. "
     "Chỉ đọc nguồn của nhiệm vụ. Dùng các mẫu sheet đã đọc để chọn đúng vùng dữ liệu; "
@@ -286,14 +350,18 @@ WORKBOOK_PROMPT = (
     "và 6 cho Chủ nhật; thứ Bảy và Chủ nhật là 5 và 6. Kiểm một ngày cuối tuần cùng một ngày thường nếu cách tính khác nhau. "
     "Nếu đề quy định làm tròn phần lẻ 0,5 lên, dùng Decimal với ROUND_HALF_UP hoặc phân số chính xác. "
     "Với ghi chú hoặc trạng thái tự do, dùng text_profiles để xem các cụm đã xuất hiện, số lần và dòng mẫu. "
-    "Nếu mẫu chưa bao quát phạm vi đề hoặc có ghi chú nằm trong chuỗi dài, dùng một lệnh ngắn để trích các cụm còn lại. "
-    "Phân loại rõ từng cụm theo nghĩa cả câu, phạm vi phủ định và điều kiện đã hoặc chưa xảy ra. "
-    "Dùng ánh xạ từ các cụm đã quan sát hoặc quy tắc có kiểm tra cụm chưa khớp. "
+    "Dùng embedded_notes cho các cụm nằm trong ngoặc trong cùng một ô với dữ liệu. "
+    "Khi ghi chú quyết định giữ, loại hoặc điều chỉnh dòng, lập bảng phân loại theo từng ghi chú nguyên văn "
+    "trong phạm vi đề. Tách câu phủ định và điều kiện đã hoặc chưa xảy ra. Khi values_partial=true hoặc có "
+    "nhiều bảng trong sheet, trích lại danh sách duy nhất từ đúng cột và khoảng dòng. Kiểm mọi ghi chú "
+    "không rỗng đều khớp đúng một mục của bảng phân loại trước khi cộng dồn hoặc tách dòng. In riêng cụm "
+    "chưa khớp cùng số dòng nguồn để bổ sung, rồi đối chiếu tổng số dòng đã phân loại với số dòng đọc được. "
     "Chạy từng phép tính theo đúng thứ tự phụ thuộc. Với dữ liệu cập nhật theo bước, bước sau dùng giá trị mới nhất. "
     "Với tổng hợp qua nhiều nhóm hoặc bảng, kiểm khóa và số lượng bản ghi sau mỗi bước trung gian để tránh cộng thiếu hoặc trùng. "
     "Sau khảo sát ngắn, gọi write_outputs để chạy một script từ đầu vào gốc, ghi workbook đúng đường dẫn và mở lại file đã lưu. "
-    "Nếu đề yêu cầu tệp mới, tạo Workbook mới. Mở lại bằng load_workbook sau khi đã gọi save. "
-    "Nếu đề yêu cầu sửa có giới hạn, nạp workbook gốc ở chế độ sửa được và giữ các ô, sheet, vùng gộp ngoài phạm vi. "
+    "Khi đề yêu cầu cập nhật các ô hoặc một sheet của tệp đã có, mở nguồn bằng load_workbook, sửa đúng vùng đích "
+    "rồi save bản sao ở đường dẫn đầu ra. Giữ thứ tự các sheet, ô, kiểu và vùng gộp ngoài phạm vi. "
+    "Chỉ khởi tạo Workbook() khi đề yêu cầu tạo bảng tính mới. Mở lại tệp vừa lưu bằng load_workbook. "
     "Kiểm kiểu số và số bản ghi, đối soát mỗi nhánh quy tắc với dữ liệu thật; chỉ in các tổng, số lượng và khác biệt. "
     "Khi phát hiện lỗi, sửa script tính chính và ghi lại workbook trong cùng lượt công cụ. "
     "Dùng lại đường dẫn script đã lưu khi cần. Kết thúc khi đã kiểm đủ workbook lưu trên đĩa."
@@ -303,8 +371,15 @@ WORKBOOK_REVIEW = (
     "Với mỗi quy tắc thay đổi kết quả, chọn một bản ghi mà quy tắc đó tác động và so giá trị đã lưu với phép tính độc lập. "
     "Kiểm riêng các thuộc tính có thể cùng đúng, như ngày đặc biệt và thứ trong tuần. Kiểm các nhóm hoặc mức áp dụng khác nhau, "
     "điều kiện loại và ngoại lệ, khóa trùng và các phép tính phụ thuộc thứ tự nếu có. "
+    "Nếu đã phân loại ghi chú, rà toàn bộ cụm khác nhau, gồm cả cụm ít gặp, và đối chiếu số bản ghi theo từng nhóm. "
+    "Đối chiếu toàn bộ vùng ngoài phạm vi sửa với workbook nguồn khi đề yêu cầu giữ nguyên. "
     "Nếu phát hiện sai, áp dụng bản sửa vào script chính, ghi lại và đọc lại workbook ngay. "
     "Một script thử trong /tmp chỉ kiểm được giả thuyết. Nếu tất cả điều kiện đã được kiểm thì kết thúc."
+)
+WORKBOOK_TAX_REVIEW = (
+    "Đối chiếu căn cứ chịu thuế và phần được miễn với nguyên văn từ PDF. Viết riêng công thức của từng phần "
+    "và kiểm một dòng bị tác động trong bảng đã lưu. Nếu quy chế có nhiều hệ số trả tiền cho cùng loại giờ, "
+    "kiểm hai hệ số khác nhau xem phần nào thay đổi theo quy định. Giữ đúng mốc làm tròn của từng khoản."
 )
 DOCUMENT_PROMPT = (
     "Chỉ dùng tài liệu được cấp để trích dữ liệu và ghi vào đúng tệp đích trong container. Giữ nguyên nguồn. "
@@ -329,7 +404,8 @@ HANDWRITTEN_FIELDS = (
     "của từ trong cả cụm. Chọn cách đọc được nét chữ và ngữ cảnh cùng hỗ trợ. "
     "Với số tiền bằng chữ, chép nguyên cụm rồi quy đổi riêng theo triệu, nghìn và đồng. "
     "Đọc lại từ chỉ hàng trăm, hàng chục hoặc hàng đơn vị nếu số viết bằng chữ khác số viết bằng số. "
-    "Sau đó chọn giá trị theo thứ tự ưu tiên trong đề."
+    "Sau đó chọn giá trị theo thứ tự ưu tiên trong đề. Phóng riêng họ tên nếu hai cách đọc chỉ khác một âm. "
+    "Đối chiếu cả chữ ngay trước và sau, dấu thanh và nét kết thúc trong ảnh nguồn."
 )
 DOCUMENT_REVIEW = (
     "Đọc lại tệp đích đã lưu và đối chiếu các trường có rủi ro với từng ảnh hoặc trang nguồn. "
@@ -411,7 +487,7 @@ def web_read_pointer(content):
         return content
     pointers = []
     for page in pages:
-        pointer = {name: page[name] for name in ('url', 'data_path', 'json_path', 'file_path', 'filename', 'error')
+        pointer = {name: page[name] for name in ('url', 'data_path', 'json_path', 'records', 'file_path', 'filename', 'error')
                    if name in page}
         if forms := [form for form in page.get('forms', ()) if form.get('method') == 'POST']:
             pointer['forms'] = forms[:6]
@@ -692,6 +768,248 @@ def requested_inbox_day(instruction):
     return None
 
 
+def inventory_count_window(instruction):
+    date_token = r"(?:\d{4}-\d{2}-\d{2}|\d{1,2}[/.]\d{1,2}[/.]\d{4})"
+    labels = (r"(?:cuối ngày|ngày chốt(?: kiểm kê)?(?: là)?)", r"hôm nay(?: là)?")
+    days = []
+    for label in labels:
+        values = set(re.findall(rf"\b{label}\s+({date_token})\b", instruction, re.I))
+        if len(values) != 1:
+            return None
+        value = values.pop().replace(".", "/")
+        try:
+            days.append(datetime.strptime(value, "%d/%m/%Y" if "/" in value else "%Y-%m-%d").date())
+        except ValueError:
+            return None
+    if days[0] < days[1]:
+        return tuple(day.isoformat() for day in days)
+    return None
+
+
+def named_stock_warehouse(instruction):
+    warehouses = set(re.findall(r'\bkho\s+[^()\r\n]{1,80}\(([A-Z0-9]+(?:-[A-Z0-9]+)+)\)', instruction, re.I))
+    return next(iter(warehouses)) if len(warehouses) == 1 else None
+
+
+def declared_stock_write_scope(instruction, outputs):
+    if len(outputs) != 1 or '"dieu_chinh"' not in instruction or not (warehouse := named_stock_warehouse(instruction)):
+        return None
+    references = {value.rstrip('.') for value in re.findall(
+        r'\bbiên bản(?: kiểm kê)?\s+số\s*[:`]?\s*([A-Z0-9]+(?:[-./][A-Z0-9]+)+)\b', instruction, re.I,
+    )}
+    if len(references) == 1:
+        return {'warehouse': warehouse, 'reference': references.pop(), 'report_path': outputs[0]}
+    return None
+
+
+def observed_page_fields(page):
+    parsed = urlsplit(page['url'])
+    return {name for link in page.get('links', ()) if re.fullmatch(r'[1-9][0-9]*', link.get('text', ''))
+            and urlsplit(link['url'])[:3] == parsed[:3]
+            for name, value in parse_qsl(urlsplit(link['url']).query) if value == link['text']}
+
+
+def documented_stock_query(page, warehouse, window):
+    fields = dict(re.findall(r'\?([a-z][a-z_0-9]*)=([A-Z]+(?:-[A-Z]+)*)?(?=[\s,;]|$)', page.get('text', '')))
+    locations = fields.keys() & {'ma_kho', 'kho', 'warehouse', 'warehouse_id'}
+    starts = fields.keys() & {'tu_ngay', 'tu', 'from_date', 'start_date'}
+    ends = fields.keys() & {'den_ngay', 'den', 'to_date', 'end_date'}
+    if len(locations) != 1 or len(starts) != 1 or len(ends) != 1:
+        return None
+    start, end = starts.pop(), ends.pop()
+    if fields[start] != 'YYYY-MM-DD' or fields[end] != 'YYYY-MM-DD':
+        return None
+    return {locations.pop(): warehouse, start: (datetime.fromisoformat(window[0]) + timedelta(days=1)).date().isoformat(),
+            end: window[1]}
+
+
+def observed_stock_history(instruction, window, pages):
+    """Find a stock history with either a visible filter or rows that can be filtered locally."""
+    if not (warehouse := named_stock_warehouse(instruction)):
+        return None
+    candidates, saved_candidates = [], []
+    for page in pages:
+        forms = [form for form in page.get('forms', ()) if form.get('method') == 'GET'
+                 and urlsplit(form['url'])[:2] == urlsplit(page['url'])[:2]
+                 and {'kho', 'tu', 'den'} <= {field['name'] for field in form.get('fields', ()) if field['type'] != 'hidden'}]
+        if len(forms) > 1 or len(page_fields := observed_page_fields(page)) > 1:
+            continue
+        for table in page.get('tables', ()):
+            headers = table['headers']
+            names = {label.casefold(): label for label in headers}
+            references = names.keys() & {'số ct', 'số chứng từ', 'số phiếu'}
+            if len(references) != 1 or not {'ngày', 'kho', 'loại'} <= names.keys() or not table.get('first_row_links'):
+                continue
+            cutoff, as_of = window
+            specification = {'url': page['url'], 'warehouse': warehouse, 'cutoff': cutoff, 'as_of': as_of,
+                             'columns': [names[references.pop()], names['kho'], names['ngày']],
+                             'page_field': next(iter(page_fields), None)}
+            if not forms:
+                if query := documented_stock_query(page, warehouse, window):
+                    candidates.append({**specification, 'documented_query': query})
+                elif page.get('data_path'):
+                    saved_candidates.append({**specification, 'saved_page': page['data_path']})
+                continue
+            day_column = headers.index(names['ngày'])
+            sample = table.get('sample_rows', ())
+            date_formats = [pattern for regex, pattern in ((r'[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4}', '%d.%m.%Y'),
+                                                           (r'[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}', '%d/%m/%Y'),
+                                                           (r'[0-9]{4}-[0-9]{2}-[0-9]{2}', '%Y-%m-%d'))
+                            if sample and all(len(row) > day_column and re.fullmatch(regex, row[day_column]) for row in sample)]
+            if len(date_formats) != 1:
+                continue
+            dates = [datetime.fromisoformat(cutoff) + timedelta(days=1), datetime.fromisoformat(as_of)]
+            candidates.append({
+                **specification, 'form_url': forms[0]['url'],
+                'filters': {'kho': warehouse, **dict(zip(('tu', 'den'), (day.strftime(date_formats[0]) for day in dates)))},
+            })
+    candidates = candidates or saved_candidates
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def observed_stock_api(instruction, window, pages):
+    """Resolve the stock endpoints only when a same-origin UI script exposes all three reads."""
+    if not (warehouse := named_stock_warehouse(instruction)):
+        return None
+    routes_by_origin = {}
+    remember_script_routes(routes_by_origin, pages)
+    candidates = []
+    for (scheme, netloc), routes in routes_by_origin.items():
+        inventory = [route for route in routes if re.fullmatch(r'/(?:[\w-]+/)*inventory', route)]
+        documents = [route for route in routes if re.fullmatch(r'/(?:[\w-]+/)*stock-documents', route)]
+        if len(inventory) != 1 or len(documents) != 1:
+            continue
+        detail = re.escape(documents[0]) + r'/\$\{encodeURIComponent\([\w.]+\)\}'
+        if not any(re.fullmatch(detail, route) for route in routes):
+            continue
+        base = f'{scheme}://{netloc}'
+        candidates.append({'inventory_url': urljoin(base, inventory[0]), 'listing_url': urljoin(base, documents[0]),
+                           'detail_template': urljoin(base, documents[0] + '/{id}'), 'warehouse': warehouse,
+                           'cutoff': window[0], 'snapshot_date': window[1]})
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def observed_stock_snapshot(instruction, pages):
+    """Find the current stock table using a warehouse filter or the table heading."""
+    if not (warehouse := named_stock_warehouse(instruction)):
+        return None
+    candidates, saved_candidates = [], []
+    warehouse_heading = re.compile(rf'^{re.escape(warehouse)}(?=\s*(?:[·:|–—]|$))', re.I)
+    for page in pages:
+        filters = [(form, field['name']) for form in page.get('forms', ()) if form.get('method') == 'GET'
+                   and urlsplit(form['url'])[:2] == urlsplit(page['url'])[:2]
+                   for field in form.get('fields', ()) if field.get('type') != 'hidden'
+                   and (field['name'] == 'kho' or any(option.get('value') == warehouse
+                                                     for option in field.get('options', ())))]
+        if len(filters) > 1 or len(page_fields := observed_page_fields(page)) > 1:
+            continue
+        for table in page.get('tables', ()):
+            names = {label.strip().casefold(): label for label in table['headers']}
+            products = names.keys() & {'mã vt', 'mã hàng', 'sku'}
+            quantities = names.keys() & {'tồn', 'tồn hiện tại', 'số lượng tồn'}
+            if len(products) != 1 or len(quantities) != 1:
+                continue
+            specification = {'url': page['url'], 'warehouse': warehouse,
+                             'columns': [names.get('kho', 'Kho'), names[products.pop()], names[quantities.pop()]],
+                             'page_field': next(iter(page_fields), None)}
+            if filters and 'kho' in names:
+                (form, filter_name), = filters
+                candidates.append({**specification, 'form_url': form['url'], 'filter_name': filter_name})
+            elif page.get('data_path') and warehouse_heading.match(heading := table.get('heading', '').strip()):
+                saved_candidates.append({**specification, 'saved_page': page['data_path'], 'table_heading': heading})
+    candidates = candidates or saved_candidates
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def stock_cutoff_sources(prepared, history, snapshot, specification, window):
+    if urlsplit(history['listing_url'])[:2] != urlsplit(snapshot['listing_url'])[:2]:
+        return None
+    formula = re.compile(
+        r'\btồn hiện tại[^.=]{0,160}(?:−|-|trừ) tổng số lượng các phiếu nhập kho\s*'
+        r'(?:\+|cộng)\s*tổng số lượng các phiếu xuất kho của chính kho đó có ngày sau ngày kiểm kê\b',
+        re.I,
+    )
+    if not any(formula.search(' '.join(' '.join(source['result'].get('lines', ())).split()))
+               for source in prepared if source.get('tool') == 'read_document'):
+        return None
+    warehouse = specification['warehouse']
+    if len(history['documents']) != history['count'] or (history['count'] and 'batch_index' not in history):
+        return None
+    kinds = {'nhập kho': 1, 'xuất kho': -1}
+    documents = {}
+    for row in history['documents']:
+        kind = row.get('Loại', '')
+        reference = row.get('Số CT') or row.get('Số chứng từ') or row.get('Số phiếu')
+        if (not reference or not row.get('Ngày') or kind.casefold() not in kinds or row.get('Kho') != warehouse
+            or row['url'] in documents):
+            return None
+        documents[row['url']] = {'reference': reference, 'kind': kind, 'sign': kinds[kind.casefold()], 'date': row['Ngày']}
+    if len({row['reference'] for row in documents.values()}) != len(documents):
+        return None
+    return {'warehouse': warehouse, 'columns': specification['columns'], 'snapshot_path': snapshot['records']['path'],
+            'history_index': (history.get('batch_index') or {}).get('path'), 'documents': documents,
+            'cutoff': window[0], 'snapshot_date': window[1]}
+
+
+def observed_stock_report_sources(instruction, prepared, snapshot):
+    required_fields = ('dieu_chinh', 'ma_hang', 'so_luong', 'phan_loai')
+    if any(f'"{field}"' not in instruction for field in required_fields):
+        return None
+    report_exclusions = '"loai_khoi_bien_ban"' in instruction
+    report_total = '"tong_gia_tri_chenh_lech"' in instruction
+    if report_exclusions and any(f'"{field}"' not in instruction for field in ('dong', 'ma_ly_do')):
+        return None
+    records = snapshot['records']
+    fields = {field.casefold().strip(): field for field in records['fields']}
+    groups = fields.keys() & {'nhóm hàng', 'nhóm vt', 'nhóm vật tư'}
+    units = fields.keys() & {'đvt', 'đơn vị', 'đơn vị tính'}
+    if len(groups) != 1 or len(units) != 1 or report_total and 'giá vốn' not in fields:
+        return None
+    for source in prepared:
+        if source.get('tool') != 'read_document':
+            continue
+        lines = source['result'].get('lines', ())
+        text = ' '.join(' '.join(lines).split())
+        table = re.search(r'nhóm hàng định mức hao hụt (.+?) mức hao hụt cho phép', text, re.I)
+        if not table or 'làm tròn xuống' not in text.casefold() or not re.search(r'đơn vị kg', text, re.I):
+            continue
+        bindings = {'allowed': r'mã thiếu\b', 'other': r'mọi trường hợp còn lại\b',
+                    'absent': r'mã hàng không có dòng tồn\b', 'held': r'dòng ghi là hàng giữ hộ\b'}
+        codes = {key: match[1] for key, phrase in bindings.items()
+                 if (match := re.search(rf'\b([A-Z]+(?:_[A-Z]+)+)\s*:\s*{phrase}', text))}
+        rates = re.findall(r'([^%]+?)\s+(\d+(?:[,.]\d+)?)\s*%', table[1])
+        if {'allowed', 'other'} <= codes.keys() and rates:
+            return {'stock_path': records['path'], 'cutoff_path': snapshot['cutoff_balances']['path'],
+                    'unit_field': fields[units.pop()], 'group_field': fields[groups.pop()],
+                    'cost_field': fields['giá vốn'] if report_total else None, 'report_exclusions': report_exclusions,
+                    'rates': {' '.join(group.casefold().split()): rate.replace(',', '.') for group, rate in rates},
+                    'codes': codes}
+    return None
+
+
+def observed_stock_adjustment_page(pages, listing_url):
+    origin = urlsplit(listing_url)[:2]
+    candidates = {link['url'] for page in pages if urlsplit(page['url'])[:2] == origin
+                  for link in page.get('links', ()) if urlsplit(link['url'])[:2] == origin
+                  and re.fullmatch(r'(?:lập (?:chứng từ|phiếu) )?điều chỉnh kiểm kê', link['text'].strip(), re.I)}
+    return candidates.pop() if len(candidates) == 1 else None
+
+
+async def apply_saved_stock_count(environment, web_helper, scope, inputs):
+    program = ('import json\nfrom task_web import apply_stock_count_snapshot\n'
+               f'print(json.dumps(apply_stock_count_snapshot(**{inputs!r}), ensure_ascii=False))')
+    operation = SimpleNamespace(name='run_shell', arguments=json.dumps({
+        'command': shlex.join(['python3', '-X', 'utf8', '-c', program]), 'timeout_sec': 60,
+    }))
+    _, result = await run_tool(environment, operation, web_helper=web_helper, stock_write_scope=scope)
+    if result.get('ok') and result.get('stdout'):
+        try:
+            result['read_back'] = json.loads(result['stdout'])
+        except ValueError:
+            pass
+    return result
+
+
 def inbox_day_rows(pages, day, *, attachments):
     candidates = []
     for page in pages:
@@ -848,8 +1166,11 @@ def initial_reads(instruction, *, spreadsheet=False, local_documents=False, web_
     if spreadsheet:
         if not workbooks:
             return []
+        options = {"overview": True}
+        if re.search(r"\b(?:ngoặc|parentheses)\b", instruction, re.I):
+            options["embedded_notes"] = True
         return [
-            *(SimpleNamespace(name="read_table", arguments=json.dumps({"path": path, "overview": True}))
+            *(SimpleNamespace(name="read_table", arguments=json.dumps({"path": path, **options}))
               for path in workbooks),
             *(SimpleNamespace(name="read_document", arguments=json.dumps({"path": path, "max_pages": 4}))
               for path in docs),
@@ -968,30 +1289,39 @@ def observed_post_forms(sources, *, limit=6):
                 continue
             fields = [field['name'] for field in form['fields'] if field.get('type', '').lower() != 'hidden']
             signature = tuple(dict.fromkeys(re.sub(r'\[[^\]]*\d[^\]]*\]', '[]', field) for field in fields))
-            forms.setdefault((form['url'], signature), {'page_url': page_url, 'form_url': form['url'],
-                                                        'fields': fields[:6]})
+            labels = tuple(form.get('submit_labels', ()))
+            hint = {'page_url': page_url, 'form_url': form['url'], 'fields': fields[:6]}
+            if heading := form.get('heading'):
+                hint['heading'] = heading
+            if labels:
+                hint['submit_labels'] = list(labels)
+            forms.setdefault((form['url'], signature, labels), hint)
             if len(forms) == limit:
                 return list(forms.values())
     return list(forms.values())
 
 
-def named_web_links(instruction, pages, *, limit=3):
-    """Follow explicitly named navigation links on the task's entry pages."""
+def named_web_links(instruction, pages, *, limit=3, navigation_labels=(), seen=()):
+    """Select visible same-origin navigation named in the task or its active workflow."""
     task = ' '.join(instruction.casefold().split())
-    visited = {page['url'] for page in pages}
+    visited = set(seen) | {page['url'] for page in pages}
     links = []
     for page in pages:
         origin = urlsplit(page['url'])[:2]
         for link in page.get('links', ()):
             label = ' '.join(link['text'].casefold().split())
             url = link['url']
-            terms = {'thư': ('hộp thư',), 'chứng từ kho': ('chứng từ kho', 'phiếu kho')}.get(label, (label,))
+            terms = {
+                'thư': ('hộp thư',),
+                'chứng từ kho': ('chứng từ kho', 'phiếu kho'),
+                'danh sách phiếu kho': ('danh sách phiếu kho', 'phiếu kho', 'chứng từ kho'),
+            }.get(label, (label,))
             matched = [term for term in terms if len(term.split()) >= 2
                        and re.search(rf'(?<!\w){re.escape(term)}(?!\w)', task)]
-            if not matched:
+            if not matched and label not in navigation_labels:
                 continue
             if any(re.search(rf'\b(?:không|đừng)\s+(?:mở|đọc|vào|truy cập)\s+{re.escape(term)}(?!\w)', task)
-                   for term in (*matched, label)):
+                   for term in (*terms, label)):
                 continue
             if re.search(r'\b(?:đăng xuất|thoát|hủy|xoá|xóa|logout|log out|sign out|delete|cancel)\b', label):
                 continue
@@ -1126,6 +1456,266 @@ def remember_script_routes(by_origin, pages):
             by_origin.setdefault(base, set()).update(routes)
 
 
+def observed_receipt_lookup(pages, sources):
+    if not pages:
+        return None
+    entry = pages[0]['url']
+    site = urlsplit(entry)[:2]
+    listings = [source['data_path'] for url, source in sources.items()
+                if urlsplit(url)[:2] == site and source.get('data_path') and source.get('tables')]
+    routes = {}
+    remember_script_routes(routes, pages)
+    details = [match[1] for route in routes.get(site, ()) if (match := re.fullmatch(
+        r'(/(?:[\w-]+/)*purchase-orders)/\$\{encodeURIComponent\([\w.]+\)\}', route,
+    ))]
+    if not listings and len(details) != 1:
+        return None
+    return {'entry_url': entry, 'listing_paths': list(dict.fromkeys(listings))[-12:],
+            'detail_template': urljoin(entry, details[0] + '/{id}') if len(details) == 1 else None}
+
+
+def invalid_receipt_order_code(prepared):
+    codes = set()
+    for source in prepared:
+        if source.get('tool') != 'read_document':
+            continue
+        policy = ' '.join(' '.join(source['result'].get('lines', ())).split())
+        for match in re.finditer(r'\bđơn mua\b[^.:]{0,140}\bđã h[ủu][yỷ]\b\s+hoặc\s+đã đóng\s*:\s*mã\s+([A-Z]+(?:_[A-Z]+)+)\b',
+                                 policy, re.I):
+            codes.add(match[1])
+    return codes.pop() if len(codes) == 1 else None
+
+
+def receipt_refusal_codes(prepared):
+    supplier_codes = set()
+    for source in prepared:
+        if source.get('tool') == 'read_document':
+            policy = ' '.join(' '.join(source['result'].get('lines', ())).split())
+            supplier_codes.update(re.findall(
+                r'nhà cung cấp ghi trên phiếu giao\b[^.]{0,250}\bkhác nhà cung cấp\b[^.]{0,180}?\bmã\s+([A-Z]+(?:_[A-Z]+)+)\b',
+                policy, re.I))
+    return {'invalid_order': invalid_receipt_order_code(prepared),
+            'supplier_mismatch': supplier_codes.pop() if len(supplier_codes) == 1 else None}
+
+
+def receipt_discrepancy_codes(prepared):
+    meanings = {'damaged': r'dòng có hàng hỏng|số lượng là số hỏng',
+                'excess': r'số đạt lớn hơn còn phải giao',
+                'shortage': r'số nhập nhỏ hơn còn phải giao'}
+    matches = set()
+    for source in prepared:
+        if source.get('tool') != 'read_document':
+            continue
+        policy = '\n'.join(source['result'].get('lines', ()))
+        entries = re.findall(r'^\s*([A-Z][A-Z_]+):\s*([^.;]+)', policy, re.M)
+        codes = {kind: {code for code, label in entries if re.search(meaning, ' '.join(label.casefold().split()))}
+                 for kind, meaning in meanings.items()}
+        if all(len(values) == 1 for values in codes.values()):
+            matches.add(tuple((kind, values.pop()) for kind, values in codes.items()))
+    if len(matches) == 1:
+        return dict(matches.pop())
+    return None
+
+
+def remember_receipt_decisions(observed, plans, rejected):
+    for entry in observed.get('receipt_rejections', ()):
+        key = entry['order'], entry['delivery']
+        rejected[key] = entry
+        plans.pop(key, None)
+    for plan in observed.get('receipt_plans', ()):
+        key = plan['order'], plan['delivery']
+        if key not in rejected:
+            plans.setdefault(key, plan)
+
+
+def saved_receipt_observation(result, plans):
+    saved = result.get('receipt_confirmation_result', result)
+    if not saved.get('ok') or not saved.get('captured_page') or saved.get('confirmation'):
+        return None
+    if not any(form.get('method') == 'POST' and 'Hủy phiếu nhập' in form.get('submit_labels', ())
+               for form in saved.get('forms', ())):
+        return None
+    body = saved.get('text', '')
+    reference = re.search(r'\b(?:Phiếu|Chứng từ) gốc:\s*([\w/-]+)', body, re.I)
+    order = re.search(r'\bĐơn mua:\s*([\w/-]+)', body, re.I)
+    if not reference or not order or not re.search(r'\bLoại:\s*Nhập kho\b', body, re.I):
+        return None
+    key = order[1], reference[1]
+    plan = plans.get(key)
+    if not plan or urlsplit(saved.get('url', ''))[:2] != urlsplit(plan['page_url'])[:2]:
+        return None
+    positions = []
+    for table in saved.get('tables', ()):
+        headers = [name.casefold().strip() for name in table['headers']]
+        sku = [index for index, name in enumerate(headers) if name in {'sku', 'mã hàng', 'mã vật tư'}]
+        if len(sku) == 1 and headers.count('số lượng') == 1:
+            positions.append((table, sku[0], headers.index('số lượng')))
+    if len(positions) != 1:
+        return None
+    (table, sku, quantity), = positions
+    rows = table.get('sample_rows', ())
+    if not rows or len(rows) != table.get('row_count'):
+        return None
+    quantities = {}
+    for row in rows:
+        if (len(row) != len(table['headers']) or not row[sku] or row[sku] in quantities
+                or not re.fullmatch(r'[1-9][0-9]*', row[quantity])):
+            return None
+        quantities[row[sku]] = int(row[quantity])
+    expected = {sku: line['to_receive'] for sku, line in plan['lines'].items() if line['to_receive']}
+    if quantities == expected:
+        return key, (saved['url'], quantities)
+    return None
+
+
+def remember_saved_delivery_receipt(tool, result, plans, saved):
+    writes = result.get('http_write_responses')
+    if not writes:
+        return
+    if observed := saved_receipt_observation(result, plans):
+        key, document = observed
+        if key not in saved or saved[key] == document:
+            saved[key] = document
+            return
+    if tool == 'submit_web_form' and result.get('ok') and writes['total'] == 1:
+        if result.get('confirmation'):
+            return
+        if (any(plan['page_url'] == result.get('url') for plan in plans.values())
+                and re.search(r'\bTrạng thái:\s*Đã đóng\b', result.get('text', ''), re.I)):
+            return
+    saved.clear()
+
+
+def receipt_scope_refusals(sources, plans, rejected, codes, refusal_codes):
+    decisions = [*plans.values(), *rejected.values()]
+    if (not sources or not codes or not decisions or len(decisions) != len(sources)
+            or {entry['image'] for entry in decisions} != sources
+            or len({entry['delivery'] for entry in decisions}) != len(decisions)):
+        return None
+    refusals = {delivery: refusal_codes.get(entry.get('reason', 'invalid_order'))
+                for (_, delivery), entry in rejected.items()}
+    return refusals if all(refusals.values()) else None
+
+
+def receipt_report_script(sources, plans, rejected, saved, codes, refusal_codes):
+    refusals = receipt_scope_refusals(sources, plans, rejected, codes, refusal_codes)
+    if refusals is None or plans.keys() != saved.keys():
+        return None
+    audit_plans = {(delivery, order): {'lines': plan['lines'], 'total_value': plan['total_value']}
+                   for (order, delivery), plan in plans.items()}
+    observed = {(delivery, order): quantities for (order, delivery), (_, quantities) in saved.items()}
+    return ('from task_web import checked_delivery_report\n'
+            f'result = checked_delivery_report({audit_plans!r}, {observed!r}, {codes!r}, {refusals!r})')
+
+
+def receipt_api_routes(pages):
+    routes = set()
+    required_fields = {'deliveryNote', 'warehouseId', 'note'}
+    for page in pages:
+        for asset in page.get('script_files', ()):
+            if urlsplit(asset['url'])[:2] != urlsplit(page['url'])[:2]:
+                continue
+            for action in asset.get('actions', ()):
+                if (action['label'].casefold() != 'lập phiếu nhập kho'
+                        or set(action.get('dialog_fields', ())) != required_fields):
+                    continue
+                for write in action.get('json_writes', ()):
+                    match = re.fullmatch(r'(/(?:[\w-]+/)*)\$\{encodeURIComponent\([\w.$]+\.id\)\}(/[\w-]+)',
+                                         write['route'])
+                    if match and write['method'] == 'POST' and set(write.get('body_fields', ())) == required_fields | {'lines'}:
+                        routes.add((urljoin(page['url'], match[1]), match[2]))
+    return routes
+
+
+def receipt_api_script(sources, plans, rejected, codes, refusal_codes, routes, cookie):
+    refusals = receipt_scope_refusals(sources, plans, rejected, codes, refusal_codes)
+    if refusals is None or not 1 <= len(plans) <= 4 or not cookie:
+        return None
+    entries = []
+    for plan in plans.values():
+        targets = [plan['page_url'] + suffix for base, suffix in routes
+                   if plan['page_url'] == base + quote(plan['order'], safe='')]
+        if len(targets) != 1 or not plan.get('api_order'):
+            return None
+        entries.append({'plan': plan, 'url': targets[0]})
+    return ('from task_web import apply_receipt_api_batch\n'
+            f'result = apply_receipt_api_batch({entries!r}, {codes!r}, {refusals!r}, {cookie!r})')
+
+
+def receipt_html_script(sources, plans, rejected, codes, refusal_codes, cookie, prepared):
+    no_close_without_note = any(
+        re.search(r'không ghi gì về phần còn thiếu\s*,?\s*thì không đóng\b',
+                  ' '.join(source['result'].get('lines', ())), re.I)
+        for source in prepared if source.get('tool') == 'read_document'
+    )
+    refusals = receipt_scope_refusals(sources, plans, rejected, codes, refusal_codes)
+    if (not no_close_without_note or refusals is None or not 1 <= len(plans) <= 4 or not cookie
+            or any(not plan.get('html_order') or not plan.get('form_arguments') for plan in plans.values())):
+        return None
+    return ('from task_web import apply_receipt_html_batch\n'
+            f'result = apply_receipt_html_batch({list(plans.values())!r}, {codes!r}, {refusals!r}, {cookie!r})')
+
+
+def verified_receipt_confirmation(confirmation, submitted, plans):
+    if not isinstance(confirmation, dict) or not isinstance(submitted.get('fields'), dict):
+        return None
+    if not all(isinstance(confirmation.get(key), str) for key in ('page_url', 'form_url', 'captured_page')):
+        return None
+    tables = confirmation.get('preview', ())
+    rows = [row for table in tables for row in table]
+    if len(tables) != 1 or any(len(row) != 2 for row in rows):
+        return None
+    preview = dict(rows)
+    if len(preview) != len(rows):
+        return None
+    key = preview.get('Số chứng từ'), preview.get('Số phiếu giao hàng')
+    plan = plans.get(key, {})
+    if not (suggested := plan.get('form_arguments')) or not confirmation.get('captured_page'):
+        return None
+    action = suggested['form_url']
+    if (confirmation['page_url'] != action or confirmation['form_url'] != action
+            or urljoin(submitted.get('page_url', ''), submitted.get('form_url', '')) != action):
+        return None
+    fields = suggested['fields']
+    warehouse = fields.get('kho_nhap', fields.get('warehouse_id'))
+    quantities = {f'Số lượng nhập {field.partition("_")[2]}': value for field, value in fields.items()
+                  if field.startswith(('nhap_', 'qty_'))}
+    if not warehouse or not quantities:
+        return None
+    expected = {'Số chứng từ': key[0], 'Kho nhập': warehouse, 'Số phiếu giao hàng': key[1], **quantities}
+    if 'Ghi chú' in preview:
+        expected['Ghi chú'] = ' '.join(submitted['fields'].get('ghi_chu', submitted['fields'].get('note', '')).split())
+    if preview != expected or not isinstance(confirmation.get('fields'), dict):
+        return None
+    return {field: confirmation[field] for field in ('page_url', 'form_url', 'captured_page', 'fields')}
+
+
+def observed_price_sources(pages):
+    """Select the pricing dialog and listing endpoints exposed by the loaded UI."""
+    observed = {}
+    for page in pages:
+        base = page['url']
+        assets = [asset for asset in page.get('script_files', ()) if urlsplit(asset['url'])[:2] == urlsplit(base)[:2]]
+        routes = {entry['route'] for asset in assets for entry in asset.get('routes', ())}
+        for asset in assets:
+            for action in asset.get('actions', ()):
+                fields = set(action.get('dialog_fields', ())) | set(action.get('conditional_dialog_fields', ()))
+                for write in action.get('json_writes', ()):
+                    template = re.fullmatch(r'(/(?:[\w-]+/)*[\w-]+)/\$\{([^/{}]+)\}/price', write['route'])
+                    if not (template and write['method'] == 'POST' and {'price', 'cost'} <= fields and template[1] in routes):
+                        continue
+                    collection = template[1]
+                    siblings = {name: urljoin(base, route) for name in ('suppliers', 'promotions')
+                                if (route := collection.rsplit('/', 1)[0] + '/' + name) in routes}
+                    observed[base, write['route'], write['method']] = {
+                        'method': write['method'], 'route': urljoin(base, write['route']),
+                        'record_binding': action.get('route_values', {}).get(template[2], template[2]),
+                        'fields': action['dialog_fields'], 'conditional_fields': action.get('conditional_dialog_fields', ()),
+                        'listings': {'products': urljoin(base, collection), **siblings},
+                    }
+    return next(iter(observed.values())) if len(observed) == 1 else None
+
+
 def reconciliation_api_reads(base, routes):
     """Resolve collection and detail templates from the loaded client."""
     collections = {}
@@ -1201,6 +1791,50 @@ async def inspect_outputs(environment, paths, requirements, context, trajectory,
     return [entry for entry in results if entry["status"] not in {"ok", "check_unavailable"}]
 
 
+EXPANSION_NOTE_FIELDS = ('keep_notes', 'exclude_notes')
+
+
+def numeric_expansion_review(plan, write_result):
+    try:
+        notes = json.loads(write_result.get('stdout') or '{}').get('note_examples')
+    except (AttributeError, ValueError):
+        return None
+    if notes:
+        layout = {field: value for field, value in plan.items() if field not in EXPANSION_NOTE_FIELDS}
+        return layout, notes
+
+
+def valid_expansion_review(calls, review):
+    if len(calls) != 1 or calls[0].function.name != 'write_outputs':
+        return False
+    try:
+        plan = json.loads(calls[0].function.arguments)['numeric_expansion']
+        keep, exclude = (plan[field] for field in EXPANSION_NOTE_FIELDS)
+    except (KeyError, TypeError, ValueError):
+        return False
+    layout, notes = review
+    if not all(isinstance(group, list) and all(isinstance(note, str) for note in group) for group in (keep, exclude)):
+        return False
+    proposed_layout = {field: value for field, value in plan.items() if field not in EXPANSION_NOTE_FIELDS}
+    return (len(keep) + len(exclude) == len(notes) and set(keep + exclude) == set(notes)
+            and (not proposed_layout or proposed_layout == layout))
+
+
+def workbook_tax_excerpt(prepared):
+    for source in prepared:
+        if source['tool'] != 'read_document':
+            continue
+        document = source['result']
+        text = ' '.join(' '.join(document.get('lines', ())).split())
+        clauses = re.split(r'(?<=[.;])\s+', text)
+        for index, clause in enumerate(clauses):
+            if re.search(r'\b(?:miễn thuế|tax[- ]exempt)\b', clause, re.IGNORECASE):
+                context = ' '.join(clauses[max(0, index - 1):index + 2])
+                if re.search(r'\b(?:chịu thuế|taxable)\b', context, re.IGNORECASE) and len(context) <= 1800:
+                    return {'path': source['arguments']['path'], 'text': context}
+    return None
+
+
 def align_wall_deadline(timeout, wall_deadline):
     clock = asyncio.get_running_loop().time
     remaining = wall_deadline - time()
@@ -1254,7 +1888,7 @@ class MinimalAgent(BaseAgent):
         return "vnpt-personal-minimal"
 
     def version(self):
-        return "0.211.0"
+        return "0.360.0"
 
     async def setup(self, environment):
         self.logs_dir.mkdir(parents=True, exist_ok=True)
@@ -1293,8 +1927,15 @@ class MinimalAgent(BaseAgent):
         package_path = package_output_path(instruction) if web_workflow else None
         package_names = set()
         service_write = app_write or web_workflow and requires_web_write(instruction, include_form_actions=True)
+        web_record_batch = bool(web_workflow and service_write and not web_attachment_rows
+                                and re.search(r"\b(?:giá nhập|phiếu nhập|kiểm kê)\b", task_text))
+        delivery_receipts = web_record_batch and all(re.search(rf"\b{term}\b", task_text) for term in ('phiếu giao', 'phiếu nhập'))
+        price_update = web_record_batch and all(re.search(rf"\b{field}\b", task_text) for field in ('giá nhập', 'giá bán'))
+        stock_count = web_record_batch and bool(re.search(r"\bkiểm kê\b", task_text))
+        stock_count_window = inventory_count_window(instruction) if stock_count else None
         verify_web_plan = web_workflow and service_write and needs_web_plan(instruction)
         json_outputs = tuple(output for output in expected_outputs if output.lower().endswith(".json"))
+        stock_write_scope = declared_stock_write_scope(instruction, json_outputs) if stock_count_window else None
         approval = approval_scope(instruction, json_outputs[0]) if verify_web_plan and len(json_outputs) == len(expected_outputs) == 1 else None
         sales = (order_scope(instruction, inbox_day, json_outputs[0], mail_labels)
                  if web_workflow and service_write and len(json_outputs) == len(expected_outputs) == 1 else None)
@@ -1314,6 +1955,8 @@ class MinimalAgent(BaseAgent):
         )
         x11_reason_codes = set(re.findall(r'`([A-Z0-9]+(?:_[A-Z0-9]+)+)`', instruction)) if x11_ui_report else set()
         screen_decisions = len(x11_reason_codes) >= 2 and bool(X11_RECORD_PREVIEW.search(task_text))
+        irreversible_menu = (bool(x11_reason_codes) and not screen_decisions
+                             and bool(re.search(r'\bkhông\s+(?:thể\s+)?(?:sửa\s+lại|hoàn\s+tác)\b', task_text)))
         x11_decision_panel = None
         x11_running_balance = False
         x11_reject_marks = []
@@ -1336,6 +1979,48 @@ class MinimalAgent(BaseAgent):
             output.lower().endswith((".xlsx", ".xlsm")) for output in expected_outputs
         ):
             workbook_reads = initial_reads(instruction, spreadsheet=True)
+        workbook_sources = [json.loads(read.arguments)["path"] for read in workbook_reads if read.name == "read_table"]
+        workbook_requirements = workbook_output_requirements(instruction, expected_outputs, workbook_sources)
+        workbook_edits = len(expected_outputs) == 1 and any(scope["same_sheets"] for scope in workbook_requirements.values())
+        workbook_cancellations = (
+            workbook_edits and re.search(r"\b(?:chứng từ|giao dịch|transaction)\b", task_text)
+            and re.search(r"\b(?:hủy|huỷ|void|cancel(?:led|ed)?)\b", task_text)
+        )
+        workbook_period_ledger = (
+            workbook_cancellations and re.search(r"\b(?:kỳ kế toán|accounting period)\b", task_text)
+            and re.search(r"\b(?:chốt|closing date)\b", task_text)
+            and any(scope.get("workbook_edit_ranges_explicit") and len(scope["workbook_edit_ranges"]) == 1
+                    for scope in workbook_requirements.values())
+        )
+        workbook_numeric_expansion = (
+            workbook_edits and re.search(r"\b(?:ngoặc|parentheses)\b", task_text)
+            and re.search(r"\bmỗi dòng\b", task_text) and re.search(r"\bdạng số\b", task_text)
+            and re.search(r"\bkhông có gì khác trên sheet\b", task_text)
+            and any(scope['protected_sheets'] and not scope.get('workbook_edit_ranges')
+                    for scope in workbook_requirements.values())
+        )
+        workbook_monthly_maxima = (
+            workbook_edits and re.search(r"\b(?:lớn nhất|cao nhất)\b", task_text)
+            and re.search(r"\bcùng tháng\b", task_text) and re.search(r"\bđiều chỉnh\b", task_text)
+            and any(scope.get('workbook_edit_ranges_explicit') and len(scope['workbook_edit_ranges']) == 1
+                    for scope in workbook_requirements.values())
+        )
+        workbook_steps = list(re.finditer(r"(?m)^[ \t]*(\d+)[.)][ \t]+", task_text)) if workbook_edits else []
+        last_workbook_step = workbook_steps[-1] if workbook_steps else None
+        workbook_reviewed_updates = bool(last_workbook_step and int(last_workbook_step[1]) > 1 and all(
+            re.search(pattern, task_text[last_workbook_step.end():]) for pattern in (
+                r"\b(?:phúc khảo|appeal)\b", r"\b(?:trạng thái|status)\b", r"\b(?:muộn nhất|mới nhất|latest)\b",
+            )
+        ))
+        workbook_merged_group_steps = workbook_reviewed_updates and any(
+            re.search(rf'(?<!\w){re.escape(label.casefold())}(?!\w)',
+                      task_text[workbook_steps[0].end():last_workbook_step.start()])
+            for label in re.findall(r'\bcột\s+`([^`\r\n]+)`\s+(?:được\s+)?gộp\s+ô\b', instruction, re.I)
+        )
+        workbook_plan = ('period_ledger' if workbook_period_ledger else
+                         'numeric_expansion' if workbook_numeric_expansion else
+                         'monthly_maxima' if workbook_monthly_maxima else
+                         'reviewed_updates' if workbook_reviewed_updates else None)
         handwritten_input = bool(re.search(r"\b(?:viết tay|chữ tay|handwritten)\b", task_text))
         document_image_limit = 1 if handwritten_input else 4
         document_reads = []
@@ -1345,12 +2030,24 @@ class MinimalAgent(BaseAgent):
         ):
             document_reads = initial_reads(instruction, local_documents=True, image_limit=document_image_limit)
         document_workflow = bool(document_reads)
+        retail_receipts = (receipt_workbook_scope(instruction) if document_workflow and len(expected_outputs) == 1
+                           and expected_outputs[0].casefold().endswith('.xlsx') else None)
+        standard_csv = (
+            document_workflow and len(expected_outputs) == 1 and expected_outputs[0].casefold().endswith('.csv')
+            and re.search(r"\b(?:chuẩn\s+csv|(?:phân|ngăn)\s+cách\s+bằng\s+dấu\s+phẩy|rfc\s*4180)\b", task_text)
+        )
         handwritten = document_workflow and handwritten_input
+        handwritten_names = handwritten and bool(re.search(r"\bhọ\s+(?:và\s+)?tên\b", task_text))
+        receipt_columns = set(re.findall(r'\b[\w]+\b', task_text)) if handwritten and standard_csv else set()
+        receipt_name_review = handwritten_names and {'so_phieu', 'nguoi_nop'} <= receipt_columns
+        receipt_reason_review = bool(receipt_name_review and 'ly_do' in receipt_columns)
+        signer_review = document_workflow and bool(SIGNER_REQUEST.search(instruction))
         remote_only = False
         if remote_desktop:
             origin = remote_desktop["origin"]
             remote_only = all(url == origin or url.startswith(origin + "/") for url in TASK_URL.findall(instruction))
         remote_json_workflow = remote_only and bool(json_outputs) and len(json_outputs) == len(expected_outputs)
+        desktop_pending_review = remote_json_workflow and bool(re.search(r"\bđang\s+chờ\s+duyệt\b", task_text))
         customer_correspondence = remote_json_workflow and correspondence_task(instruction)
         quotations = remote_json_workflow and quotation_task(instruction)
         if customer_correspondence or quotations:
@@ -1379,8 +2076,102 @@ class MinimalAgent(BaseAgent):
             recovery_models = tuple(dict.fromkeys((model, *(name for name in alternates if name in models))))
         budget = shared_budget(connection.resolved_base_url, api_key, models)
         system_prompt = WORKBOOK_PROMPT if workbook_reads else SYSTEM_PROMPT
+        if workbook_requirements:
+            workbook_copies = {output: scope["workbook_source"] for output, scope in workbook_requirements.items()}
+            system_prompt += (
+                " Nạp workbook nguồn ở chế độ sửa để lưu bản sao vào đích theo cặp đường dẫn: "
+                + json.dumps(workbook_copies, ensure_ascii=False)
+                + ". Khi script báo sheet bị thiếu hoặc đổi, sửa lại từ workbook nguồn rồi ghi lại."
+            )
+        if workbook_edits:
+            system_prompt += (
+                " Dùng write_outputs với workbook_script là Python thuần. Biến workbook đã mở từ nguồn, "
+                "truy cập workbook[tên sheet] và cập nhật trực tiếp. Công cụ tự kiểm rồi lưu. "
+                "Nếu ghi chú trong một cột quyết định cách tính, gọi classify_workbook_notes(sheet, classifications, "
+                "column=..., first_row=..., last_row=...) trong workbook_script. classifications là dict ghi chú "
+                "nguyên văn → loại theo nghĩa, gồm cả ghi chú trung tính. Hàm trả loại theo số dòng, bỏ ô trống "
+                "và báo số dòng còn thiếu phân loại. Dùng kết quả này để tổng hợp và ghi lại tệp đích. "
+                "Khi đề giới hạn ô được sửa, truyền workbook_edit_ranges theo đúng vùng đích đã đọc, "
+                "gồm tên sheet và địa chỉ A1 hữu hạn. Dùng nhiều vùng nếu cần. Công cụ đối chiếu các ô, kiểu và vùng gộp "
+                "ở ngoài phạm vi với workbook nguồn. Khi tính tổng, lưu bảng trung gian theo khóa, số tiền đã chuẩn hóa "
+                "và lý do giữ hoặc loại rồi đối chiếu lại trước khi ghi."
+            )
+            if fixed_ranges := next((scope["workbook_edit_ranges"] for scope in workbook_requirements.values()
+                                    if scope.get("workbook_edit_ranges_explicit")), None):
+                system_prompt += " Vùng ghi đã nêu trong đề: " + json.dumps(fixed_ranges, ensure_ascii=False) + "."
+            if workbook_reviewed_updates:
+                system_prompt += (
+                    " Dùng workbook_script cho các việc trước bước áp dụng phiếu, theo đúng thứ tự đề. "
+                    "Sửa biến workbook đã mở, đọc giá trị mới ở mỗi việc. Giao việc cuối và thao tác lưu cho công cụ. "
+                    "Truyền reviewed_updates cho bước cuối và chép nguyên văn từng trạng thái vào apply hoặc ignore "
+                    "theo nghĩa toàn câu. Trường hợp câu có phủ định hoặc bác một đề nghị, xác định đối tượng bị bác "
+                    "và hiệu lực của quyết định sửa điểm sau cùng. Công cụ chọn ngày muộn nhất trong các phiếu áp dụng, "
+                    "ghép theo mã, giữ nguyên sheet phiếu và đọc lại các thay đổi của cả hai giai đoạn."
+                )
+            if workbook_merged_group_steps:
+                system_prompt += (
+                    " Với cột phân nhóm đã gộp ô, lấy nhóm từng dòng bằng "
+                    "workbook_merged_column(sheet, column), trả dict số dòng → giá trị ô neo trong vùng gộp. "
+                    "Ngoài vùng gộp, đọc ô của chính dòng đó. Đối chiếu số dòng đủ điều kiện theo từng nhóm "
+                    "trước khi tính cực đại, điền điểm hoặc lọc theo lớp."
+                )
+            if workbook_period_ledger:
+                system_prompt += (
+                    " Khi write_outputs chấp nhận period_ledger, truyền vị trí cột, phạm vi dòng của nhật ký, "
+                    "ngày bắt đầu kỳ đầu và phân loại nguyên văn từng ghi chú trong text_profiles. "
+                    "Mỗi ghi chú thuộc một nhóm keep, exclude hoặc cancel. Tách trường hợp đã hoàn tất, chưa hoàn tất "
+                    "và phủ định theo quy định. Dùng read_table bổ sung cột hoặc dòng chưa thấy. "
+                    "Sau khi công cụ tính tổng và lưu, kiểm bảng tổng cùng các mã đã loại."
+                )
+                if journal_rows := workbook_requirements[expected_outputs[0]].get('workbook_journal_rows'):
+                    system_prompt += (
+                        f" Phạm vi dữ liệu nhật ký theo đề là từ dòng {journal_rows[0]} đến dòng {journal_rows[1]}. "
+                        "Công cụ đọc đủ phạm vi này. Phân loại cả ghi chú ở các dòng cuối."
+                    )
+            if workbook_cancellations:
+                system_prompt += (
+                    " Trước khi tính tổng theo kỳ, đọc các ghi chú nguyên văn trong text_profiles "
+                    "và phân loại theo quy tắc trong đề. Nếu danh sách chưa đủ, đọc riêng cột ghi chú. "
+                    "Trong write_outputs.workbook_script, dùng workbook_cancelled_ids(identifiers, cancellation_notes). "
+                    "identifiers là các mã trên mọi dòng dữ liệu của phạm vi đề, trước khi lọc kỳ. cancellation_notes "
+                    "là dict số dòng → ghi chú của các dòng được xác định là phiếu hủy. Hàm tìm mã cả trước và sau "
+                    "chữ hủy, báo dòng không khớp hoặc khớp nhiều mã. Đối chiếu các dòng đó với nguồn. "
+                    "Dùng workbook_record_key(mã) cho cả kiểm trùng và kiểm tập mã đã hủy. Nếu đề hủy cả chứng từ "
+                    "gốc, áp dụng tập mã này cho mọi bản nhập trùng trước khi cộng và kiểm kết quả."
+                )
+            if re.search(r"\b(?:lớn nhất|cao nhất)\b", task_text) and re.search(r"\bcùng tháng\b", task_text):
+                system_prompt += (
+                    " Khi cần giá trị cực đại theo nhóm sau điều chỉnh theo tháng, workbook_script có "
+                    "monthly_group_maxima(rows, transfers). Mỗi dòng là (số dòng gốc, nhóm đã chuẩn hóa, "
+                    "(năm, tháng), loại 'base'/'adjustment'/'skip', số tiền đã quy đổi theo tháng của dòng). "
+                    "Mỗi chuyển nhóm là (nhóm cũ, nhóm nhận, (năm, tháng) hiệu lực). Hàm cộng điều chỉnh "
+                    "vào dòng gốc trước khi chuyển nhóm, trả row và total của dòng cực đại từng nhóm. "
+                    "Phân loại ghi chú trước khi ghép chuyển nhóm. Ghi đúng cột đích theo đề."
+                )
+            if workbook_monthly_maxima:
+                system_prompt += (
+                    " Nếu write_outputs chấp nhận monthly_maxima, cung cấp các cột dữ liệu, quy ước ghi tiền và "
+                    "nhóm của tất cả ghi chú nguyên văn đã thấy. Đọc nghĩa của cả câu, kể cả cụm phủ định. "
+                    "Nếu đề có bảng chuyển nhóm và tỷ giá, truyền vị trí dòng dữ liệu đầu tiên cùng các cột tương ứng. "
+                    "Công cụ đọc trực tiếp các sheet nguồn, quy đổi, tính lại và xác minh cột đã lưu."
+                )
+            if re.search(r"\b(?:ngoặc|parentheses)\b", task_text) and re.search(r"\bmỗi dòng\b", task_text):
+                system_prompt += (
+                    " Khi tách nhiều mục trong một ô thành từng dòng, workbook_script có "
+                    "expand_workbook_items(rows, parse_item, include_notes). rows là các cặp khóa nhóm và ô nguồn "
+                    "theo thứ tự đọc. parse_item nhận phần giá trị trước ghi chú, trả mã ở kiểu dữ liệu đề yêu cầu "
+                    "hoặc None nếu chưa đọc được. include_notes ánh xạ ghi chú nguyên văn sang True để giữ hoặc False "
+                    "để bỏ, dựa vào các ghi chú đã đọc. Hàm tách tại dấu phẩy, chấm phẩy hoặc xuống dòng ngoài ngoặc, "
+                    "giữ thứ tự, khử trùng theo khóa nhóm và tạo một cặp (khóa, None) khi nhóm không còn mục."
+                )
+            if workbook_numeric_expansion:
+                system_prompt += (
+                    " Khi write_outputs chấp nhận numeric_expansion, cung cấp các sheet, khoảng dòng, cột khóa và cột mục, "
+                    "tiêu đề và tiền tố theo đề. Phân loại toàn bộ embedded_notes quan sát được thành keep_notes "
+                    "hoặc exclude_notes theo nghĩa đầy đủ, kể cả ghi chú có phủ định. Công cụ ghi khóa trên từng dòng."
+                )
         if web_workflow:
-            system_prompt = WEB_WORKFLOW_PROMPT
+            system_prompt = WEB_RECORD_BATCH_PROMPT if web_record_batch else WEB_WORKFLOW_PROMPT
             if service_write and xml_reconciliation:
                 system_prompt = (
                     "Dùng tệp và giao diện dịch vụ do đề cung cấp. Giữ nguyên tệp nguồn. Không truy cập bộ chấm hoặc lời giải mẫu. "
@@ -1449,6 +2240,104 @@ class MinimalAgent(BaseAgent):
                     "gán verified_records là dict theo mã bản ghi, giá trị là trạng thái và mã lý do đã đọc lại "
                     "với tên trường giống báo cáo. Nếu còn thiếu quyết định hoặc thư, in đúng mã còn thiếu."
                 )
+            if web_record_batch:
+                system_prompt += " " + WEB_RECORD_BATCH_GUIDANCE
+                if price_update:
+                    system_prompt += (
+                        " Với báo cáo đổi hay giữ một trường, dùng from task_web import compare_saved_fields. "
+                        "Truyền before, planned, read_back dạng dict mã → dict giá trị đã chuẩn hóa, "
+                        "và report_field là tên trường báo cáo xét. Lưu before và planned trước lần ghi đầu. "
+                        "Sau GET dùng changed và unchanged cho JSON, kèm căn cứ của từng mục giữ nguyên. "
+                        "Xử lý các mã trong unverified theo trạng thái thực trước khi chốt."
+                    )
+                if stock_count:
+                    system_prompt += (
+                        " Khi quy chế yêu cầu quy ngược số dư về cuối ngày kiểm kê, dùng "
+                        "from task_web import balances_at_cutoff. snapshot là dict (kho, mã_hàng) → tồn hiện tại. "
+                        "movements gồm ((kho, mã_hàng), ngày, biến động có dấu, tham chiếu), đã lọc đúng "
+                        "trạng thái theo quy chế và đọc đủ trang. Truyền cutoff và snapshot_date, lấy at_cutoff "
+                        "và movements theo từng khóa. So với số kiểm đếm để tính chênh lệch trước khi ghi. "
+                        "Kiểm riêng các dòng không rõ dấu hoặc ngày trong danh sách gốc. "
+                        "Khi lập phiếu qua submit_form trong script, đặt capture_forms=True ở mọi lần gửi đầu. "
+                        "Nếu trả confirmation, kiểm mã hàng, kho và số lượng trên preview. Dùng captured_page "
+                        "đã trả về để gửi form xác nhận cùng trường ẩn. URL của phản hồi POST có thể không mở được "
+                        "bằng GET. Kiểm phiếu đã lập trên danh sách theo số biên bản rồi mới cập nhật báo cáo. "
+                        "Với form bảng có trường riêng theo mã hàng, trước POST đầu tiên dùng "
+                        "from task_web import plan_filtered_form_posts. Truyền URL trang tồn, filters theo "
+                        "tên trường GET đã thấy, row_fields là tên trường trên form → delta cho mọi mã cần đổi, "
+                        "shared_fields gồm các giá trị chung đã thấy, kể cả số biên bản, và page_field là tên tham số "
+                        "trang trên liên kết. Hàm đọc các liên kết cùng phạm vi và kiểm đủ trường của cả lô. "
+                        "Dùng từng bộ page_url, form_url và fields trả về để gọi submit_form. Chỉ truyền các ô nhập "
+                        "và số biên bản. Bỏ trường ẩn khỏi fields để dùng đúng phạm vi do form cung cấp. Nếu đang tiếp tục "
+                        "sau lỗi, đối chiếu các phiếu đã lưu rồi lập kế hoạch chỉ cho các dòng còn thiếu."
+                    )
+                    if stock_write_scope:
+                        system_prompt += (
+                            " Dùng cùng danh sách chênh lệch để ghi báo cáo và lập phiếu. Khi đã lưu báo cáo, "
+                            "đối chiếu từng mã và số lượng trước POST. Nếu dữ liệu nguồn làm thay đổi bản tính, lưu "
+                            "báo cáo đã đối soát trước khi gửi các phiếu còn thiếu."
+                        )
+                    if stock_count_window:
+                        cutoff, snapshot_date = stock_count_window
+                        system_prompt += (
+                            f" Lọc danh sách chứng từ theo kho và khoảng sau {cutoff} đến hết {snapshot_date} "
+                            "ngay khi thấy form GET, trước khi đọc trang kế tiếp hoặc tính chênh lệch. Trong script "
+                            "dùng from task_web import fetch_filtered_page. Truyền URL trang danh sách và dict "
+                            "tên trường lọc đã thấy → kho và cả hai mốc ngày theo định dạng của giao diện. Hàm giữ "
+                            "trường ẩn và các bộ lọc đã có trên URL. Nếu trang chỉ ghi tham số trong hướng dẫn, dùng "
+                            "urlencode cho các tham số đã thấy. Kiểm ngày nhỏ nhất, lớn nhất, kho và số dòng sau lọc. "
+                            "Nếu còn nhiều trang, dùng fetch_numbered_pages(trang_đã_lọc, page_field=...) từ "
+                            "task_web để theo liên kết đã quan sát, sau đó kiểm số chứng từ duy nhất. "
+                            "Mở chi tiết các chứng từ phù hợp theo link trên dòng, "
+                            "rồi dùng stock_ledger_movements(load_web_records(batch_index_path), signs=..., "
+                            "expected_documents=...) để bóc dòng và kiểm đủ chứng từ. Với trang JSON riêng, dùng dict "
+                            "URL → dữ liệu JSON đã đọc. expected_documents gồm các cặp "
+                            "(kho, số chứng từ) trong danh sách đã lọc đúng ngày và loại có tính. Nếu số chứng từ chỉ "
+                            "hiện trong tiêu đề trang chi tiết, truyền dict link chi tiết đã đọc trên dòng danh sách "
+                            "→ (kho, số chứng từ). Kết quả truyền thẳng "
+                            "cho balances_at_cutoff. Nếu giao diện đọc phiếu kho bằng API, dùng stock_api_movements "
+                            "từ task_web với URL danh sách, detail_template đã thấy (thay vị trí mã phiếu bằng {id}), "
+                            "warehouse, cutoff, snapshot_date, signs theo loại phiếu và cookie_file. Hàm đọc các trang "
+                            "và bắt buộc lấy đủ dòng hàng của từng phiếu trong phạm vi. Dùng trực tiếp kết quả này "
+                            "cho balances_at_cutoff trong cùng script tính trước khi lập phiếu. "
+                            "Trước lần gửi đầu tiên, chạy from task_web import plan_stock_count_adjustments. "
+                            "Truyền counted là dict (kho, mã_hàng) → số kiểm đếm của các dòng đủ điều kiện, "
+                            "balances là kết quả balances_at_cutoff, loss_rates là dict theo cùng khóa, "
+                            "chỉ có mã thuộc đơn vị và nhóm có định mức theo quy chế; chia phần trăm cho 100. "
+                            "In bảng kiểm cho từng mã gồm số đếm, tồn ngày chốt, delta và loss_limit. "
+                            "Dùng chính delta khác 0 để lập phiếu và within_loss_limit để chọn mã phân loại theo "
+                            "quy chế. Giữ bảng này trước lần ghi để đối chiếu số phiếu và báo cáo sau đó."
+                        )
+                if delivery_receipts:
+                    system_prompt += (
+                        " Nếu quy trình giới hạn theo số còn phải giao, dùng plan_capped_receipt từ task_web sau "
+                        "khi kiểm hợp lệ phiếu giao và đơn mua. Đọc chi tiết mọi đơn trong một lô read_web. "
+                        "Dùng receipt_order_rows(page) từ task_web để lấy order_rows trực tiếp từ bảng đơn trước POST. "
+                        "Lấy page từ load_web_records(batch_index.path) hoặc tệp JSON data_path của read_web. "
+                        "Truyền delivery_rows với counted, damaged từ số đếm trên phiếu giao. Lưu order_rows cùng plan "
+                        "của từng cặp trước khi gửi và dùng chính lines[*].to_receive để lập phiếu. "
+                        "Nếu read_web trả receipt_plans, đối chiếu mã, ảnh nguồn, trạng thái đơn và kho rồi dùng lại "
+                        "từng dòng đã tính ở đó cho cả phiếu nhập và thống kê chênh lệch. "
+                        "Chỉ điền các dòng có số thực nhập lớn hơn 0, "
+                        "phân biệt captured_page của phiếu đã lưu với confirmation. Chỉ gửi xác nhận khi công cụ có "
+                        "confirmation. Khi phản hồi đã lưu, mở chứng từ mới đọc lại thay vì gửi lại form nhập. "
+                        "bỏ các trường số lượng tùy chọn bằng 0 và giữ chúng trong kế hoạch đối soát. Sau khi lưu, dùng "
+                        "reconcile_delivery_receipts từ task_web. plans là dict khóa (số phiếu giao, số đơn mua) → plan "
+                        "đã lưu trước POST. saved_receipts dùng cùng khóa, mỗi giá trị là dict mã hàng → số nhập đọc trên "
+                        "các dòng phiếu nhập đã lưu, có thể đọc từ tables của phản hồi form nếu đủ dòng. "
+                        "Nếu kiểm bằng cùng đơn mua và chưa có phiếu khác xen vào, dùng receipt_quantities_from_orders "
+                        "với order_rows ban đầu và receipt_order_rows của trang vừa đọc lại. Nếu lệch, kiểm số phiếu và các dòng thực lưu "
+                        "trước khi quyết định sửa hoặc hủy. discrepancy_codes ánh xạ damaged, excess và shortage đến mã theo "
+                        "quy trình. Dùng discrepancies và total_value để ghi báo cáo. Nếu có unverified, kiểm lại đúng "
+                        "số phiếu và các dòng thực lưu trước khi kết luận. Sau đó đọc lại tất cả dòng đơn. "
+                        "Nếu quy trình chỉ cho đóng khi còn thiếu và nhà cung cấp xác nhận sẽ không giao tiếp, dùng "
+                        "check_receipt_close(plan, read_back, final_delivery_note=...). read_back là số đã nhận "
+                        "đọc lại theo từng dòng. Chỉ truyền final_delivery_note khi nguyên văn phiếu nói rõ phần "
+                        "còn thiếu sẽ không giao. Nếu can_close=true và form cần lý do dạng văn bản, dùng kết quả "
+                        "close_reason làm giá trị trường lý do. Giữ nguyên ý phần còn thiếu sẽ không giao tiếp. "
+                        "Mã đối soát và mã từ chối chỉ dùng theo các trường quy chế chỉ định. "
+                        "Sau khi đóng, đọc lại đúng đơn và đối chiếu trạng thái cùng lý do đã lưu nếu hiển thị."
+                    )
             if mail_labels:
                 system_prompt += " Mỗi thư được yêu cầu phải có một dòng riêng cho từng nhãn nguyên văn: " + ", ".join(mail_labels) + "."
                 if re.search(r'<số (?:tiền|nguyên)>\s+đ\b', task_text):
@@ -1521,6 +2410,11 @@ class MinimalAgent(BaseAgent):
             )
         if document_workflow:
             system_prompt = DOCUMENT_PROMPT + (" " + HANDWRITTEN_FIELDS if handwritten else "")
+            if standard_csv:
+                system_prompt += (
+                    " Ghi CSV bằng csv.writer với newline='' để giữ nguyên ranh giới cột khi trường chứa dấu phẩy, "
+                    "dấu ngoặc kép hoặc xuống dòng. Đọc lại bằng csv.reader và so số cột từng dòng với tiêu đề."
+                )
         if screen_decisions:
             system_prompt = (
                 "Thao tác với ứng dụng X11 qua ảnh màn hình, chuột và bàn phím. Đọc các tệp nguồn được nêu trong đề. "
@@ -1551,9 +2445,7 @@ class MinimalAgent(BaseAgent):
                 "Nếu OCR mơ hồ, xem cả dòng nhãn và ảnh phóng nút. Sau mỗi quyết định, đọc lại trạng thái của cùng bản ghi "
                 "và ghi nhận bằng record_desktop_progress trước khi chuyển hàng. "
                 "Nếu cần báo cáo JSON, dùng build_json với các trạng thái đã xác minh và mở kiểm tra tệp đã ghi. "
-                "Với form một dòng mỗi ô, bấm vào vùng nhập của ô đầu rồi dùng fill với các giá trị nguyên văn theo thứ tự Tab. "
-                "fill dán Unicode và thay nội dung cũ. Giữ dấu tiếng Việt và định dạng theo đề. Kiểm ảnh form ngay sau khi điền, "
-                "dùng view_screen để bấm Lưu và xem lại trạng thái đã lưu. Dùng script để tính từ số liệu đã đọc khi cần."
+                + X11_FORM_GUIDANCE
             )
             if x11_ui_report:
                 system_prompt += (
@@ -1585,15 +2477,22 @@ class MinimalAgent(BaseAgent):
                 "Ghi mã, ngày và số liệu vừa đọc bằng record_desktop_progress, gộp lời gọi với bước điều hướng tiếp theo. "
                 "Với bảng nhiều tab, ghi đủ dữ kiện có quyết định ở cả hai tab. Đối chiếu bản ghi theo mã hoặc tên và ngày. "
                 "Nếu có phụ thuộc thứ tự hoặc số dư chung, lập kế hoạch cho toàn bộ nhóm theo quy chế trước khi lưu. "
-                "Với quyết định dùng menu, gộp chọn hàng và mở menu bằng clicks=[điểm_hàng, điểm_ô_menu], "
-                "thêm option là nguyên văn mã cần chọn. Ảnh trả về cho biết mục được chọn. Nếu menu chưa nhận dạng đúng, "
+                + (
+                    "Với quyết định không sửa lại được, chọn hàng và đọc ảnh trước. Gọi view_screen với click là "
+                    "điểm bên trong ô mở menu và option là mã cần chọn. Để lưu trong cùng lời gọi, truyền riêng "
+                    "commit_click là điểm nút ghi đã thấy. Công cụ đọc lại mã trước khi bấm nút đó. Khi đã chọn "
+                    "và đọc đúng mã ở lượt trước, gọi view_screen chỉ với click ở nút ghi để lưu và đọc lại. "
+                    "Nếu menu đang mở, dùng option_region cho các mục trên ảnh cùng option và commit_click. "
+                    if irreversible_menu else
+                    "Với quyết định dùng menu, gộp chọn hàng và mở menu bằng clicks=[điểm_hàng, điểm_ô_menu], "
+                    "thêm option là nguyên văn mã cần chọn. "
+                )
+                + "Ảnh trả về cho biết mục được chọn. Nếu menu chưa nhận dạng đúng, "
                 "xem ảnh menu đang mở rồi bấm thẳng vào dòng có mã. Tránh dò mã bằng Down tính từ giá trị hiện tại. "
                 "Trước thao tác không thể hoàn tác, xác minh hàng hiện tại và mã đang chọn. Khi đọc được mã đúng rồi, "
                 "bấm nút quyết định và đọc lại trạng thái trong cùng view_screen. Nếu đổi hàng, kiểm mã trước khi mở lại menu. "
                 "Nếu cần báo cáo JSON, dùng build_json để ghi số liệu từ các trạng thái đã xác minh và cập nhật sau khi hoàn tất. "
-                "Với form một dòng mỗi ô, bấm vào vùng nhập của ô đầu rồi dùng fill với các giá trị nguyên văn theo thứ tự Tab. "
-                "fill dán Unicode và thay nội dung cũ. Giữ dấu tiếng Việt và định dạng theo đề. Kiểm ảnh form ngay sau khi điền, "
-                "dùng view_screen để bấm Lưu và xem lại trạng thái đã lưu. Dùng script để tính từ số liệu đã đọc khi cần."
+                + X11_FORM_GUIDANCE
             )
         elif remote_desktop:
             file_work = (
@@ -1612,6 +2511,8 @@ class MinimalAgent(BaseAgent):
                 "điều hướng. Dùng Alt+Left để quay lại cùng tab. Chỉ đóng tab khi đã thấy tài liệu mở ở tab riêng. "
                 "Nếu ảnh thanh địa chỉ cho thấy PDF hoặc ảnh đã mở ngay trên tab thư hoặc biểu mẫu, dùng thao tác back "
                 "sau khi đọc. Nếu mở tab mới, dùng switch_tab với số thứ tự của tab ứng dụng đã thấy, tính từ 1. "
+                "Nếu PDF còn trắng sau một lần chờ và chụp lại, kiểm thanh địa chỉ, tên tab và vùng trình xem. "
+                "Thử cùng tài liệu qua cách mở hoặc điều khiển trình xem đang thấy, rồi xác minh đúng chứng từ. "
                 "Nếu chỉ thấy nền desktop vì trình duyệt bị thu nhỏ, dùng restore_browser. Nếu tab làm việc đã đóng, "
                 "dùng return_to_start khi công cụ đọc được địa chỉ làm việc ban đầu. "
                 "Dùng click_label với cụm chữ đang thấy. Dùng click_link cho hàng liên kết gạch chân khi chữ trùng nhãn "
@@ -1670,19 +2571,24 @@ class MinimalAgent(BaseAgent):
                 "cùng lô. Với 2–3 liên kết đọc chi tiết đã thấy trên cùng danh sách, dùng inspect_visible_links và chỉ rõ nhãn "
                 "để kiểm tra đã trở lại danh sách. Nếu ảnh chứng từ kéo dài xuống dưới, dùng inspect_visible_links một "
                 "liên kết với scroll_detail=true để đọc cả đầu và cuối trang. Dừng lô khi cần nhìn điều khiển mới. "
-                "Với form, dùng choose_option khi đã biết nhãn lựa chọn và menu đang đóng. Bỏ region nếu chưa thấy "
-                "vùng menu sau khi mở. Nếu nhãn menu gốc của trình "
-                "duyệt khó OCR, sau khi nhìn rõ menu có thể gõ ký tự đầu duy nhất rồi Enter. Kiểm giá trị hiển thị và mã "
+                "Với form, dùng choose_option khi menu đang đóng. Bỏ text để mở và chụp cận menu nếu chưa biết "
+                "nhãn. Bỏ region nếu chưa thấy vùng menu sau khi mở. Dùng tọa độ ảnh gốc để bấm lựa chọn đang "
+                "mở. Nếu OCR chưa tìm được nhãn, đọc ảnh cận menu trước khi thử lại từ ô chọn. Nếu ký tự đầu duy nhất "
+                "đã thấy rõ trên menu, có thể gõ ký tự đó rồi Enter. Kiểm giá trị hiển thị và mã "
                 "bản ghi trước khi lưu. Bấm đúng nút Lưu, hoặc dùng phím tắt lưu mà giao diện đã ghi rõ. "
-                "Khi cần từ chối kèm mã, điền mã bằng fill_label hoặc fill trước khi bấm nút từ chối. Đọc lại mã ở "
-                "ô vừa điền hoặc trang xem trước. Nếu trang xác nhận thiếu mã đã tính, quay lại sửa trường đó. "
+                "Nếu form có ô trạng thái và mã lý do riêng, chọn trạng thái từ chối trước, đợi ô mã hiện hoặc mở khóa "
+                "rồi điền mã. Nếu form có nút từ chối trực tiếp, điền mã vào ô đã thấy trước khi bấm nút. "
+                "Kiểm mã bản ghi, trạng thái và mã lý do trên ảnh, rồi xác nhận một lần. Sau khi xác nhận, đọc lại "
+                "chính bản ghi đó và chỉ mở mục còn chờ. Nếu trang xem trước thiếu mã, quay lại sửa trước khi xác nhận. "
                 "Với thư trả lời, "
                 "xác định thư gốc đúng theo đề. Nếu trang chi tiết không có nút trả lời, về danh sách thư và tìm form soạn, "
                 "có thể nằm phía dưới. Khi đã thấy ô đầu và thứ tự các ô, dùng fill với x, y và values theo thứ tự Tab. "
                 "Giữ nguyên UTF-8, xuống dòng và nhãn theo yêu cầu. Mã viết hoa trong mẫu thư phải chép nguyên văn, "
                 "kể cả khi mã có nghĩa giống một từ tiếng Việt. Kiểm cả phần form ở cuối trang. "
                 "Nếu danh sách hoặc trang chi tiết có ô trạng thái sửa trực tiếp, kiểm đúng mã rồi chọn giá trị theo "
-                "chú thích. Có thể gộp choose_option và fill khi đã biết cả hai tâm điều khiển. Nếu ô lý do đã trống, "
+                "chú thích. Truyền mã vào text của choose_option để tìm trong menu vừa mở. "
+                "Có thể gộp choose_option và fill khi đã biết cả hai tâm điều khiển. Chụp lại để kiểm cả hai giá trị "
+                "trước khi lưu. Nếu ô lý do đã trống, "
                 "giữ nguyên ô khi duyệt. Nếu đổi trạng thái thất bại, kiểm lại menu và chọn đúng trạng thái trước khi lưu. "
                 "Khi ảnh trả về cho thấy "
                 "các giá trị đã đúng và giao diện báo có thay đổi chờ lưu, dùng nút hoặc phím tắt Lưu ngay trong lượt "
@@ -1693,6 +2599,20 @@ class MinimalAgent(BaseAgent):
                 "Khi đã đối chiếu đủ dữ kiện, gọi build_json trong cùng lượt với thao tác desktop tiếp theo để sớm có báo cáo. "
                 "Đọc lại tệp và cập nhật nếu trạng thái đã lưu khác kết quả tính. "
                 "Giữ câu hỏi còn thiếu trong ghi chép, không đưa giả định do thiếu dữ liệu vào báo cáo."
+            )
+        if desktop_pending_review:
+            system_prompt += (
+                " Chốt tập mã đang chờ duyệt đúng phạm vi từ danh sách trước lần lưu đầu tiên. "
+                "Đọc cả bộ lọc, cột trạng thái và chú thích. Nếu trạng thái một hàng chưa rõ, mở chi tiết để kiểm. "
+                "Giữ lại mã, trạng thái ban đầu và phạm vi đã đọc trong ghi chép. Chỉ đổi trạng thái và đưa vào JSON "
+                "các mã đã xác nhận đang chờ khi bắt đầu; giữ quyết định trong báo cáo dựa trên ảnh đọc lại sau lưu."
+            )
+        if retail_receipts:
+            system_prompt += (
+                " Dùng record_image_text cho từng hóa đơn. Dòng đầu chỉ ghi Cửa hàng và tên nguyên văn trên ảnh, "
+                "gồm đúng kiểu viết hoa. Ghi địa chỉ trên dòng riêng nếu cần. Dòng Tổng tiền thanh toán ghi số tiền cuối cùng. Nếu trường tiền "
+                f"bị mờ và không đọc được, ghi {retail_receipts['unreadable']!r} thay cho số. "
+                "Khi bản chép đã đủ nguồn, công cụ sẽ cộng tổng, ghi và đọc lại workbook."
             )
         if app_write and not web_workflow:
             system_prompt += (
@@ -1748,6 +2668,9 @@ class MinimalAgent(BaseAgent):
         path = self.logs_dir / "trajectory.json"
         uses_reason_codes = "reason_code" in task_text or "mã lý do" in task_text
         json_requirements = json_output_requirements(instruction, json_outputs, allow_examples=tree_workflow, dynamic_maps=web_workflow)
+        output_requirements = {**json_requirements, **workbook_requirements}
+        if standard_csv:
+            output_requirements[expected_outputs[0]] = {'standard_csv': True}
         excluded_tools = set()
         if remote_only or local_desktop and not TASK_URL.search(instruction):
             excluded_tools.add('read_web')
@@ -1763,7 +2686,10 @@ class MinimalAgent(BaseAgent):
         if verify_web_plan:
             available_tools.append(WEB_PLAN_TOOL)
         if workbook_reads or document_workflow or tree_workflow:
-            available_tools.append(output_writer_tool_for(expected_outputs))
+            available_tools.append(output_writer_tool_for(
+                expected_outputs, workbook_edits=workbook_edits,
+                workbook_plan=workbook_plan if workbook_reviewed_updates or workbook_monthly_maxima else None,
+            ))
         if json_outputs:
             available_tools.append(json_tool_for(json_outputs, json_requirements))
         if local_desktop:
@@ -1780,6 +2706,10 @@ class MinimalAgent(BaseAgent):
         planned_keys = json_requirements.get(json_outputs[0], ()) if len(json_outputs) == 1 else ()
         if isinstance(planned_keys, dict):
             planned_keys = ()
+        department_approval = remote_json_workflow and {'da_duyet', 'tu_choi', 'tong_tien_duyet'} <= set(planned_keys)
+        approval_department = (approval_report_department(instruction) if department_approval
+                               and len(expected_outputs) == 1 and len(set(planned_keys)) == 3 else None)
+        verified_credit_report = credit_review and len(expected_outputs) == 1 and set(planned_keys) == {'da_duyet', 'tu_choi'}
         if planned_keys and not local_desktop:
             available_tools.append(rules_tool_for(planned_keys))
         trajectory = {
@@ -1804,7 +2734,7 @@ class MinimalAgent(BaseAgent):
         output_issues = []
         output_review_used = False
         web_readback_retry_used = False
-        reconciliation_rules_requested = False
+        reconciliation_rules_attempts = 0
         consecutive_gateway_errors = 0
         outputs_changed = False
         pending_reminder = ""
@@ -1814,6 +2744,7 @@ class MinimalAgent(BaseAgent):
         web_image_paths = set()
         web_pdf_batches = {}
         web_record_batches = {}
+        price_sources = None
         web_page_batches = {}
         web_record_build_requested = False
         web_state_update_requested = False
@@ -1830,30 +2761,75 @@ class MinimalAgent(BaseAgent):
         last_image_turn = 0
         transcription_requested = False
         image_text_paths = []
+        receipt_plans = {}
+        receipt_rejections = {}
+        saved_delivery_receipts = {}
+        receipt_api_attempted = False
+        receipt_html_attempted = False
+        automatic_receipt_confirmations = set()
+        receipt_preview = None
+        stock_forms_path = None
         reconciliation_stock_listing = None
         reconciliation_routes = {}
         opened_handwritten_images = set()
+        retail_images = set()
+        read_retail_images = set()
+        retail_transcriptions = {}
         listed_handwritten_images = set()
+        document_review_frames = {}
+        document_name_crops = {}
+        receipt_payer_sources = {}
+        disputed_payers = {}
+        receipt_refined_crops = {}
+        receipt_refinement_attempted = set()
+        receipt_review_attempted = set()
+        receipt_review_written = set()
+        receipt_source_numbers = {}
+        receipt_reason_crops = {}
+        receipt_reason_crop_attempted = set()
+        receipt_reason_attempted = set()
+        receipt_reasons = {}
+        document_review_used = False
+        document_crop_rounds = 0
+        document_name_crops_before_request = 0
         last_shell_arguments = None
         repeat_blocked = False
         batch_write_confirmed = False
         batch_report_requested = False
         remote_view = None
         x11_view = None
-        x11_unchanged_click = None
+        x11_unchanged_action = None
+        x11_table_maxima = []
         desktop_progress = {}
         desktop_checkpoints = {}
+        desktop_confirmed = {}
+        approval_details = {}
+        approval_readbacks = {}
+        approval_attempted = set()
+        saved_approval_report = None
+        initial_scoped_review_rows = []
+        desktop_pending_review_used = False
         desktop_unchanged_clicks = 0
         desktop_crop_reads = {}
         unchanged_remote_actions = None
         observed_desktop_documents = set()
-        credit_policy_text = {}
+        desktop_policy_text = {}
         correspondence_frames = {}
         quotation_evidence = None
+        quotation_facts = {}
+        structured_quotation_tool = None
         quotation_images = []
         quotation_build_attempts = 0
         quotation_send_attempted = False
         quotation_reply_verified = False
+        quotation_expected_reply = None
+        stock_report_sources = None
+        stock_batch_inputs = None
+        stock_report_attempts = 0
+        stock_basis_path = None
+        stock_report_adjustments = {}
+        acknowledged_stock_adjustments = {}
+        stock_resume_requested = False
         correspondence_previews = {}
         correspondence_initial_inbox = None
         correspondence_tickets = {}
@@ -1873,14 +2849,18 @@ class MinimalAgent(BaseAgent):
         correspondence_report_attempts = 0
         credit_policy_scrolled = False
         credit_sources_attempted = set()
+        credit_profiles_attempted = set()
         credit_source_rows = {}
         credit_pending_orders = {}
         credit_calculated_orders = {}
         credit_profile_limits = {}
         credit_order_readbacks = {}
+        credit_saved_decisions = {}
         credit_resume_requested = False
         credit_sources_read = set()
         credit_queue_attempts = set()
+        credit_queue_departures = set()
+        credit_order_open_attempts = set()
         credit_calculation_for = None
         credit_calculation_attempts = 0
         credit_input_repairs = set()
@@ -1916,15 +2896,23 @@ class MinimalAgent(BaseAgent):
                 plan_writer = None
                 plan_saved = False
                 protected_plan = None
+                expansion_review = None
+                maxima_notes_complete = False
                 version_groups = None
                 banned = []
                 writer_choices = set()
                 config_note = ""
                 config_source = None
                 last_config_diff = ""
+                config_candidates = []
+                config_pending = []
+                config_review_retried = False
                 direct_labels = False
                 partial_labels = None
                 maintenance = {}
+                observed_tree_sources = set()
+                tree_transcriptions = {}
+                restore_denials = []
                 contact_sheets = {}
                 roots = source_roots(instruction) if tree_workflow else []
                 if roots:
@@ -1994,7 +2982,9 @@ class MinimalAgent(BaseAgent):
                             system_prompt += (
                                 " Các tệp log đã được parse cả bản nén. Dùng summarize_logs ngay sau khi đọc ảnh. "
                                 "Đọc bảng gốc và phụ lục, chỉ dùng dòng được duyệt. Phân biệt ánh xạ đầu ngày "
-                                "với bàn giao theo giờ trong changes. Hủy lịch thì bỏ giờ cũ, gia hạn thì cộng "
+                                "với bàn giao theo giờ trong changes. Khi chép bảng ánh xạ, giữ tiêu đề cột và dấu "
+                                "tích hoặc chéo của từng dòng trong record_image_text để kiểm lại kế hoạch. "
+                                "Hủy lịch thì bỏ giờ cũ, gia hạn thì cộng "
                                 "giờ mới. Kiểm audit và báo cáo đã ghi, nếu cần sửa quy tắc thì gọi lại công cụ. "
                                 "Không tự viết lại parser. events trong chỉ mục gồm [ISO,level,service,code,line]."
                             )
@@ -2026,6 +3016,14 @@ class MinimalAgent(BaseAgent):
                                 "dòng được tích, đừng dừng ở đề xuất bị gạch. Soát giờ và phút cron đã ghi."
                             )
                         layered_tar = route == "restore_layers"
+                        if layered_tar and any(key.casefold() in RESTORE_DENIAL_KEYS for key in planned_keys):
+                            restore_denials = temporary_restore_denials(documents)
+                            if restore_denials:
+                                system_prompt += (
+                                    " Phụ lục ghi rõ thu hồi quyền tại ngày yêu cầu với thư mục "
+                                    + json.dumps(restore_denials, ensure_ascii=False)
+                                    + ". Ghi các mục này vào danh sách từ chối theo đúng mẫu và loại khỏi directories."
+                                )
                         if len(directories) == 1 and route:
                             copy_index = index["index"]
                             versioned = route == "select_versions"
@@ -2045,7 +3043,20 @@ class MinimalAgent(BaseAgent):
                                 tables = index.get("archive_timeline", {})
                                 if layered_tar and len(tables) == 1 and not index.get("partial"):
                                     table, rows = next(iter(tables.items()))
-                                    archive_manifest = [table, rows, index.get("sha256_mismatch", [])]
+                                    archive_holds = {}
+                                    if any(re.search(r"\b[dđ][iì]nh ch[ỉi]\s+lưu hành\b", doc, re.I)
+                                           for doc in documents.values()):
+                                        names = {row[1] for row in rows}
+                                        archive_holds = {name: sources for name, sources in index.get("archive_holds", {}).items()
+                                                         if name in names}
+                                    archive_manifest = [table, rows, index.get("sha256_mismatch", []), list(archive_holds)]
+                                    if archive_holds:
+                                        system_prompt += (
+                                            " Dấu chéo cột lưu hành đã tìm thấy trên các trang nguồn: "
+                                            + json.dumps(archive_holds, ensure_ascii=False)
+                                            + ". Công cụ loại các gói này khi chọn chuỗi. "
+                                            "Dùng blocked để bổ sung gói đình chỉ đã kiểm trên ảnh."
+                                        )
                                 tool = copy_tool(directories[0], json_outputs[0], planned_keys, archive=layered_tar,
                                                  manifest=bool(archive_manifest))
                             plan_writer = tool["function"]["name"]
@@ -2064,6 +3075,11 @@ class MinimalAgent(BaseAgent):
                                     "danh sách dùng save_copies. Nếu cấu trúc khác, dùng run_shell."
                                 )
                             elif classify:
+                                image_details = dict.fromkeys(
+                                    source for panels in contact_sheets.values() for source, _ in panels
+                                    if PurePosixPath(source).suffix.casefold() in {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff"}
+                                )
+                                detail_images = list(dict.fromkeys([*image_details, *detail_images]))
                                 messages[1]["content"] += (
                                     "\nNội dung tệp chữ và hàng tra cứu ứng viên theo từng đường dẫn. "
                                     "Với bảng ảnh đã nhận diện cột dấu: tick là dòng đánh dấu chọn, cross là "
@@ -2071,15 +3087,26 @@ class MinimalAgent(BaseAgent):
                                     "Lọc giá trị trống, ngày và hiệu lực theo quy chế.\n" +
                                     json.dumps(evidence, ensure_ascii=False)
                                 )
+                                if hints := index.get("visual_identifier_labels"):
+                                    messages[1]["content"] += (
+                                        "\nNhãn ứng viên có cả tên trường và định dạng khớp trong OCR của từng ảnh. "
+                                        "Kiểm ảnh gốc để giữ đúng loại và hiệu lực của mỗi giá trị: "
+                                        + json.dumps(hints, ensure_ascii=False)
+                                    )
                                 system_prompt += (
                                     " Dùng classify_tree ngay để gán visual_labels cho mọi đường dẫn từ ảnh ghép "
                                     "và bảng chữ, cả [] khi loại. Gán cả tệp TXT, DOCX, XLSX và CSV không có "
                                     "joins. Với bảng có joins, công cụ tự tính từ lookup. Chú ý từng hàng, nhãn, "
-                                    "dấu gạch, dấu chọn và ngoại lệ. Kiểm tra lại unclassified và ảnh còn lại."
+                                    "dấu gạch, dấu chọn và ngoại lệ. Đối với tệp ảnh có cả ảnh gốc và ảnh ghép, "
+                                    "dùng ảnh gốc kiểm từng dòng được tích trước khi gán danh sách rỗng. "
+                                    "Kiểm tra lại unclassified và ảnh còn lại."
                                     " Chú thích digits ghi độ dài toàn bộ sau chuẩn hóa. Nhãn có dấu ? là "
                                     "ứng viên đúng độ dài và tiền tố, vẫn cần kiểm ngoại lệ. Kiểm "
                                     "cả độ dài lẫn tiền tố và nhãn nghiệp vụ, không khớp một phần dãy dài. "
                                     "Phân biệt số của tổ chức (thuế, tổng đài) với số cá nhân theo quy định. "
+                                    "Ghi chú ngoài mẫu số đã nêu đối chiếu độ dài và cả tiền tố trong quy chế. "
+                                    "Nếu một tệp có số ngoài mẫu, chỉ gán nhãn tương ứng khi có dòng khác khớp "
+                                    "hoặc ảnh gốc xác nhận OCR đọc sai. "
                                     "So mã đã chuẩn hóa với danh sách miễn trừ trước khi quyết định. "
                                     "Đọc đủ mọi cột trên một dòng, một tệp có thể có nhiều nhãn. Dùng compact_text "
                                     "nếu có để đối soát số đã nối dấu chấm, dấu cách, gạch ngang. Chỉ xét cả dãy, "
@@ -2089,6 +3116,10 @@ class MinimalAgent(BaseAgent):
                                     "không đủ để loại. Kiểm từng giá trị trên dòng tick theo đúng khoảng đầu số "
                                     "và bảng miễn trừ. Không loại cả dòng chỉ vì "
                                     "tên trường giống ví dụ của ngoại lệ."
+                                    " Với dòng OCR đánh dấu tick/cross, đối chiếu mỗi loại với chính dòng tick "
+                                    "chứa dữ liệu. Nếu tệp đã đọc được hộ chiếu từ một chữ cái và nhóm chữ số, "
+                                    "kiểm đúng loại theo nhãn trường; chỉ thêm định danh số khi có một giá trị "
+                                    "riêng, đầy đủ và còn hiệu lực."
                                 )
                             elif versioned:
                                 system_prompt += (
@@ -2126,7 +3157,10 @@ class MinimalAgent(BaseAgent):
                     context.metadata["operation_skill"] = plan_writer
                 messages[0]["content"] = system_prompt
                 source_images = []
+                reconciliation_pdf_seen = False
                 reconciliation_pdf_index = None
+                reconciliation_visual_orders = []
+                reconciliation_indexed_orders = []
                 if local_desktop:
                     reads = [read for read in initial_reads(instruction, local_documents=True)
                              if read.name == "read_document"]
@@ -2143,8 +3177,13 @@ class MinimalAgent(BaseAgent):
                                 if read.name in ("read_document", "view_image")}
                 named_pdfs = sum(path.casefold().endswith('.pdf') for path in source_names)
                 named_images = len(source_names) - named_pdfs
+                if retail_receipts:
+                    retail_images.update(path for path in source_names if not path.casefold().endswith('.pdf'))
                 first_image_limit = document_image_limit if document_workflow else 4
-                web_navigation_read = False
+                navigation_rounds = 0
+                navigation_round_limit = 2 if stock_count_window else 1
+                navigation_seen = set()
+                stock_navigation_labels = ('kho', 'tồn kho', 'chứng từ kho', 'danh sách phiếu kho', 'lịch sử kho')
                 for read in reads:
                     if shop_transaction and shop_transaction[0] == 'tender' and read.name == 'index_pdfs':
                         index_args = json.loads(read.arguments)
@@ -2162,15 +3201,22 @@ class MinimalAgent(BaseAgent):
                         images = [path for path in unread if not path.casefold().endswith('.pdf')]
                         if handwritten:
                             listed_handwritten_images.update(images)
+                        if retail_receipts:
+                            retail_images.update(images)
                         for source in pdfs[:3 - named_pdfs]:
                             reads.append(SimpleNamespace(name="read_document", arguments=json.dumps({"path": source, "max_pages": 4})))
                         for source in images[:first_image_limit - named_images]:
                             reads.append(SimpleNamespace(name="view_image", arguments=json.dumps({"path": source})))
                         result = {"ok": True, "source_paths": paths}
-                    if single_pdf and read.name == "read_document" and result.get("hint") and result.get("page_count"):
-                        for page in sorted({1, result["page_count"]}):
+                    if single_pdf and read.name == "read_document" and (last_page := result.get("page_count")):
+                        if result.get("hint"):
+                            for page in sorted({1, last_page}):
+                                reads.append(SimpleNamespace(name="view_image", arguments=json.dumps({
+                                    "path": arguments["path"], "page": page,
+                                })))
+                        if signer_review:
                             reads.append(SimpleNamespace(name="view_image", arguments=json.dumps({
-                                "path": arguments["path"], "page": page,
+                                "path": arguments["path"], "page": last_page, "section": "content_end",
                             })))
                     if (web_workflow and read.name == "read_document" and result.get("hint")
                             and result.get("page_count") == 1):
@@ -2181,22 +3227,37 @@ class MinimalAgent(BaseAgent):
                         encoded = frame.pop("image_base64", None)
                         if not encoded:
                             continue
+                        if plan_writer == "summarize_logs" or config_source:
+                            observed_tree_sources.add(result["path"])
+                            observed_tree_sources.update(name for name, _ in contact_sheets.get(result["path"], ()))
                         if web_workflow and frame is result:
                             web_image_paths.add((result['path'], result.get('page')))
                         if handwritten and frame is result:
                             opened_handwritten_images.add(result["path"])
+                        if retail_receipts and frame is result and result["path"] in retail_images:
+                            read_retail_images.add(result["path"])
                         page_label = f", trang {frame['page']}" if "page" in frame else ""
+                        if arguments.get("section") == "content_end":
+                            page_label += ", phần cuối có chữ trên trang để đối chiếu chữ ký và họ tên"
                         if frame.get('panels'):
                             page_label += '. Số trên ảnh ứng với từng tệp và trang trong panels'
                         caption = f"Ảnh nguồn được chỉ định trong đề: {result['path']}{page_label}."
+                        if handwritten and frame.get('size'):
+                            caption += f" Kích thước gốc {frame['size'][0]} × {frame['size'][1]} pixel."
                         if result['path'] in contact_sheets:
                             caption = (f"Ảnh ghép {result['path']}. Ghi lại dấu và giá trị theo từng bảng, "
                                        "từ trên xuống theo [nguồn, trang]: "
                                        + json.dumps(contact_sheets[result['path']], ensure_ascii=False))
-                        source_images.extend([
+                        frame_parts = [
                             {"type": "text", "text": caption},
                             {"type": "image_url", "image_url": {"url": f"data:{frame['media_type']};base64,{encoded}"}},
-                        ])
+                        ]
+                        source_images.extend(frame_parts)
+                        if handwritten and frame is result and read.name == "view_image":
+                            frame_key = result["path"], frame.get("page"), tuple(frame.get("region") or ())
+                            document_review_frames[frame_key] = frame_parts
+                        elif signer_review and arguments.get("section") == "content_end":
+                            document_review_frames[result["path"], frame.get("page"), ()] = frame_parts
                     step_data = {"tool": read.name, "arguments": arguments, "result": result}
                     if inbox_day and not sales and read.name == 'read_web' and result.get('ok'):
                         if scoped_rows := inbox_day_rows(result['pages'], inbox_day, attachments=web_attachment_rows):
@@ -2209,6 +3270,31 @@ class MinimalAgent(BaseAgent):
                     write_trajectory(path, trajectory, context, api_key)
                     if not result.get("ok"):
                         continue
+                    if (single_pdf and read.name == 'read_document' and len(expected_outputs) == 1
+                            and expected_outputs[0].casefold().endswith('.csv')
+                            and (rows := filtered_purchase_table(instruction, result)) is not None):
+                        output = expected_outputs[0]
+                        script = (
+                            'import csv\nfrom pathlib import Path\n'
+                            f'rows = {rows!r}\npath = Path({output!r})\npath.parent.mkdir(parents=True, exist_ok=True)\n'
+                            "with path.open('w', encoding='utf-8', newline='') as stream:\n"
+                            '    csv.writer(stream).writerows(rows)\n'
+                            "with path.open(encoding='utf-8', newline='') as stream:\n"
+                            '    if list(csv.reader(stream)) != [[code, name, str(amount)] for code, name, amount in rows]:\n'
+                            "        raise ValueError('CSV readback mismatch')\n"
+                        )
+                        writer = SimpleNamespace(name='write_outputs', arguments=json.dumps({
+                            'command': shlex.join(['python3', '-X', 'utf8', '-c', script]),
+                        }))
+                        _, written = await run_tool(environment, writer, expected_outputs=expected_outputs,
+                                                    json_requirements=output_requirements)
+                        add_step(trajectory, 'system', 'Lọc toàn bộ bảng PDF và đọc lại CSV đã lưu.',
+                                 extra={'purchase_rows': len(rows), 'output_checks': written.get('output_checks', [])})
+                        write_trajectory(path, trajectory, context, api_key)
+                        if written.get('ok'):
+                            context.metadata['stop_reason'] = 'purchase_table_verified'
+                            context.metadata['output_checks'] = written.get('output_checks', [])
+                            return
                     if xml_reconciliation and read.name == 'read_table' and len(json_outputs) == 1:
                         shape = json_requirements.get(json_outputs[0])
                         if (isinstance(shape, dict) and 'dated_references' not in shape
@@ -2218,9 +3304,19 @@ class MinimalAgent(BaseAgent):
                             system_prompt += (f" Báo cáo kiểm mã dòng từ {rule['path']} theo ngày chốt {rule['cutoff']}. "
                                               "Tạo danh sách mã cùng vòng lọc và tính tổng, tránh chép mã thủ công.")
                             messages[0] = {"role": "system", "content": system_prompt}
-                    if xml_reconciliation and read.name == 'index_pdfs' and not result.get('unindexed_files'):
-                        if all(not document.get('unread') for document in result.get('documents', ())):
-                            reconciliation_pdf_index = result.get('index_path')
+                    if xml_reconciliation and read.name == 'index_pdfs' and (index_path := result.get('index_path')):
+                        reconciliation_pdf_seen = True
+                        if not result.get('unindexed_files'):
+                            documents = result.get('documents', ())
+                            unread = [document['file'] for document in documents if document.get('unread')]
+                            observed = {panel['file'] for frame in result.get('checkpoints', ())
+                                        for panel in frame.get('panels', ())}
+                            if set(unread) <= observed:
+                                reconciliation_pdf_index = index_path
+                                reconciliation_visual_orders = unread
+                                reconciliation_indexed_orders = [document['file'] for document in documents]
+                                reconciliation_indexed_orders.extend(name for duplicates in (result.get('duplicates') or {}).values()
+                                                                     for name in duplicates)
                     if screen_decisions and read.name == "read_document":
                         policy = " ".join(result.get("lines", ()))
                         x11_running_balance |= all(term in policy.casefold() for term in ("số dư", "theo thứ tự", "còn lại"))
@@ -2235,6 +3331,8 @@ class MinimalAgent(BaseAgent):
                     prepared.append({**step_data, 'result': model_result})
                     if read.name == "read_web":
                         web_helper = result["helper_dir"]
+                        if price_update and price_sources is None:
+                            price_sources = observed_price_sources(result['pages'])
                         if xml_reconciliation:
                             remember_script_routes(reconciliation_routes, result['pages'])
                         if xml_reconciliation and len(json_outputs) == 1:
@@ -2250,13 +3348,19 @@ class MinimalAgent(BaseAgent):
                                 web_page_batches[batch_path] = {'arguments': arguments, 'result': result}
                         if batch := web_pdf_batch(result):
                             web_pdf_batches[batch['directory']] = batch
-                        if web_workflow and not web_navigation_read:
-                            web_navigation_read = True
-                            if links := named_web_links(instruction, result['pages']):
+                        if web_workflow and navigation_rounds < navigation_round_limit:
+                            navigation_rounds += 1
+                            navigation_seen.update(arguments['urls'])
+                            navigation_seen.update(page['url'] for page in result['pages'])
+                            if links := named_web_links(
+                                instruction, result['pages'], seen=navigation_seen,
+                                navigation_labels=stock_navigation_labels if stock_count_window else (),
+                            ):
                                 reads.append(SimpleNamespace(name='read_web', arguments=json.dumps({
-                                    'urls': links, 'cookie_file': arguments['cookie_file'], 'inspect_scripts': True,
+                                    'urls': links, 'cookie_file': arguments['cookie_file'],
+                                    'inspect_scripts': not stock_count_window,
                                 })))
-                        if (xml_reconciliation and reconciliation_pdf_index and len(json_outputs) == 1
+                        if (reconciliation_pdf_seen and len(json_outputs) == 1
                                 and isinstance(shape, dict)):
                             for selection, filters in reconciliation_listing_reads(result['pages'], shape.get('listing_scope')):
                                 details = await read_web_rows(environment, selection, web_sources,
@@ -2270,7 +3374,13 @@ class MinimalAgent(BaseAgent):
                                     continue
                                 remember_web_batch(web_record_batches, details)
                                 if not filters and (batch_path := details.get('batch_index', {}).get('path')):
-                                    web_record_batches[batch_path]['full_listing'] = True
+                                    batch = web_record_batches.get(batch_path)
+                                    listing_count = next(table['row_count'] for page in result['pages']
+                                                         if page.get('data_path') == selection['data_path']
+                                                         for table in page.get('tables', ())
+                                                         if table.get('index') == selection['table_index'])
+                                    if batch and batch['count'] == listing_count:
+                                        batch['full_listing'] = True
                                 web_sources.update(saved_web_sources(details['pages'], details.get('cookie_file'), web_sources))
                                 if batch_path := details.get('batch_index', {}).get('path'):
                                     web_page_batches[batch_path] = {'arguments': selection, 'result': details}
@@ -2278,7 +3388,96 @@ class MinimalAgent(BaseAgent):
                                 prepared.append({'tool': 'read_web_rows', 'arguments': selection,
                                                  'result': pointers})
                 if prepared and not contact_sheets:
-                    if xml_reconciliation and reconciliation_pdf_index and len(json_outputs) == 1 and web_helper:
+                    stock_history = None
+                    stock_snapshot = None
+                    stock_api = None
+                    if stock_count_window and deadline - clock() > SERVICE_OUTPUT_RESERVE_SECONDS + 60:
+                        observed_pages = [page for source in prepared if source['tool'] == 'read_web'
+                                          for page in source['result'].get('pages', ())]
+                        if history_spec := observed_stock_history(instruction, stock_count_window, observed_pages):
+                            arguments = {'stock_history': history_spec, 'cookie_file': COOKIE_PATH.search(instruction)[1]}
+                            history = await collect_web_pages(environment, arguments)
+                            add_step(trajectory, 'system', 'Đọc chứng từ phát sinh sau ngày chốt kiểm kê.', extra={
+                                'initial_read': {'tool': 'read_stock_history', 'arguments': arguments, 'result': history},
+                            })
+                            write_trajectory(path, trajectory, context, api_key)
+                            if history.get('ok'):
+                                history_pages = history.get('pages', ())
+                                web_sources.update(saved_web_sources(history_pages, arguments['cookie_file'], web_sources))
+                                stock_history = {key: history[key] for key in ('listing_url', 'count', 'documents', 'batch_index')
+                                                 if key in history}
+                                if len(history_pages) == 1:
+                                    stock_history['data_path'] = history_pages[0]['data_path']
+                        if (deadline - clock() > SERVICE_OUTPUT_RESERVE_SECONDS + 60
+                                and (snapshot_spec := observed_stock_snapshot(instruction, observed_pages))):
+                            arguments = {'stock_snapshot': snapshot_spec, 'cookie_file': COOKIE_PATH.search(instruction)[1]}
+                            snapshot = await collect_web_pages(environment, arguments)
+                            add_step(trajectory, 'system', 'Đọc đủ bảng tồn hiện tại theo kho kiểm kê.', extra={
+                                'initial_read': {'tool': 'read_stock_snapshot', 'arguments': arguments, 'result': snapshot},
+                            })
+                            write_trajectory(path, trajectory, context, api_key)
+                            if snapshot.get('ok'):
+                                stock_snapshot = {key: snapshot[key] for key in ('listing_url', 'records', 'pages')}
+                                stock_forms_path = snapshot.get('forms_path')
+                                if stock_forms_path:
+                                    stock_snapshot['forms_path'] = stock_forms_path
+                                    for page in snapshot.get('form_sources', ()):
+                                        web_sources.setdefault(page['url'], {'cookie_file': arguments['cookie_file']})
+                                        web_sources[page['url']]['forms'] = page['forms']
+                                if (stock_history and deadline - clock() > SERVICE_OUTPUT_RESERVE_SECONDS + 30
+                                    and (cutoff_sources := stock_cutoff_sources(
+                                        prepared, stock_history, snapshot, snapshot_spec, stock_count_window,
+                                    ))):
+                                    cutoff_result = await collect_web_pages(environment, {'stock_cutoff': cutoff_sources})
+                                    add_step(trajectory, 'system', 'Quy ngược tồn của kho từ các chứng từ đã đối chiếu.',
+                                             extra={'stock_cutoff': cutoff_result})
+                                    write_trajectory(path, trajectory, context, api_key)
+                                    if cutoff_result.get('ok'):
+                                        stock_snapshot['cutoff_balances'] = cutoff_result
+                                        if stock_write_scope:
+                                            stock_report_sources = observed_stock_report_sources(instruction, prepared, stock_snapshot)
+                                            adjust_page = observed_stock_adjustment_page(observed_pages, snapshot['listing_url'])
+                                            if stock_report_sources and not snapshot_spec.get('saved_page') and (stock_forms_path or adjust_page):
+                                                stock_batch_inputs = {
+                                                    'snapshot': snapshot_spec, 'snapshot_path': snapshot['records']['path'],
+                                                    'forms_path': stock_forms_path, 'adjust_page': adjust_page,
+                                                    'cookie_file': arguments['cookie_file'],
+                                                }
+                        if (not (stock_history and stock_snapshot) and deadline - clock() > SERVICE_OUTPUT_RESERVE_SECONDS + 60
+                                and (api_spec := observed_stock_api(instruction, stock_count_window, observed_pages))):
+                            arguments = {'stock_api': api_spec, 'cookie_file': COOKIE_PATH.search(instruction)[1]}
+                            api_sources = await collect_web_pages(environment, arguments)
+                            add_step(trajectory, 'system', 'Đọc bảng tồn và chi tiết phiếu kho từ giao diện API.', extra={
+                                'initial_read': {'tool': 'read_stock_api', 'arguments': arguments, 'result': api_sources},
+                            })
+                            write_trajectory(path, trajectory, context, api_key)
+                            if api_sources.get('ok'):
+                                stock_api = api_sources
+                    if price_sources:
+                        price_sources['records'] = {}
+                        for name, url in price_sources['listings'].items():
+                            if deadline - clock() <= SERVICE_OUTPUT_RESERVE_SECONDS + 30:
+                                break
+                            read_args = {
+                                'urls': [url], 'cookie_file': COOKIE_PATH.search(instruction)[1],
+                                'pagination': {'rows_key': 'items', 'next_key': 'nextOffset', 'cursor_key': 'offset',
+                                               'allow_array': True},
+                            }
+                            batch_read = SimpleNamespace(name='read_web', arguments=json.dumps(read_args))
+                            arguments, batch = await run_tool(environment, batch_read)
+                            add_step(trajectory, 'system', 'Đọc danh sách phục vụ cập nhật giá từ giao diện.', extra={
+                                'initial_read': {'tool': batch_read.name, 'arguments': arguments, 'result': batch},
+                                'resource': name,
+                            })
+                            write_trajectory(path, trajectory, context, api_key)
+                            if not batch.get('ok'):
+                                continue
+                            web_sources.update(saved_web_sources(batch['pages'], arguments.get('cookie_file'), web_sources))
+                            if records := batch['pages'][0].get('records'):
+                                price_sources['records'][name] = records
+                            pointers = json.loads(web_read_pointer(json.dumps(batch, ensure_ascii=False)))
+                            prepared.append({'tool': 'read_web', 'arguments': arguments, 'result': pointers})
+                    if reconciliation_pdf_seen and len(json_outputs) == 1 and web_helper:
                         shape = json_requirements.get(json_outputs[0])
                         for url, source in list(web_sources.items()):
                             routes = reconciliation_routes.get(urlsplit(url)[:2], ())
@@ -2306,6 +3505,40 @@ class MinimalAgent(BaseAgent):
                                 prepared.append({'tool': 'read_web', 'result': pointers})
                             break
                     general_sources = prepared
+                    if workbook_monthly_maxima:
+                        scope = workbook_requirements[expected_outputs[0]]
+                        area, = scope['workbook_edit_ranges']
+                        final_row = int(re.search(r'\d+$', area['cells'])[0])
+                        for entry in prepared:
+                            source = entry['result']
+                            if (entry['tool'] != 'read_table' or source.get('path') != scope['workbook_source']
+                                    or not source.get('overview') or source.get('overview_partial')
+                                    or source.get('text_profiles_partial')):
+                                continue
+                            maxima_notes_complete = any(
+                                profile['sheet'] == area['sheet'] and str(profile.get('label')).casefold() == 'ghi chú'
+                                and profile.get('sampled_through_row', 0) >= final_row and not profile.get('values_partial')
+                                and profile.get('distinct_count') == len(profile.get('values', ()))
+                                and all(not note.get('text_truncated') for note in profile.get('values', ()))
+                                for profile in source.get('text_profiles', ())
+                            )
+                            if maxima_notes_complete:
+                                break
+                    if workbook_reads and not workbook_edits and len(expected_outputs) == 1 and (
+                        payroll := payroll_workbook_command(instruction, prepared, expected_outputs[0])
+                    ):
+                        writer = SimpleNamespace(name='write_outputs', arguments=json.dumps({
+                            'command': payroll, 'timeout_sec': 30,
+                        }))
+                        _, written = await run_tool(environment, writer, expected_outputs=expected_outputs,
+                                                    json_requirements=output_requirements)
+                        add_step(trajectory, 'system', 'Nối bảng công và làm thêm theo mã nhân viên, tính và đọc lại bảng lương.',
+                                 extra={'payroll_workbook': written})
+                        write_trajectory(path, trajectory, context, api_key)
+                        if written.get('ok'):
+                            context.metadata['stop_reason'] = 'payroll_workbook_verified'
+                            context.metadata['output_checks'] = written.get('output_checks', [])
+                            return
                     if sales and web_helper:
                         def trace_order_preparation(message, result):
                             add_step(trajectory, 'system', message, extra={'order_preparation': result})
@@ -2415,6 +3648,58 @@ class MinimalAgent(BaseAgent):
                     observations = json.dumps(general_sources, ensure_ascii=False)
                     messages[1] = {"role": "user", "content": instruction + "\n\nNguồn đã đọc trong container. "
                                    "Dùng các kết quả và đường dẫn này để tránh mở lại cùng nguồn.\n" + observations}
+                    if stock_history is not None:
+                        messages[1]['content'] += '\n\nLịch sử đã lọc theo kho và ngày.\n' + json.dumps(stock_history, ensure_ascii=False)
+                        system_prompt += (
+                            " Kiểm loại và ngày trong documents của lịch sử đã đọc. Nếu có batch_index.path hoặc data_path, "
+                            "dùng load_web_records với đường dẫn đó để đọc toàn văn các chứng từ trong cùng script. "
+                            "Tính tồn ngày chốt trước khi gửi phiếu và dùng các dòng đã đối chiếu để ghi kết quả."
+                        )
+                        messages[0] = {"role": "system", "content": system_prompt}
+                    if stock_snapshot is not None:
+                        messages[1]['content'] += '\n\nBảng tồn hiện tại đã đọc đủ theo kho kiểm kê.\n' + json.dumps(
+                            stock_snapshot, ensure_ascii=False,
+                        )
+                        system_prompt += (
+                            " Đọc stock_snapshot từ records.path, một dict tra theo mã hàng với tên cột nguyên văn. "
+                            + ("cutoff_balances.path là dict theo cùng mã hàng, mỗi dòng có at_cutoff, snapshot và "
+                               "movements đã tính từ chi tiết chứng từ. Dùng at_cutoff để đối chiếu số đếm của các dòng đủ "
+                               "điều kiện, rồi phân loại, lập phiếu và báo cáo từ cùng bản tính. "
+                               if 'cutoff_balances' in stock_snapshot else
+                               "Dùng trực tiếp bảng tồn và lịch sử đã nạp cùng bản chép biên bản để tính trong một script. ")
+                            + "Chỉ mở lại bảng tồn khi chuẩn bị gửi form hoặc đọc lại trạng thái đã lưu."
+                        )
+                        messages[0] = {"role": "system", "content": system_prompt}
+                    if stock_api is not None:
+                        messages[1]['content'] += '\n\nTồn và chi tiết phiếu sau ngày chốt đã đọc đủ qua API.\n' + json.dumps(
+                            stock_api, ensure_ascii=False,
+                        )
+                        system_prompt += (
+                            " Nạp tệp JSON stock-api-sources đã lưu ở path. balances tra theo SKU và chứa kho, số tồn, "
+                            "nhóm vật tư và giá vốn nếu giao diện cung cấp. documents chứa từng chi tiết phiếu đúng kho "
+                            "và khoảng ngày. Dùng stock_ledger_movements(documents, signs=..., expected_documents=...) "
+                            "với dấu loại phiếu theo quy chế và expected_documents lưu trong cùng tệp. "
+                            "Dùng số tồn và phiếu đã đọc để quy ngược, tính và ghi báo cáo trước khi mở lại để xác minh."
+                        )
+                        messages[0] = {"role": "system", "content": system_prompt}
+                    if price_sources:
+                        messages[1]['content'] += '\n\nThao tác đổi giá đã đọc từ giao diện và các danh sách đã lưu.\n' + json.dumps(
+                            price_sources, ensure_ascii=False,
+                        )
+                        system_prompt += (
+                            " Dùng danh sách trong records.path đã lưu để nối mã nhà cung cấp, kiểm sản phẩm và điều kiện giá. "
+                            "Nếu một nguồn cần thiết còn thiếu trong records, đọc theo URL trong listings trước khi tính. "
+                            "Chỉ giải tham số trong route theo record_binding và gửi đúng method đã đọc, với trường được giao diện nêu. "
+                            "Từ cùng kế hoạch, chỉ gửi giá còn thiếu, đọc lại từng mã rồi ghi JSON."
+                        )
+                        messages[0] = {"role": "system", "content": system_prompt}
+                    if workbook_reads and (workbook_tax_policy := workbook_tax_excerpt(prepared)):
+                        system_prompt += " " + WORKBOOK_TAX_REVIEW
+                        messages[0] = {"role": "system", "content": system_prompt}
+                        messages[1]["content"] += (
+                            "\n\nTrích nguyên văn phần chịu thuế và miễn thuế từ " + workbook_tax_policy['path']
+                            + "\n" + workbook_tax_policy['text']
+                        )
                 if source_images:
                     messages.append({"role": "user", "content": source_images})
                     image_observed = True
@@ -2428,12 +3713,16 @@ class MinimalAgent(BaseAgent):
                     encoded = result.pop("image_base64", None)
                     if display and encoded:
                         x11_view = result
+                        if table := observed_x11_table_maximum(result, instruction):
+                            x11_table_maxima.append(table)
                         if screen_decisions:
                             x11_decision_panel = decision_panel(result, x11_reason_codes)
                             if x11_decision_panel:
                                 result["decision_panel"] = x11_decision_panel
                     if remote_desktop and result.get("frame_sha256"):
                         remote_view = result
+                        if approval_department:
+                            remember_approval_detail(approval_details, result, approval_department)
                         if customer_correspondence:
                             correspondence_initial_inbox = result
                         if start_url := visible_start_url(result.get("initial_browser_url")):
@@ -2459,6 +3748,8 @@ class MinimalAgent(BaseAgent):
                             if remote_desktop and (matches := matching_task_labels(instruction, labels, result.get("link_labels", ()))):
                                 result["task_label_matches"] = matches
                                 description += " Các nhãn trùng cụm từ được nhấn mạnh trong đề: " + json.dumps(matches, ensure_ascii=False)
+                                if department_approval:
+                                    initial_scoped_review_rows = scoped_review_rows(matches)
                         if remote_json_workflow and (initial_path := result.get("path")):
                             scope_rows = [" | ".join(cell["text"] for cell in match.get("same_row", ()))
                                           for match in result.get("task_label_matches", ()) if match.get("same_row")]
@@ -2558,11 +3849,31 @@ class MinimalAgent(BaseAgent):
                             remote_view = frame
                         if quotation_evidence:
                             context.metadata["quotation_source_count"] = len(quotation_evidence["quotes"])
+                            if len(json_outputs) == 1:
+                                structured_quotation_tool = quotation_report_tool(quotation_evidence)
+                                if structured_quotation_tool:
+                                    quotation_facts = quotation_source_facts(quotation_evidence)
                         elif quotation_current_image:
                             messages.append({"role": "user", "content": [*quotation_images[-4:], *quotation_current_image]})
+                refusal_codes = receipt_refusal_codes(prepared) if delivery_receipts and '"tu_choi"' in instruction else {}
+                receipt_report_fields = {'chenh_lech', 'tu_choi', 'tong_gia_tri_nhap', 'phieu_giao',
+                                         'ma_hang', 'loai', 'so_luong', 'ma_ly_do'}
+                receipt_codes = None
+                receipt_sources = set()
+                receipt_routes = set()
+                if (delivery_receipts and len(json_outputs) == len(expected_outputs) == 1
+                        and all(f'"{field}"' in instruction for field in receipt_report_fields)):
+                    receipt_codes = receipt_discrepancy_codes(prepared)
+                    receipt_routes = receipt_api_routes([page for read in prepared if read['tool'] == 'read_web'
+                                                        for page in read['result'].get('pages', ())])
+                    receipt_sources = {item for read in prepared for item in read['result'].get('source_paths', ())
+                                       if not item.casefold().endswith('.pdf')}
+                    receipt_sources.update(item for item in source_names if re.search(
+                        r'\.(?:png|jpe?g|tiff?|webp|bmp)$', item, re.I))
                 for turn in range(1, self.max_turns + 1):
                     deadline = align_wall_deadline(timeout, wall_deadline)
                     remaining = self.max_turns - turn
+                    reviewing_expansion = expansion_review is not None
                     invoice_batches = tuple(path for path, batch in web_record_batches.items() if batch.get('invoices'))
                     report_shape = json_requirements.get(json_outputs[0]) if len(expected_outputs) == len(json_outputs) == 1 else None
                     if (xml_reconciliation and invoice_batches and isinstance(report_shape, dict)
@@ -2575,10 +3886,18 @@ class MinimalAgent(BaseAgent):
                         deadline - clock() <= SERVICE_OUTPUT_RESERVE_SECONDS
                     )
                     config_written = config_note and outputs_changed
-                    if (remaining <= 4 or outputs_changed or turn == 10 or write_reserve_started) and (
+                    stock_write_recorded = bool(stock_count_window and context.metadata.get('service_write_responses'))
+                    stock_adjustments_without_ack = {
+                        sku: delta for sku, delta in stock_report_adjustments.items()
+                        if acknowledged_stock_adjustments.get(sku) != delta
+                    } if acknowledged_stock_adjustments else {}
+                    structured_stock_due = bool(stock_report_sources and not stock_basis_path and stock_report_attempts < 2)
+                    batch_report_due = (batch_write_confirmed or stock_write_recorded) and not batch_report_requested
+                    stock_report_due = stock_write_recorded and batch_report_due
+                    if (remaining <= 4 or outputs_changed or turn == 10 or write_reserve_started or stock_report_due) and (
                         expected_outputs and not output_check_current
                     ):
-                        output_issues = await inspect_outputs(environment, expected_outputs, json_requirements, context,
+                        output_issues = await inspect_outputs(environment, expected_outputs, output_requirements, context,
                                                               trajectory, package=package_output)
                         output_check_current = True
                         outputs_changed = False
@@ -2598,7 +3917,7 @@ class MinimalAgent(BaseAgent):
                                               or xml_reconciliation and not web_state_update_requested))
                     web_state_update = (app_state_pending and len(expected_outputs) == len(json_outputs) == 1
                                         and web_helper and (not verify_web_plan or web_plan_path)
-                                        and bool(web_record_batches))
+                                        and bool(web_record_batches or stock_forms_path))
                     repeated_root = any(item["status"] == "possible_repeated_directory" for item in output_issues)
                     restore_due = review_now and plan_writer == "restore_layers" and not plan_saved
                     seconds_left = max(0, int(deadline - clock()))
@@ -2615,14 +3934,18 @@ class MinimalAgent(BaseAgent):
                     build_now = ready_to_build and not plan_now
                     local_build = (bool(expected_outputs) and not verified_outputs and not web_sources
                                    and not image_observed and not service_write and not desktop)
-                    batch_report_due = batch_write_confirmed and not batch_report_requested
                     report_reserve_turns = 4 if web_workflow else 2
+                    if web_record_batch:
+                        report_reserve_turns = 6
                     service_report_due = service_write and bool(output_issues) and (
                         batch_report_due or remaining <= report_reserve_turns or seconds_left <= SERVICE_OUTPUT_RESERVE_SECONDS
                     )
-                    web_json_due = (service_report_due and web_workflow and remaining <= 1
+                    web_json_due = (service_report_due and web_workflow and (remaining <= 1 or stock_report_due)
+                                    and (not web_record_batch or context.metadata.get('service_write_responses'))
                                     and len(json_outputs) == len(expected_outputs) == 1
                                     and any(issue['path'] in json_outputs for issue in output_issues))
+                    stock_draft_due = bool(stock_count and recent_web_json and not verified_outputs
+                                           and len(json_outputs) == len(expected_outputs) == 1)
                     mail_plan_due = (verify_web_plan and mail_plan_day and prefetched_inbox
                                      and not web_plan_path and not mail_plan_requested and remaining >= 4
                                      and seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS
@@ -2635,6 +3958,9 @@ class MinimalAgent(BaseAgent):
                             reconciliation_sources['invoice_batches'] = invoice_batches
                         if reconciliation_pdf_index:
                             reconciliation_sources['pdf_index'] = reconciliation_pdf_index
+                            reconciliation_sources['indexed_order_files'] = reconciliation_indexed_orders
+                            if reconciliation_visual_orders:
+                                reconciliation_sources['visual_order_files'] = reconciliation_visual_orders
                         stock_batches = [path for path, batch in web_record_batches.items()
                                          if batch.get('json_stock') or any({'Mã hàng', 'Số lượng'} <= set(headers)
                                                                            for headers in batch['table_headers'])]
@@ -2652,7 +3978,8 @@ class MinimalAgent(BaseAgent):
                         for issue in output_issues
                     )
                     reconciliation_rules_due = (
-                        verify_web_report and not verified_outputs and not reconciliation_rules_requested
+                        verify_web_report and not verified_outputs
+                        and reconciliation_rules_attempts < 2
                         and isinstance(report_shape, dict)
                         and {'invoice_indexes', 'listing_scope'} <= report_shape.keys()
                         and {'invoice_batches', 'pdf_index', 'stock_batches'} <= reconciliation_sources.keys()
@@ -2688,16 +4015,46 @@ class MinimalAgent(BaseAgent):
                     ) or (
                         document_workflow and bool(output_issues) and (remaining <= 2 or seconds_left <= 90)
                     )
+                    document_visual_review = (
+                        verified_outputs and bool(document_review_frames) and not document_review_used
+                        and remaining >= 1 and seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS
+                    )
+                    pending_payers = tuple(source for source in disputed_payers if source not in receipt_review_attempted)[:2]
+                    can_review_payers = (receipt_name_review and not document_visual_review and remaining >= 1 and seconds_left > 45)
+                    refine_payers = (tuple(source for source in pending_payers if source not in receipt_refinement_attempted)
+                                     if can_review_payers and remaining >= 2 and seconds_left > 80 else ())
+                    resolve_payers = bool(can_review_payers and pending_payers and not refine_payers)
+                    pending_reasons = tuple(source for source in receipt_source_numbers if source not in receipt_reason_attempted)[:4]
+                    can_review_reasons = (receipt_reason_review and verified_outputs and document_review_used
+                                          and not (document_visual_review or refine_payers or resolve_payers)
+                                          and remaining >= 1 and seconds_left > 45)
+                    refine_reasons = (tuple(source for source in pending_reasons if source not in receipt_reason_crop_attempted)
+                                      if can_review_reasons and remaining >= 2 and seconds_left > 80 else ())
+                    read_reasons = bool(can_review_reasons and pending_reasons and not refine_reasons)
+                    pages_with_crops = {key[:2] for key in document_review_frames if key[2]} if document_visual_review else set()
+                    crop_candidates = []
+                    if (document_visual_review and handwritten and remaining >= 3
+                            and seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS + 30):
+                        if handwritten_names:
+                            if (document_crop_rounds == 0 or document_crop_rounds < 4
+                                    and len(document_name_crops) > document_name_crops_before_request):
+                                crop_candidates = [key for key in document_review_frames
+                                                   if not key[2] and key[:2] not in document_name_crops][-4:]
+                        elif document_crop_rounds == 0:
+                            crop_candidates = [key for key in document_review_frames if key[:2] not in pages_with_crops][-4:]
                     transcribe_now = (
                         image_transcription and not single_pdf and image_observed
-                        and not transcription_requested and not write_due
+                        and not transcription_requested and not write_due and not document_visual_review
                         and (not verified_outputs or handwritten)
                         and remaining >= 3 and seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS
                         and consecutive_gateway_errors < 2
                     )
                     unread_handwritten = sorted(listed_handwritten_images - opened_handwritten_images)
                     phase = "work"
-                    if transcribe_now:
+                    review_image_paths = ()
+                    if document_visual_review or refine_payers or resolve_payers or refine_reasons or read_reasons:
+                        phase = "review"
+                    elif transcribe_now:
                         phase = "transcribe"
                     elif plan_now:
                         phase = "plan"
@@ -2730,10 +4087,10 @@ class MinimalAgent(BaseAgent):
                     execution_mode = bool(
                         local_build and local_execution_without_reasoning or web_execution_without_reasoning
                         or mail_plan_due or repair_mail_plan or planned_web_build or web_state_update or reconciliation_repair
-                        or reconciliation_rules_due or approval_batch or order_batch or shop_batch
+                        or reconciliation_rules_due or approval_batch or order_batch or shop_batch or stock_draft_due
                     )
                     recovering_response = recovering_length or recovering_timeout
-                    execution_request = (recovering_response or execution_mode or transcribe_now
+                    execution_request = (recovering_response or execution_mode or transcribe_now or document_visual_review
                                          or (write_due and plan_writer == "classify_tree"))
                     thinking_allowed = self.options.enable_thinking and not execution_request
                     request_history = solving_messages(messages) if build_now and rules_recorded else messages
@@ -2749,9 +4106,15 @@ class MinimalAgent(BaseAgent):
                     if recovering_timeout:
                         image_limit = min(image_limit, 2 if consecutive_gateway_errors == 1 else 0)
                     quotation_report_due = quotation_evidence and not quotation_send_attempted and quotation_build_attempts < 3
-                    correspondence_report_due = customer_correspondence and not correspondence_plan and correspondence_report_attempts < 3 and (
-                        correspondence_ready(correspondence_tickets, correspondence_inbox, correspondence_frames)
+                    correspondence_sources_ready = customer_correspondence and correspondence_ready(
+                        correspondence_tickets, correspondence_inbox, correspondence_frames,
                     )
+                    structured_correspondence_tool = (
+                        correspondence_report_tool(instruction, correspondence_tickets)
+                        if correspondence_sources_ready and len(json_outputs) == 1 else None
+                    )
+                    correspondence_report_due = (correspondence_sources_ready and not correspondence_plan
+                                                 and not correspondence_send_attempts and correspondence_report_attempts < 3)
                     report_images = (correspondence_report_images(correspondence_inbox, correspondence_frames,
                                                                   correspondence_previews)
                                      if correspondence_report_due else [])
@@ -2774,6 +4137,8 @@ class MinimalAgent(BaseAgent):
                             "Thư yêu cầu, quy chế đọc từ PDF và báo giá trong ảnh đã đối chiếu theo mã. "
                             "Mã nhà cung cấp ở trường supplier là đúng nguyên văn tiêu đề, giữ y nguyên mã. "
                             + json.dumps(quotation_evidence, ensure_ascii=False)
+                            + ("\nDữ kiện đọc rõ đối chiếu theo mã: " + json.dumps(quotation_facts, ensure_ascii=False)
+                               if quotation_facts else "")
                         )})
                     if correspondence_frames:
                         request_messages.insert(2, {"role": "user", "content": (
@@ -2789,7 +4154,8 @@ class MinimalAgent(BaseAgent):
                                           "latest_inbox": list(correspondence_inbox.values()),
                                           "sent_readback": correspondence_sent}, ensure_ascii=False)
                         )})
-                    if credit_review and (policy_text := document_text_message(credit_policy_text)):
+                    if ((credit_review or remote_json_workflow and not rules_recorded)
+                            and (policy_text := document_text_message(desktop_policy_text))):
                         request_messages.insert(2, policy_text)
                     if credit_pending_orders:
                         queue_rows = [{**entry, "saved_status": credit_order_readbacks[record]}
@@ -2830,14 +4196,19 @@ class MinimalAgent(BaseAgent):
                             + json.dumps(x11_document_field, ensure_ascii=False)
                         )
                     request_tools = available_tools
-                    if reconciliation_rules_due:
-                        request_tools = [*available_tools, RECONCILIATION_RULES_TOOL]
                     if web_state_update:
                         request_tools = [*available_tools, WEB_STATE_TOOL]
                     if image_transcription and image_observed:
                         request_tools = [*request_tools, IMAGE_TEXT_TOOL]
                     if pending_reminder:
                         reminders.append(pending_reminder)
+                    if stock_adjustments_without_ack:
+                        reminders.append(
+                            "Báo cáo kiểm kê đã lưu. Phản hồi các form đã gửi chưa xác nhận những mã và lượng này: "
+                            + json.dumps(stock_adjustments_without_ack, ensure_ascii=False)
+                            + ". Đọc lại phiếu cùng số biên bản, gửi các điều chỉnh thực sự còn thiếu trên đúng trang "
+                            "của từng mã, rồi đối chiếu đủ các phiếu. Một form chỉ lưu các ô của trang đó."
+                        )
                     if credit_calculation_for and remaining >= 3:
                         reminders.append(
                             f"Hai ảnh bảng nguồn của {credit_calculation_for} vừa được chụp và giữ theo mã khách. "
@@ -2907,8 +4278,21 @@ class MinimalAgent(BaseAgent):
                                 reminders.append(diff)
                                 add_step(trajectory, "system", diff)
                             last_config_diff = diff
+                            if config_candidates:
+                                pending = await check_config_assignments(environment, directories[0], config_candidates)
+                                if pending is not None:
+                                    config_pending = pending
+                                    add_step(trajectory, "system", "Đối chiếu khóa và giá trị từ phụ lục với cấu hình đích.",
+                                             extra={"config_assignment_pending": pending})
                         if general_review:
                             reminders.append(config_note)
+                    if config_pending or (config_candidates and not verified_outputs):
+                        reminders.append(
+                            "Đối chiếu các ứng viên cập nhật có dấu tích dưới đây. Xác minh quyền người ký, "
+                            "hiệu lực và quy tắc an toàn, rồi ghi đúng khóa và giá trị khi đủ điều kiện. "
+                            "Nếu đã lưu cây đích, danh sách chỉ gồm các hàng chưa khớp đọc lại. "
+                            + json.dumps(config_pending or config_candidates, ensure_ascii=False)
+                        )
                     if tree_workflow and general_review:
                         reminders.append(
                             "Kiểm tra độc lập trên đĩa: so tập đường dẫn thực với kế hoạch theo cả hai chiều, "
@@ -2931,6 +4315,24 @@ class MinimalAgent(BaseAgent):
                             "Đã phóng ảnh màn hình hiện tại nhiều lần. Nếu đã thấy toàn bộ ô cần xét, ghi nhận bằng "
                             "chứng và tiếp tục thao tác. Nếu ô bị cắt, cuộn hoặc đổi cỡ trang rồi chụp vị trí mới."
                         )
+                    if preview := (remote_view or {}).get("decision_preview"):
+                        if preview["already_saved"]:
+                            reminders.append(
+                                f"Phiếu {preview['record']} đã được xác nhận và đọc lại. Về danh sách để làm tiếp."
+                            )
+                        elif preview.get("reason_value_unread"):
+                            reminders.append(
+                                f"Trang xem trước từ chối {preview['record']} chưa đọc được giá trị ở dòng Mã lý do. "
+                                "Kiểm dòng đó trên ảnh. Nếu thiếu mã theo quy chế, dùng nút Quay lại trên trang để "
+                                "trở về form của cùng bản ghi, điền mã ở ô nhập rồi mở lại xem trước. "
+                                "Chỉ xác nhận khi giá trị ở bảng xem trước đã khớp."
+                            )
+                        else:
+                            reminders.append(
+                                f"Trang đang mở là xem trước của {preview['record']}. So quyết định và mã lý do trên ảnh "
+                                f"với quy chế. Nếu đã khớp, bấm nút Xác nhận ở {preview['confirm_center']} và đọc lại cùng "
+                                "bản ghi trước khi đưa vào báo cáo. Nếu còn sai, dùng Quay lại để sửa."
+                            )
                     if remote_view and (document_label := remote_view.get("document_label")):
                         if document_label in recorded_desktop_documents:
                             reminders.append(
@@ -2940,19 +4342,42 @@ class MinimalAgent(BaseAgent):
                                 reminders.append(
                                     "Nếu không còn thấy tab làm việc hoặc quay lại không đổi trang, dùng return_to_start."
                                 )
+                        elif remote_view.get("document_text_unreadable"):
+                            reminders.append(
+                                "Chưa đọc được nội dung vùng PDF đang hiện. Quan sát ảnh và đưa trang tài liệu vào "
+                                "vùng nhìn hoặc điều chỉnh mức phóng của trình xem trước khi ghi quy tắc. "
+                                "Nếu vừa chờ và ảnh chưa đổi, đổi cách xem thay vì tiếp tục chờ."
+                            )
                         elif planned_keys and not rules_recorded and not recovering_timeout:
                             reminders.append(
                                 "Ảnh đang hiển thị tài liệu PDF. Đọc document_text cùng ảnh. Chụp phần còn thiếu nếu cần. "
                                 "Khi đã đọc đủ, ghi quy tắc vào record_rules để dùng sau khi quay lại tab ứng dụng."
                             )
+                    credit_queue_departure = None
                     if credit_review and credit_pending_orders and remote_desktop.get("start_url"):
                         reminders.append(
                             "Sau khi lưu và ghi nhận quyết định, dùng return_to_start để quay về danh sách. "
-                            "Harness sẽ mở lại hàng đợi khi thấy lối tắt đúng trạng thái."
+                            "Harness sẽ mở lại hàng đợi khi thấy lối tắt đúng trạng thái và có thể mở đơn còn chờ đầu tiên. "
+                            "Nếu đã ở chi tiết đơn, xem điều khiển và đối chiếu sổ công nợ trước khi lưu."
                         )
                         if remote_view and (confirmed := remote_view.get("confirmed_credit_order")):
                             reminders.append(f"Đã đọc lại trạng thái cuối của {confirmed}. "
                                              "Dùng return_to_start để mở đơn còn chờ hoặc build_json nếu đã xử lý đủ.")
+                        waiting = credit_pending_orders.keys() - credit_order_readbacks.keys()
+                        if waiting and remote_view and remote_view.get("ok"):
+                            if confirmed := remote_view.get("confirmed_credit_order"):
+                                credit_queue_departure = ("saved", confirmed)
+                            elif evidence := remote_view.get("customer_reference_read"):
+                                customer = evidence["customer"]
+                                if (not evidence.get("returned_to_order", {}).get("matches") and any(
+                                    record in credit_calculated_orders and credit_pending_orders[record].get("customer") == customer
+                                    for record in waiting
+                                )):
+                                    credit_queue_departure = ("profile", customer)
+                            if credit_queue_departure in credit_queue_departures:
+                                credit_queue_departure = None
+                            if credit_queue_departure:
+                                reminders.append("Gọi view_remote_screen với return_to_start để mở đơn tiếp theo từ hàng đợi.")
                     if credit_review and (modal_button := credit_modal_button(remote_view)):
                         x, y = modal_button["center"]
                         reminders.append(f"Nút {modal_button['text']} trong hộp thoại hiện tại ở x={x}, y={y}. "
@@ -2993,7 +4418,8 @@ class MinimalAgent(BaseAgent):
                             )
                             reminders.append(
                                 "Các mẫu form POST đã thấy nằm tại các trang dưới đây. Dùng form có đúng trường "
-                                "cho từng thao tác và trang đã tải tương ứng từng bản ghi. "
+                                "cho từng thao tác và trang đã tải tương ứng từng bản ghi. Đối chiếu tên nút "
+                                "và tiêu đề đã đọc. Dùng page_url để mở form, form_url là đích POST. "
                                 + form_hint + json.dumps(forms, ensure_ascii=False)
                             )
                         if any(check.get('entry_count') == 0 for check in context.metadata.get('output_checks', ())):
@@ -3059,7 +4485,17 @@ class MinimalAgent(BaseAgent):
                             "quantity_mismatch là thực nhập ròng khác đơn hoặc hóa đơn. "
                             "amount_mismatch là lệch đơn giá, tổng tiền hoặc tiền phiếu so với số dư."
                         )
-                    if reconciliation_repair:
+                        if reconciliation_visual_orders:
+                            reminders.append(
+                                "Chép dữ liệu đã chọn trên ảnh PDF vào visual_order_rows theo từng tên tệp: "
+                                + ", ".join(reconciliation_visual_orders) + ". "
+                                "Mỗi tệp là một mảng dòng có dấu ✓. Dòng người bán ghi MST rồi mã số thuế. "
+                                "Dòng hàng ghi mã hàng, số lượng, đơn giá, thành tiền cách nhau bằng khoảng trắng. "
+                                "Bỏ dòng dấu X. So ba số với ảnh trước khi gửi."
+                            )
+                        else:
+                            reminders.append('Chỉ truyền rules. Các dòng được chọn trong PDF đã có trong chỉ mục.')
+                    if reconciliation_repair and not reconciliation_rules_due:
                         reminders.append(
                             "Cần sửa cấu trúc của báo cáo đã lưu trước khi ghi tiếp lên ứng dụng. Dùng build_json nạp "
                             "báo cáo hiện tại, sửa các trường sai theo mẫu đề và kiểm tập mã còn chờ. Giữ số liệu đã đối soát. "
@@ -3083,8 +4519,9 @@ class MinimalAgent(BaseAgent):
                             )
                         if handwritten:
                             reminders.append(
-                                "Đối chiếu riêng dãy chữ số của mã và từng từ trong lý do đã lưu với chính ảnh nguồn. "
-                                "Mở vùng có nhãn tương ứng nếu một từ khiến lý do khó hiểu hoặc thiếu nghĩa. "
+                                "Mở vùng có họ tên và đọc lại từng tiếng, dấu và nét cuối. Đối chiếu riêng dãy chữ số "
+                                "của mã và từng từ trong lý do đã lưu với chính ảnh nguồn. Mở vùng có nhãn tương ứng "
+                                "nếu một từ khiến lý do khó hiểu hoặc thiếu nghĩa. "
                                 "Chép đủ cả cụm theo ảnh và sửa tệp nếu lệch."
                             )
                         if remote_desktop:
@@ -3110,6 +4547,28 @@ class MinimalAgent(BaseAgent):
                         reminders.append(
                             "Ghi dữ kiện đã đọc theo mã bằng record_desktop_progress. Ngay trong lượt này có thể gọi "
                             "thêm công cụ desktop để tiếp tục thao tác đang làm."
+                        )
+                    if initial_scoped_review_rows and not desktop_progress:
+                        reminders.append(
+                            "Kiểm trạng thái trên ảnh của các hàng cùng phòng ban ở danh sách ban đầu trước khi cuộn. "
+                            "Nếu OCR trạng thái thiếu nét, chụp cận đúng ô của hàng đó. Chỉ mở để xử lý và đưa vào "
+                            "báo cáo phiếu đã xác minh chờ duyệt khi bắt đầu. Ghi các mã đầu tiên qua "
+                            "record_desktop_progress và mở chi tiết trong cùng lượt. Hàng và trạng thái đọc trên ảnh đầu: "
+                            + json.dumps(initial_scoped_review_rows, ensure_ascii=False)
+                        )
+                    if approval_readbacks:
+                        reminders.append(
+                            "Các quyết định vừa thực hiện đã được đọc lại trên giao diện. Dùng chúng làm mốc kiểm báo cáo: "
+                            + json.dumps(approval_checkpoint_report(approval_readbacks), ensure_ascii=False)
+                            + ". Với mỗi mã bổ sung, đối chiếu trạng thái chờ duyệt trước thao tác và trạng thái đã lưu "
+                            "sau thao tác trong phiên này. Tính tổng từ đúng các phiếu vừa được duyệt."
+                        )
+                    if x11_table_maxima:
+                        reminders.append(
+                            "Các dòng số liệu đã thấy cho yêu cầu tìm giá trị cao nhất: "
+                            + json.dumps(x11_table_maxima, ensure_ascii=False)
+                            + ". Đối chiếu số và nguyên văn tên trên cùng dòng của ảnh. Nếu OCR thiếu tên, "
+                            "quay về trang chứa bảng rồi mở candidate_region để đọc rõ trước khi điền hoặc đổi đáp án."
                         )
                     if remote_json_workflow and turn % 6 == 0 and any(note.get("to_do") for note in desktop_progress.values()):
                         reminders.append(
@@ -3137,12 +4596,59 @@ class MinimalAgent(BaseAgent):
                             "Kiểm tiến độ cập nhật dịch vụ. Nếu dữ liệu nguồn và trường gửi đã rõ, thực thi "
                             "ngay nhóm thay đổi đã xác minh, đọc lại trạng thái, rồi lưu báo cáo tương ứng."
                         )
-                    if service_report_due and web_workflow:
+                        if stock_count_window and not context.metadata.get("service_write_responses"):
+                            reminders.append(
+                                "Đối soát theo ngày kiểm kê trước khi ghi phiếu. Đọc đủ lịch sử cho kho đã chọn, "
+                                "ghép theo mã hàng, giữ chứng từ làm căn cứ và kiểm các dòng có chênh lệch bằng 0 "
+                                "sau khi quy ngược. Gộp lập phiếu và ghi JSON từ cùng danh sách đã kiểm."
+                            )
+                    if delivery_receipts and context.metadata.get("service_write_responses"):
+                        reminders.append(
+                            "Nếu còn bước đóng đơn, đọc lại các dòng đã nhập và ghi chú phiếu giao của đúng đơn. "
+                            "Dùng close_reason từ check_receipt_close cho ô lý do dạng văn bản, rồi xác minh trạng thái đã lưu."
+                        )
+                    if receipt_plans:
+                        reminders.append(
+                            "Đối chiếu phiếu giao, kho và trạng thái đơn theo quy trình trước khi dùng bản tính sau. "
+                            "Nếu đã khớp và có form_arguments, gọi submit_web_form với các tham số đó. "
+                            "So từng dòng trên phiếu nhập đã lưu với to_receive. Số còn phải giao sau khi nhập là phần "
+                            "chưa nhận. Giữ phiếu đã khớp và ghi cả damaged, excess, shortage dương theo mã quy chế. "
+                            + json.dumps(list(receipt_plans.values()), ensure_ascii=False)
+                        )
+                    if receipt_rejections and any(refusal_codes.values()):
+                        observed_refusals = [{**entry, 'ma_ly_do': code} for entry in receipt_rejections.values()
+                                             if (code := refusal_codes.get(entry.get('reason', 'invalid_order')))]
+                        reminders.append(
+                            'Đối chiếu quy chế cho từng phiếu giao bị từ chối. '
+                            'Ghi các phiếu dưới đây vào báo cáo và chuyển sang lập phiếu cho đơn đủ điều kiện. '
+                            + json.dumps(observed_refusals, ensure_ascii=False)
+                        )
+                    if receipt_preview:
+                        reminders.append(
+                            "Còn bản xem trước phiếu nhập. So mã đơn, số phiếu giao, kho và từng dòng với bản tính nguồn. "
+                            "Nếu khớp, xác nhận bằng submit_web_form ngay và đọc lại phiếu đã lưu. "
+                            + json.dumps(receipt_preview, ensure_ascii=False)
+                        )
+                    if stock_draft_due:
+                        reminders.append(
+                            f"Đã có bản tính tại {recent_web_json}. Dùng build_json ngay để nạp tệp này và gán result theo "
+                            "cấu trúc đề. Nếu form đã rõ, dùng cùng script để đọc lại các phiếu của đúng kho và biên bản, "
+                            "lập kế hoạch đầy đủ cho các dòng còn thiếu, gửi một lần và đọc lại số lượng đã lưu. "
+                            "Nếu còn thiếu căn cứ để gửi, ghi phần báo cáo đã kiểm rồi dùng update_web_state cho phần "
+                            "còn thiếu. Không lặp script chỉ tính lại và ghi vào /tmp."
+                        )
+                    elif service_report_due and web_workflow:
                         reminders.append(
                             "Chuyển sang lưu kết quả. Thực thi các thay đổi đã tính bằng submit_web_form hoặc submit_web_json, "
                             "hoặc dùng build_json để thực hiện lô, đọc lại trạng thái và ghi báo cáo trong một script. "
                             "Chỉ gọi write_outputs khi lệnh sẽ ghi và đối soát tệp đích."
                         )
+                        if web_record_batch:
+                            reminders.append(
+                                "Dùng các lược đồ và lô đã đọc để chạy ngay một script đọc trạng thái hiện tại, "
+                                "gửi phần đã đủ căn cứ mà còn thiếu, GET đối soát và lưu JSON từ kết quả. "
+                                "Chỉ khảo sát thêm trường còn thiếu làm thay đổi kết quả hoặc chặn thao tác ghi."
+                            )
                         if recent_web_json:
                             reminders.append(
                                 f"Kiểm tra JSON tạm tại {recent_web_json}. "
@@ -3150,10 +4656,18 @@ class MinimalAgent(BaseAgent):
                                 "Gộp các thao tác dịch vụ đã xác minh vào cùng script khi lược đồ form đã rõ."
                             )
                         if web_json_due:
-                            reminders.append(
-                                "Lưu ngay JSON từ dữ kiện đã xác nhận. Cho lần ghi này chỉ tính và ghi tệp, "
-                                "để thao tác còn thiếu trên dịch vụ sang lượt công cụ riêng."
-                            )
+                            if stock_report_due:
+                                reminders.append(
+                                    "Dùng build_json để GET các phiếu đã lưu cùng kho và số biên bản. Đối chiếu mã "
+                                    "và lượng điều chỉnh với bảng tính theo ngày chốt, rồi ghi JSON từ dữ kiện đã kiểm. "
+                                "Giữ tập mã còn sai hoặc chưa lưu. Nếu form chia trang, dùng plan_filtered_form_posts "
+                                "với cả tập còn thiếu trước khi gửi tiếp."
+                                )
+                            else:
+                                reminders.append(
+                                    "Lưu ngay JSON từ dữ kiện đã xác nhận. Cho lần ghi này chỉ tính và ghi tệp, "
+                                    "để thao tác còn thiếu trên dịch vụ sang lượt công cụ riêng."
+                                )
                     elif service_report_due:
                         reminders.append(
                             "Lượt này phải tạo tệp đích bằng write_outputs. Thực hiện các thay đổi còn thiếu và ghi báo cáo "
@@ -3208,6 +4722,13 @@ class MinimalAgent(BaseAgent):
                             "Ghi mỗi hàng cùng mã, tiêu đề cột và số liệu; giữ ô trống, đánh dấu số còn mơ hồ. "
                             "Sau đó dùng chính tệp này khi nối với dữ liệu ứng dụng hoặc đối chiếu số liệu."
                         )
+                        if delivery_receipts:
+                            reminders.append(
+                                "Chép số phiếu và số đơn mua trên hai dòng có nhãn gốc, rồi chép bảng dùng dấu |, "
+                                "gồm cả STT, Mã hàng, Thực nhận và Hỏng nếu có trên ảnh. Giữ nguyên mã và số, "
+                                "giữ dấu gạch ghi trong ô Hỏng. Chép nguyên tên và mã số thuế bên giao, "
+                                "kèm ghi chú về phần còn thiếu sau dòng cuối."
+                            )
                         if handwritten:
                             reminders.append(
                                 "Chỉ chép các trường đầu ra cùng các giá trị nguồn cần đối chiếu, theo nhãn trên ảnh. "
@@ -3245,7 +4766,8 @@ class MinimalAgent(BaseAgent):
                             "và in một bản tóm tắt đủ nhỏ để tiếp tục."
                         )
                     if app_state_pending:
-                        task_requirements = system_prompt.removeprefix(WEB_WORKFLOW_PROMPT)
+                        base_web_prompt = WEB_RECORD_BATCH_PROMPT if web_record_batch else WEB_WORKFLOW_PROMPT
+                        task_requirements = system_prompt.removeprefix(base_web_prompt)
                         if web_state_update:
                             reminders.append(
                                 "Dùng update_web_state với report đã nạp sẵn. Nối các mục trong báo cáo với ID, "
@@ -3254,11 +4776,127 @@ class MinimalAgent(BaseAgent):
                                 "Chỉ kiểm nguồn cần cho thao tác ghi. "
                                 + json.dumps(list(web_record_batches.values())[-5:], ensure_ascii=False)
                             )
+                            if stock_forms_path:
+                                reminders.append(
+                                    f"Các form của đúng kho và từng trang đã lưu trong {stock_forms_path}. "
+                                    "Dùng plan_stock_snapshot_posts từ task_web với forms_path, dict mã hàng → chênh lệch "
+                                    "còn thiếu và count_reference là số biên bản. So với các phiếu đã ghi cùng số biên bản. "
+                                    "Gửi từng page_url, form_url và fields công cụ trả về bằng submit_form(capture_forms=True), "
+                                    "kiểm và xác nhận preview nếu có, rồi đọc lại phiếu."
+                                )
                         request_messages[0] = {
                             "role": "system", "content": " ".join([WEB_STATE_PROMPT + task_requirements, *reminders]),
                         }
                     elif reminders:
                         request_messages[0] = {"role": "system", "content": " ".join([system_prompt, *reminders])}
+                    if crop_candidates:
+                        crop_focus = ("Tìm dòng ghi họ tên người mà đề yêu cầu. Gọi một view_image riêng cho mỗi ảnh "
+                                      "trong lượt này, ưu tiên trường hợp chưa đọc rõ, với enhance=true. "
+                                      if handwritten_names else
+                                      "Tìm nhãn in và vùng nét viết tương ứng với trường cần kiểm. ")
+                        request_messages = [
+                            {"role": "system", "content": (
+                                "Chọn vùng chữ viết tay cần phóng to để kiểm theo yêu cầu đầu ra. "
+                                + crop_focus +
+                                "Giữ đủ cả dòng và nhãn, dùng tối đa một vùng mỗi ảnh. Vùng họ tên chỉ cần một dòng, "
+                                "để đủ chỗ cho dấu phía trên và dưới. Gọi view_image với region "
+                                "[x, y, rộng, cao] theo kích thước ảnh gốc. Không chép nội dung ở bước chọn vùng."
+                            )},
+                            {"role": "user", "content": [
+                                {"type": "text", "text": instruction},
+                                *(part for key in crop_candidates for part in document_review_frames[key]),
+                            ]},
+                        ]
+                        image_limit = len(crop_candidates)
+                    elif refine_payers:
+                        parts = [part for source in refine_payers for key, frames in document_review_frames.items()
+                                 if key[0] == source and not key[2] for part in frames]
+                        request_messages = [
+                            {"role": "system", "content": (
+                                "Tên trên phiếu cần thêm ảnh rõ hơn. Gọi view_image cho từng ảnh với region chỉ bao "
+                                "phần tên viết tay và khoảng trống quanh các dấu. Bỏ các dòng địa chỉ và lý do. "
+                                "Giữ màu mực gốc bằng enhance=false và adaptive=false. Dùng tọa độ pixel gốc."
+                            )},
+                            {"role": "user", "content": parts},
+                        ]
+                        image_limit = len(refine_payers)
+                    elif resolve_payers:
+                        review_image_paths = pending_payers
+                        parts = []
+                        for source in pending_payers:
+                            crops = [part for key, frames in document_review_frames.items() if key[0] == source
+                                     and not key[2] for part in frames]
+                            detail = receipt_refined_crops.get(source)
+                            if not detail:
+                                detail = next((document_review_frames.get(key) for key in document_name_crops.values()
+                                               if key[0] == source), None)
+                            parts.extend([{"type": "text", "text": json.dumps(disputed_payers[source], ensure_ascii=False)},
+                                          *crops[:2], *(detail or ())])
+                        request_messages = [
+                            {"role": "system", "content": (
+                                "Hai lần đọc trên cùng phiếu chưa trùng. So ảnh toàn phiếu và vùng phóng to. "
+                                "Xác định từng chữ đệm, phần thân chữ cuối và dấu ngay trên giấy. "
+                                "Nếu nhìn thấy, dùng chữ ký người nộp để đối chiếu tên gọi. "
+                                "Gọi record_image_text với đúng đường dẫn và chỉ một dòng "
+                                "'Họ và tên người nộp tiền: <tên đủ dấu>' cho mỗi ảnh. "
+                                "Bỏ qua ảnh nếu vẫn không nhìn rõ chữ cần phân biệt."
+                            )},
+                            {"role": "user", "content": parts},
+                        ]
+                        image_limit = sum(part["type"] == "image_url" for part in parts)
+                    elif refine_reasons or read_reasons:
+                        review_image_paths = refine_reasons or pending_reasons
+                        full_frames = {key[0]: frames for key, frames in document_review_frames.items() if not key[2]}
+                        parts = []
+                        for source in review_image_paths:
+                            frame = full_frames.get(source, ())
+                            if read_reasons:
+                                frame = receipt_reason_crops.get(source, frame)
+                            parts.extend(frame)
+                        request_messages = [
+                            {"role": "system", "content": (
+                                "Tìm dòng in Lý do nộp và toàn bộ chữ viết tay tương ứng. Gọi view_image một lần "
+                                "cho mỗi phiếu với region ôm đúng dòng lý do, giữ đủ dấu và từ cuối. "
+                                "Dùng tọa độ ảnh gốc, giữ màu mực bằng enhance=false và adaptive=false."
+                                if refine_reasons else
+                                "Đọc riêng lý do nộp trên mỗi ảnh được gửi. Chép đủ chữ theo nét viết, gồm dấu và từ cuối. "
+                                "Gọi record_image_text theo đường dẫn đã thấy, dùng một dòng 'Lý do nộp: <nội dung>'. "
+                                "Nếu chưa đọc được trọn dòng, ghi 'Lý do nộp: ?'."
+                            )},
+                            {"role": "user", "content": parts},
+                        ]
+                        image_limit = len(review_image_paths)
+                    elif document_visual_review:
+                        if handwritten_names:
+                            focus = ("Đọc họ tên tại nhãn đề yêu cầu, từng tiếng và dấu, giữ cả chữ đệm. "
+                                     "Chép kèm mã chứng từ nếu xuất hiện trong vùng đang đọc.")
+                            if receipt_name_review:
+                                focus += (" Ghi một dòng 'Họ và tên người nộp tiền: <tên đủ dấu>'. "
+                                          "Nếu vùng cắt thiếu hoặc tên còn mơ hồ, ghi 'Họ và tên người nộp tiền: ?'.")
+                            selected_by_page = {key[:2]: key for key in document_review_frames}
+                            selected_by_page.update({key[:2]: key for key in document_review_frames if not key[2]})
+                            selected_by_page.update(document_name_crops)
+                            review_keys = list(selected_by_page.values())[-4:]
+                        else:
+                            focus = ("Đọc họ tên in và chức danh trong khối ký. Kiểm từng tiếng và dấu." if signer_review else
+                                     "Chép mã chứng từ nếu nhìn thấy, họ tên và các trường nằm trên ảnh. "
+                                     "Đọc từng tiếng và dấu theo nét viết, kể cả chữ đệm và các từ ngắn.")
+                            eligible = [key for key in document_review_frames if key[2] or key[:2] not in pages_with_crops]
+                            latest_by_page = {key[:2]: key for key in eligible}
+                            primary = set(latest_by_page.values())
+                            review_keys = ([key for key in eligible if key not in primary] + list(latest_by_page.values()))[-4:]
+                        review_image_paths = tuple(dict.fromkeys(key[0] for key in review_keys))
+                        request_messages = [
+                            {"role": "system", "content": (
+                                f"{focus} Chỉ chép chữ nhìn thấy, kể cả các từ ngắn. Đánh dấu phần chưa đọc rõ. "
+                                "Dùng record_image_text để lưu bản đọc theo đường dẫn ảnh. Nếu một ảnh có nhiều "
+                                "vùng, ghi nội dung của mỗi vùng riêng theo tọa độ trong cùng một mục."
+                            )},
+                            {"role": "user", "content": [
+                                part for key in review_keys for part in document_review_frames[key]
+                            ]},
+                        ]
+                        image_limit = len(review_keys)
                     request_timeout = RECOVERY_REQUEST_TIMEOUT_SECONDS if recovering_timeout else MODEL_REQUEST_TIMEOUT_SECONDS
                     if service_report_due and seconds_left <= 75:
                         request_timeout = min(request_timeout, 22)
@@ -3289,7 +4927,32 @@ class MinimalAgent(BaseAgent):
                         and any(set(re.findall(r'\b[A-Z0-9_]+\b', note["to_do"])) & x11_reason_codes
                                 for note in x11_planned_records)
                     )
-                    if protected_plan:
+                    if reviewing_expansion:
+                        _, notes = expansion_review
+                        writer = output_writer_tool_for(expected_outputs, workbook_plan='numeric_expansion')
+                        parameters = writer['function']['parameters']
+                        plan = parameters['properties']['numeric_expansion']
+                        parameters['properties']['numeric_expansion'] = {
+                            **plan, 'properties': {field: plan['properties'][field] for field in EXPANSION_NOTE_FIELDS},
+                            'required': list(EXPANSION_NOTE_FIELDS),
+                        }
+                        request_tools = [writer]
+                        request_timeout = min(request_timeout, 30)
+                        completion_options['tool_choice'] = {'type': 'function', 'function': {'name': 'write_outputs'}}
+                        request_messages = [
+                            {'role': 'system', 'content': (
+                                'Phân loại ghi chú của mỗi mục theo tiêu chí loại trừ trong đề. '
+                                'Phân biệt kết quả hủy hoặc dừng với dự định hủy bị bác, câu phủ định '
+                                'và việc hủy thuộc một phần khác của mục. Khi khách đổi quyết định và không có '
+                                'dữ kiện cho thấy đơn cũ vẫn được giữ hoặc đã hoàn tất, xét đơn cũ là không thành. '
+                                'Công cụ dùng lại bố cục đã kiểm. '
+                                'Sao chép mỗi ghi chú nguyên văn vào đúng một trong hai danh sách keep_notes '
+                                'hoặc exclude_notes. Gọi write_outputs một lần với toàn bộ phân loại.'
+                            )},
+                            {'role': 'user', 'content': instruction + '\n' + json.dumps(
+                                {'source_notes': notes}, ensure_ascii=False)},
+                        ]
+                    elif protected_plan:
                         pass  # Review may finish without issuing another tool call.
                     elif shop_batch:
                         request_tools = [shop_tool]
@@ -3315,8 +4978,8 @@ class MinimalAgent(BaseAgent):
                             'từng chứng từ hợp lệ và thứ tự ưu tiên mã lý do trong quy chế. '
                             'Khi có filing_deadlines, dùng ngày hạn và ngày nộp đã đối soát theo quy chế. '
                             'Nếu policy_checks có reason, đó là mã ưu tiên áp dụng cho bản ghi đó. '
-                            'Khi policy_checks có components, giữ hai số đã tính làm hai khoản đầu '
-                            'theo thứ tự phụ cấp và tiền phòng. Chỉ bổ sung các khoản đi lại được thanh toán. '
+                            'Nếu policy_checks có components_complete, dùng nguyên mảng components đã kiểm đủ. '
+                            'Nếu mới kiểm hai khoản đầu, giữ phụ cấp và tiền phòng rồi bổ sung tất cả các khoản đi lại đủ điều kiện. '
                             'Đọc nguyên văn dòng chứng từ, kể cả cụm phủ định và các dòng xuống hàng. '
                             'Nếu có danh sách quyết định cử đi, đối chiếu mã trên PDF với danh sách. '
                             'Gọi apply_approval_batch một lần với toàn bộ mã. Mỗi mục có id, và components '
@@ -3324,6 +4987,8 @@ class MinimalAgent(BaseAgent):
                             'Công cụ cộng từng khoản, lập báo cáo, lưu quyết định và đọc lại trạng thái.'
                         )}
                     elif remote_desktop and turn == 1 and initial_picture:
+                        completion_options["tool_choice"] = {"type": "function", "function": {"name": "view_remote_screen"}}
+                    elif credit_queue_departure:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "view_remote_screen"}}
                     elif credit_calculation_for and remaining >= 3:
                         credit_request_for = credit_calculation_for
@@ -3342,8 +5007,40 @@ class MinimalAgent(BaseAgent):
                         x11_report_only_recovery |= verified_outputs
                     elif x11_require_action or screen_decisions and not verified_outputs:
                         completion_options["tool_choice"] = "required"
-                    elif transcribe_now:
+                    elif workbook_monthly_maxima and maxima_notes_complete and turn == 1 and not verified_outputs:
+                        request_tools = [output_writer_tool_for(expected_outputs, workbook_plan='monthly_maxima')]
+                        completion_options['tool_choice'] = {'type': 'function', 'function': {'name': 'write_outputs'}}
+                        request_messages = [*request_messages, {'role': 'user', 'content': (
+                            'Danh sách ghi chú nguyên văn trong text_profiles đã bao phủ toàn bộ vùng cần tính. '
+                            'Dùng overview để chọn cột và phạm vi các bảng tham chiếu. Phân loại trực tiếp các ghi chú '
+                            'rồi gọi write_outputs với monthly_maxima để đọc và tính từ bảng nguồn.'
+                        )}]
+                    elif workbook_plan and turn <= 4 and not verified_outputs:
+                        request_tools = [entry for entry in request_tools if entry['function']['name'] == 'read_table']
+                        request_tools.append(output_writer_tool_for(expected_outputs, workbook_plan=workbook_plan))
+                        completion_options['tool_choice'] = 'required'
+                    elif crop_candidates or refine_payers or refine_reasons:
+                        request_tools = [entry for entry in request_tools if entry['function']['name'] == 'view_image']
+                        completion_options["tool_choice"] = {"type": "function", "function": {"name": "view_image"}}
+                        if crop_candidates:
+                            document_crop_rounds += 1
+                            document_name_crops_before_request = len(document_name_crops)
+                    elif document_visual_review or resolve_payers or read_reasons:
+                        request_tools = [IMAGE_TEXT_TOOL]
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "record_image_text"}}
+                        document_review_used = True
+                        if not receipt_name_review:
+                            document_review_frames.clear()
+                    elif transcribe_now and not reconciliation_rules_due:
+                        completion_options["tool_choice"] = {"type": "function", "function": {"name": "record_image_text"}}
+                    elif structured_stock_due:
+                        completion_options['tool_choice'] = {'type': 'function', 'function': {'name': 'build_json'}}
+                        stock_report_attempts += 1
+                        request_messages.append({'role': 'user', 'content': (
+                            'Dùng build_json để chép từng dòng của biên bản gồm số thứ tự, mã hàng và số đếm. '
+                            'Đánh dấu hàng giữ hộ theo ghi chú và giữ cả dòng có thể bị loại. Công cụ sẽ áp quy chế '
+                            'vào tồn tại ngày chốt, giá vốn và nhóm hàng đã lưu để lập báo cáo trước khi ghi phiếu.'
+                        )})
                     elif unread_handwritten and phase == "work" and remaining >= 3 and transcription_requested:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "view_image"}}
                     elif plan_now:
@@ -3351,6 +5048,7 @@ class MinimalAgent(BaseAgent):
                     elif mail_plan_due or repair_mail_plan:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "record_web_plan"}}
                     elif reconciliation_rules_due:
+                        request_tools = [reconciliation_rules_tool(reconciliation_visual_orders)]
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "build_reconciliation_report"}}
                     elif correspondence_action or close_action:
                         record, actions = ((correspondence_action[0], [correspondence_action[1]])
@@ -3368,6 +5066,7 @@ class MinimalAgent(BaseAgent):
                             request_messages.append({"role": "user", "content": report_images})
                         request_messages.append({"role": "user", "content": (
                             "Đã có ảnh giấy chứng nhận và hồ sơ trong phạm vi. Ghi JSON theo các dữ kiện đã kiểm. "
+                            "Địa chỉ mới của hồ sơ bị từ chối là null, còn mã lý do của hồ sơ chấp nhận là null. "
                             "Chép từng từ trong dòng địa chỉ trực tiếp từ ảnh giấy chứng nhận tương ứng. "
                             "Đối chiếu từ và dấu với address_excerpt nếu có. "
                             "Sau đó dùng từng mục để gửi thư, đóng phiếu đủ điều kiện và xác minh trạng thái."
@@ -3381,14 +5080,22 @@ class MinimalAgent(BaseAgent):
                             "Dùng build_json. Kiểm ngày, chữ ký, dấu màu và thời gian giao trước khi xếp hạng. "
                             "Đọc nguyên văn phần xác nhận ký và đóng dấu trên ảnh. Dấu xác nhận có thể ghi cả hai "
                             "trạng thái, nên đối chiếu nội dung trong dấu cùng toàn vùng phía dưới chứng từ. "
-                            "Tính từng kho từ giá kiện, lượng kiện làm tròn lên, chiết khấu và phí. "
-                            "Gán result theo mẫu, giữ mã nguyên văn từ tiêu đề báo giá. "
+                            + ("Chép số chiếc của từng kho. Với từng báo giá hợp lệ, gửi mã nhà cung cấp và "
+                               "các trường chi phí còn thiếu trong costs. Nếu ảnh đọc rõ một giá trị khác, chép số trên ảnh. "
+                               "Với báo giá bị loại, gửi mã nhà cung cấp và mã lý do trong quy chế. "
+                               "Công cụ tự điền các ca có expired_code nếu bỏ qua và tự lấy trường đã có trong costs. "
+                               if structured_quotation_tool else
+                               "Tính từng kho từ giá kiện, lượng kiện làm tròn lên, chiết khấu và phí. "
+                               "Gán result bằng các biến đã tính trong script. ")
+                            + "Giữ mã nguyên văn từ tiêu đề báo giá. "
                             "Báo giá hợp lệ có giá cao hơn không bị loại. Harness sẽ gửi tờ trình sau khi báo cáo đúng dạng."
                         )})
-                    elif build_now or web_record_build_due or planned_web_build or reconciliation_repair:
+                    elif build_now or web_record_build_due or planned_web_build or reconciliation_repair or stock_draft_due:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "build_json"}}
                     elif web_json_due:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "build_json"}}
+                    elif web_state_update and not web_state_update_requested and stock_count:
+                        completion_options["tool_choice"] = {"type": "function", "function": {"name": "update_web_state"}}
                     elif service_report_due and web_workflow:
                         request_tools = [*request_tools, output_writer_tool_for(expected_outputs)]
                         completion_options["tool_choice"] = "required"
@@ -3404,11 +5111,26 @@ class MinimalAgent(BaseAgent):
                     elif review_now and workbook_reads:
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": "run_shell"}}
                     elif remaining == 0 and output_issues:
-                        output_tool = "build_json" if remote_json_workflow else "run_shell"
+                        output_tool = "build_json" if remote_json_workflow or x11_ui_report else "run_shell"
                         completion_options["tool_choice"] = {"type": "function", "function": {"name": output_tool}}
+                    if structured_quotation_tool:
+                        request_tools = [structured_quotation_tool if tool["function"]["name"] == "build_json" else tool
+                                         for tool in request_tools]
+                    if structured_correspondence_tool:
+                        request_tools = [structured_correspondence_tool if tool["function"]["name"] == "build_json" else tool
+                                         for tool in request_tools]
+                    if structured_stock_due or stock_basis_path:
+                        request_tools = [STOCK_REPORT_TOOL if tool['function']['name'] == 'build_json' else tool
+                                         for tool in request_tools]
                     choice_option = completion_options.get("tool_choice")
                     required_tool = choice_option["function"]["name"] if isinstance(choice_option, dict) else None
-                    max_tokens = 4096 if approval_batch or order_batch or shop_batch else (
+                    if required_tool and not any(tool['function']['name'] == required_tool for tool in request_tools):
+                        required_tool = None
+                        if request_tools:
+                            completion_options['tool_choice'] = 'required'
+                        else:
+                            completion_options.pop('tool_choice')
+                    max_tokens = 4096 if approval_batch or order_batch or shop_batch or reviewing_expansion else (
                         8192 if thinking_allowed or execution_request else 4096
                     )
                     if remote_desktop and phase == "work" and not recovering_response:
@@ -3459,7 +5181,7 @@ class MinimalAgent(BaseAgent):
                     try:
                         response = await client.chat.completions.create(
                             model=request_model, messages=request_messages, tools=request_tools, stream=False,
-                            parallel_tool_calls=True, temperature=0.7 if thinking else 0,
+                            parallel_tool_calls=not (reviewing_expansion or resolve_payers), temperature=0.7 if thinking else 0,
                             max_tokens=max_tokens,
                             **completion_options,
                         )
@@ -3468,7 +5190,7 @@ class MinimalAgent(BaseAgent):
                         if isinstance(error, RateLimitError):
                             budget.defer(delay)
                         retry = (
-                            remaining > 0 and consecutive_gateway_errors < self.options.gateway_retries
+                            not expansion_review and remaining > 0 and consecutive_gateway_errors < self.options.gateway_retries
                             and clock() + delay + 10 < deadline
                         )
                         add_step(trajectory, "system", "Lỗi gọi model.", extra={
@@ -3480,7 +5202,7 @@ class MinimalAgent(BaseAgent):
                         })
                         if not retry:
                             context.metadata["stop_reason"] = "gateway_error"
-                            if verified_outputs or remote_view or x11_view or (web_workflow and web_sources):
+                            if expansion_review or verified_outputs or remote_view or x11_view or (web_workflow and web_sources):
                                 break  # Harbor can collect saved application state even when the report is missing.
                             raise  # Let Harbor handle gateway failures after local retries are exhausted.
                         if isinstance(error, APITimeoutError):
@@ -3535,6 +5257,12 @@ class MinimalAgent(BaseAgent):
                     )
                     write_trajectory(path, trajectory, context, api_key)
 
+                    calls = [call for call in (choice.message.tool_calls or ()) if call.type == 'function'] if choice else []
+                    if expansion_review and (finish_reason in {'length', 'content_filter'}
+                                             or not valid_expansion_review(calls, expansion_review)):
+                        context.metadata['numeric_expansion_review'] = 'incomplete'
+                        context.metadata['stop_reason'] = 'workbook_values_verified'
+                        break
                     if choice is None or finish_reason in {"length", "content_filter"}:
                         if credit_request_for and remaining:
                             recovering_length = bool(credit_calculation_for and finish_reason == "length")
@@ -3572,11 +5300,30 @@ class MinimalAgent(BaseAgent):
                     timed_out_models.clear()
                     if transcribe_now:
                         transcription_requested = True
-                    calls = [call for call in choice.message.tool_calls or [] if call.type == "function"]
+                    if resolve_payers:
+                        receipt_review_attempted.update(pending_payers)
+                    if refine_payers:
+                        receipt_refinement_attempted.update(refine_payers)
+                    if refine_reasons:
+                        receipt_reason_crop_attempted.update(refine_reasons)
+                    if read_reasons:
+                        receipt_reason_attempted.update(pending_reasons)
                     if credit_request_for and any(call.function.name == "check_credit_ledger" for call in calls):
                         credit_calculation_for = None
                         credit_calculation_attempts = 0
                     if not calls:
+                        if config_pending and remaining and not config_review_retried:
+                            config_review_retried = True
+                            reminders_text = json.dumps(config_pending, ensure_ascii=False)
+                            pending_reminder = (
+                                "Cây đích chưa khớp các dòng phụ lục sau. Kiểm tra hiệu lực, sửa đúng các khóa "
+                                "còn thiếu nếu được phép, rồi đọc lại cấu hình đã ghi. " + reminders_text
+                            )
+                            continue
+                        if remaining and (crop_candidates or refine_payers or refine_reasons
+                                          or resolve_payers and disputed_payers.keys() - receipt_review_attempted
+                                          or read_reasons and receipt_source_numbers.keys() - receipt_reason_attempted):
+                            continue
                         if correspondence_report_due and remaining and correspondence_report_attempts < 3:
                             pending_reminder = "Cần gọi build_json để lưu đối chiếu đã đọc trước khi gửi thư hoặc đóng phiếu."
                             continue
@@ -3594,7 +5341,7 @@ class MinimalAgent(BaseAgent):
                             )
                             continue
                         if expected_outputs and not output_check_current:
-                            output_issues = await inspect_outputs(environment, expected_outputs, json_requirements, context,
+                            output_issues = await inspect_outputs(environment, expected_outputs, output_requirements, context,
                                                                   trajectory, package=package_output)
                             output_check_current = True
                             write_trajectory(path, trajectory, context, api_key)
@@ -3620,6 +5367,23 @@ class MinimalAgent(BaseAgent):
                             credit_resume_requested = True
                             pending_reminder = ("Còn đơn trong hàng đợi chưa có ảnh trạng thái cuối. Kiểm tra các mã "
                                                 + ", ".join(sorted(unchecked)) + " và cập nhật báo cáo theo trạng thái đã lưu.")
+                            continue
+                        if remote_json_workflow and remaining and not desktop_pending_review_used:
+                            pending = [item for item, note in desktop_progress.items()
+                                       if note.get("to_do") and not note.get("read_back")
+                                       and not desktop_checkpoints.get(item, {}).get("read_back_ocr")]
+                            if pending:
+                                desktop_pending_review_used = True
+                                pending_reminder = (
+                                    "Kiểm lại trạng thái đã lưu của các mục còn ghi việc cần làm: "
+                                    + ", ".join(pending[:12])
+                                    + ". Chỉ xử lý mục thực sự còn chờ và cập nhật JSON theo trạng thái đọc lại."
+                                )
+                                continue
+                        if (stock_adjustments_without_ack and remaining and deadline - clock() > 45
+                                and not stock_resume_requested):
+                            stock_resume_requested = True
+                            messages.append({"role": "assistant", "content": content})
                             continue
                         if (verify_web_report and not output_issues and web_helper and web_record_batches
                                 and remaining and deadline - clock() > SERVICE_OUTPUT_RESERVE_SECONDS
@@ -3650,6 +5414,7 @@ class MinimalAgent(BaseAgent):
                     step["tool_calls"] = []
                     step["observation"] = {"results": []}
                     images = []
+                    x11_form_edited = False
                     reconciliation_verified = False
                     web_plan_required = verify_web_plan and web_plan_path is None
                     for call, assistant_call in zip(calls, assistant_calls, strict=True):
@@ -3750,7 +5515,8 @@ class MinimalAgent(BaseAgent):
                             if reconciliation_verified or approval_terminal:
                                 break
                             continue
-                        web_report_required = verify_web_report and not (verified_outputs and output_check_current)
+                        web_report_required = ((verify_web_report and not (verified_outputs and output_check_current))
+                                               or (structured_stock_due and not stock_basis_path))
                         tool_defaults = None
                         if x11_decision_panel and call.function.name == 'apply_screen_decisions':
                             tool_defaults = x11_decision_panel["observed_controls"]
@@ -3790,6 +5556,14 @@ class MinimalAgent(BaseAgent):
                             assistant_call["function"] = function
                             call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
                         rejection = ""
+                        quotation_inputs = None
+                        verified_correspondence_plan = None
+                        execution_function = call.function
+                        if reviewing_expansion:
+                            arguments = json.loads(call.function.arguments)
+                            arguments['numeric_expansion'] = {**expansion_review[0], **arguments['numeric_expansion']}
+                            execution_function = SimpleNamespace(name=call.function.name,
+                                                                 arguments=json.dumps(arguments, ensure_ascii=False))
                         if protected_plan:
                             try:
                                 proposed = json.loads(call.function.arguments)
@@ -3798,6 +5572,21 @@ class MinimalAgent(BaseAgent):
                             rejection = protected_plan.rejection(call.function.name, proposed)
                         if (partial_labels or require_labels) and call.function.name in ("run_shell", "write_outputs"):
                             rejection = "Bổ sung qua classify_tree để giữ nhãn đã có."
+                        if not rejection and structured_quotation_tool and call.function.name == "build_json":
+                            if quotation_send_attempted:
+                                rejection = "Báo cáo đã lưu và đã bấm gửi thư. Xác minh thư đã gửi theo mã gốc."
+                            else:
+                                try:
+                                    quotation_inputs = json.loads(call.function.arguments)
+                                    if not isinstance(quotation_inputs, dict):
+                                        raise ValueError("Cần dữ kiện của các kho và báo giá dưới dạng đối tượng.")
+                                    report = quotation_report(quotation_inputs, quotation_evidence)
+                                except (TypeError, ValueError) as error:
+                                    rejection = str(error)
+                                else:
+                                    execution_function = SimpleNamespace(name="build_json", arguments=json.dumps({
+                                        "script": f"result = {report!r}",
+                                    }, ensure_ascii=False))
                         if not rejection and call.function.name in {"build_json", "build_reconciliation_report", "run_shell", "write_outputs",
                                                   "update_web_state", plan_writer}:
                             output_check_current = False
@@ -3853,6 +5642,7 @@ class MinimalAgent(BaseAgent):
                                                        correspondence_frames, correspondence_sent)
                             )
                         draft_pending = False
+                        manual_reply_submit = None
                         if remote_call and customer_correspondence and (draft := preview_correspondence_draft(
                             call.function.arguments, remote_view,
                         )):
@@ -3867,6 +5657,23 @@ class MinimalAgent(BaseAgent):
                             assistant_call["function"] = function
                             call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
                             step["extra"]["correspondence_compose_submit"] = True
+                            if correspondence_draft and compose_parent_visible(remote_view, correspondence_draft):
+                                manual_reply_submit = correspondence_draft
+                        if remote_call and remote_json_workflow and (reason_first := fill_visible_reason_first(
+                            remote_view, call.function.arguments,
+                        )):
+                            function = {"name": call.function.name, "arguments": json.dumps(reason_first, ensure_ascii=False)}
+                            assistant_call["function"] = function
+                            call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
+                            step["extra"]["reason_field_before_submit"] = True
+                        before_undo = remote_call and remote_json_workflow and stop_before_visible_undo(
+                            remote_view, call.function.arguments,
+                        )
+                        if before_undo:
+                            function = {"name": call.function.name, "arguments": json.dumps(before_undo, ensure_ascii=False)}
+                            assistant_call["function"] = function
+                            call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
+                            step["extra"]["desktop_undo_deferred"] = True
                         credit_check = None
                         credit_arguments = None
                         if remote_call and credit_review and credit_pending_orders:
@@ -3885,12 +5692,38 @@ class MinimalAgent(BaseAgent):
                                 elif calculation and approve == (calculation["overdue"] or calculation["above_limit"]):
                                     credit_check = {"ok": False, "calculation": calculation,
                                                     "message": "Thao tác không khớp kết quả đối chiếu vừa tính. Kiểm lại quy chế và ảnh."}
-                            if (remote_view and remote_view.get("confirmed_credit_order") and remote_desktop.get("start_url")
-                                and (return_to_queue := credit_queue_return(credit_arguments))):
+                                elif (calculation and record not in credit_order_readbacks
+                                      and (positioned := positioned_credit_decision(remote_view, credit_arguments, approve))):
+                                    function = {"name": call.function.name, "arguments": json.dumps(positioned, ensure_ascii=False)}
+                                    assistant_call["function"] = function
+                                    call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
+                                    step["extra"]["credit_decision_positioned"] = record
+                        if remote_call and remote_view and remote_desktop.get("start_url"):
+                            saved_record = remote_view.get("confirmed_credit_order") or remote_view.get("confirmed_desktop_record")
+                            if (department_approval and (saved_preview := remote_view.get("decision_preview"))
+                                    and saved_preview.get("already_saved")):
+                                saved_record = saved_preview["record"]
+                            continuing_review = department_approval and any(
+                                item != saved_record and note.get("to_do") and not note.get("read_back")
+                                and item not in desktop_confirmed
+                                for item, note in desktop_progress.items()
+                            )
+                            return_to_queue = return_to_queue_after_save(
+                                call.function.arguments,
+                                observed_links=remote_view.get('link_labels', ()) if continuing_review else None,
+                            ) if saved_record else None
+                            if credit_queue_departure and credit_queue_departure not in credit_queue_departures:
+                                credit_queue_departures.add(credit_queue_departure)
+                                return_to_queue = {"actions": [{"type": "return_to_start"}]}
+                                step["extra"]["credit_queue_departure"] = credit_queue_departure
+                            if return_to_queue:
                                 function = {"name": call.function.name, "arguments": json.dumps(return_to_queue)}
                                 assistant_call["function"] = function
                                 call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
-                                step["extra"]["credit_queue_return_after"] = remote_view["confirmed_credit_order"]
+                                trace_key = ("credit_queue_return_after" if remote_view.get("confirmed_credit_order")
+                                             else "desktop_queue_return_after")
+                                if saved_record:
+                                    step["extra"][trace_key] = saved_record
                         if remote_call and remote_json_workflow and (safe := stop_before_preview_history(
                             call.function.arguments, remote_view,
                         )):
@@ -3904,9 +5737,12 @@ class MinimalAgent(BaseAgent):
                             function = {"name": call.function.name, "arguments": json.dumps(opened, ensure_ascii=False)}
                             assistant_call["function"] = function
                             call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
+                        repeated_confirmation = remote_call and repeated_desktop_confirmation(
+                            desktop_confirmed, remote_view, call.function.arguments,
+                        )
                         x11_call = call.function.name in {"view_screen", "apply_screen_decisions"} and local_desktop
                         pointer = None
-                        x11_click = None
+                        x11_action = None
                         x11_write_blocked = False
                         replay = False
                         if remote_call and unchanged_remote_actions:
@@ -3919,25 +5755,89 @@ class MinimalAgent(BaseAgent):
                         if x11_call:
                             try:
                                 pointer = json.loads(call.function.arguments)
+                                if isinstance(pointer, dict):
+                                    normalized = pointer
+                                    if display and 'display' not in normalized:
+                                        normalized = {**normalized, 'display': display[1]}
+                                    if irreversible_menu and call.function.name == 'view_screen':
+                                        if menu := observed_x11_option_commit(normalized, x11_view, x11_reason_codes):
+                                            normalized = menu
+                                            step['extra']['x11_observed_option'] = menu['option']
+                                    label = pointer.get('click_label')
+                                    if (call.function.name == 'view_screen' and pointer.get('fields')
+                                            and isinstance(label, str) and re.match(r'^\s*(?:lưu|luu|save|submit)\b', label, re.I)
+                                            and pointer.keys() <= {'display', 'fields', 'click_label', 'whole_label',
+                                                                   'region', 'coordinates', 'labels', 'prepare_ocr'}):
+                                        normalized = {key: value for key, value in normalized.items()
+                                                      if key not in {'click_label', 'whole_label'}}
+                                        step['extra']['x11_save_deferred'] = label
+                                    if normalized is not pointer:
+                                        pointer = normalized
+                                        function = {"name": call.function.name, "arguments": json.dumps(pointer, ensure_ascii=False)}
+                                        assistant_call["function"] = function
+                                        call = SimpleNamespace(id=call.id, function=SimpleNamespace(**function))
                                 if isinstance(pointer, dict) and x11_decision_panel and call.function.name == "view_screen":
                                     x11_write_blocked = uses_decision_panel(pointer, x11_decision_panel)
-                                if isinstance(pointer, dict) and pointer.keys() & {"click", "clicks", "click_label"} and not (
-                                    pointer.keys() & {"fill", "keys"}
-                                ):
-                                    x11_click = pointer
-                                    replay = x11_click == x11_unchanged_click
+                                if (isinstance(pointer, dict) and call.function.name == "view_screen"
+                                        and pointer.keys() & {"click", "clicks", "click_label", "fields"}
+                                        and not pointer.keys() & {"fill", "keys"}):
+                                    x11_action = pointer
+                                    replay = x11_action == x11_unchanged_action
                             except (ValueError, TypeError):
                                 pass
                         elif shell_call:
-                            x11_unchanged_click = None
+                            x11_unchanged_action = None
+                        valid_review_crop = True
+                        if crop_candidates:
+                            try:
+                                crop = json.loads(call.function.arguments)
+                                valid_review_crop = (call.function.name == 'view_image' and isinstance(crop, dict)
+                                                     and bool(crop.get('region')) and any(
+                                                         crop.get('path') == path and crop.get('page', 1) == (page or 1)
+                                                         for path, page, _ in crop_candidates))
+                            except (ValueError, TypeError):
+                                valid_review_crop = False
+                        elif scoped_crops := refine_payers or refine_reasons:
+                            try:
+                                crop = json.loads(call.function.arguments)
+                                valid_review_crop = (call.function.name == 'view_image' and isinstance(crop, dict)
+                                                     and crop.get('path') in scoped_crops and bool(crop.get('region'))
+                                                     and not crop.get('enhance') and not crop.get('adaptive'))
+                            except (ValueError, TypeError):
+                                valid_review_crop = False
                         if rejection:
                             arguments = {"requested_tool": call.function.name}
                             result = {"ok": False, "error": "verified_plan_protected", "message": rejection}
                         elif correspondence_error:
                             arguments = {}
                             result = correspondence_error
+                        elif structured_correspondence_tool and call.function.name == "build_json":
+                            arguments = {}
+                            try:
+                                proposed = json.loads(call.function.arguments)
+                                if isinstance(proposed, dict):
+                                    arguments = proposed
+                                if correspondence_send_attempts:
+                                    raise ValueError("Báo cáo đã dùng để gửi thư. Đọc lại thư đã gửi theo mã gốc.")
+                                report, verified_correspondence_plan = correspondence_report(
+                                    arguments, instruction, correspondence_tickets, correspondence_inbox, correspondence_frames,
+                                )
+                            except (ValueError, TypeError) as error:
+                                result = {"ok": False, "error": "invalid_correspondence_report", "message": str(error)}
+                            else:
+                                writer = SimpleNamespace(name="build_json", arguments=json.dumps({
+                                    "script": f"result = {report!r}",
+                                }, ensure_ascii=False))
+                                _, result = await run_tool(environment, writer, json_outputs=json_outputs,
+                                                           json_requirements=json_requirements)
                         elif credit_check:
                             arguments, result = credit_arguments, credit_check
+                        elif repeated_confirmation:
+                            arguments, result = repeated_confirmation
+                        elif not valid_review_crop:
+                            arguments = {}
+                            result = {"ok": False, "error": "observed_crop_required",
+                                      "message": "Chọn region trong một ảnh nguồn đã thấy ở lượt này."}
                         elif document_workflow and call.function.name == "view_image" and len(images) >= 8:
                             arguments = {"requested_arguments": call.function.arguments}
                             result = {
@@ -3955,12 +5855,23 @@ class MinimalAgent(BaseAgent):
                                 "ok": False, "error": "repeated_command",
                                 "message": "Lệnh này đã chạy thành công. Dùng kết quả đã có để tiến tới ghi và kiểm tra đầu ra.",
                             }
+                        elif (x11_call and x11_form_edited and isinstance(pointer, dict)
+                              and pointer.keys() - {"display", "region", "coordinates", "labels", "prepare_ocr"}):
+                            arguments = pointer
+                            result = {"ok": False, "error": "form_readback_required",
+                                      "message": "Xem ảnh các ô vừa điền trước khi tiếp tục thao tác hoặc bấm lưu."}
                         elif x11_write_blocked:
                             arguments = pointer
                             result = {"ok": False, "error": "use_screen_decisions",
                                       "observed_controls": x11_decision_panel["observed_controls"],
                                       "message": "Dùng apply_screen_decisions cho các điều khiển này để xác minh mã hàng "
                                                  "và lý do trước khi ghi. view_screen vẫn có thể chụp khung điều khiển."}
+                        elif (irreversible_menu and call.function.name == 'view_screen' and isinstance(pointer, dict)
+                              and 'option' in pointer and isinstance(pointer.get('clicks'), list) and len(pointer['clicks']) > 1):
+                            arguments = pointer
+                            result = {'ok': False, 'error': 'separate_menu_selection_required',
+                                      'message': 'Chọn hàng và đọc lại trước. Dùng click cho đúng ô mở menu và option '
+                                                 'cho mã cần chọn. Truyền nút ghi bằng commit_click để kiểm mã trước khi lưu.'}
                         elif (call.function.name == "apply_screen_decisions" and isinstance(pointer, dict)
                               and x11_running_balance and not pointer.get("balance")):
                             arguments = pointer
@@ -3974,9 +5885,15 @@ class MinimalAgent(BaseAgent):
                                       "message": "Đối chiếu lại tọa độ nút trên ảnh toàn màn hình."}
                         elif replay:
                             if x11_call:
-                                arguments = x11_click
-                            message = ("Điểm bấm vừa dùng chưa đổi màn hình. Dùng click_label hoặc đọc lại tọa độ OCR "
-                                       "trên ảnh mới nhất rồi chọn điểm khác." if x11_call else REMOTE_NO_CHANGE)
+                                arguments = x11_action
+                            if x11_call and x11_action.get("fields"):
+                                message = ("Lần điền vừa rồi chưa đổi màn hình. Nếu giá trị chưa đúng, dùng nhãn OCR "
+                                           "và khung ô trên ảnh mới nhất để chọn lại điểm bên trong từng ô.")
+                            elif x11_call:
+                                message = ("Điểm bấm vừa dùng chưa đổi màn hình. Dùng click_label hoặc đọc lại tọa độ OCR "
+                                           "trên ảnh mới nhất rồi chọn điểm khác.")
+                            else:
+                                message = REMOTE_NO_CHANGE
                             result = {"ok": False, "error": "unchanged_screen", "message": message}
                         elif credit_review and call.function.name == "check_credit_ledger":
                             try:
@@ -3985,7 +5902,7 @@ class MinimalAgent(BaseAgent):
                                 arguments = {}
                             if isinstance(arguments, dict) and isinstance(customer := arguments.get("customer"), str):
                                 arguments = credit_ledger_inputs(arguments, credit_source_rows.get(customer, {}))
-                                policy = (entry["text"] for parts in credit_policy_text.values() for entry in parts)
+                                policy = (entry["text"] for parts in desktop_policy_text.values() for entry in parts)
                                 arguments, limit_error = apply_observed_limit(arguments, credit_profile_limits.get(customer), policy)
                                 result = limit_error or check_credit_ledger(arguments)
                             else:
@@ -4008,7 +5925,9 @@ class MinimalAgent(BaseAgent):
                             if result.get("ok"):
                                 credit_calculated_orders.update((order["id"], order) for order in result["orders"])
                                 credit_input_repairs.discard(result["customer"])
-                                if current_order := observed_credit_order(remote_view, result["customer"]):
+                                if current_order := observed_credit_order(
+                                    remote_view, result["customer"], observed_orders=credit_pending_orders,
+                                ):
                                     result["current_order"] = current_order
                                     result["next_step"] = "Áp kết quả cho đơn đang mở, lưu và đọc lại trạng thái của đơn."
                                 elif remote_desktop.get("start_url"):
@@ -4034,6 +5953,7 @@ class MinimalAgent(BaseAgent):
                             if writer_choices:
                                 plan_writer = call.function.name
                                 context.metadata["operation_skill"] = plan_writer
+                            alias_corrections = {}
                             try:
                                 arguments = json.loads(call.function.arguments)
                                 if not isinstance(arguments, dict):
@@ -4054,6 +5974,7 @@ class MinimalAgent(BaseAgent):
                                     if log_level:
                                         arguments["levels"] = [log_level]
                                     apply_maintenance(arguments, maintenance)
+                                    alias_corrections = apply_transcribed_aliases(arguments, tree_transcriptions)
                                     command = log_command(copy_index, json_outputs[0], arguments, planned_keys)
                                 else:
                                     if partial_labels:
@@ -4062,7 +5983,7 @@ class MinimalAgent(BaseAgent):
                                         validate_direct_labels(arguments)
                                     command = copy_command(copy_index, directories[0], json_outputs[0], arguments,
                                                            planned_keys, operation=plan_writer, manifest=archive_manifest,
-                                                           protected=bool(protected_plan))
+                                                           protected=bool(protected_plan), required_denials=restore_denials)
                             except (ValueError, TypeError):
                                 arguments = {}
                                 result = {"ok": False, "error": "invalid_copy_plan"}
@@ -4081,6 +6002,8 @@ class MinimalAgent(BaseAgent):
                                 writer_call = SimpleNamespace(name="write_outputs", arguments=json.dumps({"command": command}))
                                 _, result = await run_tool(environment, writer_call, expected_outputs=expected_outputs,
                                                            json_requirements=json_requirements)
+                                if alias_corrections:
+                                    result["approved_log_aliases"] = alias_corrections
                                 plan_saved = bool(protected_plan) or result.get("ok", False)
                                 if plan_saved:
                                     writer_choices.clear()
@@ -4112,18 +6035,90 @@ class MinimalAgent(BaseAgent):
                                 if (panel := remote_view.get("taskbar_top")) is not None:
                                     screen_connection["taskbar_top"] = panel
                             arguments, result = await run_tool(
-                                environment, call.function, expected_outputs=expected_outputs, json_outputs=json_outputs,
+                                environment, execution_function if quotation_inputs is not None or reviewing_expansion else call.function,
+                                expected_outputs=expected_outputs, json_outputs=json_outputs,
                                 web_helper=web_helper, web_sources=web_sources,
-                                json_requirements=package_json_requirements(json_requirements, package_output),
+                                json_requirements=package_json_requirements(output_requirements, package_output),
                                 remote_desktop=screen_connection, mail_labels=mail_labels,
-                                observed_image_paths=opened_handwritten_images if handwritten else None,
+                                observed_image_paths=review_image_paths or (opened_handwritten_images if handwritten else None),
                                 web_plan_required=web_plan_required, web_plan_path=web_plan_path, mail_plan_day=mail_plan_day,
                                 prefetched_web_batch=prefetched_inbox, observed_web_batches=web_page_batches,
                                 inherit_listing_fields=xml_reconciliation,
                                 reconciliation_sources=reconciliation_sources,
                                 web_report_required=web_report_required,
+                                stock_write_scope=stock_write_scope,
+                                stock_report_sources=stock_report_sources,
+                                receipt_rejections={entry['delivery']: code for entry in receipt_rejections.values()
+                                                    if (code := refusal_codes.get(entry.get('reason', 'invalid_order')))},
+                                receipt_transcriptions=image_text_paths[-8:] if delivery_receipts and not (
+                                    context.metadata.get('service_write_responses')
+                                ) else (),
                             )
+                            if quotation_inputs is not None:
+                                arguments = quotation_inputs
                             last_shell_arguments = call.function.arguments if shell_call and result.get("ok") else None
+                        if basis_path := result.get('stock_basis_path'):
+                            stock_basis_path = basis_path
+                            stock_write_scope = {**stock_write_scope, 'basis_path': basis_path}
+                            stock_report_adjustments = result.get('stock_adjustments', {})
+                            if (stock_batch_inputs and web_helper and not context.metadata.get('service_write_responses')
+                                    and deadline - clock() > 80):
+                                batch = await apply_saved_stock_count(environment, web_helper, stock_write_scope, {
+                                    **stock_batch_inputs, 'basis_path': basis_path, 'scope': stock_write_scope,
+                                })
+                                stock_batch_inputs = None
+                                result['stock_adjustment_batch'] = batch
+                                if writes := batch.get('http_write_responses'):
+                                    result['http_write_responses'] = writes
+                                if read_back := batch.get('read_back'):
+                                    acknowledged_stock_adjustments.update(read_back.get('saved', {}))
+                                    if read_back.get('verified'):
+                                        context.metadata['stop_reason'] = 'stock_count_verified'
+                                        output_check_current = False
+                                    else:
+                                        pending_reminder = ('Đọc phần đã lưu và phần còn thiếu trong stock_adjustment_batch. '
+                                                            'Nếu có confirmation, đối chiếu từng dòng xem trước với bản tính '
+                                                            'và xác nhận từ captured_page đang mở trước khi gửi phiếu khác. '
+                                                            'Dùng chứng từ cùng số biên bản để đọc lại trước khi bổ sung.')
+                        if result.get('stock_saved_adjustments') and stock_write_scope:
+                            for warehouse, sku, delta, reference in result['stock_saved_adjustments']:
+                                if warehouse == stock_write_scope['warehouse'] and reference == stock_write_scope['reference']:
+                                    acknowledged_stock_adjustments[sku] = int(delta)
+                        if before_undo and result.get("ok"):
+                            result["form_readback"] = (
+                                "Đã dừng trước điểm bấm Hoàn tác. Kiểm tra trạng thái và mã lý do vừa nhập, "
+                                "rồi dùng click_control với nhãn Lưu trên ảnh mới để xác nhận."
+                            )
+                        if delivery_receipts:
+                            remember_receipt_decisions(result, receipt_plans, receipt_rejections)
+                            if call.function.name == 'submit_web_form' and result.get('ok'):
+                                confirmation = result.get('confirmation')
+                                if confirmation and any(
+                                    len(row) == 2 and row[0].casefold().startswith('số lượng nhập ')
+                                    for table in confirmation['preview'] for row in table
+                                ):
+                                    receipt_preview = confirmation
+                                    planned = verified_receipt_confirmation(confirmation, arguments, receipt_plans)
+                                    if (planned and deadline - clock() > 40
+                                        and planned['captured_page'] not in automatic_receipt_confirmations):
+                                        automatic_receipt_confirmations.add(planned['captured_page'])
+                                        confirm_call = SimpleNamespace(name='submit_web_form', arguments=json.dumps(planned))
+                                        _, confirmed = await run_tool(environment, confirm_call, web_helper=web_helper,
+                                                                      web_sources=web_sources)
+                                        result['receipt_confirmation_result'] = confirmed
+                                        if saved_writes := confirmed.get('http_write_responses'):
+                                            initial_writes = result.get('http_write_responses', {})
+                                            result['http_write_responses'] = {
+                                                'total': initial_writes.get('total', 0) + saved_writes['total'],
+                                                'sample': [*initial_writes.get('sample', ()), *saved_writes.get('sample', ())][:6],
+                                            }
+                                        if confirmed.get('ok') and not confirmed.get('confirmation'):
+                                            receipt_preview = None
+                                elif receipt_preview and arguments.get('captured_page') == receipt_preview['captured_page']:
+                                    receipt_preview = None
+                            if receipt_codes:
+                                remember_saved_delivery_receipt(call.function.name, result, receipt_plans,
+                                                               saved_delivery_receipts)
                         if result.get('error') == 'web_plan_required':
                             write_blocked_by_plan = True
                         if result.get('error') == 'web_report_required':
@@ -4136,11 +6131,65 @@ class MinimalAgent(BaseAgent):
                         if (remote_desktop and call.function.name == "view_image" and result.get("ok")
                                 and arguments.get("region") and (crop_path := arguments.get("path"))):
                             desktop_crop_reads[crop_path] = desktop_crop_reads.get(crop_path, 0) + 1
-                        if remote_call and credit_review and (related := customer_reference_batch(result)):
+                        if remote_call and credit_review and (frame_hash := result.get("frame_sha256")):
+                            queue_attempt = (frame_hash, frozenset(credit_order_readbacks))
+                            if queue_attempt not in credit_queue_attempts and (jump := pending_queue_action(instruction, result)):
+                                credit_queue_attempts.add(queue_attempt)
+                                queue_call = SimpleNamespace(name="view_remote_screen", arguments=json.dumps({"actions": [jump]}))
+                                queue_connection = {**remote_desktop, "viewport": result.get("size"),
+                                                    "taskbar_top": result.get("taskbar_top")}
+                                requested, queue = await run_tool(environment, queue_call, remote_desktop=queue_connection)
+                                origin = {"arguments": requested, "ok": queue.get("ok"), "previous_path": result.get("path")}
+                                if queue.get("frame_sha256"):
+                                    result = queue
+                                result["pending_queue_open"] = origin
+                            if (credit_pending_status and (rules_recorded or credit_calculated_orders or credit_order_readbacks)
+                                    and deadline - clock() >= 90
+                                    and (next_order := next_credit_order_link(
+                                        result, credit_pending_status, credit_pending_orders, credit_order_readbacks
+                                    ))):
+                                record, action = next_order
+                                attempt = (result["frame_sha256"], record)
+                                if attempt not in credit_order_open_attempts:
+                                    credit_order_open_attempts.add(attempt)
+                                    link_call = SimpleNamespace(name="view_remote_screen", arguments=json.dumps({"actions": [action]}))
+                                    link_connection = {**remote_desktop, "viewport": result.get("size"),
+                                                       "taskbar_top": result.get("taskbar_top")}
+                                    requested, detail = await run_tool(environment, link_call, remote_desktop=link_connection)
+                                    if detail.get("frame_sha256"):
+                                        detail["credit_pending_order_open"] = {"record": record, "arguments": requested,
+                                                                              "queue_path": result.get("path")}
+                                        result = detail
+                        credit_origin_view = remote_view
+                        if (remote_call and credit_pending_status and rules_recorded and deadline - clock() >= 90
+                            and (profile_link := pending_customer_link(
+                                result, credit_pending_status, credit_pending_orders, credit_order_readbacks,
+                            ))):
+                            record, customer, action = profile_link
+                            if (customer not in credit_profiles_attempted and customer not in credit_sources_attempted
+                                and record not in credit_calculated_orders):
+                                credit_profiles_attempted.add(customer)
+                                pending_order = credit_pending_orders[record]
+                                pending_order.setdefault("customer", customer)
+                                profile_call = SimpleNamespace(name="view_remote_screen", arguments=json.dumps({"actions": [action]}))
+                                profile_connection = {**remote_desktop, "viewport": result.get("size"),
+                                                      "taskbar_top": result.get("taskbar_top")}
+                                visited, profile = await run_tool(environment, profile_call, remote_desktop=profile_connection)
+                                heading = credit_customer_heading(profile)
+                                if profile.get("frame_sha256"):
+                                    credit_origin_view = result
+                                    profile["credit_profile_open"] = {"record": record, "customer": customer,
+                                                                      "arguments": visited, "order_path": result.get("path"),
+                                                                      "verified": bool(heading and heading["text"].split()[-1] == customer)}
+                                    result = profile
+                        if (remote_call and credit_review and (related := customer_reference_batch(result))
+                            and result.get("credit_profile_open", {}).get("verified", True)):
                             customer, references = related
                             if customer not in credit_sources_attempted:
                                 credit_sources_attempted.add(customer)
-                                origin_order = observed_credit_order(remote_view, customer)
+                                origin_order = observed_credit_order(
+                                    credit_origin_view, customer, observed_orders=credit_pending_orders,
+                                )
                                 related_call = SimpleNamespace(name="view_remote_screen", arguments=json.dumps(references))
                                 related_connection = {**remote_desktop, "viewport": result.get("size"), "reference_tables": True,
                                                       "taskbar_top": result.get("taskbar_top")}
@@ -4148,9 +6197,14 @@ class MinimalAgent(BaseAgent):
                                 evidence = {"customer": customer, "arguments": visited, "ok": related_result.get("ok"),
                                             "opened_from": result.get("path"), "opening_actions_applied": result.get("actions_applied"),
                                             "visible_base_limit": visible_customer_limit(result)}
-                                if evidence["visible_base_limit"] is not None:
-                                    credit_profile_limits[customer] = evidence["visible_base_limit"]
+                                if profile_open := result.get("credit_profile_open"):
+                                    evidence["profile_open"] = profile_open
                                 if related_result.get("frame_sha256"):
+                                    heading = credit_customer_heading(related_result)
+                                    if heading and heading['text'].split()[-1] == customer:
+                                        if (returned_limit := visible_customer_limit(related_result)) is not None:
+                                            evidence["initial_base_limit"] = evidence["visible_base_limit"]
+                                            evidence["visible_base_limit"] = returned_limit
                                     for frame in related_result.get("checkpoints", ()):
                                         if label := frame.get("target_label"):
                                             frame["target_label"] = f"{customer} · {label}"
@@ -4161,16 +6215,25 @@ class MinimalAgent(BaseAgent):
                                         if (normalized := visible_credit_sources(customer, *result["checkpoints"])) is not None:
                                             evidence["ocr_rows"] = normalized
                                             credit_source_rows[customer] = normalized
-                                        if origin_order and observed_credit_order(result, customer) is None:
+                                        if origin_order and observed_credit_order(
+                                            result, customer, observed_orders=credit_pending_orders,
+                                        ) is None:
                                             back = SimpleNamespace(name="view_remote_screen", arguments='{"actions":[{"type":"back"}]}')
                                             reverted, order_frame = await run_tool(environment, back, remote_desktop=related_connection)
                                             if order_frame.get("frame_sha256"):
+                                                returned_order = observed_credit_order(
+                                                    order_frame, customer, observed_orders=credit_pending_orders,
+                                                )
                                                 evidence["returned_to_order"] = {
                                                     "arguments": reverted, "record": origin_order,
-                                                    "matches": observed_credit_order(order_frame, customer) == origin_order,
+                                                    "matches": returned_order == origin_order,
                                                 }
                                                 order_frame["checkpoints"] = result["checkpoints"]
                                                 result = order_frame
+                                if credit_origin_view and (opened := credit_origin_view.get("credit_pending_order_open")):
+                                    evidence["pending_order_open"] = opened
+                                if evidence["visible_base_limit"] is not None:
+                                    credit_profile_limits[customer] = evidence["visible_base_limit"]
                                 result["customer_reference_read"] = evidence
                         if (remote_call and credit_review and not credit_policy_scrolled and result.get("document_text")
                             and result.get("document_label") and result.get("size") and not result.get("region")):
@@ -4185,6 +6248,10 @@ class MinimalAgent(BaseAgent):
                                 policy_end["checkpoints"] = [result, *policy_end.get("checkpoints", ())]
                                 policy_end["document_continuation"] = {"arguments": requested, "source": result.get("path")}
                                 result = policy_end
+                        if manual_reply_submit and result.get("actions_applied", 0) > 0:
+                            correspondence_send_attempts.add(manual_reply_submit)
+                            correspondence_draft = None
+                            result["correspondence_send_attempted"] = manual_reply_submit
                         if remote_call and customer_correspondence and result.get("frame_sha256"):
                             if planned_reply and result.get("ok"):
                                 if result.get("actions_applied", 0) > 0 and planned_reply not in correspondence_send_attempts:
@@ -4244,14 +6311,22 @@ class MinimalAgent(BaseAgent):
                                 result["correspondence_closed_readback"] = [planned_ticket_row_save]
                         if (customer_correspondence and call.function.name == "build_json" and result.get("ok")
                             and not correspondence_send_attempts and len(json_outputs) == 1):
-                            if plan := case_reply_plan(instruction, json_outputs[0], result.get("stdout", ""),
-                                                        correspondence_tickets, correspondence_inbox, correspondence_frames):
+                            plan = verified_correspondence_plan or case_reply_plan(
+                                instruction, json_outputs[0], result.get("stdout", ""), correspondence_tickets,
+                                correspondence_inbox, correspondence_frames,
+                            )
+                            if plan:
                                 correspondence_plan, correspondence_accepted = plan
                                 result["correspondence_planned_replies"] = sorted(correspondence_plan)
                                 result["correspondence_accepted_tickets"] = sorted(correspondence_accepted)
+                        if remote_call and quotation_expected_reply and not quotation_reply_verified and result.get("ok"):
+                            if readback := observed_quotation_reply(result, quotation_expected_reply):
+                                quotation_reply_verified = True
+                                result["quotation_reply_readback"] = readback
                         if (quotation_evidence and call.function.name == "build_json" and result.get("ok")
                             and not quotation_send_attempted and quotation_build_attempts <= 3 and deadline - clock() >= 40):
                             if reply := supplier_reply(json_outputs[0], result.get("stdout", ""), quotation_evidence):
+                                quotation_expected_reply = reply
                                 frame, attempted, verified = await send_quotation_reply(
                                     remote_view, reply, quotation_screen, quotation_draft_text,
                                 )
@@ -4261,7 +6336,7 @@ class MinimalAgent(BaseAgent):
                                     remote_view = frame
                                 result["quotation_reply"] = {"attempted": attempted, "verified": verified,
                                                              "original": reply[2], "readback": frame.get("path")}
-                                if not attempted:
+                                if not attempted and not verified:
                                     quotation_build_attempts = 3
                                     result["quotation_reply"]["instructions"] = (
                                         "Thư chưa gửi. Đọc ảnh ở đường dẫn readback và tiếp tục soạn từ JSON đã lưu."
@@ -4276,18 +6351,8 @@ class MinimalAgent(BaseAgent):
                                 result["quotation_report_issue"] = (
                                     "Đối chiếu mã nhà cung cấp nguyên văn và các mã lý do trong quy chế. Thư chưa gửi."
                                 )
-                        if remote_call and credit_review and (frame_hash := result.get("frame_sha256")):
-                            if frame_hash not in credit_queue_attempts and (jump := pending_queue_action(instruction, result)):
-                                credit_queue_attempts.add(frame_hash)
-                                queue_call = SimpleNamespace(name="view_remote_screen", arguments=json.dumps({"actions": [jump]}))
-                                queue_connection = {**remote_desktop, "viewport": result.get("size"),
-                                                    "taskbar_top": result.get("taskbar_top")}
-                                requested, queue = await run_tool(environment, queue_call, remote_desktop=queue_connection)
-                                origin = {"arguments": requested, "ok": queue.get("ok"), "previous_path": result.get("path")}
-                                if queue.get("frame_sha256"):
-                                    result = queue
-                                result["pending_queue_open"] = origin
                         if remote_call and result.get("frame_sha256"):
+                            before_action = remote_view
                             if credit_pending_status:
                                 for entry in pending_credit_orders(result, credit_pending_status):
                                     record = credit_pending_orders.get(entry["id"], {})
@@ -4299,18 +6364,34 @@ class MinimalAgent(BaseAgent):
                                         pending_order["customer"] = customer
                                         if customer in credit_sources_read and record not in credit_calculated_orders:
                                             credit_calculation_for = customer
-                            unchanged = same_screen(remote_view, result)
                             actions = remote_action_list(arguments.get("actions", [])) or []
+                            if (approval_department and remaining <= 1 and deadline - clock() > 40
+                                    and (confirm := final_approval_confirmation(result, actions, approval_details, desktop_confirmed))):
+                                preview_frame = result
+                                confirm_call = SimpleNamespace(name='view_remote_screen', arguments=json.dumps({'actions': [confirm]}))
+                                connection = {**remote_desktop, 'viewport': result.get('size'), 'taskbar_top': result.get('taskbar_top')}
+                                _, confirmed_frame = await run_tool(environment, confirm_call, remote_desktop=connection)
+                                if confirmed_frame.get('frame_sha256'):
+                                    before_action, result, actions = preview_frame, confirmed_frame, [confirm]
+                                    preview_frame.pop('image_base64', None)
+                                result['last_turn_confirmation'] = {'action': confirm, 'before': preview_frame.get('path'),
+                                                                    'ok': confirmed_frame.get('ok')}
+                            unchanged = same_screen(remote_view, result)
                             if remote_json_workflow:
                                 for frame in [*result.get("checkpoints", []), result]:
                                     if balances := visible_balance_rows(frame.get("labels", ())):
                                         frame["balance_rows"] = balances
-                                    if credit_review:
-                                        remember_document_text(credit_policy_text, frame)
+                                    remember_document_text(desktop_policy_text, frame, policy_only=not credit_review)
                                     if customer_correspondence:
                                         remember_correspondence_frames(correspondence_frames, frame)
                                 remember_desktop_checkpoints(desktop_checkpoints, result)
-                                if remember_confirmation_readback(desktop_checkpoints, remote_view, result, actions):
+                                if preview := confirmation_preview_summary(result, desktop_confirmed):
+                                    result["decision_preview"] = preview
+                                if remember_confirmation_readback(desktop_checkpoints, before_action, result, actions,
+                                                                  confirmed=desktop_confirmed):
+                                    saved_record = next(reversed(desktop_checkpoints))
+                                    if desktop_checkpoints[saved_record].get("decision_verified"):
+                                        result["confirmed_desktop_record"] = saved_record
                                     result["screen_notice"] = (
                                         "Đã ghi nhớ ảnh xem trước và trạng thái của bản ghi sau xác nhận. "
                                         "Đọc lại trạng thái rồi cập nhật báo cáo đang làm."
@@ -4327,6 +6408,10 @@ class MinimalAgent(BaseAgent):
                                     credit_order_readbacks[saved] = status
                                     desktop_checkpoints.setdefault(saved, {"link_label": saved, "path": result["path"],
                                                                            "read_back_ocr": status})
+                                if verified_credit_report and (record := result.get("confirmed_credit_order")):
+                                    policy = "\n".join(entry["text"] for parts in desktop_policy_text.values() for entry in parts)
+                                    if saved_decision := credit_report_decision(result, credit_order_readbacks[record], policy):
+                                        credit_saved_decisions[record] = saved_decision
                             if result.get("region") and remote_view and (panel := remote_view.get("taskbar_top")) is not None:
                                 result["taskbar_top"] = panel
                             observed_desktop_documents.update(
@@ -4341,6 +6426,33 @@ class MinimalAgent(BaseAgent):
                                 desktop_unchanged_clicks = 0
                             if matches := matching_task_labels(instruction, result.get("labels", []), result.get("link_labels", ())):
                                 result["task_label_matches"] = matches
+                            if approval_department:
+                                remember_approval_detail(approval_details, result, approval_department)
+                                if approval_attempted is not None:
+                                    attempted = attempted_approval_records(approval_details, before_action, result, actions)
+                                    if attempted is None:
+                                        approval_attempted = None
+                                    else:
+                                        approval_attempted.update(attempted)
+                                approval_report_readback(approval_details, approval_readbacks, before_action, result,
+                                                         actions, desktop_confirmed)
+                                if approval_readbacks and deadline - clock() > 8:
+                                    report = approval_checkpoint_report(approval_readbacks)
+                                    if report != saved_approval_report:
+                                        script = approval_checkpoint_script(json_outputs[0], report, saved_approval_report)
+                                        writer = SimpleNamespace(name='build_json', arguments=json.dumps({
+                                            'script': script, 'timeout_sec': 5,
+                                        }))
+                                        _, written = await run_tool(environment, writer, json_outputs=json_outputs,
+                                                                    json_requirements=output_requirements)
+                                        if written.get('ok'):
+                                            saved_approval_report = report
+                                            if 'HARNESS_APPROVAL_REPORT_EXISTS' not in written.get('stdout', ''):
+                                                result['approval_report_readback'] = report
+                                                result['approval_report_notice'] = (
+                                                    'Đã ghi báo cáo tạm từ các quyết định đã đọc lại. '
+                                                    'Tiếp tục xử lý mọi phiếu còn chờ đúng phòng ban.'
+                                                )
                             if (unchanged and (result.get("steps_applied", result.get("actions_applied"))
                                                or result.get("action_error"))
                                     and not result.get("checkpoints")
@@ -4350,14 +6462,30 @@ class MinimalAgent(BaseAgent):
                             elif not unchanged:
                                 unchanged_remote_actions = None
                             remote_view = result
+                        elif (approval_department and remote_call and result.get('error') not in {
+                            'invalid_arguments', 'outside_viewport', 'desktop_taskbar',
+                        }):
+                            approval_attempted = None
+                        if approval_department and call.function.name in {'run_shell', 'write_outputs'}:
+                            approval_attempted = None
+                        if x11_call and result.get("form_readback"):
+                            x11_form_edited = True
                         if x11_call and result.get("frame_sha256"):
-                            unchanged = (x11_view and x11_view.get("region") == result.get("region")
-                                         and x11_view.get("frame_sha256") == result["frame_sha256"])
-                            if x11_click is not None and unchanged and not result.get("action_error"):
-                                x11_unchanged_click = x11_click
-                                result["screen_notice"] = "Nội dung chưa đổi. Kiểm tra lại mục và tọa độ trước khi bấm tiếp."
+                            unchanged = x11_view and x11_view.get("frame_sha256") == result["frame_sha256"]
+                            if not unchanged and (table := observed_x11_table_maximum(result, instruction)):
+                                if table not in x11_table_maxima:
+                                    x11_table_maxima = [*x11_table_maxima[-2:], table]
+                                result['visible_table_maximum'] = table
+                            if (x11_action and unchanged and not result.get("action_error")
+                                    and (result.get("form_readback") or x11_view.get("region") == result.get("region"))):
+                                x11_unchanged_action = x11_action
+                                result["screen_notice"] = (
+                                    "Các ô chưa đổi trên ảnh. Kiểm giá trị hiện tại và chọn lại điểm bên trong ô nếu cần."
+                                    if result.get("form_readback")
+                                    else "Nội dung chưa đổi. Kiểm tra lại mục và tọa độ trước khi bấm tiếp."
+                                )
                             elif not unchanged:
-                                x11_unchanged_click = None
+                                x11_unchanged_action = None
                             x11_view = result
                         if web_workflow and len(images) < 8:
                             source = web_ocr_visual_source(call.function.name, arguments, result)
@@ -4380,7 +6508,8 @@ class MinimalAgent(BaseAgent):
                                     "và tạo báo cáo từ kết quả đã đối soát."
                                 )
                         if (call.function.name in {'submit_web_json', 'submit_web_form'} and result.get('ok')
-                                and not result.get('captured_page') and not result.get('http_write_responses')):
+                                and not result.get('captured_page') and not result.get('http_write_responses')
+                                and not result.get('http_write_replays')):
                             context.metadata['service_write_responses'] = context.metadata.get('service_write_responses', 0) + 1
                         frames = []
                         if x11_call or call.function.name in {
@@ -4401,16 +6530,25 @@ class MinimalAgent(BaseAgent):
                                 last_image_turn = turn
                                 frame_path = frame.get("path") or result.get("index_path") or arguments.get("path")
                                 region = frame.get("region")
+                                if (plan_writer == "summarize_logs" or config_source) and frame_path and not region:
+                                    observed_tree_sources.add(frame_path)
+                                    observed_tree_sources.update(name for name, _ in contact_sheets.get(frame_path, ()))
                                 if web_workflow and frame_path and not region and not frame.get("panels"):
                                     web_image_paths.add((frame_path, frame.get('page')))
                                 if (handwritten and call.function.name == "view_image" and frame_path
                                         and not region and frame_path not in opened_handwritten_images):
                                     opened_handwritten_images.add(frame_path)
                                     transcription_requested = False
+                                if (retail_receipts and call.function.name == "view_image" and frame_path in retail_images
+                                        and frame_path not in read_retail_images):
+                                    read_retail_images.add(frame_path)
+                                    transcription_requested = False
                                 description = f"Ảnh từ {call.function.name} {call.id}"
                                 if frame_path:
                                     description += f": {frame_path}"
                                 description += f", vùng {region or 'toàn ảnh'}."
+                                if handwritten and frame.get('size'):
+                                    description += f" Kích thước gốc {frame['size'][0]} × {frame['size'][1]} pixel."
                                 if frame.get("panels"):
                                     description += " Số trên ảnh ứng với từng tệp và trang trong panels."
                                 if "after_action" in frame:
@@ -4432,10 +6570,23 @@ class MinimalAgent(BaseAgent):
                                 image_part = {"type": "image_url", "image_url": {"url": f"data:{frame['media_type']};base64,{encoded}"}}
                                 if remote_call and customer_correspondence and frame.get("target_label") == "Giấy chứng nhận":
                                     correspondence_previews[frame_path] = image_part
-                                images.extend([
+                                frame_parts = [
                                     {"type": "text", "text": description},
                                     image_part,
-                                ])
+                                ]
+                                images.extend(frame_parts)
+                                if (refine_payers and frame_path in refine_payers and region
+                                        and call.function.name == 'view_image'):
+                                    receipt_refined_crops[frame_path] = frame_parts
+                                if (refine_reasons and frame_path in refine_reasons and region
+                                        and call.function.name == 'view_image'):
+                                    receipt_reason_crops[frame_path] = frame_parts
+                                if (handwritten and not document_review_used
+                                        and frame_path in opened_handwritten_images and call.function.name == "view_image"):
+                                    frame_key = frame_path, frame.get("page"), tuple(region or ())
+                                    document_review_frames[frame_key] = frame_parts
+                                    if handwritten_names and region and (frame_path, frame.get('page'), ()) in crop_candidates:
+                                        document_name_crops[frame_key[:2]] = frame_key
                         if call.function.name == "run_shell":
                             truncation_streak = truncation_streak + 1 if result.get("truncated") else 0
                             if web_workflow and result.get("ok"):
@@ -4502,11 +6653,24 @@ class MinimalAgent(BaseAgent):
                             result['package_catalog'] = catalog
                         if call.function.name in {"build_json", "build_reconciliation_report"}:
                             if call.function.name == 'build_reconciliation_report':
-                                reconciliation_rules_requested = True
+                                reconciliation_rules_attempts += 1
                             context.metadata["json_builder_used"] = True
                             if xml_reconciliation and result.get('ok'):
                                 web_state_update_requested = False
                             json_builder_succeeded |= result.get("ok", False)
+                        if (approval_department and call.function.name == 'build_json' and result.get('ok')
+                                and approval_readbacks and approval_attempted == approval_readbacks.keys()
+                                and deadline - clock() > 8):
+                            report = approval_checkpoint_report(approval_readbacks)
+                            writer = SimpleNamespace(name='build_json', arguments=json.dumps({
+                                'script': approval_report_cleanup_script(json_outputs[0], report), 'timeout_sec': 5,
+                            }))
+                            _, checked = await run_tool(environment, writer, json_outputs=json_outputs,
+                                                        json_requirements=output_requirements)
+                            if checked.get('ok') and 'HARNESS_APPROVAL_SCOPE_RESTORED' in checked.get('stdout', ''):
+                                saved_approval_report = report
+                                result['approval_report_readback'] = report
+                                result['approval_report_notice'] = 'Đã ghi lại báo cáo theo các phiếu được xử lý trong phiên này.'
                         if call.function.name in {"build_json", "update_web_state"} and not result.get("ok"):
                             if script_path := result.get("script_path"):
                                 pending_reminder = (
@@ -4523,12 +6687,135 @@ class MinimalAgent(BaseAgent):
                         if call.function.name == "record_image_text" and result.get("ok"):
                             image_text_paths.append(result["path"])
                             context.metadata["image_transcription_saved"] = True
-                            if handwritten and verified_outputs:
+                            if plan_writer == "summarize_logs" or config_source:
+                                tree_transcriptions.update((entry["path"], entry["text"]) for entry in arguments["sources"]
+                                                           if entry["path"] in observed_tree_sources)
+                            if config_source and config_note:
+                                config_candidates = config_assignment_candidates(tree_transcriptions, config_source,
+                                                                                 index["text_files"])
+                            if receipt_reason_review and not (document_visual_review or resolve_payers or read_reasons):
+                                for item in arguments['sources']:
+                                    if number := receipt_number_observation(item['text']):
+                                        receipt_source_numbers.setdefault(item['path'], number)
+                            if read_reasons:
+                                for item in arguments['sources']:
+                                    source = item['path']
+                                    number = receipt_source_numbers.get(source)
+                                    if (source in pending_reasons and number and (reason := receipt_reason_observation(item['text']))
+                                            and receipt_number_observation(item['text']) in (None, number)):
+                                        receipt_reasons.setdefault(source, set()).add(reason)
+                            elif receipt_name_review:
+                                confirmed = {}
+                                for entry in arguments["sources"]:
+                                    source = entry["path"]
+                                    observed = receipt_payer_observation(entry["text"])
+                                    previous = receipt_payer_sources.get(source)
+                                    if (resolve_payers and source in pending_payers and previous and observed
+                                            and observed['receipt'] in (None, previous['receipt'])):
+                                        confirmed.setdefault(previous['receipt'], set()).add(observed['name'])
+                                    elif document_visual_review and previous and (
+                                        not observed or observed["name"] != previous["name"]
+                                    ):
+                                        disputed_payers[source] = {**previous, "crop_read": observed and observed["name"]}
+                                    elif not document_visual_review and not resolve_payers and observed and observed["receipt"]:
+                                        receipt_payer_sources[source] = observed
+                                corrections = {number: next(iter(names)) for number, names in confirmed.items() if len(names) == 1}
+                                if corrections:
+                                    command = receipt_payer_update_command(expected_outputs[0], corrections)
+                                    writer = SimpleNamespace(name="write_outputs", arguments=json.dumps({
+                                        "command": command, "timeout_sec": 12,
+                                    }))
+                                    _, written = await run_tool(environment, writer, expected_outputs=expected_outputs,
+                                                               json_requirements=json_requirements)
+                                    result["receipt_payer_readback"] = {"numbers": sorted(corrections), "result": written}
+                                    if written.get("ok"):
+                                        context.metadata["output_checks"] = written["output_checks"]
+                                        output_check_current = True
+                                        receipt_review_written.update(corrections)
+                                        if (all(entry['receipt'] in receipt_review_written for entry in disputed_payers.values())
+                                                and not receipt_source_numbers.keys() - receipt_reason_attempted):
+                                            context.metadata["stop_reason"] = "receipt_payer_verified"
+                            if retail_receipts:
+                                retail_transcriptions.update(
+                                    (entry["path"], entry["text"]) for entry in arguments.get("sources", ())
+                                    if entry["path"] in read_retail_images
+                                )
+                                if deadline - clock() > 45 and (
+                                    rows := receipt_workbook_rows(retail_receipts, retail_images, retail_transcriptions)
+                                ):
+                                    command = receipt_workbook_command(expected_outputs[0], retail_receipts, rows)
+                                    writer = SimpleNamespace(name="write_outputs", arguments=json.dumps({
+                                        "command": command, "timeout_sec": 40,
+                                    }))
+                                    _, written = await run_tool(environment, writer, expected_outputs=expected_outputs)
+                                    result["retail_receipt_workbook"] = written
+                                    if written.get("ok"):
+                                        context.metadata["output_checks"] = written["output_checks"]
+                                        output_check_current = True
+                                        context.metadata["stop_reason"] = "workbook_values_verified"
+                            if (delivery_receipts and not context.metadata.get('service_write_responses')
+                                    and deadline - clock() > SERVICE_OUTPUT_RESERVE_SECONDS):
+                                observed_pages = [page for entry in prepared if entry['tool'] == 'read_web'
+                                                  for page in entry['result'].get('pages', ())]
+                                if lookup := observed_receipt_lookup(observed_pages, web_sources):
+                                    loaded = await collect_web_pages(environment, {
+                                        'receipt_lookup': lookup, 'receipt_transcriptions': image_text_paths[-8:],
+                                        'cookie_file': COOKIE_PATH.search(instruction)[1],
+                                    })
+                                    if loaded.get('ok') and loaded.get('pages'):
+                                        web_sources.update(saved_web_sources(loaded['pages'], COOKIE_PATH.search(instruction)[1],
+                                                                             web_sources))
+                                        remember_receipt_decisions(loaded, receipt_plans, receipt_rejections)
+                                        result['receipt_order_read'] = loaded
+                                if (receipt_routes and not receipt_api_attempted and web_helper
+                                        and (api_script := receipt_api_script(
+                                            receipt_sources, receipt_plans, receipt_rejections, receipt_codes, refusal_codes,
+                                            receipt_routes, COOKIE_PATH.search(instruction)[1]))):
+                                    receipt_api_attempted = True
+                                    writer = SimpleNamespace(name='build_json', arguments=json.dumps({
+                                        'script': api_script, 'timeout_sec': 55,
+                                    }))
+                                    _, batch = await run_tool(environment, writer, json_outputs=json_outputs, web_helper=web_helper,
+                                                              json_requirements=output_requirements)
+                                    result['receipt_api_batch'] = batch
+                                    if writes := batch.get('http_write_responses'):
+                                        context.metadata['service_write_responses'] = writes['total']
+                                    if batch.get('ok'):
+                                        context.metadata['stop_reason'] = 'receipt_api_batch_verified'
+                                        output_check_current = False
+                                    elif batch.get('http_write_responses'):
+                                        pending_reminder = ('Lô nhập API đã có phản hồi ghi. Đọc lại từng đơn và chỉ gửi phiếu còn thiếu, '
+                                                            'rồi ghi báo cáo dựa trên các số lượng đã kiểm.')
+                            if document_visual_review or handwritten and verified_outputs:
                                 output_review_used = False
                                 pending_reminder = (
                                     f"Đối chiếu bản chép nguồn mới {result['path']} với tệp đã lưu. "
-                                    "Ghi lại và mở lại tệp đích nếu cần bổ sung hoặc sửa dòng."
+                                    "So đúng trường và đúng chứng từ. Sửa trường có khác biệt đã được nét chữ xác nhận "
+                                    "rồi mở lại tệp đích. Nếu bản đọc mới còn mơ hồ, kiểm vùng đó trước khi sửa."
                                 )
+                        if (delivery_receipts and web_helper and not receipt_html_attempted and not receipt_api_attempted
+                                and not context.metadata.get('service_write_responses') and deadline - clock() > 85
+                                and call.function.name in {'read_web', 'read_web_rows', 'record_image_text'}
+                                and (cookie := COOKIE_PATH.search(instruction))
+                                and (receipt_script := receipt_html_script(
+                                    receipt_sources, receipt_plans, receipt_rejections, receipt_codes, refusal_codes,
+                                    cookie[1], prepared,
+                                ))):
+                            receipt_html_attempted = True
+                            writer = SimpleNamespace(name='build_json', arguments=json.dumps({
+                                'script': receipt_script, 'timeout_sec': 60,
+                            }))
+                            _, batch = await run_tool(environment, writer, json_outputs=json_outputs, web_helper=web_helper,
+                                                      json_requirements=output_requirements)
+                            result['receipt_html_batch'] = batch
+                            if writes := batch.get('http_write_responses'):
+                                context.metadata['service_write_responses'] = writes['total']
+                            if batch.get('ok'):
+                                context.metadata['stop_reason'] = 'receipt_html_batch_verified'
+                                output_check_current = False
+                            elif batch.get('http_write_responses'):
+                                pending_reminder = ('Lô form nhập đã có phản hồi ghi. Đọc lại từng đơn và chỉ gửi phiếu còn thiếu, '
+                                                    'rồi ghi báo cáo dựa trên số lượng đã đọc lại.')
                         output = json.dumps(result, ensure_ascii=False)
                         model_result = (compact_prefetched_inbox(result)
                                         if web_workflow and call.function.name in WEB_READ_TOOLS else result)
@@ -4541,6 +6828,24 @@ class MinimalAgent(BaseAgent):
                         })
                         write_trajectory(path, trajectory, context, api_key)
                         messages.append({"role": "tool", "tool_call_id": call.id, "content": model_output})
+                        if context.metadata.get("stop_reason") in {"receipt_payer_verified", "receipt_api_batch_verified",
+                                                                    "receipt_html_batch_verified", "stock_count_verified"}:
+                            break
+                        if result.get("retail_receipt_workbook", {}).get("ok"):
+                            break
+                        if (call.function.name == 'write_outputs' and workbook_plan in arguments and result.get('ok')
+                                and any(check.get('workbook_values_verified') for check in result.get('output_checks', ()))):
+                            context.metadata['output_checks'] = result['output_checks']
+                            output_check_current = True
+                            if expansion_review:
+                                context.metadata['numeric_expansion_review'] = 'verified'
+                            elif workbook_plan == 'numeric_expansion' and remaining and deadline - clock() >= 50:
+                                expansion_review = numeric_expansion_review(arguments[workbook_plan], result)
+                                if expansion_review:
+                                    break
+                            if not workbook_merged_group_steps:
+                                context.metadata['stop_reason'] = 'workbook_values_verified'
+                                break
                         if (call.function.name == 'build_reconciliation_report' and result.get('ok')
                                 and deadline - clock() > SERVICE_OUTPUT_RESERVE_SECONDS
                                 and (reply := reconciliation_reply_options(instruction, report_shape['key_prefix']))):
@@ -4594,6 +6899,15 @@ class MinimalAgent(BaseAgent):
                             context.metadata['verified_report_records'] = result['verified_report_records']
                             reconciliation_verified = True
                             break
+                    if context.metadata.get('stop_reason') == 'workbook_values_verified':
+                        break
+                    if context.metadata.get('stop_reason') in {'receipt_payer_verified', 'receipt_api_batch_verified',
+                                                               'receipt_html_batch_verified', 'stock_count_verified'}:
+                        break
+                    if reviewing_expansion:
+                        context.metadata['numeric_expansion_review'] = 'write_failed'
+                        context.metadata['stop_reason'] = 'workbook_values_verified'
+                        break
                     if reconciliation_verified:
                         context.metadata['stop_reason'] = 'web_records_verified'
                         break
@@ -4608,8 +6922,51 @@ class MinimalAgent(BaseAgent):
                         break
                     if images:
                         messages.append({"role": "user", "content": images})
+                if stock_basis_path and context.metadata.get('stop_reason') != 'stock_count_verified' and deadline - clock() > 4:
+                    restore_report = SimpleNamespace(name='build_json', arguments=json.dumps({
+                        'script': ('import json\nfrom pathlib import Path\n'
+                                   f'result = json.loads(Path({stock_basis_path!r}).read_text(encoding="utf-8"))'),
+                        'timeout_sec': 3,
+                    }))
+                    _, restored = await run_tool(environment, restore_report, json_outputs=json_outputs,
+                                                 json_requirements=output_requirements)
+                    add_step(trajectory, 'system', 'Lưu báo cáo theo chênh lệch đã tính trước khi ghi phiếu.',
+                             extra={'stock_report_basis': stock_basis_path, 'ok': restored.get('ok')})
+                    output_check_current = False
+                if delivery_receipts and web_helper and deadline - clock() > 8 and (script := receipt_report_script(
+                        receipt_sources, receipt_plans, receipt_rejections, saved_delivery_receipts,
+                        receipt_codes, refusal_codes)):
+                    writer = SimpleNamespace(name='build_json', arguments=json.dumps({'script': script, 'timeout_sec': 6}))
+                    _, written = await run_tool(environment, writer, json_outputs=json_outputs, web_helper=web_helper,
+                                                json_requirements=output_requirements)
+                    add_step(trajectory, 'system', 'Đối chiếu các dòng phiếu đã lưu và ghi báo cáo nhập kho.',
+                             extra={'receipt_report': {'receipts': len(saved_delivery_receipts), 'ok': written.get('ok')}})
+                    output_check_current = False
+                if (verified_credit_report and deadline - clock() > 8 and (script := credit_readback_report_script(
+                        json_outputs[0], credit_pending_orders, credit_saved_decisions,
+                ))):
+                    writer = SimpleNamespace(name='build_json', arguments=json.dumps({'script': script, 'timeout_sec': 5}))
+                    _, written = await run_tool(environment, writer, json_outputs=json_outputs,
+                                                json_requirements=output_requirements)
+                    add_step(trajectory, 'system', 'Đối chiếu trạng thái đã lưu và báo cáo công nợ.',
+                             extra={'credit_report_readback': {'records': sorted(credit_saved_decisions), 'ok': written.get('ok'),
+                                                               'written': written.get('ok') and 'HARNESS_PENDING_CREDIT_REPORT_REVIEW'
+                                                               not in written.get('stdout', '')}})
+                    output_check_current = False
+                if receipt_reasons and deadline - clock() > 15:
+                    numbers = list(receipt_source_numbers.values())
+                    corrections = {number: next(iter(values)) for source, values in receipt_reasons.items()
+                                   if len(values) == 1 and numbers.count(number := receipt_source_numbers[source]) == 1}
+                    if corrections:
+                        command = receipt_field_update_command(expected_outputs[0], 'ly_do', corrections)
+                        writer = SimpleNamespace(name='write_outputs', arguments=json.dumps({'command': command, 'timeout_sec': 10}))
+                        _, written = await run_tool(environment, writer, expected_outputs=expected_outputs,
+                                                    json_requirements=json_requirements)
+                        add_step(trajectory, 'system', 'Đối chiếu lý do nộp trên ảnh và đọc lại CSV.',
+                                 extra={'receipt_reason_readback': {'numbers': sorted(corrections), 'ok': written.get('ok')}})
+                        output_check_current = False
                 if expected_outputs and not output_check_current and deadline - clock() > 8:
-                    await inspect_outputs(environment, expected_outputs, json_requirements, context, trajectory,
+                    await inspect_outputs(environment, expected_outputs, output_requirements, context, trajectory,
                                           package=package_output)
         except TimeoutError:
             if not timeout.expired():

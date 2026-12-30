@@ -7,6 +7,7 @@ import unicodedata
 
 from .file_tools import valid_field
 from .remote_desktop import remote_action_list, valid_action
+from .remote_desktop import return_to_queue_after_save as credit_queue_return
 
 
 AMOUNT = {'type': 'integer', 'minimum': 0, 'maximum': 10**15}
@@ -14,6 +15,7 @@ CODE = {'type': 'string', 'minLength': 1, 'maxLength': 64}
 DATE = {'type': 'string', 'minLength': 10, 'maxLength': 10}
 IDENTIFIER = r'[A-Z][A-Z0-9]{0,9}-[0-9]{2,16}'
 MONEY = r'(?<![\d.-])(?:\d{1,3}(?:\.\d{3})+|\d+)(?![\d.-])'
+STATUS_LABEL = re.compile(r'^(?:tinh trang|tr[a-z]{2,7} thai|status)(?:\s*:|$)')
 
 
 def rows(fields, limit):
@@ -103,15 +105,20 @@ def quoted_pending_status(instruction):
     return statuses.pop() if len(statuses) == 1 else None
 
 
-def customer_reference_batch(frame):
+def credit_customer_heading(frame):
     if not frame.get('ok') or frame.get('region'):
         return None
     labels = frame.get('labels', ())
     headings = [item for item in labels if 100 <= item['center'][1] <= 245
                 and re.fullmatch(r'khach hang [a-z][a-z0-9]{0,9}-[0-9]{2,16}', words(item['text']))]
-    if len(headings) != 1 or not any('han muc' in words(item['text']) for item in labels):
+    if len(headings) == 1 and any('han muc' in words(item['text']) for item in labels):
+        return headings[0]
+    return None
+
+
+def customer_reference_batch(frame):
+    if not (heading := credit_customer_heading(frame)):
         return None
-    heading, = headings
     customer = heading['text'].split()[-1]
     actions = {'type': 'visit_links', 'text': heading['text']}
     for link in frame.get('link_labels', ()):
@@ -187,6 +194,21 @@ def pending_credit_orders(frame, status):
     return sorted(orders, key=lambda order: order['ordered_at'])
 
 
+def next_credit_order_link(frame, status, known, saved):
+    """Find the first unfinished order on a currently visible, verified pending list."""
+    if not frame.get('ok') or frame.get('region'):
+        return None
+    waiting = {entry['id'] for entry in pending_credit_orders(frame, status) if entry['id'] in known}
+    expected = min((entry for record, entry in known.items() if record not in saved),
+                   key=lambda entry: entry['ordered_at'], default=None)
+    if expected is None or expected['id'] not in waiting:
+        return None
+    matches = [link['center'] for link in frame.get('link_labels', ()) if link['text'] == expected['id']]
+    if len(matches) == 1:
+        return expected['id'], {'type': 'click', 'x': matches[0][0], 'y': matches[0][1]}
+    return None
+
+
 def _order_heading(labels):
     top = [item for item in labels if item['center'][1] <= 235]
     headings = {item['text'].split()[-1] for item in top
@@ -202,13 +224,19 @@ def _order_heading(labels):
     return headings.pop() if len(headings) == 1 else None
 
 
-def observed_credit_order(frame, customer):
-    if not frame or frame.get('region'):
+def observed_credit_order(frame, customer, *, observed_orders=None):
+    if not frame or frame.get('region') or frame.get('ok') is False:
         return None
     labels = [item for item in frame.get('labels', ()) if 100 <= item['center'][1] <= 450]
+    record = _order_heading(labels)
+    if not record:
+        return None
     customer_match = re.compile(r'(?<![\w-])' + re.escape(customer) + r'(?![\w-])')
     if any(customer_match.search(item['text']) for item in labels):
-        return _order_heading(labels)
+        return record
+    pending = (observed_orders or {}).get(record, {})
+    if pending.get('customer') == customer and observed_order_customer(frame) is None:
+        return record
     return None
 
 
@@ -221,12 +249,50 @@ def observed_order_customer(frame):
         return None
     customers = set()
     for label in labels:
-        if not re.match(r'(?:khach hang|customer)\s*:', words(label['text'])):
+        if not re.match(r'^(?:khach hang|customer)(?:\s*:|$)', words(label['text'])):
             continue
         x, y = label['center']
         customers.update(customer for cell in labels if abs(cell['center'][1] - y) <= 5 and cell['center'][0] >= x
                          for customer in re.findall(r'(?<![\w-])(' + IDENTIFIER + r')(?=\))', cell['text']))
     return (record, customers.pop()) if len(customers) == 1 else None
+
+
+def pending_customer_link(frame, status, observed_orders, saved):
+    identity = observed_order_customer(frame)
+    if identity is None:
+        return None
+    record, customer = identity
+    order = observed_orders.get(record)
+    if order is None or record in saved or order.get('customer', customer) != customer:
+        return None
+    statuses = [item for item in frame.get('labels', ()) if 160 <= item['center'][1] <= 445
+                and STATUS_LABEL.match(words(item['text']))]
+    if len(statuses) != 1:
+        return None
+    state, = statuses
+    x, y = state['center']
+    labels = [state['text'].partition(':')[2], *(item['text'] for item in frame['labels']
+              if 0 < item['center'][0] - x <= 550 and abs(item['center'][1] - y) <= 5)]
+    pending = words(status)
+    suffix = pending.partition(' ')[2]
+    if (any(_final_status(text) for text in labels)
+            or not any(pending in words(text) or len(suffix.split()) >= 2 and suffix in words(text) for text in labels)):
+        return None
+    customer_row = [item for item in frame['labels'] if 100 <= item['center'][1] <= 450
+                    and re.match(r'^(?:khach hang|customer)(?:\s*:|$)', words(item['text']))]
+    if len(customer_row) != 1:
+        return None
+    x, y = customer_row[0]['center']
+    pattern = re.compile(r'(?<![\w-])' + re.escape(customer) + r'\)')
+    links = [item['center'] for item in frame.get('link_labels', ()) if item['center'][0] >= x
+             and abs(item['center'][1] - y) <= 5 and pattern.search(item['text'])]
+    if len(links) == 1:
+        return record, customer, {'type': 'click', 'x': links[0][0], 'y': links[0][1]}
+    return None
+
+
+CREDIT_DECISIONS = {'duyet': True, 'approve': True, 'khong duyet': False, 'khung duyet': False,
+                    'tu choi': False, 'reject': False, 'decline': False}
 
 
 def credit_decision_request(frame, arguments, observed_orders):
@@ -235,19 +301,18 @@ def credit_decision_request(frame, arguments, observed_orders):
     record = _order_heading(item for item in frame.get('labels', ()) if 100 <= item['center'][1] <= 235)
     if record not in observed_orders:
         return None
-    decisions = {'duyet': True, 'approve': True, 'khong duyet': False, 'tu choi': False, 'reject': False, 'decline': False}
     for action in remote_action_list(arguments.get('actions')) or ():
         if not isinstance(action, dict):
             return None
         if action.get('type') in ('click_label', 'click_control') and isinstance(action.get('text'), str):
             label = words(action['text'])
-            if label in decisions:
-                return record, decisions[label]
+            if label in CREDIT_DECISIONS:
+                return record, CREDIT_DECISIONS[label]
         elif action.get('type') == 'click' and type(action.get('x')) is int and type(action.get('y')) is int:
             hits = []
             for button in frame.get('controls', ()):
                 label = words(button.get('text', ''))
-                if label not in decisions:
+                if label not in CREDIT_DECISIONS:
                     continue
                 left, top, right, bottom = button['bounds']
                 if left <= action['x'] < right and top <= action['y'] < bottom:
@@ -255,19 +320,59 @@ def credit_decision_request(frame, arguments, observed_orders):
             if not hits:
                 hits = [words(item['text']) for item in frame.get('labels', ())
                         if abs(item['center'][0] - action['x']) <= 28 and abs(item['center'][1] - action['y']) <= 9
-                        and words(item['text']) in decisions]
+                        and words(item['text']) in CREDIT_DECISIONS]
             if len(hits) == 1:
-                return record, decisions[hits[0]]
+                return record, CREDIT_DECISIONS[hits[0]]
         if action.get('type') not in {'capture', 'wait', 'fill', 'fill_label'}:
             break
     return None
+
+
+def positioned_credit_decision(frame, arguments, approve):
+    if not frame.get('ok') or not frame.get('size') or credit_modal_button(frame):
+        return None
+    actions = remote_action_list(arguments.get('actions')) or ()
+    if any(not valid_action(action) or action['type'] not in {'click_control', 'fill', 'fill_label', 'wait', 'capture'}
+           for action in actions):
+        return None
+    clicks = [action for action in actions if action['type'] == 'click_control']
+    if len(clicks) != 1:
+        return None
+    click, = clicks
+    if set(click) != {'type', 'text', 'x', 'y'} or CREDIT_DECISIONS.get(words(click['text'])) is not approve:
+        return None
+    point = [click['x'], click['y']]
+    width, height = frame['size']
+    height = min(height, frame.get('taskbar_top', height))
+    buttons = {tuple(item['center']) for item in frame.get('controls', ()) if item['kind'] == 'button'
+               and CREDIT_DECISIONS.get(words(item.get('text', ''))) is approve}
+    if len(buttons) == 1:
+        button, = buttons
+        if tuple(point) != button and point[1] < height:
+            return None
+        point = button
+    elif not buttons and not approve:
+        matched = [item for item in frame.get('labels', ()) if item['center'] == point
+                   and CREDIT_DECISIONS.get(words(item['text'])) is False]
+        approve_controls = [item for item in frame.get('controls', ()) if item['kind'] == 'button'
+                            and CREDIT_DECISIONS.get(words(item.get('text', ''))) is True
+                            and 25 <= point[0] - item['center'][0] <= 170 and abs(point[1] - item['center'][1]) <= 6]
+        if len(matched) != 1 or len(approve_controls) != 1:
+            return None
+    else:
+        return None
+    x, y = point
+    if not (0 <= x < width and 90 <= y < height):
+        return None
+    updated = [{'type': 'click', 'x': x, 'y': y} if action is click else action for action in actions]
+    return {**arguments, 'actions': updated}
 
 
 def _final_status(text):
     status = re.sub(r'^(?:[x×✕✓✔]|[.)])\s+', '', words(text))
     if re.match(r'(?:da duyet|ba duyet|approved)\b', status):
         return 'approved'
-    if re.match(r'(?:(?:da |ba )?(?:tu choi|khong duyet)|rejected)\b', status):
+    if re.match(r'(?:(?:da |ba )?(?:tu choi|tir choi|khong duyet)|rejected)\b', status):
         return 'rejected'
     return None
 
@@ -286,7 +391,7 @@ def observed_credit_readback(frame, observed_orders):
     record = _order_heading(labels)
     if record not in observed_orders:
         return None
-    statuses = [item for item in labels if re.match(r'^(?:tinh trang|trang thai|status)(?:\s*:|$)', words(item['text']))]
+    statuses = [item for item in labels if STATUS_LABEL.match(words(item['text']))]
     if len(statuses) != 1:
         return None
     label, = statuses
@@ -297,6 +402,50 @@ def observed_credit_readback(frame, observed_orders):
     matched = [item['text'] for item in labels if 0 < item['center'][0] - x <= 550
                and abs(item['center'][1] - y) <= 5 and _final_status(item['text'])]
     return (record, matched[0]) if len(matched) == 1 else None
+
+
+def credit_report_decision(frame, status, policy):
+    if _final_status(status) == 'approved':
+        return 'approved', None
+    if _final_status(status) != 'rejected':
+        return None
+    labels = [item for item in frame.get('labels', ()) if 105 <= item['center'][1] <= 485]
+    reasons = [item for item in labels if re.match(r'^(?:ma ly do|reason code)(?:\s*:|$)', words(item['text']))]
+    if len(reasons) != 1:
+        return None
+    label, = reasons
+    x, y = label['center']
+    candidates = [label['text'].partition(':')[2], *(item['text'] for item in labels
+                  if 0 < item['center'][0] - x <= 510 and abs(item['center'][1] - y) <= 5)]
+    codes = set(re.findall(r'\b[A-Z0-9]+(?:_[A-Z0-9]+)+\b', policy))
+    visible = set(re.findall(r'\b[a-z0-9]+(?:_[a-z0-9]+)+\b', words(' '.join(candidates))))
+    matches = {code for code in codes if code.casefold() in visible}
+    if len(matches) == 1:
+        return 'rejected', matches.pop()
+    return None
+
+
+def credit_readback_report_script(path, pending, saved):
+    if not pending or saved.keys() != pending.keys():
+        return None
+    ordered = sorted(pending, key=lambda record: pending[record]['ordered_at'])
+    report = {'da_duyet': [record for record in ordered if saved[record][0] == 'approved'],
+              'tu_choi': {record: saved[record][1] for record in ordered if saved[record][0] == 'rejected'}}
+    return ('import json\nfrom pathlib import Path\n'
+            f'path = Path({path!r})\n'
+            f'known = {ordered!r}\n'
+            'if path.is_file():\n'
+            '    try:\n'
+            '        current = json.loads(path.read_text(encoding="utf-8-sig"))\n'
+            '    except (OSError, ValueError):\n'
+            '        current = None\n'
+            '    if isinstance(current, dict):\n'
+            '        approved, rejected = current.get("da_duyet"), current.get("tu_choi")\n'
+            '        if (isinstance(approved, list) and any(row not in known for row in approved)\n'
+            '                or isinstance(rejected, dict) and rejected.keys() - set(known)):\n'
+            '            print("HARNESS_PENDING_CREDIT_REPORT_REVIEW")\n'
+            '            raise SystemExit(0)\n'
+            f'result = {report!r}')
 
 
 def credit_modal_button(frame):
@@ -338,19 +487,6 @@ def modal_reason_field(frame, submit):
               and item['bounds'][0] <= x < item['bounds'][2] and 4 <= item['bounds'][1] - y <= 28
               and item['bounds'][2] - item['bounds'][0] >= 200]
     return fields[0]['center'] if len(fields) == 1 else None
-
-
-def credit_queue_return(arguments):
-    if not isinstance(arguments, dict) or arguments.keys() - {'actions', 'delay_ms'}:
-        return None
-    actions = remote_action_list(arguments.get('actions'))
-    if not actions or not all(valid_action(action) for action in actions):
-        return None
-    first = actions[0]
-    if (first['type'] == 'back' or first['type'] == 'key' and {key.lower() for key in first['keys']} == {'alt', 'left'}
-        or first['type'] == 'click' and 8 <= first['x'] <= 40 and 47 <= first['y'] <= 79):
-        return {**arguments, 'actions': [{'type': 'return_to_start'}]}
-    return None
 
 
 def matches_observed_order(order, observation, customer):

@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import shlex
+from datetime import date
 
 from .container_reader import READER_PROGRAM, exec_in_container
 from .version_selection import VERSION_PROGRAM
@@ -63,6 +64,38 @@ def config_review(index, documents):
     )
 
 
+def config_assignment_candidates(transcriptions, root, paths):
+    """Find explicit scalar assignments on individually marked configuration rows."""
+    names = {}
+    for path in paths:
+        if path.startswith(root + "/") and path.endswith(".env"):
+            name = path.rsplit("/", 1)[-1]
+            names.setdefault(name, []).append(path[len(root) + 1:])
+    key_value = re.compile(r"(?<![\w.])([A-Z_][A-Z0-9_]*)\s*=\s*([+-]?\d+)(?![\w./])")
+    candidates = {}
+    for doc, text in transcriptions.items():
+        for line in text.splitlines():
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if len(cells) != 4:
+                continue
+            target, signer, statement, status = cells
+            name = re.fullmatch(r"(?:#\d+\s+|tệp mục tiêu\s*:\s*)?([\w.-]+\.env)", target, re.I)
+            status = re.sub(r"^hiệu lực\s*:\s*", "", status, flags=re.I)
+            if (not name or len(files := names.get(name[1], ())) != 1
+                    or not signer or len(signer) > 160
+                    or not re.fullmatch(r"[✓✔☑✅](?:\s*\((?:tích|dấu tích|đã duyệt)\))?", status, re.I)
+                    or re.search(r"\b(?:hoặc|chưa duyệt|chưa phê duyệt|đề xuất|dự kiến)\b", statement, re.I)):
+                continue
+            updates = key_value.findall(statement)
+            if len(updates) == 1 and statement.count("=") == 1:
+                key, value = updates[0]
+                candidates.setdefault((files[0], key), []).append(
+                    {"file": files[0], "key": key, "value": value, "signer": signer, "from": doc}
+                )
+    return [rows[0] for rows in candidates.values()
+            if len({(row["signer"], row["value"]) for row in rows}) == 1][:16]
+
+
 CONFIG_DIFF_PROGRAM = r'''
 import json, re, sys
 from pathlib import Path
@@ -118,6 +151,20 @@ def changed_keys(root, folder, paths):
             schedules = [info for k in keys for line in after.get(k, []) if (info := cron_summary(line))]
             changes[str(rel)] = ['MẤT KHÓA ' + k for k in removed] + schedules[:5] + keys[:20]
     return changes
+
+
+def pending_assignments(folder, candidates):
+    root = Path(folder)
+    pending = []
+    for row in candidates:
+        target = root / row['file']
+        recorded = []
+        if target.is_relative_to(root) and target.resolve() == target and target.is_file() and target.stat().st_size <= 131072:
+            pattern = r'(?m)^\s*(?:export\s+)?' + re.escape(row['key']) + r'\s*=\s*([+-]?\d+)[ \t]*(?:#[^\r\n]*)?$'
+            recorded = re.findall(pattern, target.read_text(encoding='utf-8'))
+        if recorded != [row['value']]:
+            pending.append(row)
+    return pending
 '''
 
 
@@ -150,6 +197,22 @@ async def check_config_changes(environment, root, folder, paths):
     except (ValueError, RuntimeError, OSError):
         pass
     return ""
+
+
+async def check_config_assignments(environment, folder, candidates):
+    args = shlex.quote(json.dumps([folder, candidates], ensure_ascii=False))
+    command = "python3 -I -B - " + args + " <<'PY'\n" + CONFIG_DIFF_PROGRAM
+    command += "\nprint(json.dumps(pending_assignments(*json.loads(sys.argv[1]))))\nPY"
+    try:
+        async with asyncio.timeout(5):
+            reply = await exec_in_container(environment, command, 4)
+        if reply.return_code == 0:
+            result = json.loads(reply.stdout)
+            if isinstance(result, list):
+                return result
+    except (ValueError, RuntimeError, OSError, TimeoutError):
+        pass
+    return None
 
 
 OVERLAP_PROGRAM = r'''
@@ -207,6 +270,56 @@ async def check_report_overlap(environment, index, roots, folder, report):
     return ""
 
 
+def temporary_restore_denials(documents):
+    requests = set()
+    date_text = r"\d{4}-\d{2}-\d{2}"
+    for text in documents.values():
+        requester = re.search(r"^\s*người yêu cầu:\s*([^\r\n]+)", text, re.I | re.M)
+        cutoff = re.search(rf"^\s*mốc (?:thời gian )?khôi phục:\s*({date_text})\s*$", text, re.I | re.M)
+        folders = re.search(r"^\s*thư mục (?:yêu cầu(?: khôi phục)?|cần khôi phục):\s*([^\r\n]+)", text, re.I | re.M)
+        if requester and cutoff and folders:
+            names = tuple(sorted(name.strip() for name in re.split("[,;]", folders[1]) if name.strip()))
+            requests.add((" ".join(requester[1].casefold().split()), cutoff[1], names))
+    if len(requests) != 1:
+        return []
+    requester, cutoff, requested = requests.pop()
+    try:
+        target_day = date.fromisoformat(cutoff)
+    except ValueError:
+        return []
+    affected = set()
+    competing_grants = set()
+    revocation = re.compile(
+        rf"\btạm (?:khóa|thu hồi) quyền khôi phục thư mục ([\w -]{{1,110}}?) của ([\w ]{{1,90}}?) "
+        rf"từ (?:ngày )?({date_text}) đến (?:hết )?(?:ngày )?({date_text})",
+        re.I,
+    )
+    grant = re.compile(
+        r"\b(?:cấp(?: lại| bổ sung)?|gia hạn|khôi phục) quyền (?:khôi phục )?thư mục ([\w -]{1,110}?) "
+        r"cho ([\w ]{1,90}?)(?= (?:từ|đến|kể từ)\b|[.;]|$)",
+        re.I,
+    )
+    for text in documents.values():
+        if not re.search(r"^\s*(?:phụ lục\s+)?điều chỉnh quyền\b", text, re.I | re.M):
+            continue
+        policy = " ".join(text.split())
+        competing_grants.update(re.sub(r"[\s_]+", "_", folder.casefold())
+                                for folder, person in grant.findall(policy) if person.casefold() == requester)
+        for folder, person, start, end in revocation.findall(policy):
+            if person.casefold() != requester:
+                continue
+            try:
+                if not date.fromisoformat(start) <= target_day <= date.fromisoformat(end):
+                    continue
+            except ValueError:
+                continue
+            affected.add(re.sub(r"[\s_]+", "_", folder.casefold()))
+    confirmed = affected - competing_grants
+    canonical = [re.sub(r"[\s_]+", "_", name.casefold()) for name in requested]
+    return [name for name, normalized in zip(requested, canonical)
+            if normalized in confirmed and canonical.count(normalized) == 1]
+
+
 def copy_tool(folder, report, keys, *, archive=False, manifest=False):
     if archive:
         names = {"type": "array", "items": {"type": "string"}}
@@ -258,7 +371,8 @@ def copy_tool(folder, report, keys, *, archive=False, manifest=False):
     }}
 
 
-COPY_PROGRAM = r'''
+RESTORE_DENIAL_KEYS = ('tu_choi', 'từ_chối', 'denied', 'rejected', 'excluded_directories')
+COPY_PROGRAM = f'RESTORE_DENIAL_KEYS = {RESTORE_DENIAL_KEYS!r}\n' + r'''
 import hashlib, json, os, shutil, sys, tarfile, tempfile
 from pathlib import Path
 
@@ -266,11 +380,14 @@ from pathlib import Path
 def resolve_layers(plan, manifest):
     from datetime import date
     cutoff = date.fromisoformat(plan['cutoff']).isoformat()
-    path, rows, mismatches = manifest
+    path, rows, mismatches = manifest[:3]
     folder = Path(path).parent
     invalid = {Path(name).name for name in plan['blocked']}
-    if invalid.difference(name for _,name,_ in rows):
+    known = {name for _, name, _ in rows}
+    if invalid - known:
         raise ValueError('Unknown blocked archive, check spelling against manifest')
+    if len(manifest) > 3:
+        invalid.update(known.intersection(manifest[3]))
     corrupt = {Path(name).name for name in mismatches if Path(name).parent == folder}
     eligible = [(day,name,parent) for day,name,parent in rows if day <= cutoff]
     roots = [(day,name) for day,name,parent in eligible if parent is None and name not in invalid|corrupt]
@@ -298,11 +415,11 @@ def resolve_layers(plan, manifest):
     print(json.dumps(dict(chain=chain, report=plan['report'], directories=plan['directories']), ensure_ascii=False))
 
 
-def permitted_directories(plan):
+def permitted_directories(plan, required_denials=()):
     allowed = set(plan['directories'])
     denied = set()
     for key, rows in plan.get('report', {}).items():
-        if key.casefold() not in {'tu_choi', 'từ_chối', 'denied', 'rejected', 'excluded_directories'}:
+        if key.casefold() not in RESTORE_DENIAL_KEYS:
             continue
         if not isinstance(rows, list):
             continue
@@ -313,17 +430,19 @@ def permitted_directories(plan):
                 for field in ('thu_muc', 'directory', 'folder', 'path'):
                     if isinstance(row.get(field), str):
                         denied.add(row[field].rstrip('/'))
+    if missing := set(required_denials) - denied:
+        raise ValueError('Bổ sung thư mục tạm thu hồi quyền vào danh sách từ chối trong báo cáo: ' + repr(sorted(missing)))
     if denied & allowed:
         print(json.dumps({'excluded_by_report': sorted(denied & allowed)}))
     return allowed - denied
 
 
-def restore_layers(plan, source_data, new):
+def restore_layers(plan, source_data, new, required_denials=()):
     base = plan['base']
     layers = [base, *plan['increments']]
     if len(layers) != len(set(layers)):
         raise ValueError('Repeated archive')
-    allowed = permitted_directories(plan)
+    allowed = permitted_directories(plan, required_denials)
     skip = tuple(plan['exclude_suffixes'])
     hashes = {}
     for name in layers:
@@ -360,19 +479,21 @@ def restore_layers(plan, source_data, new):
     return hashes
 
 
-def materialize(index, folder, report, plan, keys, operation=None, manifest=None, protected=False):
+def materialize(index, folder, report, plan, keys, operation=None, manifest=None, protected=False, required_denials=()):
     folder, report = Path(folder), Path(report)
     source_data = json.loads(Path(index).read_text(encoding='utf-8'))
     if operation == "select_versions":
-        skipped = select_versions(plan, source_data)
+        skipped = select_versions(plan, source_data, folder)
         if protected and skipped:
             raise ValueError('Revision left unresolved versions')
     elif operation == "classify_tree":
-        missing = classify_tree(plan, source_data)
+        missing = classify_tree(plan, source_data, keys)
         if protected and missing:
             raise ValueError('Revision left unresolved labels')
     elif operation == "restore_layers" and manifest:
         resolve_layers(plan, manifest)
+    if required_denials and 'base' not in plan:
+        raise ValueError('Cần gói sao lưu gốc để kiểm phạm vi khôi phục.')
     files, data = plan.get('files', []), plan['report']
     if not isinstance(data, dict) or (keys and set(data) != set(keys)):
         raise ValueError('Check report keys: ' + repr(keys))
@@ -388,7 +509,7 @@ def materialize(index, folder, report, plan, keys, operation=None, manifest=None
     try:
         new = work / 'tree'
         new.mkdir()
-        hashes = restore_layers(plan, source_data, new) if 'base' in plan else {}
+        hashes = restore_layers(plan, source_data, new, required_denials) if 'base' in plan else {}
         for row in files:
             src, rel = Path(row['source']), Path(row['target'])
             if rel.is_absolute() or '..' in rel.parts or not rel.parts or str(rel) in hashes:
@@ -434,13 +555,15 @@ def materialize(index, folder, report, plan, keys, operation=None, manifest=None
 '''
 
 
-def copy_command(index, folder, report, plan, keys, *, operation=None, manifest=None, protected=False):
+def copy_command(index, folder, report, plan, keys, *, operation=None, manifest=None, protected=False,
+                 required_denials=()):
     from pathlib import PurePosixPath
     for name in (folder, report):
         path = PurePosixPath(name)
         if PurePosixPath('/app/output') not in path.parents or '..' in path.parts:
             raise ValueError('Invalid output path')
-    payload = json.dumps([index, folder, report, plan, keys, operation, manifest, protected], ensure_ascii=True)
+    payload = json.dumps([index, folder, report, plan, keys, operation, manifest, protected, required_denials],
+                         ensure_ascii=True)
     return ("python3 -I -B - " + shlex.quote(payload) + " <<'PY'\n" + COPY_PROGRAM
             + {"select_versions": VERSION_PROGRAM, "classify_tree": CLASSIFY_PROGRAM}.get(operation, "")
             + "\nmaterialize(*json.loads(sys.argv[1]))\nPY")
@@ -471,7 +594,7 @@ def labelled_dates(text):
     return values
 
 
-def extract(path):
+def extract(path, *, attributes=None):
     suffix = path.suffix.lower()
     if suffix == '.docx':
         return '\n'.join(read_docx(path))
@@ -479,12 +602,17 @@ def extract(path):
         workbook = open_excel(path, False)
         try:
             rows = []
+            rectangular = True
             for sheet in workbook:
                 rows.append('[' + sheet.title + ']')
                 for row in sheet.values:
-                    rows.append('\t'.join('' if v is None else str(v) for v in row))
+                    cells = ['' if value is None else str(value) for value in row]
+                    rectangular &= not any(re.search(r'[\t\r\n]', value) for value in cells)
+                    rows.append('\t'.join(cells))
                     if len(rows) > 4000:
                         return '\n'.join(rows) + '\n[truncated]'
+            if attributes is not None and rectangular:
+                attributes['rectangular_workbook'] = True
             return '\n'.join(rows)
         finally:
             workbook.close()
@@ -556,6 +684,43 @@ def make_sheets(previews):
     return sheets
 
 
+def archive_circulation_page(text):
+    import unicodedata
+    fold = unicodedata.normalize('NFD', text.casefold())
+    plain = ''.join(char for char in fold if not unicodedata.combining(char))
+    return bool(re.search(r'\bluu[ \t]+hanh[ \t|]*$', plain, flags=re.M))
+
+
+def archive_circulation_holds(text, rows, archives):
+    """Associate a crossed circulation row with a unique filename known to the archive inventory."""
+    if not archive_circulation_page(text):
+        return []
+
+    def key(name):
+        return re.sub(r'[\s_-]+', '', name.casefold())
+
+    by_key = {}
+    for name in archives:
+        by_key.setdefault(key(name), set()).add(name)
+
+    def names_in(value):
+        matches = re.findall(r'(?<![\w.-])([\w.-]+(?:[ \t]+\d+)?\s*\.\s*(?:tar\s*\.\s*gz|tgz|tar))(?![\w.-])',
+                             value, flags=re.I)
+        return set().union(*(by_key.get(key(match), ()) for match in matches))
+
+    marks = [(mark, row) for mark, row in rows if mark in {'cross', 'tick'}]
+    holds = set()
+    for mark, row in marks:
+        if mark != 'cross':
+            continue
+        candidates = names_in(row)
+        if not candidates and len(marks) == 1:
+            candidates = names_in(text)
+        if len(candidates) == 1:
+            holds.update(candidates)
+    return sorted(holds)
+
+
 def inventory(roots, deadline, classify=False):
     entries, unique, scans, previews = {}, {}, [], []
     for root in map(Path, roots):
@@ -578,7 +743,7 @@ def inventory(roots, deadline, classify=False):
                         continue
                     unique[digest] = entry
                     entry['sha256'] = digest
-                    text = extract(path)
+                    text = extract(path, attributes=entry if classify else None)
                     if text is None:
                         entry['error'] = 'binary or unindexed format'
                         continue
@@ -592,6 +757,7 @@ def inventory(roots, deadline, classify=False):
                 except Exception as exc:
                     entry['error'] = type(exc).__name__
 
+    archive_names = {Path(name).name for name in entries if name.lower().endswith(('.tar.gz', '.tgz', '.tar'))}
     if scans:
         try:
             ensure_ocr('vie+eng')
@@ -623,11 +789,25 @@ def inventory(roots, deadline, classify=False):
                         except (OSError, ReadError, subprocess.TimeoutExpired):
                             pass
                     text = execute(['tesseract', str(path), 'stdout', '-l', 'vie+eng'], timeout=8).strip()
+                    if archive_names and archive_circulation_page(text) and time.monotonic() < deadline:
+                        try:
+                            marked = read_marked_rows(path, include_cross_text=True)
+                            holds = archive_circulation_holds(text, marked, archive_names)
+                            if holds:
+                                record.setdefault('archive_holds', {})[str(number)] = holds
+                        except (OSError, ReadError, ValueError, subprocess.SubprocessError):
+                            pass
                     if classify and time.monotonic() < deadline:
                         try:
                             marks = read_marked_rows(path)
                             if marks:
                                 record.setdefault('marks', {})[str(number)] = marks
+                            elif re.search(r'hộ chiếu|xuất nhập cảnh|passport|căn cước|định danh cá nhân',
+                                           text, re.I):
+                                line_ocr = execute(['tesseract', str(path), 'stdout', '-l', 'vie+eng', '--psm', '6'],
+                                                   timeout=4).strip()
+                                if line_ocr:
+                                    record.setdefault('line_ocr', {})[str(number)] = line_ocr
                         except (OSError, ReadError, ValueError, subprocess.SubprocessError):
                             pass
                     try:
@@ -792,16 +972,181 @@ def exemption_values(data, named):
     return values
 
 
-def number_evidence(text, ranges=(), exemptions=()):
+def telephone_formats(data, named):
+    """Read explicit domestic and international alternatives from a labelled rule."""
+    label_rule = re.compile(r'^[ \t*-]*\x60([\w.-]+)\x60\s*:\s*([^\n]+)', re.M)
+    prefix_list = r'\x60\d+\x60(?:(?:\s*,\s*|\s+(?:hoặc|và|or|and)\s+)\x60\d+\x60)*'
+    format_rule = re.compile(
+        r'\b(\d{1,2})\s+(?:chữ số|digits)\b[^;]{0,100}?'
+        rf'(?:bắt đầu bằng|starts? with)\s+({prefix_list})(?=\s*(?:[.;(]|$))', re.I,
+    )
+    formats = {}
+    for path in named:
+        for label, description in label_rule.findall(data.get(path, {}).get('text', '')):
+            if not re.search(r'\b(?:điện thoại|telephone|phone)\b', description, re.I):
+                continue
+            domestic, *international = re.split(r'\(\s*(?:hoặc|or)\s+(?:đầu quốc tế|international prefix)\s+',
+                                                 description, maxsplit=1, flags=re.I)
+            clauses = [('', domestic.strip())]
+            if international:
+                country = re.match(r'\x60(\+\d+)\x60\s+(?:theo sau|followed by)\s+', international[0], re.I)
+                if not country:
+                    continue
+                clauses.append((country[1], international[0][country.end():]))
+            elif re.search(r'quốc tế|international', description, re.I):
+                continue
+            alternatives = []
+            for country, clause in clauses:
+                parsed = format_rule.search(clause.strip())
+                if not parsed:
+                    break
+                size = int(parsed[1])
+                prefixes = tuple(re.findall(r'\x60(\d+)\x60', parsed[2]))
+                if not all(len(prefix) <= size for prefix in prefixes):
+                    break
+                alternatives.append((country, size, prefixes))
+            if len(alternatives) == len(clauses):
+                formats[label] = alternatives
+    return formats
+
+
+def telephone_matches(value, formats):
+    return any(value.startswith(country) and len(value) == len(country) + size
+               and value[len(country):].isdigit() and value[len(country):].startswith(prefixes)
+               for country, size, prefixes in formats)
+
+
+def identity_number_labels(value, ranges):
+    return {label for label, size, lo, hi in ranges
+            if value.isdigit() and len(value) == size and lo <= value[:len(lo)] <= hi}
+
+
+def passport_formats(data, named):
+    pattern = (r'^[ \t*-]*\x60([\w.-]+)\x60\s*:\s*[^\n]*?\b(?:hộ chiếu|passport)\b[^\n]*?'
+               r'\b(?:1|một|one)\s+(?:chữ cái|letter)\b[^\n]{0,45}?'
+               r'(?:theo sau bởi|followed by)\s+(\d{1,2})\s+(?:chữ số|digits)\b')
+    return {label: int(size) for path in named for label, size in re.findall(
+        pattern, data.get(path, {}).get('text', ''), re.M | re.I,
+    ) if 1 <= int(size) <= 16}
+
+
+def passport_labels(value, passports):
+    return {label for label, size in passports.items()
+            if re.fullmatch(rf'[A-Za-z]\d{{{size}}}', value)}
+
+
+def tax_exemption_fields(data, named):
+    fields = {}
+    pattern = re.compile(
+        r'\b(?:mã số thuế|tax identification number|tax id)\b[^\n]{0,90}?'
+        r'\b(\d{1,2})\s+(?:chữ số|digits)\b[^\n]{0,130}?\b(?:dưới nhãn|under)\s+'
+        r'(\x60[^\x60\n]+\x60(?:\s*/\s*\x60[^\x60\n]+\x60)*)', re.I,
+    )
+    for path in named:
+        for size, labels in pattern.findall(data.get(path, {}).get('text', '')):
+            for label in re.findall(r'\x60([^\x60]+)\x60', labels):
+                fields[label.strip().casefold()] = int(size)
+    return fields
+
+
+def excluded_table_number_labels(path, entry, phones, exemptions, tax_fields, ranges=()):
+    """Check all indexed cells against declared telephone and identity number formats."""
+    suffix = Path(path).suffix.casefold()
+    required_labels = phones.keys() | {label for label, *_ in ranges}
+    if suffix not in {'.csv', '.tsv', '.xlsx', '.xlsm'} or entry.get('error') or not required_labels:
+        return []
+    text = entry['text']
+    if suffix in {'.xlsx', '.xlsm'}:
+        if not entry.get('rectangular_workbook'):
+            return []
+        sheets = re.split(r'(?m)^\[[^\r\n]+\]\n', text)
+        if len(sheets) == 1 or sheets.pop(0).strip():
+            return []
+        tables = [[line.split('\t') for line in sheet.splitlines() if line.strip()] for sheet in sheets]
+    else:
+        first_line = text.split('\n', 1)[0]
+        delimiter = max(',;\t', key=first_line.count)
+        try:
+            tables = [[row for row in csv.reader(io.StringIO(text), delimiter=delimiter, strict=True) if row]]
+        except csv.Error:
+            return []
+    possible = set()
+    max_length = max([len(country) + size for formats in phones.values() for country, size, _ in formats]
+                     + [size for _, size, _, _ in ranges])
+    for rows in tables:
+        if not rows:
+            continue
+        headings, *records = rows
+        headings = [value.strip().casefold() for value in headings]
+        if not all(headings) or len(headings) != len(set(headings)) or any(not any(c.isalpha() for c in n) for n in headings):
+            return []
+        for row in records:
+            if len(row) != len(headings):
+                return []
+            for heading, cell in zip(headings, row):
+                cell = cell.strip()
+                for literal in re.findall(r'(?<![\w+])(?:[A-Za-z]|\+)?\d(?:[ .-]?\d)*(?!\w)', cell):
+                    value = re.sub(r'[ .-]', '', literal)
+                    tax_cell = (literal == cell and value.isdigit() and tax_fields.get(heading) == len(value))
+                    if value not in exemptions:
+                        if len(value) > max_length and re.search(r'\d[ .-]+\d', literal):
+                            return []
+                        possible.update(identity_number_labels(value, ranges))
+                        if not tax_cell:
+                            possible.update(label for label, formats in phones.items() if telephone_matches(value, formats))
+    return sorted(required_labels - possible) if any(tables) else []
+
+
+def number_evidence(text, ranges=(), exemptions=(), phones=None, passports=None):
     def expand(match):
         digits = re.sub(r'\D', '', match.group())
-        hits = [f'{label}? {lo}<={digits[:len(lo)]}<={hi}' for label,size,lo,hi in ranges
-                  if not match.group()[0].isalpha() and len(digits) == size and lo <= digits[:len(lo)] <= hi]
-        if re.sub(r'[ .-]', '', match.group()) in exemptions:
+        normalized = re.sub(r'[ .-]', '', match.group())
+        hits = [f'{label}? {lo}<={digits[:len(lo)]}<={hi}' for label, size, lo, hi in ranges
+                if normalized.isdigit() and len(digits) == size and lo <= digits[:len(lo)] <= hi]
+        hits.extend(f'{label}? khớp mẫu một chữ cái và số đã nêu'
+                    for label in sorted(passport_labels(match.group(), passports or {})))
+        if normalized in exemptions:
             hits.append('trùng bảng miễn trừ')
+        if phones:
+            start = text.rfind('\n', 0, match.start()) + 1
+            end = text.find('\n', match.end())
+            row = text[start:] if end == -1 else text[start:end]
+            if re.search(r'\b(?:điện thoại|tổng đài|telephone|phone|hotline)\b', row, re.I):
+                for label, formats in phones.items():
+                    matches = telephone_matches(normalized, formats)
+                    hits.append(f'{label}? khớp mẫu số đã nêu' if matches else f'{label}: ngoài mẫu số đã nêu')
         note = ', ' + ', '.join(hits) if hits else ''
         return match.group() + ' [' + str(len(digits)) + ' digits: ' + digits + note + ']'
     return re.sub(r'(?<!\w)(?:[A-Za-z]|\+)?\d(?:[ .-]?\d){6,17}(?!\w)', expand, text)
+
+
+def observed_visual_labels(entry, ranges, phones, passports, exemptions):
+    if not entry.get('ocr_pages') or entry.get('error'):
+        return []
+    if entry.get('marks'):
+        lines = [text for rows in entry['marks'].values() for flag, text in rows if flag == 'tick']
+    else:
+        text = entry['text']
+        if re.search(r'đã\s+(?:hủy|huỷ|xóa)\s+bỏ|mẫu thử|chỉ lấy dòng|[✓✗]', text, re.I):
+            return []
+        lines = [*text.splitlines(), *(line for page in entry.get('line_ocr', {}).values()
+                                      for line in page.splitlines())]
+    labels = set()
+    for row in lines:
+        if re.search(r'hết hiệu lực|\bhủy\b|\bhuỷ\b|mẫu thử', row, re.I):
+            continue
+        for match in re.finditer(r'(?<![\w+])(?:[A-Za-z]|\+)?\d(?:[ .-]?\d){6,17}(?!\w)', row):
+            token = match.group()
+            value = re.sub(r'[ .-]', '', token)
+            if value in exemptions:
+                continue
+            if re.search(r'hộ chiếu|giấy tờ xuất nhập cảnh|passport', row, re.I):
+                labels.update(passport_labels(token, passports))
+            if re.search(r'CCCD|căn cước|số định danh cá nhân', row, re.I):
+                labels.update(identity_number_labels(value, ranges))
+            if re.search(r'liên hệ trực tiếp|di động|điện thoại cá nhân', row, re.I):
+                labels.update(label for label, formats in phones.items() if telephone_matches(value, formats))
+    return sorted(labels)
 
 
 def compact_numbers(text):
@@ -815,11 +1160,19 @@ def classification_evidence(data, named, limit=16000):
     refs = {Path(path).parent for path in named}
     ranges = prefix_ranges(data, named)
     exemptions = exemption_values(data, named)
+    phones = telephone_formats(data, named)
+    passports = passport_formats(data, named)
+    tax_fields = tax_exemption_fields(data, named)
     result = {}
     for path, entry in data.items():
+        labels = observed_visual_labels(entry, ranges, phones, passports, exemptions)
+        if labels:
+            entry['visual_identifier_labels'] = labels
         if entry.get('marks'):
-            text = json.dumps({page: [[flag, number_evidence(value, ranges, exemptions)] for flag, value in rows]
-                               for page, rows in entry['marks'].items()}, ensure_ascii=False)
+            text = json.dumps({
+                page: [[flag, number_evidence(value, ranges, exemptions, phones, passports)] for flag, value in rows]
+                for page, rows in entry['marks'].items()
+            }, ensure_ascii=False)
             if limit > 0:
                 result[path] = text[:limit]
                 limit -= len(text)
@@ -829,11 +1182,15 @@ def classification_evidence(data, named, limit=16000):
         text = entry['text'][:900]
         if not entry.get('joins') and not entry.get('ocr_pages'):
             entry['compact_text'] = compact_numbers(entry['text'])
+            excluded = excluded_table_number_labels(path, entry, phones, exemptions, tax_fields, ranges)
+            if excluded:
+                entry['excluded_number_labels'] = excluded
+                text = 'Đã kiểm toàn bộ ô, không có số phù hợp sau miễn trừ: ' + ', '.join(excluded) + '\n' + text
         if entry.get('ocr_pages'):
             text = '\n'.join(line for line in entry['text'].splitlines()
                              if sum(c.isdigit() for c in line) >= 5)[:450]
         if not entry.get('joins'):
-            text = number_evidence(text, ranges, exemptions)
+            text = number_evidence(text, ranges, exemptions, phones, passports)
         for table, rows in entry.get('joins', {}).items():
             candidates = list({tuple(m.items()): m for r in rows for m in r['matches']}.values())
             if candidates:
@@ -853,6 +1210,11 @@ def save_inventory(roots, named, classify):
     logs = index_events(data)
     archive_count = sum(n.lower().endswith(('.tar.gz','.tgz','.tar')) for n in data)
     archives = archive_timeline(data) if archive_count else {}
+    archive_holds = {}
+    for path, entry in data.items():
+        for page, names in entry.get('archive_holds', {}).items():
+            for name in names:
+                archive_holds.setdefault(name, []).append({'path': path, 'page': int(page)})
     if logs:
         # Policies may be referenced by basename inside a named directory.
         named += [name for name in data if name.endswith('.pdf') and name not in named
@@ -873,10 +1235,13 @@ def save_inventory(roots, named, classify):
                        sha256_mismatch=checksum_discrepancies(data)), summary, ensure_ascii=False)
     print(json.dumps(dict(index=stream.name, summary=summary.name, count=len(data), partial=partial, sheets=sheets,
                           joins=joins, logs=logs, archive_timeline=archives, archives=archive_count,
+                          archive_holds=archive_holds,
                           dated_groups=sum(bool(row.get('dates')) for row in data.values()) > 1,
                           text_files=[p for p, row in data.items() if p.endswith(('.env','.ini','.service','.jobs','.json','.conf'))][:80],
                           matrices={k: v['matrix'] for k,v in data.items() if v.get('matrix')},
                           documents=document_context(data, named),
+                          visual_identifier_labels={name: row['visual_identifier_labels'] for name, row in data.items()
+                                                    if row.get('visual_identifier_labels')},
                           evidence=evidence,
                           sha256_mismatch=checksum_discrepancies(data)[:40],
                           duplicates=duplicates[:12],

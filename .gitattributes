@@ -1,0 +1,4 @@
+# Preserve the source byte layout of the scored 0.360.0 snapshot on checkout.
+src/personal_harness/*.py text eol=crlf
+src/personal_harness/document_tables.py text eol=lf
+src/personal_harness/payroll.py text eol=lf

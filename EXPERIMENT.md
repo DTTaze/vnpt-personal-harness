@@ -1,5 +1,11 @@
 # Thử nghiệm harness
 
+## 2026-12-30 · Chốt snapshot 0.360.0
+
+Snapshot **0.360.0 đạt 89/100** trên đủ 100 task public. So với mốc v211-1228a, **63/69** ca giữ điểm, **19/24** ca từ 0 lên 1 và **7/7** ca observer đạt.
+
+Lượt chấm dùng `ground-truth/public-web-100`, `-n 2`, `max_turns=24`, V Pro chuyên biệt và `gateway_retries=1`. K10 `s0102` được chạy bù trên cùng snapshot sau lỗi hạ tầng. SHA-256 của cây mã Python là `9527a1ae285b70fac596d9be3da9ca03016df9edac675656535fa495c00ea47a`. Báo cáo trên máy chấm nằm tại `.harness-runs/local/goal-v360-integrated100-after-infrastructure-retry/score.json`.
+
 ## Xử lý cây tệp và dữ liệu vận hành sau rebase
 
 Harness 0.211.0 dùng luồng web, X11 và desktop của `main` tại `da90e11`, kết hợp công cụ Operations 0.76.0 cho bài xử lý tệp. Agent lập chỉ mục nguồn, đối chiếu quy tắc, ghi cây đích cùng báo cáo và đọc lại kết quả. K33 dùng chọn phiên bản và loại trạng thái hết hiệu lực. K34 kiểm độ phủ phân loại, kể cả bằng chứng từ ảnh. K35 xác minh SHA-256 và chuỗi bản sao lưu. K36 đối chiếu thay đổi với cây cấu hình thực tế và các tệp tùy chọn hiện diện. K37 chuẩn hóa log và áp quy chế bảo trì trước khi tổng hợp.

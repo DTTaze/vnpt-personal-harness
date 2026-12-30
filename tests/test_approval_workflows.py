@@ -138,7 +138,10 @@ class DesktopToolTests(IsolatedAsyncioTestCase):
                          {'type': 'click', 'x': 12, 'y': 14})
         self.assertEqual(normalize_action({'type': 'click_control', 'label': 'Save'}),
                          {'type': 'click_control', 'text': 'Save'})
-        self.assertFalse(valid_action(normalize_action({'type': 'click_link', 'x': 12, 'y': 14, 'label': 'Link'})))
+        positioned = normalize_action({'type': 'click_link', 'x': 12, 'y': 14, 'label': 'Link'})
+        self.assertTrue(valid_action(positioned))
+        self.assertEqual(positioned, {'type': 'click_link', 'x': 12, 'y': 14, 'text': 'Link'})
+        self.assertFalse(valid_action(normalize_action({'type': 'click_link', 'x': 12, 'text': 'Link'})))
 
     async def test_save_checks_the_new_screen_before_browser_history_navigation(self):
         save = {'type': 'click_control', 'text': 'Lưu (2)'}
@@ -567,10 +570,11 @@ class DesktopProtocolTests(TestCase):
         self.assertEqual(missed['action_error'], 'label_not_found')
         args = [call.args[0] for call in commands.call_args_list]
         self.assertEqual(args[0][-5:], ['mousemove', '100', '82', 'click', '1'])
-        self.assertEqual(args[1][-5:], ['mousemove', '185', '413', 'click', '1'])
-        self.assertEqual(args[2][:3], ['import', '-display', ':99'])
-        self.assertEqual(args[3][-5:], ['mousemove', '180', '460', 'click', '1'])
-        self.assertEqual(args[4][:3], ['import', '-display', ':99'])
+        self.assertEqual(args[1][:3], ['import', '-display', ':99'])
+        self.assertEqual(args[2][-5:], ['mousemove', '185', '413', 'click', '1'])
+        self.assertEqual(args[3][:3], ['import', '-display', ':99'])
+        self.assertEqual(args[4][-5:], ['mousemove', '180', '460', 'click', '1'])
+        self.assertEqual(args[5][:3], ['import', '-display', ':99'])
         self.assertEqual(sum('click' in command for command in args), 4)
 
     def test_x11_option_can_select_from_an_open_menu_in_a_specified_region(self):
@@ -612,10 +616,11 @@ class DesktopProtocolTests(TestCase):
         self.assertEqual(withheld['action_error'], 'selected_option_unverified')
         self.assertNotIn('commit_click', withheld)
         ordered = [call.args[0] for call in commands.call_args_list]
-        self.assertEqual([command[0] for command in ordered[:7]], ['env', 'import', 'env', 'env', 'import', 'env', 'import'])
-        self.assertEqual(ordered[3][-3:], ['key', '--clearmodifiers', 'Tab'])
-        self.assertEqual(ordered[5][-5:], ['mousemove', '180', '502', 'click', '1'])
-        self.assertEqual(sum(command[-5:] == ordered[5][-5:] for command in ordered), 1)
+        self.assertEqual([command[0] for command in ordered[:8]],
+                         ['import', 'env', 'import', 'env', 'env', 'import', 'env', 'import'])
+        self.assertEqual(ordered[4][-3:], ['key', '--clearmodifiers', 'Tab'])
+        self.assertEqual(ordered[6][-5:], ['mousemove', '180', '502', 'click', '1'])
+        self.assertEqual(sum(command[-5:] == ordered[6][-5:] for command in ordered), 1)
         self.assertTrue(matches.call_args_list[1].kwargs['whole_label'])
         self.assertTrue(matches.call_args_list[0].kwargs['menu_edge'])
         self.assertFalse(matches.call_args_list[1].kwargs['menu_edge'])
@@ -1140,7 +1145,7 @@ class DesktopProtocolTests(TestCase):
         body = {'text': 'regionaI_payment_rules', 'center': [108, 150]}
         suffix = {'text': 'pdf.', 'center': [223, 152]}
         matcher = scope['split_pdf_link']
-        self.assertEqual(matcher(name, [body, suffix]), [suffix])
+        self.assertEqual(matcher(name, [body, suffix]), [{**suffix, 'pdf_span': [108, 223]}])
         self.assertEqual(matcher('unrelated_accounts.pdf', [body, suffix]), [])
         self.assertEqual(matcher(name, [body]), [])
         self.assertEqual(matcher(name, [body, {**suffix, 'center': [222, 163]}]), [])

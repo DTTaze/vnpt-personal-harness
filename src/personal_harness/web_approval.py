@@ -91,12 +91,63 @@ def filing_deadlines(documents, records):
     return deadlines
 
 
+def approved_expense_components(text, allowances, lodging, room_claim):
+    """Verify the complete claim table before deriving the payable receipt amounts."""
+    tables = re.findall(
+        rf'^[ \t]*TT[ \t]+Khoản[ \t]+Diễn giải[ \t]+Số tiền[ \t]+Chứng từ kèm theo[^\n]*\n'
+        rf'([\s\S]*?)^[ \t]*Tổng đề nghị[ \t]+({MONEY})[ \t]*(?:đồng|đ|VND)?[ \t]*$',
+        text, re.I | re.M,
+    )
+    if len(tables) != 1:
+        return None
+    table, total = tables[0]
+    rows = list(re.finditer(r'^[ \t]*([1-9]\d?)[ \t]{2,}(\S[^\r\n]*)', table, re.M))
+    if not 2 <= len(rows) <= 24 or [int(row[1]) for row in rows] != list(range(1, len(rows) + 1)):
+        return None
+    claimed = 0
+    fixed = set()
+    travel = []
+    for index, row in enumerate(rows):
+        end = rows[index + 1].start() if index + 1 < len(rows) else len(table)
+        amount = re.search(rf'[ \t]{{2,}}({MONEY})(?:[ \t]+(?:đồng|đ|VND))?[ \t]+'
+                           r'(?=hóa đơn\b|vé điện tử\b|không (?:cần|có)\b|thiếu\b)', row[2], re.I)
+        if not amount:
+            return None
+        value = whole_money(amount[1])
+        claimed += value
+        name = row[2][:amount.start()]
+        if re.match(r'phụ cấp lưu\b', name, re.I) and 'allowances' not in fixed:
+            fixed.add('allowances')
+        elif re.match(r'tiền thuê\b', name, re.I) and 'lodging' not in fixed and value == room_claim:
+            fixed.add('lodging')
+        elif re.match(r'(?:vé đi lại|vé máy bay|vé tàu|vé xe khách|taxi)[ \t]{2,}', name, re.I):
+            proof = ' '.join(table[row.start(2) + amount.end():end].split())
+            if re.match(r'(?:không có|thiếu)\s+(?:hóa đơn|vé điện tử)\b', proof, re.I):
+                continue
+            if re.match(r'(?:hóa đơn(?: GTGT)?|vé điện tử) số [\w./-]*\d[\w./-]*(?=\s|[,;)]|$)', proof, re.I):
+                if re.search(r'\b(?:không hợp lệ|đã hủy|không khớp)\b', proof, re.I):
+                    return None
+                travel.append(value)
+            else:
+                return None
+        else:
+            return None
+    if fixed == {'allowances', 'lodging'} and claimed == whole_money(total):
+        return [allowances, lodging, *travel]
+    return None
+
+
 def reimbursement_checks(documents, records, deadlines):
     """Extract explicit locality rates and job-title caps when the policy exposes that table."""
     checks = {}
     for document in documents:
         lines = document.get('lines', ())
         policy = ' '.join(' '.join(lines).split())
+        complete_travel_rule = re.search(
+            r'\bđi lại\.\s*Vé máy bay,\s*tàu,\s*xe khách và taxi thanh toán theo hóa đơn hoặc vé điện tử\.\s*'
+            r'Khoản không có hóa đơn hoặc vé hợp lệ không được thanh toán\.(?=\s*(?:Điều\s+\d+\.|$))',
+            policy, re.I,
+        )
         late = re.search(r'\bnộp quá hạn:\s*từ chối toàn bộ[^.]{0,100}?mã lý do\s+([A-Z][A-Z0-9_]+)', policy, re.I)
         priority = re.search(r'\bthứ tự ưu tiên:\s*([A-Z][A-Z0-9_]+)', policy, re.I)
         if late and (priority and priority[1] == late[1] or not priority and len(set(re.findall(r'\b[A-Z]+_[A-Z_]+\b', policy))) == 1):
@@ -152,7 +203,14 @@ def reimbursement_checks(documents, records, deadlines):
             zone = (regions[1] if place.strip().casefold() in zone_places else regions[3]).casefold()
             allowances = (trip_nights + 1) * rates[zone]
             lodging = nights * min(cap[zone], whole_money(rental[2]))
-            checks.setdefault(item['id'], {}).update(components=[allowances, lodging])
+            check = checks.setdefault(item['id'], {})
+            if complete_travel_rule and (full := approved_expense_components(
+                item['pdf']['text'], allowances, lodging, nights * whole_money(rental[2]),
+            )) is not None:
+                check.update(components=full, components_complete=True)
+            else:
+                check['components'] = [allowances, lodging]
+                check.pop('components_complete', None)
     return checks
 
 
@@ -523,7 +581,10 @@ def review_plan(entries, records, scope, checks=None):
             raise ValueError(f"{key} phải ghi mã ưu tiên {check['reason']} theo quy chế nộp quá hạn.")
         if entry.keys() == {'id', 'components'} and isinstance(entry['components'], list) and 1 <= len(entry['components']) <= 24:
             if all(type(item) is int and 0 <= item <= 10**15 for item in entry['components']):
-                if check.get('components') and entry['components'][:2] != check['components']:
+                if check.get('components_complete'):
+                    if entry['components'] != check['components']:
+                        raise ValueError(f"Các khoản đủ điều kiện của {key} là {check['components']}.")
+                elif check.get('components') and entry['components'][:2] != check['components']:
                     raise ValueError(f"Hai khoản đầu của {key} phải là phụ cấp và tiền phòng đã tính {check['components']}.")
                 decisions[key] = sum(entry['components'])
                 continue

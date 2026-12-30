@@ -352,15 +352,16 @@ class TreeIndexTests(unittest.TestCase):
                 text = text.replace("8/03", "8/04")
             data["pool/" + name + ".pdf"] = dict(text=text, dates=scope["labelled_dates"](text),
                                                   sha256=hashlib.sha256(text.encode()).hexdigest())
-        scope["select_versions"](plan, data)
+        folder = PurePosixPath("/app/output/sorted-docs")
+        scope["select_versions"](plan, data, folder)
         self.assertEqual(plan["files"], [{"source": "pool/b.pdf", "target": "AC-5/form.pdf"}])
         self.assertEqual(plan["report"]["duplicates"], [["b.pdf", "copy.pdf"]])
         plan["template"] = "{group}/v1.2.{category}.{ext}"
-        scope["select_versions"](plan, data)
+        scope["select_versions"](plan, data, folder)
         self.assertEqual(plan["files"], [{"source": "pool/b.pdf", "target": "AC-5/v1.2.form.pdf"}])
         plan["omit"] = ["nonexistent.txt"]
         with self.assertRaisesRegex(ValueError, "Unknown exclusions"):
-            scope["select_versions"](plan, data)
+            scope["select_versions"](plan, data, folder)
     def test_related_tables_keep_all_versions_and_unmatched_rows(self):
         scope = {"__name__": "reader"}
         exec(READER_PROGRAM + INDEX_PROGRAM, scope)

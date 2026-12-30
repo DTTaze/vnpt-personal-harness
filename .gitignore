@@ -19,6 +19,7 @@ htmlcov/
 /.vscode/
 
 # Local credentials
+/api-keys.json
 .env
 .env.*
 !.env.example

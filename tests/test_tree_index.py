@@ -11,12 +11,15 @@ import unittest
 from pathlib import Path, PurePosixPath
 from unittest.mock import Mock, patch
 
-from personal_harness.tree_index import COPY_PROGRAM, INDEX_PROGRAM, READER_PROGRAM, copy_command, source_roots
+from personal_harness.tree_index import (
+    COPY_PROGRAM, INDEX_PROGRAM, READER_PROGRAM, copy_command, source_roots, temporary_restore_denials,
+)
 from personal_harness.version_selection import VERSION_PROGRAM, forbidden_statuses
 from personal_harness.tree_classification import CLASSIFY_PROGRAM, classification_complete, classification_tool
 from personal_harness.tree_classification import incomplete_labels, supplement_labels, validate_direct_labels
 from personal_harness.tree_index import proxy_review
-from personal_harness.tree_index import CONFIG_DIFF_PROGRAM, OVERLAP_PROGRAM, config_review, config_root, copy_tool
+from personal_harness.tree_index import (CONFIG_DIFF_PROGRAM, OVERLAP_PROGRAM, absent_optional_config_files,
+                                         config_assignment_candidates, config_review, config_root, copy_tool)
 from personal_harness.table_marks import MARK_PROGRAM
 
 
@@ -51,6 +54,25 @@ class TreeIndexTests(unittest.TestCase):
         self.assertTrue(classify(plan, data))
         self.assertEqual(plan["files"], [])
 
+    def test_classification_uses_only_requested_report_fields_when_schema_is_known(self):
+        scope = {"Path": PurePosixPath, "json": json}
+        exec(CLASSIFY_PROGRAM, scope)
+        keys = ["included", "omitted", "batch"]
+        plan = dict(root="input", selected_key="included", excluded_key="omitted",
+                    path_key="source", labels_key="tags", visual_labels={"record.png": ["B"]},
+                    extra_fields={"batch": "north", "notes": "Review checklist"})
+        data = {"input/record.png": {}}
+        scope["classify_tree"](plan, data, keys)
+        self.assertEqual(plan["report"], {
+            "batch": "north", "included": [{"source": "record.png", "tags": ["B"]}], "omitted": [],
+        })
+        scope["classify_tree"](plan, data)
+        self.assertEqual(plan["report"]["notes"], "Review checklist")
+        properties = classification_tool("output", keys)["function"]["parameters"]["properties"]
+        self.assertEqual(properties["selected_key"]["enum"], keys)
+        self.assertEqual(set(properties["extra_fields"]["properties"]), set(keys))
+        self.assertFalse(properties["extra_fields"]["additionalProperties"])
+
     def test_nested_sources_and_variable_report_keys(self):
         self.assertEqual(source_roots("`/app/review/renamed/` `/app/output/ignored/` `/app/n/../`"),
                          ["/app/review/renamed"])
@@ -74,6 +96,9 @@ class TreeIndexTests(unittest.TestCase):
                           "Đổi số luồng trong api.env và api . json (nếu có)."}
         note = config_review({"text_files": ["/cfg/api.env"]}, docs)
         self.assertIn("số luồng", note)
+        self.assertEqual(absent_optional_config_files({"text_files": ["/cfg/api.env"]}, docs), ["api.json"])
+        self.assertEqual(absent_optional_config_files({"text_files": ["/cfg/api.env", "/cfg/api.json"]}, docs), [])
+        self.assertEqual(absent_optional_config_files({"text_files": ["/cfg/api.env"], "partial": True}, docs), [])
         scope = {}
         exec(CONFIG_DIFF_PROGRAM, scope)
         with tempfile.TemporaryDirectory() as tmp:
@@ -84,6 +109,35 @@ class TreeIndexTests(unittest.TestCase):
             self.assertIn("TỆP THỪA", scope["changed_keys"](root, dest, [])["api.json"][0])
             (root / "api.json").touch()
             self.assertFalse(scope["changed_keys"](root, dest, []))
+
+    def test_config_assignment_review_checks_saved_value_and_ignores_unapproved_or_conflicting_rows(self):
+        docs = {
+            "change-a": (
+                "Tệp mục tiêu | Người xác nhận | Nội dung kỹ thuật | Hiệu lực\n"
+                "red.env | Lê Anh | Đồng bộ LIMIT=24 trong tệp. | ✓\n"
+                "red.env | Lê Anh | Đề xuất LIMIT=9 hoặc RETRIES=2. | ☒\n"
+                "blue.env | Lê Anh | Xác nhận LIMIT=3 trong tệp. | ☑\n"
+                "ghost.env | Lê Anh | Xác nhận LIMIT=1 trong tệp. | ☑\n"
+            ),
+            "change-b": "blue.env | Lê Anh | Xác nhận LIMIT=4 trong tệp. | ☑",
+        }
+        sources = ["/app/config/stack/red.env", "/app/config/blue.env"]
+        candidates = config_assignment_candidates(docs, "/app/config", sources)
+        self.assertEqual(candidates, [
+            {"file": "stack/red.env", "key": "LIMIT", "value": "24", "signer": "Lê Anh", "from": "change-a"},
+        ])
+        scope = {}
+        exec(CONFIG_DIFF_PROGRAM, scope)
+        with tempfile.TemporaryDirectory() as directory:
+            dest = Path(directory).resolve()
+            (dest / "stack").mkdir()
+            path = dest / "stack/red.env"
+            path.write_text("LIMIT=12\nOTHER_LIMIT=24\n")
+            self.assertEqual(scope["pending_assignments"](str(dest), candidates), candidates)
+            path.write_text("export LIMIT = 24 # approved\nOTHER_LIMIT=4\n")
+            self.assertEqual(scope["pending_assignments"](str(dest), candidates), [])
+            path.write_text("LIMIT=24\nLIMIT=12\n")
+            self.assertEqual(scope["pending_assignments"](str(dest), candidates), candidates)
 
     def test_partial_classification_keeps_previous_decisions(self):
         result = {"ok": True, "stdout": '{"unclassified":["new"],"unmatched_visual_files":[]}'}
@@ -225,6 +279,85 @@ class TreeIndexTests(unittest.TestCase):
         self.assertEqual(evidence["pool/scan"].count("REF?"), 1)
         self.assertIn("10<=16<=16", evidence["pool/scan"])
 
+    def test_phone_evidence_checks_whole_numbers_against_each_declared_format(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + INDEX_PROGRAM, scope)
+        data = {
+            "docs/policy.txt": {
+                "text": "- `CONTACT`: điện thoại cá nhân gồm 9 chữ số bắt đầu bằng `06` hoặc `07` "
+                        "(hoặc đầu quốc tế `+41` theo sau 8 chữ số bắt đầu bằng `6` hoặc `7`; "
+                        "cho phép dấu cách)."
+            },
+            "input/scan": {"marks": {"1": [
+                ["tick", "Điện thoại cá nhân 071.123.456"],
+                ["tick", "Điện thoại liên hệ +41 61 123 456"],
+                ["tick", "Điện thoại văn phòng 0711 123 456"],
+                ["tick", "Điện thoại cơ quan 021 234 567"],
+                ["tick", "Mã hồ sơ 071 234 567"],
+            ]}},
+        }
+        notes = scope["classification_evidence"](data, ["docs/policy.txt"])["input/scan"]
+        self.assertEqual(notes.count("CONTACT? khớp mẫu số"), 2)
+        self.assertEqual(notes.count("CONTACT: ngoài mẫu số"), 2)
+        self.assertNotIn("CONTACT", json.loads(notes)["1"][-1][1])
+
+    def test_structured_phone_check_filters_only_disproved_labels(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + INDEX_PROGRAM + CLASSIFY_PROGRAM, scope)
+        data = {
+            "docs/policy.txt": {"text": "- \x60PHONE\x60: điện thoại cá nhân gồm 9 chữ số bắt đầu bằng \x6007\x60.\n"
+                                         "Mã số thuế gồm 9 chữ số dưới nhãn \x60Tax ID\x60."},
+            "docs/list_exempt.txt": {"text": "071234567"},
+            "input/organizations.csv": {"text": "Office phone,Tax ID\n071.234.567,079123456"},
+            "input/mixed.xlsx": {"text": "[Organization]\nTax ID\tPhone\n079123456\t051234567\n"
+                                         "[People]\nName\tPhone\nNew contact\t072345678",
+                                 "rectangular_workbook": True},
+            "input/incomplete.csv": {"text": "Tax ID,Phone\n079123456", "error": "truncated"},
+        }
+        evidence = scope["classification_evidence"](data, ["docs/policy.txt"])
+        self.assertEqual(data["input/organizations.csv"]["excluded_number_labels"], ["PHONE"])
+        self.assertIn("sau miễn trừ: PHONE", evidence["input/organizations.csv"])
+        self.assertNotIn("excluded_number_labels", data["input/mixed.xlsx"])
+        self.assertNotIn("excluded_number_labels", data["input/incomplete.csv"])
+        plan = {"root": "input", "selected_key": "selected", "excluded_key": "excluded",
+                "path_key": "path", "labels_key": "types",
+                "visual_labels": {"organizations.csv": ["PHONE", "ID"], "mixed.xlsx": ["PHONE"],
+                                  "incomplete.csv": ["PHONE"]}}
+        scope["classify_tree"](plan, data)
+        self.assertEqual(plan["report"]["selected"], [
+            {"path": "incomplete.csv", "types": ["PHONE"]},
+            {"path": "mixed.xlsx", "types": ["PHONE"]},
+            {"path": "organizations.csv", "types": ["ID"]},
+        ])
+
+    def test_identity_review_distinguishes_country_code_and_passport_from_numeric_identity(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + INDEX_PROGRAM + CLASSIFY_PROGRAM, scope)
+        policy = (
+            "- `ID`: số định danh cá nhân gồm 11 chữ số bắt đầu bằng mã `001` đến `096`.\n"
+            "- `PASSPORT`: số hộ chiếu gồm đúng 1 chữ cái đứng đầu theo sau bởi 7 chữ số.\n"
+            "- `CONTACT`: điện thoại cá nhân gồm 10 chữ số bắt đầu bằng `01` hoặc `02` "
+            "(hoặc đầu quốc tế `+01` theo sau 9 chữ số bắt đầu bằng `1` hoặc `2`; cho phép dấu cách)."
+        )
+        data = {
+            "docs/policy.txt": {"text": policy},
+            "input/people.csv": {"text": "Name,Contact,Passport\nAn,+01 123456789,J1234567"},
+            "input/other.csv": {"text": "Name,Identification\nAn,024 6789 1234"},
+            "input/photo.png": {"text": "Số giấy tờ xuất nhập cảnh\nJ1234567", "ocr_pages": [1],
+                                "line_ocr": {"1": "Số giấy tờ xuất nhập cảnh J1234567"}},
+            "input/form.pdf": {"text": "", "ocr_pages": [1],
+                               "marks": {"1": [["tick", "Hộ chiếu J1234567"], ["cross", "CCCD 02467891234"]]}},
+            "input/sample.png": {"text": "Mẫu thử\nSố giấy tờ xuất nhập cảnh J1234567", "ocr_pages": [1]},
+        }
+        evidence = scope["classification_evidence"](data, ["docs/policy.txt"])
+        self.assertEqual(data["input/people.csv"]["excluded_number_labels"], ["ID"])
+        self.assertEqual(data["input/other.csv"]["excluded_number_labels"], ["CONTACT"])
+        self.assertNotIn("ID?", evidence["input/people.csv"])
+        self.assertIn("PASSPORT? khớp mẫu", evidence["input/people.csv"])
+        self.assertEqual(data["input/photo.png"]["visual_identifier_labels"], ["PASSPORT"])
+        self.assertEqual(data["input/form.pdf"]["visual_identifier_labels"], ["PASSPORT"])
+        self.assertNotIn("visual_identifier_labels", data["input/sample.png"])
+
     def test_snapshot_blocks_descendants_not_their_ancestors(self):
         scope = {}
         exec(COPY_PROGRAM, scope)
@@ -244,9 +377,26 @@ class TreeIndexTests(unittest.TestCase):
         plan["blocked"] = []
         scope["resolve_layers"](plan, manifest)
         self.assertEqual([Path(p).name for p in plan["increments"]], ["patch.tar", "child.tar"])
+        scope["resolve_layers"](plan, [*manifest, ["patch.tar"]])
+        self.assertEqual(Path(plan["base"]).name, "base.tar")
+        self.assertEqual(plan["increments"], [])
+        self.assertEqual(plan["report"]["bad"], ["old.tar"])
         plan["blocked"] = ["typo.tar"]
         with self.assertRaises(ValueError):
             scope["resolve_layers"](plan, manifest)
+
+    def test_archive_hold_requires_a_cross_and_a_unique_observed_filename(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + INDEX_PROGRAM, scope)
+        detected = scope["archive_circulation_holds"]
+        text = "Biên bản\nGói Ngày lập Lưu hành\npatch_22.tar.gz | 2025-01-13"
+        archives = {"base.tar", "patch_22.tar.gz", "child.tar"}
+        self.assertEqual(detected(text, [["cross", "patch 22 .tar .gz"], ["tick", "base.tar"]], archives),
+                         ["patch_22.tar.gz"])
+        self.assertEqual(detected(text, [["cross", ""]], archives), ["patch_22.tar.gz"])
+        self.assertEqual(detected(text, [["tick", "patch_22.tar.gz"]], archives), [])
+        self.assertEqual(detected(text + " base.tar", [["cross", ""]], archives), [])
+        self.assertEqual(detected("Phiếu kiểm kê patch_22.tar.gz", [["cross", "patch_22.tar.gz"]], archives), [])
 
     def test_timeline_resolves_references_and_distinguishes_orphans(self):
         scope = {"__name__": "reader"}
@@ -339,6 +489,7 @@ class TreeIndexTests(unittest.TestCase):
     def test_select_versions_uses_label_cutoff_and_relative_duplicate_groups(self):
         scope = {"__name__": "reader"}
         exec(READER_PROGRAM + INDEX_PROGRAM + COPY_PROGRAM + VERSION_PROGRAM, scope)
+        scope["Path"] = PurePosixPath
         plan = dict(root="pool", group_regex=r"AC-\d+", date_label="Ký ngày",
                     categories={"Biểu mẫu": "form"}, cutoffs={"AC-5": "2025-03-31"},
                     omit=["hold.pdf"], exclude_phrases=["Bị hủy"], template="{group}/{category}{ext}",
@@ -352,15 +503,42 @@ class TreeIndexTests(unittest.TestCase):
                 text = text.replace("8/03", "8/04")
             data["pool/" + name + ".pdf"] = dict(text=text, dates=scope["labelled_dates"](text),
                                                   sha256=hashlib.sha256(text.encode()).hexdigest())
-        scope["select_versions"](plan, data)
+        folder = PurePosixPath("/app/output/sorted-docs")
+        scope["select_versions"](plan, data, folder)
         self.assertEqual(plan["files"], [{"source": "pool/b.pdf", "target": "AC-5/form.pdf"}])
         self.assertEqual(plan["report"]["duplicates"], [["b.pdf", "copy.pdf"]])
         plan["template"] = "{group}/v1.2.{category}.{ext}"
-        scope["select_versions"](plan, data)
+        scope["select_versions"](plan, data, folder)
         self.assertEqual(plan["files"], [{"source": "pool/b.pdf", "target": "AC-5/v1.2.form.pdf"}])
+        plan["template"] = f"{folder}/{{group}}/{{category}}{{ext}}"
+        scope["select_versions"](plan, data, folder)
+        self.assertEqual(plan["files"], [{"source": "pool/b.pdf", "target": "AC-5/form.pdf"}])
+        for template in ("/app/output/sorted-docs-other/{group}/{name}", f"{folder}/../{{group}}/{{name}}"):
+            plan["template"] = template
+            with self.assertRaisesRegex(ValueError, "Mẫu đích"):
+                scope["select_versions"](plan, data, folder)
+        plan["template"] = "{group}/{category}{ext}"
         plan["omit"] = ["nonexistent.txt"]
         with self.assertRaisesRegex(ValueError, "Unknown exclusions"):
-            scope["select_versions"](plan, data)
+            scope["select_versions"](plan, data, folder)
+
+    def test_version_report_converts_only_indexed_absolute_source_paths(self):
+        scope = {"Path": PurePosixPath}
+        exec(VERSION_PROGRAM, scope)
+        source = "/data/shared/team/locked.png"
+        sibling = "/data/shared-other/team/locked.png"
+        unknown = "/data/shared/team/missing.png"
+        report = {"duplicates": [["team/a.txt", "team/b.txt"]],
+                  "held": [source, "team/another.png"]}
+        plan = {"root": "/data/shared", "duplicates_key": "duplicates", "report": report}
+        data = {source: {}, sibling: {}, "/data/shared/team/another.png": {}}
+        scope["normalize_version_report_paths"](plan, data)
+        self.assertEqual(report, {"duplicates": [["team/a.txt", "team/b.txt"]],
+                                  "held": ["team/locked.png", "team/another.png"]})
+        for invalid in (sibling, unknown, "team/missing.png", "../shared/team/locked.png"):
+            report["held"] = [source, invalid]
+            with self.assertRaisesRegex(ValueError, "Chưa thấy đường dẫn"):
+                scope["normalize_version_report_paths"](plan, data)
     def test_related_tables_keep_all_versions_and_unmatched_rows(self):
         scope = {"__name__": "reader"}
         exec(READER_PROGRAM + INDEX_PROGRAM, scope)
@@ -394,6 +572,25 @@ class TreeIndexTests(unittest.TestCase):
         self.assertEqual([d["iso"] for d in dates], ["2025-10-25", "2025-09-11"])
         self.assertTrue(dates[-1]["before"].endswith("Ký ngày"))
 
+    def test_restore_denials_use_the_requested_identity_folder_and_inclusive_date(self):
+        request = (
+            "Người yêu cầu: Nguyễn Kim Anh\nMốc khôi phục: 2025-05-11\n"
+            "Thư mục cần khôi phục: du_lieu, ho_so, so_cu, ban_ve"
+        )
+        changes = (
+            "Điều chỉnh quyền lưu trữ\n"
+            "Tạm khóa quyền khôi phục thư mục du lieu của Nguyễn Kim Anh từ ngày 2025-05-01 đến\n"
+            "hết ngày 2025-05-11.\n"
+            "Tạm thu hồi quyền khôi phục thư mục ho_so của Phạm Ngọc Ân từ 2025-05-01 đến 2025-05-14.\n"
+            "Tạm khóa quyền khôi phục thư mục so_cu của Nguyễn Kim Anh từ 2025-05-01 đến 2025-05-10.\n"
+            "Tạm khóa quyền khôi phục thư mục nhap của Nguyễn Kim Anh từ 2025-05-01 đến 2025-05-19.\n"
+            "Tạm khóa quyền khôi phục thư mục ban_ve của Nguyễn Kim Anh từ 2025-05-01 đến 2025-05-19.\n"
+            "Cấp lại quyền thư mục ban_ve cho Nguyễn Kim Anh từ ngày 2025-05-09."
+        )
+        documents = {"request.txt": request, "changes.pdf": changes}
+        self.assertEqual(temporary_restore_denials(documents), ["du_lieu"])
+        self.assertEqual(temporary_restore_denials({**documents, "other.txt": request.replace("Kim", "Vân")}), [])
+
     def test_restore_preserves_nested_paths_and_applies_only_permitted_layers(self):
         scope = {}
         exec(COPY_PROGRAM, scope)
@@ -414,14 +611,22 @@ class TreeIndexTests(unittest.TestCase):
             plan = dict(base=base, increments=[inc], directories=["a", "b"], exclude_suffixes=[".bak"],
                         report={"denied": [{"folder": "b/"}], "approved": [{"folder": "a"}]})
             dest = root / "out"
-            scope["restore_layers"](plan, index, dest)
+            with self.assertRaisesRegex(ValueError, "tạm thu hồi quyền"):
+                scope["restore_layers"]({**plan, "report": {"denied": []}}, index, dest, ["b"])
+            with self.assertRaisesRegex(ValueError, "cả directories và danh sách từ chối.*'b'"):
+                scope["restore_layers"](plan, index, dest)
+            self.assertFalse(dest.exists())
+            scope["restore_layers"](plan, index, dest, ["b"])
             self.assertFalse((dest / "b").exists())
             self.assertEqual((dest / "a/n/g").read_bytes(), b"inc.tar.gz")
             self.assertEqual((dest / "a/f").read_bytes(), b"base.tar.gz")
             self.assertEqual(len(list(p for p in dest.rglob("*") if p.is_file())), 2)
+            corrected = {**plan, "report": {"denied": []}}
+            scope["restore_layers"](corrected, index, root / "corrected")
+            self.assertEqual((root / "corrected/b/h").read_bytes(), b"base.tar.gz")
             plan["increments"] = [layer("unsafe.tar.gz", ["a/../../escape"])]
             with self.assertRaises(ValueError):
-                scope["restore_layers"](plan, index, dest)
+                scope["restore_layers"](plan, index, dest, ["b"])
             self.assertFalse((root / "escape").exists())
 
     def test_copy_plan_verifies_before_replacing_and_rejects_escapes(self):

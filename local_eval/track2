@@ -27,6 +27,7 @@ from scoring import SCORE_LABEL, score_jobs
 REPO = Path(__file__).resolve().parent.parent
 RUNS = REPO / '.harness-runs' / 'local'
 AGENT = 'personal_harness.minimal_harness:MinimalAgent'
+OBSERVED_AGENT = 'local_observer:ObservedAgent'
 DEFAULT_OPTIONS = ('max_turns=24', 'specialist_model=vnptai-hackathon-2026/v-pro')
 UPSTREAM = [sys.executable, '-m', 'track2']
 MODEL_PREFIX = 'vnptai-hackathon-2026/'
@@ -89,6 +90,14 @@ def new_run(name):
     return directory
 
 
+def source_digest(snapshot):
+    digest = hashlib.sha256()
+    for path in sorted(snapshot.rglob('*.py')):
+        name = path.relative_to(snapshot).as_posix().encode()
+        digest.update(name + b'\0' + path.read_bytes() + b'\0')
+    return digest.hexdigest()
+
+
 def stage_run(directory, args, tasks):
     official = args.kit.resolve()
     agent_source = args.agent_source.resolve()
@@ -110,11 +119,7 @@ def stage_run(directory, args, tasks):
                     ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     if any(task in operations.TASKS for task in tasks):
         shutil.copy2(Path(__file__).with_name('local_observer.py'), snapshot / 'local_observer.py')
-    digest = hashlib.sha256()
-    for path in sorted(snapshot.rglob('*.py')):
-        name = path.relative_to(snapshot).as_posix().encode()
-        digest.update(name + b'\0' + path.read_bytes() + b'\0')
-    (directory / 'agent-source.sha256').write_text(digest.hexdigest() + '\n', encoding='ascii')
+    (directory / 'agent-source.sha256').write_text(source_digest(snapshot) + '\n', encoding='ascii')
     return stage, snapshot
 
 
@@ -128,7 +133,7 @@ def collect(directory, args, tasks):
     if len(tasks) == 1:
         task_path /= tasks[0]
     concurrency = min(args.n_concurrent, len(tasks))
-    agent = 'local_observer:ObservedAgent' if (snapshot / 'local_observer.py').is_file() else AGENT
+    agent = OBSERVED_AGENT if (snapshot / 'local_observer.py').is_file() else AGENT
     upstream = UPSTREAM
     if args.single_pass:
         # Use the public runner callback, leaving the installed kit and job files untouched.
@@ -199,6 +204,21 @@ def require_matching_run_options(jobs):
                   'override_timeout_sec', 'max_timeout_sec')
         agents = [{key: agent.get(key) for key in fields}
                   for agent in config['agents']]
+        snapshot = directory / 'agent-src'
+        package = snapshot / 'personal_harness'
+        if len(agents) == 1 and (package / 'minimal_harness.py').is_file():
+            entry = agents[0]['import_path'] or agents[0]['name']
+            observer = snapshot / 'local_observer.py'
+            known_files = {'personal_harness', 'local_observer.py'} if entry == OBSERVED_AGENT else {'personal_harness'}
+            files = {path.name for path in snapshot.iterdir() if path.name != '__pycache__'}
+            if entry in {AGENT, OBSERVED_AGENT} and files == known_files:
+                if source_digest(snapshot) != digest:
+                    raise ValueError('Mã agent đã lưu khác SHA-256 ghi trong job.')
+                if entry == OBSERVED_AGENT and observer.read_bytes() != Path(__file__).with_name('local_observer.py').read_bytes():
+                    raise ValueError('Mã observer đã lưu khác observer của runner local.')
+                digest = source_digest(package)
+                agents[0]['import_path'] = AGENT
+                agents[0]['name'] = None
         fingerprints.add((digest, json.dumps(agents, sort_keys=True)))
         metadata = directory / 'model-options.json'
         if metadata.is_file():

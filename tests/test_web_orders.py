@@ -88,6 +88,52 @@ class WebOrderTests(unittest.TestCase):
                                                     'INK-A': {'quantity': 2, 'quoted': 1200}})
         self.assertEqual(parse(source + '\n- 1 thứ khác', catalogue), {})
 
+    def test_single_marked_notice_uses_visible_date_columns_and_sku(self):
+        catalog = {'INK-Z': {'name': 'Mực in xanh', 'prices': {'bán lẻ': 82, 'đối tác': 75}, 'available': True}}
+        first = {'text': 'Phiếu xác nhận giá bán buôn — (INK-Z)\nNgày áp dụng: 03/06/2026'}
+        marked = {'text': 'Nhóm bảng    Giá đối tác    Giá bán lẻ    Áp dụng\nINK-Z - Hiện hành 72 80',
+                  'marked_rows': [{'mark': 'crossed', 'text': 'INK-Z - Bảng cũ 2 3'},
+                                  {'mark': 'selected', 'text': 'INK-Z - Hiện hành 72 80'}]}
+        parse = self.runtime['marked_product_update']
+        self.assertEqual(parse({'pages': [first, marked]}, catalog, '2026-06-03'),
+                         {'sku': 'INK-Z', 'prices': {'đối tác': 72, 'bán lẻ': 80}})
+        self.assertIsNone(parse({'pages': [first, marked]}, catalog, '2026-06-04'))
+        self.assertIsNone(parse({'pages': [first, {**marked, 'text': 'Biểu giá chưa có tiêu đề nhóm'}]},
+                                catalog, '2026-06-03'))
+        self.assertIsNone(parse({'pages': [first, marked, {'text': ''}]}, catalog, '2026-06-03'))
+        stock = {'pages': [
+            {'text': 'Phiếu kiểm tra xuất kho — INK-Z\nNgày kiểm tra: 03/06/2026'},
+            {'text': 'Kết quả', 'marked_rows': [{'mark': 'selected', 'text': 'INK-Z - Mực in xanh Ngừng bán'}]},
+        ]}
+        self.assertEqual(parse(stock, catalog, '2026-06-03'), {'sku': 'INK-Z', 'available': False})
+        self.assertIsNone(parse(stock, {**catalog, 'INK-Z': {**catalog['INK-Z'], 'name': 'Mực đỏ'}}, '2026-06-03'))
+
+    def test_order_uses_checked_updates_in_mail_order_and_rejects_mixed_updates(self):
+        customer = {'id': 'CX-7', 'name': 'Cửa hàng X', 'group': 'lẻ'}
+        messages = {key: {'id': key, 'sender': sender, 'time': f'2026-06-03T09:{minute}:00',
+                          'body': 'Cập nhật nhóm giá' if sender == 'sales@example.test' else ''}
+                    for key, sender, minute in [('group', 'sales@example.test', '05'),
+                                                ('confirm', 'sales@example.test', '10'),
+                                                ('buyer', 'buyer@example.test', '12')]}
+        update = {'notice_mail_id': 'group', 'customer_id': 'CX-7', 'group': 'đại lý'}
+        observed = {'notice_mail_id': 'confirm', 'sku': 'INK-Z', 'prices': {'đại lý': 75}}
+        request = [{'id': 'buyer', 'mode': 'order', 'lines': [{'sku': 'INK-Z', 'quantity': 2}]}]
+
+        def source():
+            return {'scope': {'day': '2026-06-03', 'reply_label': 'Tổng cộng',
+                              'columns': {'different_price': 'delta', 'unavailable': 'refused'}},
+                    'messages': messages, 'catalogue': {
+                        'INK-Z': {'name': 'Mực in xanh', 'prices': {'lẻ': 90, 'đại lý': 79}, 'available': True}},
+                    'customers': {'buyer@example.test': customer}, 'checked_product_notices': {'confirm': observed}}
+
+        plan = self.runtime['checked_order_plan']
+        with self.assertRaisesRegex(ValueError, 'tách cập nhật'):
+            plan(source(), request, [{**update, 'sku': 'INK-Z', 'available': False}], None)
+        with self.assertRaisesRegex(ValueError, 'notice_mail_id'):
+            plan(source(), request, [observed], None)
+        calculated, _ = plan(source(), request, [update, {**observed, 'notice_mail_id': 'group', 'prices': {'đại lý': 66}}], None)
+        self.assertEqual(calculated[0]['total'], 150)
+
     def test_no_notice_or_appendix_removes_inapplicable_plan_fields(self):
         params = order_tool_for({'mail': [{'attachments': []}], 'notice_mail_ids': []}, None)['function']['parameters']
         fields = params['properties']
@@ -101,6 +147,43 @@ class WebOrderTests(unittest.TestCase):
                                         '3 |PEN-AB Bút đỏ 5 2.300', '4 |WRONG-A Hàng khác 3 1.200']}]
         lines = {'PEN-A': {'quantity': 5}, 'INK-A': {'quantity': 2}, 'WRONG-A': {'quantity': 7}}
         self.assertEqual(reader(documents, lines), {'PEN-A': 1250, 'INK-A': 6700})
+
+    def test_appendix_plan_keeps_all_resolved_marked_lines_from_the_original_order(self):
+        catalog = {
+            'PEN-Z': {'name': 'Bút', 'prices': {'lẻ': 1300}, 'available': True},
+            'INK-B': {'name': 'Mực', 'prices': {'lẻ': 4700}, 'available': True},
+        }
+        customer = {'id': 'CLIENT-Z', 'name': 'Cửa hàng Z', 'group': 'lẻ'}
+        earlier = {'id': 'first', 'sender': 'buyer@example.test', 'time': '2026-03-17T08:20:00', 'attachments': [
+            {'name': 'PO-72.pdf', 'selected_rows': ['2 | INK-B Mực 11 4.700', '1_ | PEN-Z Bút 6 1.250']},
+            {'name': 'other.pdf', 'selected_rows': ['1 | PEN-Z Bút 70 1.100']},
+        ]}
+        latest = {'id': 'last', 'sender': 'buyer@example.test', 'time': '2026-03-17T10:00:00'}
+        policy = {'warehouse': 'FIRST', 'draft': 'DRAFT', 'replace': 'FINAL', 'undo': 'UNDO', 'received': 'RECEIVED'}
+        decision = {'id': 'last', 'mode': 'order', 'source': 'first', 'original_order': 'PO-72', 'appendix': 'changes.csv'}
+        with TemporaryDirectory() as directory:
+            appendix = Path(directory) / 'changes.csv'
+            appendix.write_text('sku,kho,lan,hieu_luc,duyet,so_luong_chot\nPEN-Z,FIRST,1,2026-03-17,FINAL,8\n',
+                                encoding='utf-8')
+            latest['attachments'] = [{'name': appendix.name, 'path': str(appendix)}]
+            data = {'scope': {'day': '2026-03-17', 'reply_label': 'Tổng cộng',
+                              'columns': {'different_price': 'delta', 'unavailable': 'refused'}},
+                    'messages': {'first': earlier, 'last': latest}, 'catalogue': catalog,
+                    'customers': {earlier['sender']: customer}, 'ledger': [
+                        ['Đơn gốc', 'Mã hàng', 'Kho', 'Trạng thái', 'Ngày', 'Số lượng'],
+                        ['PO-72', 'INK-B', 'FIRST', 'RECEIVED', '2026-03-17', 2],
+                    ]}
+            plan = self.runtime['checked_order_plan']
+            for request in (decision, {**decision, 'lines': [{'sku': 'PEN-Z', 'quantity': 6}]}):
+                entries, report = plan(data, [request], [], policy)
+                self.assertEqual({entry['sku']: entry['quantity'] for entry in entries[0]['items']},
+                                 {'PEN-Z': 8, 'INK-B': 9})
+                self.assertEqual(report, {'delta': ['PEN-Z'], 'refused': []})
+            with self.assertRaisesRegex(ValueError, 'Đối chiếu lại mã và số lượng'):
+                plan(data, [{**decision, 'lines': [{'sku': 'PEN-Z', 'quantity': 7}]}], [], policy)
+            earlier['attachments'][0]['selected_rows'].append('3 | unknown item')
+            with self.assertRaisesRegex(ValueError, 'Cần dòng hàng gốc'):
+                plan(data, [decision], [], policy)
 
     def test_api_offset_when_ui_gives_total_but_no_next_cursor(self):
         answers = {

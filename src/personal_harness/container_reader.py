@@ -1,6 +1,7 @@
 """Self-contained reader sent to Harbor's Linux container through environment.exec."""
 
 import base64
+import errno
 from uuid import uuid4
 
 EXCEL_DEPENDENCIES = "/tmp/vnpt-file-tools"
@@ -14,7 +15,10 @@ async def _exec_chunked(environment, command, timeout_sec):
         for offset in range(0, len(encoded), _WIN_CMD_CHUNK):
             chunk = encoded[offset:offset + _WIN_CMD_CHUNK]
             op = ">" if offset == 0 else ">>"
-            await environment.exec(f"printf '%s' '{chunk}' {op} {staging}", timeout_sec=15)
+            result = await environment.exec(f"printf '%s' '{chunk}' {op} {staging}", timeout_sec=15)
+            if result.return_code != 0:
+                await environment.exec(f"rm -f {staging}", timeout_sec=5)
+                return result
         runner = (
             f's=$(mktemp /tmp/.vnpt-run-XXXXXXXX.sh) && base64 -d {staging} > "$s" && rm -f {staging} '
             '&& trap \'rm -f "$s"\' EXIT && bash "$s"'
@@ -32,8 +36,8 @@ async def exec_in_container(environment, command, timeout_sec):
     try:
         try:
             return await environment.exec(command, timeout_sec=timeout_sec)
-        except FileNotFoundError as error:
-            if getattr(error, "winerror", None) != 206:
+        except OSError as error:
+            if error.errno != errno.E2BIG and getattr(error, "winerror", None) != 206:
                 raise
             return await _exec_chunked(environment, command, timeout_sec)
     except RuntimeError as error:
@@ -178,7 +182,7 @@ def read_text(path, *, start_line=1, start_column=1, max_lines=50, encoding='utf
     return text_result(lines, start_line, max_lines, start_column)
 
 
-def open_excel(path, formulas):
+def excel_library():
     if DEPENDENCIES.is_dir():
         sys.path.insert(0, str(DEPENDENCIES))
     if importlib.util.find_spec('openpyxl') is None:
@@ -192,10 +196,14 @@ def open_excel(path, formulas):
         sys.path.insert(0, str(DEPENDENCIES))
         importlib.invalidate_caches()
     try:
-        from openpyxl import load_workbook
+        import openpyxl
     except ImportError as error:
         raise ReadError('dependency_unavailable', f'Không nạp được openpyxl: {error}') from error
-    return load_workbook(path, read_only=True, data_only=not formulas, keep_links=False)
+    return openpyxl
+
+
+def open_excel(path, formulas):
+    return excel_library().load_workbook(path, read_only=True, data_only=not formulas, keep_links=False)
 
 
 def row_value(number, values, cell_chars):
@@ -247,12 +255,38 @@ def workbook_text_values(worksheet):
         distinct = ({'text': value[:180], 'text_truncated': len(value) > 180, **example}
                     for value, example in values.items())
         entries, next_entry = bounded_slice(distinct, 1, 20)
+        last_row = worksheet.max_row
         yield {'sheet': worksheet.title, 'column': column, 'header_row': header, 'label': label,
-               'values': entries, 'distinct_count': len(values), 'values_partial': next_entry is not None,
-               'sampled_through_row': min(worksheet.max_row or 200, 200)}
+               'values': entries, 'distinct_count': len(values),
+               'text_count': sum(example['count'] for example in values.values()),
+               'values_partial': next_entry is not None or not last_row or last_row > 200
+                                 or any(entry['text_truncated'] for entry in entries),
+               'sampled_through_row': min(last_row or 200, 200)}
 
 
-def workbook_overview(workbook):
+def workbook_embedded_notes(worksheets):
+    notes = {}
+    partial = False
+    for sheet in worksheets:
+        partial |= (sheet.max_row or 0) > 200 or (sheet.max_column or 0) > 32
+        for row_number, row in enumerate(sheet.iter_rows(max_row=200, max_col=32, values_only=True), 1):
+            for column_number, cell in enumerate(row, 1):
+                if not isinstance(cell, str):
+                    continue
+                for match in re.finditer(r'\(([^()\r\n]{1,150})\)', cell):
+                    value = match[1].strip()
+                    if not any(char.isalpha() for char in value):
+                        continue
+                    if len(notes) == 24 and value not in notes:
+                        partial = True
+                        continue
+                    evidence = notes.setdefault(value, {'text': value, 'sheet': sheet.title, 'row': row_number,
+                                                        'column': column_number, 'count': 0})
+                    evidence['count'] += 1
+    return {'values': list(notes.values()), 'partial': partial}
+
+
+def workbook_overview(workbook, *, embedded_notes=False):
     def describe(worksheet):
         rows = tuple(worksheet.iter_rows(max_row=4, values_only=True))
         observed_width = max(map(len, rows), default=0)
@@ -280,8 +314,12 @@ def workbook_overview(workbook):
     text_profiles, next_profile = bounded_slice(
         (profile for sheet in workbook.worksheets[:8] for profile in workbook_text_values(sheet)), 1, 8,
     )
-    return {'sheets': workbook.sheetnames[:40], 'overview': sheets, 'overview_partial': next_sheet is not None,
-            'text_profiles': text_profiles, 'text_profiles_partial': next_profile is not None}
+    result = {'sheets': workbook.sheetnames[:40], 'overview': sheets, 'overview_partial': next_sheet is not None,
+              'text_profiles': text_profiles, 'text_profiles_partial': next_profile is not None}
+    if embedded_notes:
+        result['embedded_notes'] = workbook_embedded_notes(workbook.worksheets[:8])
+        result['embedded_notes']['partial'] |= next_sheet is not None
+    return result
 
 
 def workbook_snapshot(workbook):
@@ -307,7 +345,8 @@ def workbook_snapshot(workbook):
 
 
 def read_table(path, *, sheet=None, start_row=1, max_rows=25, start_column=1, max_columns=12,
-               encoding='utf-8-sig', delimiter=None, formulas=False, overview=False, snapshot=False):
+               encoding='utf-8-sig', delimiter=None, formulas=False, overview=False, snapshot=False,
+               embedded_notes=False):
     last_col = start_column + max_columns - 1
     cell_chars = min(1500, 3600 // max_columns)
     workbook_extensions = {'.xlsx', '.xlsm'}
@@ -315,7 +354,7 @@ def read_table(path, *, sheet=None, start_row=1, max_rows=25, start_column=1, ma
         workbook = open_excel(path, formulas)
         try:
             if overview:
-                result = workbook_overview(workbook)
+                result = workbook_overview(workbook, embedded_notes=embedded_notes)
                 if snapshot:
                     if snapshot_path := workbook_snapshot(workbook):
                         result['snapshot_path'] = snapshot_path
@@ -379,13 +418,23 @@ def ensure_ocr(language, *, update_timeout=28, install_timeout=34, skip_metadata
         raise ReadError('dependency_unavailable', f'Cần Tesseract và dữ liệu ngôn ngữ {language} trong container.')
     apt = ['apt-get', '-o', 'Acquire::Retries=0', '-o', 'Acquire::http::Timeout=8',
            '-o', 'Acquire::https::Timeout=8', '-o', 'DPkg::Lock::Timeout=5']
-    if not any(Path('/var/lib/apt/lists').glob('*Packages*')):
-        metadata = (['-o', 'Acquire::Languages=none', '-o', 'Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false']
-                    if skip_metadata else [])
-        execute([*apt, *metadata, 'update', '-qq'], timeout=update_timeout, purpose='dependency_unavailable')
+    metadata = (['-o', 'Acquire::Languages=none', '-o', 'Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false']
+                if skip_metadata else [])
+    refresh = [*apt, *metadata, 'update', '-qq']
+    has_package_lists = any(Path('/var/lib/apt/lists').glob('*Packages*'))
+    if not has_package_lists:
+        execute(refresh, timeout=update_timeout, purpose='dependency_unavailable')
     packages = ['tesseract-ocr', *(f'tesseract-ocr-{lang}' for lang in language.split('+'))]
-    execute([*apt, 'install', '-y', '--no-install-recommends', *packages], timeout=install_timeout,
-            purpose='dependency_unavailable')
+    install = [*apt, 'install', '-y', '--no-install-recommends', *packages]
+    try:
+        execute(install, timeout=install_timeout, purpose='dependency_unavailable')
+    except ReadError as error:
+        if not has_package_lists or not re.search(
+            r'unable to locate package|has no installation candidate', str(error), re.I,
+        ):
+            raise
+        execute(refresh, timeout=update_timeout, purpose='dependency_unavailable')
+        execute(install, timeout=install_timeout, purpose='dependency_unavailable')
 
 
 def image_text(path, language, psm, region=None, *, adaptive=False, characters=None, timeout=25):
@@ -459,6 +508,34 @@ def render_pdf_page(path, page, prefix):
     return result
 
 
+def document_end_region(command, source, width, height):
+    """Find a review window around the end of the printed content on the page."""
+    margin_x, margin_y = width // 20, height // 30
+    sketch_width, sketch_height = 180, 240
+    preview = subprocess.run(
+        [*command, '-background', 'white', '-alpha', 'remove',
+         '-crop', f'{width - 2 * margin_x}x{height - 2 * margin_y}+{margin_x}+{margin_y}', '+repage',
+         '-resize', f'{sketch_width}x{sketch_height}!', '-colorspace', 'Gray', '-depth', '8', 'gray:-'],
+        input=source, capture_output=True, timeout=6, check=False,
+    )
+    if preview.returncode or len(preview.stdout) != sketch_width * sketch_height:
+        return None
+    ink = []
+    for start in range(0, len(preview.stdout), sketch_width):
+        row = preview.stdout[start:start + sketch_width]
+        ink.append(3 <= sum(pixel < 185 for pixel in row) <= sketch_width * 3 // 5)
+    occupied = [row for row, present in enumerate(ink)
+                if present and sum(ink[max(0, row - 3):row + 4]) >= 3]
+    if not occupied:
+        return None
+    scale = (height - 2 * margin_y) / sketch_height
+    first = margin_y + int(occupied[0] * scale)
+    last = margin_y + int((occupied[-1] + 1) * scale)
+    bottom = min(height, last + height // 32)
+    top = max(0, last - max((last - first) * 2 // 3, height // 4))
+    return [0, top, width, bottom - top]
+
+
 def view_image(path, *, region=None, enhance=False, adaptive=False, page=1, coordinates=False, section=None):
     if path.suffix.lower() == '.pdf':
         with tempfile.TemporaryDirectory(prefix='vnpt-render-', dir=TEMP_DIR) as temporary:
@@ -478,7 +555,14 @@ def view_image(path, *, region=None, enhance=False, adaptive=False, page=1, coor
                f'{image_format}:-[0]', '-auto-orient']
     dimensions = execute([*command, '-format', '%w %h', 'info:'], stdin=source)
     width, height = map(int, dimensions.split())
-    if section:
+    if section == 'content_end':
+        try:
+            region = document_end_region(command, source, width, height)
+        except subprocess.TimeoutExpired:
+            region = None
+        if region is None:
+            section = 'lower'
+    if section in ('upper', 'lower'):
         section_height = (2 * height + 2) // 3
         region = [0, 0 if section == 'upper' else height - section_height, width, section_height]
     if region:
@@ -573,6 +657,9 @@ def screen_label_positions(tsv, query=None, *, allow_ocr_typo=False, max_labels=
     near_labels = []
     wanted = screen_tokens(query) if query is not None else None
     term = ' '.join(wanted or ())
+    short_save_label = (allow_ocr_typo and whole_label and wanted and len(wanted) >= 3
+                        and wanted[0] in ('luu', 'save') and len(wanted[-1]) >= 2
+                        and not any(char.isdigit() for char in term))
     allow_ocr_typo = (allow_ocr_typo and (len(term) >= 16 or len(term) >= 12 and len(wanted or ()) >= 2)
                       and not any(char.isdigit() for char in term))
     for words in lines.values():
@@ -585,10 +672,13 @@ def screen_label_positions(tsv, query=None, *, allow_ocr_typo=False, max_labels=
             if wanted:
                 for index in range(len(located) - len(wanted) + 1):
                     window = located[index:index + len(wanted)]
-                    observed = ' '.join(token for token, _ in window)
+                    tokens = [token for token, _ in window]
+                    observed = ' '.join(tokens)
+                    save_typo = (short_save_label and tokens[:-1] == wanted[:-1] and len(tokens[-1]) == len(wanted[-1])
+                                 and single_character_error(tokens[-1], wanted[-1]))
                     if observed == term:
                         matches.append((list(dict.fromkeys(word for _, word in window)), labels))
-                    elif (allow_ocr_typo and single_character_error(observed, term)
+                    elif (save_typo or allow_ocr_typo and single_character_error(observed, term)
                           or menu_edge and observed[:1] in ('i', 'l', '1') and observed[1:] == term):
                         matches.append((list(dict.fromkeys(word for _, word in window)), near_labels))
         for match, output in matches:
@@ -699,7 +789,23 @@ def desktop_panel_top(rgb, width, height):
     return None
 
 
-def nearby_text_field(rgb, width, height, x, y, *, native_select=False):
+def screen_pixels(png):
+    if len(png) < 24:
+        return None
+    width = int.from_bytes(png[16:20], 'big')
+    height = int.from_bytes(png[20:24], 'big')
+    converter = shutil.which('magick') or shutil.which('convert')
+    if not converter or not 0 < width * height <= 3_000_000:
+        return None
+    rgb = subprocess.run([converter, 'png:-', '-background', 'white', '-alpha', 'remove',
+                          '-colorspace', 'sRGB', '-depth', '8', 'rgb:-'], input=png, capture_output=True,
+                         timeout=3, check=False)
+    if rgb.returncode == 0 and len(rgb.stdout) == width * height * 3:
+        return rgb.stdout, width, height
+    return None
+
+
+def nearby_text_field(rgb, width, height, x, y, *, native_select=False, arrow=False, form_labels=False):
     """Find a light input with a visible border at the requested row."""
     def pixel(px, py):
         start = 3 * (py * width + px)
@@ -710,7 +816,7 @@ def nearby_text_field(rgb, width, height, x, y, *, native_select=False):
         return (min(color) >= 105 and (110 if native_select else 150) <= (red + green + blue) / 3 <= 230
                 and max(color) - min(color) <= 95 and red <= blue + 20)
 
-    left, right = max(1, x - 100), min(width - 1, x + 240)
+    left, right = max(1, x - 100), min(width - 1, x + (520 if form_labels else 240))
     upper, lower = max(1, y - 34), min(height - 1, y + 35)
     edges = []
     for row in range(upper, lower):
@@ -726,13 +832,17 @@ def nearby_text_field(rgb, width, height, x, y, *, native_select=False):
 
     candidates = []
     for top, x0, x1 in edges:
-        if top >= y or not x - 24 <= x0 <= x + 72:
+        if top >= y or not x - 24 <= x0 <= x + (380 if form_labels else 72):
             continue
         for bottom, bx0, bx1 in edges:
             if not y < bottom or not 15 <= bottom - top <= 58 or abs(bx0 - x0) > 3 or abs(bx1 - x1) > 5:
                 continue
             if not all(border(pixel(x0, row)) or border(pixel(x0 - 1, row))
                        for row in (top + 4, (top + bottom) // 2, bottom - 4)):
+                continue
+            if (arrow or form_labels and x0 > x + 72) and not all(
+                border(pixel(x1, row)) or border(pixel(x1 + 1, row)) for row in (top + 4, (top + bottom) // 2, bottom - 4)
+            ):
                 continue
             middle = (top + bottom) // 2
             if native_select:
@@ -743,18 +853,31 @@ def nearby_text_field(rgb, width, height, x, y, *, native_select=False):
             sample = [pixel(px, py) for px in sample_x for py in (top + 3, bottom - 3)]
             if sum(min(color) >= 238 for color in sample) < 5:
                 continue
-            if x0 + 2 < x < x1 - 2:
-                return None
-            candidates.append((top, x0, bottom))
+            if not arrow and x0 + 2 < x < x1 - 2:
+                return [x, y] if form_labels else None
+            candidates.append((top, x0, bottom, x1))
     if not candidates:
         return None
-    top, x0, bottom = min(candidates, key=lambda box: (abs(box[1] - x), box[2] - box[0]))
-    return [x0 + 12, (top + bottom) // 2]
+    if form_labels:
+        nearby = [box for box in candidates if box[1] <= x + 72]
+        if nearby:
+            candidates = nearby
+        elif max(box[1] for box in candidates) >= min(box[3] for box in candidates):
+            return None
+    top, x0, bottom, x1 = min(candidates, key=lambda box: (abs(box[1] - x), box[2] - box[0]))
+    return [x1 - 8 if arrow else x0 + 12, (top + bottom) // 2]
 
 
 def screen_image(path, *, region, coordinates, labels, label_language='eng', crop_labels=False, max_labels=48,
                  mark_links=False):
+    requested_region = region
+    if region is not None:
+        x, y, width, height = region
+        clipped = x11_clip_region(path, x, y, x + width, y + height)
+        region = clipped if min(clipped[2:]) > 0 else None
     image = view_image(path, region=region)
+    if region != requested_region:
+        image['requested_region'] = requested_region
     if labels and (region is None or crop_labels) and shutil.which('tesseract'):
         try:
             source = 'stdin' if region else str(path)
@@ -821,6 +944,10 @@ def x11_label_matches(path, label, region, *, whole_label=False, menu_edge=False
     if matches or region is None:
         return matches
     try:
+        x, y, width, height = region
+        region = x11_clip_region(path, x, y, x + width, y + height)
+        if min(region[2:]) <= 0:
+            return []
         crop = view_image(path, region=region)
         command[1] = 'stdin'
         tsv = execute(command, timeout=6, stdin=base64.b64decode(crop['image_base64']))
@@ -953,7 +1080,8 @@ def x11_document_marks(path, region, rules):
 
 def view_screen(display, *, region=None, coordinates=False, labels=True, prepare_ocr=False,
                 click=None, clicks=None, capture_each_click=False, click_label=None, whole_label=False, drag=None, fill=None,
-                keys=None, option=None, option_region=None, commit_click=None, reject_marks=None, full_height_marks=False):
+                fields=None, keys=None, option=None, option_region=None, commit_click=None, reject_marks=None,
+                full_height_marks=False):
     if not re.fullmatch(r':[0-9]{1,4}(?:\.[0-9]{1,2})?', display):
         raise ReadError('invalid_arguments', 'Display X11 phải dùng cú pháp cục bộ, ví dụ :99.')
     label_error = None
@@ -971,6 +1099,38 @@ def view_screen(display, *, region=None, coordinates=False, labels=True, prepare
             x, y = map(str, point)
             execute([*x11, 'xdotool', 'mousemove', x, y, 'click', '1'], timeout=5)
             time.sleep(0.25)
+
+        def replace_value(value):
+            execute([*x11, 'xdotool', 'key', '--clearmodifiers', 'Home', 'shift+End', 'BackSpace'], timeout=5)
+            if value:
+                # Keep the background clipboard owner off the tool's output pipes.
+                paste = subprocess.run([*x11, 'xclip', '-selection', 'clipboard', '-i'], input=value.encode('utf-8'),
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False)
+                if paste.returncode:
+                    raise ReadError('clipboard_failed', 'Không đặt được nội dung clipboard X11.')
+                execute([*x11, 'xdotool', 'key', '--clearmodifiers', 'ctrl+v'], timeout=5)
+                time.sleep(0.12)
+
+        def read_pixels():
+            try:
+                return screen_pixels(path.read_bytes())
+            except (OSError, subprocess.TimeoutExpired):
+                return None
+
+        def open_menu_anchor(region, target):
+            try:
+                cursor = execute([*x11, 'xdotool', 'getmouselocation', '--shell'], timeout=3)
+            except (ReadError, OSError, subprocess.TimeoutExpired):
+                return None
+            position = dict(re.findall(r'^([XY])=(\d+)$', cursor, re.M))
+            if len(position) != 2:
+                return None
+            x, y = int(position['X']), int(position['Y'])
+            left, top, width, height = region
+            if (abs(x - target[0]) <= 300 and 14 <= abs(y - target[1]) <= 220
+                    and not (left <= x < left + width and top <= y < top + height)):
+                return [x, y]
+            return None
 
         def locate(label, search_region, *, anchor=None, whole=False, menu_edge=False):
             try:
@@ -1003,7 +1163,16 @@ def view_screen(display, *, region=None, coordinates=False, labels=True, prepare
             else:
                 fill = keys = None
         checkpoints = []
+        option_anchor = None
         for index, point in enumerate(pointer_actions, 1):
+            if option and index == len(pointer_actions):
+                if not click_label:
+                    execute(capture, timeout=10)
+                    if pixels := read_pixels():
+                        if snapped := nearby_text_field(*pixels, *point, native_select=True, arrow=True):
+                            action['option_open_point'] = {'requested': point, 'point': snapped}
+                            point = snapped
+                option_anchor = point
             press(point)
             if capture_each_click and index < len(pointer_actions):
                 execute(capture, timeout=10)
@@ -1017,11 +1186,15 @@ def view_screen(display, *, region=None, coordinates=False, labels=True, prepare
                      'mousemove', x1, y1, 'sleep', '0.15', 'mouseup', '1'], timeout=5)
         if option:
             execute(capture, timeout=10)
-            anchor = pointer_actions[-1] if pointer_actions else None
+            anchor = option_anchor
             if target := locate(option, option_region, anchor=anchor, menu_edge=bool(commit_click)):
+                if commit_click and anchor is None and option_region:
+                    anchor = open_menu_anchor(option_region, target['center'])
                 press(target['center'])
                 action['selected_option'] = target
-                if commit_click:
+                if commit_click and anchor is None:
+                    action['action_error'] = 'selected_option_unverified'
+                elif commit_click:
                     # Leave the filled control so its focus highlight does not obscure the value for OCR.
                     execute([*x11, 'xdotool', 'key', '--clearmodifiers', 'Tab'], timeout=5)
                     time.sleep(0.15)
@@ -1041,25 +1214,51 @@ def view_screen(display, *, region=None, coordinates=False, labels=True, prepare
         for index, value in enumerate(fill or ()):
             if index:
                 execute([*x11, 'xdotool', 'key', '--clearmodifiers', 'Tab'], timeout=5)
-            execute([*x11, 'xdotool', 'key', '--clearmodifiers', 'Home', 'shift+End', 'BackSpace'], timeout=5)
-            if value:
-                # xclip serves the clipboard in a background process. Keep it off the tool's output pipes.
-                paste = subprocess.run([*x11, 'xclip', '-selection', 'clipboard', '-i'], input=value.encode('utf-8'),
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False)
-                if paste.returncode:
-                    raise ReadError('clipboard_failed', 'Không đặt được nội dung clipboard X11.')
-                execute([*x11, 'xdotool', 'key', '--clearmodifiers', 'ctrl+v'], timeout=5)
-                time.sleep(0.12)
+            replace_value(value)
+        if fields:
+            execute(capture, timeout=10)
+            width, height = map(int, execute(['identify', '-format', '%w %h', str(path)], timeout=3).split())
+            points = [field['point'] for field in fields]
+            if any(not (0 <= x < width and 0 <= y < height) for x, y in points):
+                raise ReadError('invalid_arguments', 'Tọa độ ô nhập phải nằm trong màn hình gốc.')
+            if pixels := read_pixels():
+                resolved = [nearby_text_field(*pixels, *point, form_labels=True) for point in points]
+                if region:
+                    x, y, box_width, box_height = region
+                    resolved = [point if point and x <= point[0] < x + box_width and y <= point[1] < y + box_height
+                                else None for point in resolved]
+                moves = [{'requested': original, 'point': target}
+                         for original, target in zip(points, resolved, strict=True) if target and target != original]
+                if moves:
+                    action['field_points'] = moves
+                # A sibling point lined up with a corrected label may also miss its input.
+                # Clicking it can leave the previous input focused and overwrite its value.
+                unresolved = [point for point, target in zip(points, resolved, strict=True) if target is None and any(
+                    abs(point[0] - move['requested'][0]) <= 12 and abs(point[1] - move['requested'][1]) <= 60
+                    and move['point'][0] >= point[0] + 24 for move in moves
+                )]
+                proposed = [target or point for point, target in zip(points, resolved, strict=True)]
+                if unresolved or len({tuple(point) for point in proposed}) != len(points):
+                    action.update(action_error='field_position_unverified', field_positions_to_check=unresolved or points,
+                                  field_position_notice='Đọc lại ảnh và chọn tọa độ bên trong từng ô nhập. '
+                                                        'field_points cho biết các ô đã tìm được theo đường viền.')
+                else:
+                    points = proposed
+            if not action.get('action_error'):
+                for field, point in zip(fields, points, strict=True):
+                    press(point)
+                    replace_value(field['value'])
+                action['form_readback'] = 'Đối chiếu các giá trị trên ảnh này, rồi gọi riêng để lưu và đọc trạng thái.'
         if keys:
             execute([*x11, 'xdotool', 'key', '--clearmodifiers', '--delay', '120', *keys], timeout=8)
-        if pointer_actions or drag or fill or keys:
+        if pointer_actions or drag or fill or fields or keys:
             time.sleep(0.25)
         if not (click_label or option) or 'clicked_label' in action or 'selected_option' in action:
             execute(capture, timeout=10)
         image = screen_image(path, region=region, coordinates=coordinates, labels=labels, crop_labels=True)
-        mark_region = region
-        if full_height_marks and reject_marks and region:
-            x, _, width, _ = region
+        mark_region = image.get('region', region)
+        if full_height_marks and reject_marks and mark_region:
+            x, _, width, _ = mark_region
             mark_region = x11_clip_region(path, x, 0, x + width, 20_000)
         if marks := x11_document_marks(path, mark_region, reject_marks):
             image['document_marks'] = marks
@@ -1095,6 +1294,7 @@ def missing_document_field(labels, rule):
 def apply_screen_decisions(display, *, region, list_region, items, approve=None, reason_control=None, reject=None,
                            reject_marks=None, required_document_field=None):
     left, top, width, height = list_region
+    detail_left, detail_top, detail_width, detail_height = region
 
     def list_row(frame, y):
         return [label['text'] for label in frame.get('labels', ())
@@ -1104,6 +1304,16 @@ def apply_screen_decisions(display, *, region, list_region, items, approve=None,
     def matches_id(text, wanted):
         return bool(wanted and f" {wanted} " in f" {' '.join(screen_tokens(text))} ")
 
+    def matches_detail(frame, wanted):
+        return any(matches_id(label['text'], wanted)
+                   and not (left <= label['center'][0] < left + width and top <= label['center'][1] < top + height)
+                   for label in frame.get('labels', ()))
+
+    side_by_side = left + width <= detail_left
+    if side_by_side:
+        width = detail_left - left
+        list_region = [left, top, width, height]
+    detail_region = region
     outcomes = []
     for item in items:
         record_id, row = item['id'], item['row']
@@ -1113,12 +1323,15 @@ def apply_screen_decisions(display, *, region, list_region, items, approve=None,
         if len(candidates) == 1:
             row = candidates[0]
         mark_options = {'reject_marks': reject_marks, 'full_height_marks': True} if reject_marks else {}
-        detail = view_screen(display, click=row, region=region, **mark_options)
-        if not wanted or not any(
-            matches_id(label['text'], wanted)
-            and not (left <= label['center'][0] < left + width and top <= label['center'][1] < top + height)
-            for label in detail.get('labels', ())
-        ):
+        detail = view_screen(display, click=row, region=detail_region, **mark_options)
+        verified = matches_detail(detail, wanted)
+        if not verified and side_by_side and detail_region == region and detail_top and detail.get('size'):
+            # The document heading may be clipped at the top of the supplied crop.
+            expanded_region = [detail_left, 0, detail_width, detail_top + detail_height]
+            expanded = view_screen(display, region=expanded_region, **mark_options)
+            if matches_detail(expanded, wanted):
+                detail, detail_region, verified = expanded, expanded_region, True
+        if not verified:
             return {**detail, 'action_error': 'record_unverified', 'next_record': record_id, 'outcomes': outcomes,
                     'message': 'Khung chi tiết chưa hiện đủ mã. Nếu đã kéo ngang, trả thanh cuộn về mép trái '
                                'và chụp lại khung chi tiết, sau đó chỉ thử lại các mục chưa lưu.'}

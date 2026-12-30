@@ -1,11 +1,18 @@
 import json
+import shlex
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from personal_harness.container_reader import READER_PROGRAM
+from personal_harness.document_tables import (
+    confirmed_receipt_reason, receipt_entry, receipt_field_update_command, receipt_payer_observation, receipt_payer_update_command,
+    receipt_reason_observation,
+    receipt_workbook_command, receipt_workbook_rows, receipt_workbook_scope,
+)
 
 
 class TextReaderTests(unittest.TestCase):
@@ -22,6 +29,104 @@ class TextReaderTests(unittest.TestCase):
 
 
 class DocumentReaderTests(unittest.TestCase):
+    def test_receipt_payer_correction_keeps_the_receipt_number_and_other_columns(self):
+        observation = receipt_payer_observation(
+            'Quyển số: 71\nNgày 1/3/2028; Số: 00482\nHọ và tên người nộp tiền: Tô Liên Hà\n'
+            'Kế toán | Người nộp tiền: Hà | Thủ quỹ',
+        )
+        self.assertEqual(observation, {'receipt': '00482', 'name': 'Tô Liên Hà', 'signature': 'Hà'})
+        self.assertIsNone(receipt_payer_observation('Họ và tên người nộp tiền: ?'))
+        with TemporaryDirectory() as directory:
+            result = Path(directory) / 'receipts.csv'
+            result.write_text('so_phieu,so_tien,nguoi_nop,ly_do\n00482,39,Tô Liên Hạ,"Chi phí, hoàn lại"\n'
+                              '00490,90,Lục Minh Vân,Ký quỹ\n', encoding='utf-8')
+            before = result.read_bytes()
+            for names in ({'482': 'Tô Liên Hà'}, {'00482': 'Tô Liên Hà'}):
+                argv = shlex.split(receipt_payer_update_command(str(result), names))
+                with patch.object(sys, 'argv', argv[4:]):
+                    if '482' in names:
+                        with self.assertRaisesRegex(ValueError, 'đúng một dòng'):
+                            exec(argv[4], {})
+                        self.assertEqual(result.read_bytes(), before)
+                    else:
+                        exec(argv[4], {})
+            self.assertEqual(result.read_text(encoding='utf-8').splitlines(), [
+                'so_phieu,so_tien,nguoi_nop,ly_do', '00482,39,Tô Liên Hà,"Chi phí, hoàn lại"',
+                '00490,90,Lục Minh Vân,Ký quỹ',
+            ])
+
+    def test_receipt_reason_correction_preserves_the_other_values_and_csv_quoting(self):
+        reason = receipt_reason_observation('Lý do nộp: Bổ sung quỹ, đợt ba\nSố tiền: 9000')
+        self.assertEqual(reason, 'Bổ sung quỹ, đợt ba')
+        self.assertIsNone(receipt_reason_observation('Lý do nộp: ?'))
+        self.assertIsNone(receipt_reason_observation('Lý do nộp: Chi phí\nLý do nộp: Tạm ứng'))
+        original, alternative = 'Nộp tiền hợp tác', 'Nộp biên hợp tác'
+        self.assertIsNone(confirmed_receipt_reason(original, {alternative}, set()))
+        self.assertIsNone(confirmed_receipt_reason(original, {alternative}, {original}))
+        self.assertIsNone(confirmed_receipt_reason(original, {alternative}, {'Bản đọc thứ ba'}))
+        self.assertEqual(confirmed_receipt_reason(original, {original}, set()), original)
+        self.assertEqual(confirmed_receipt_reason(original, {alternative}, {alternative}), alternative)
+        self.assertIsNone(confirmed_receipt_reason(original, {original, alternative}, {alternative}))
+        with TemporaryDirectory() as directory:
+            result = Path(directory) / 'receipts.csv'
+            result.write_text('so_phieu,nguoi_nop,so_tien,ly_do\n00261,Trần Quỳnh,9000,Tạm ứng\n'
+                              '00266,Nguyễn Linh,7500,Ký quỹ\n', encoding='utf-8-sig')
+            argv = shlex.split(receipt_field_update_command(str(result), 'ly_do', {'00261': reason}))
+            with patch.object(sys, 'argv', argv[4:]):
+                exec(argv[4], {})
+            self.assertTrue(result.read_bytes().startswith(bytes.fromhex('efbbbf')))
+            self.assertEqual(result.read_text(encoding='utf-8-sig').splitlines(), [
+                'so_phieu,nguoi_nop,so_tien,ly_do', '00261,Trần Quỳnh,9000,"Bổ sung quỹ, đợt ba"',
+                '00266,Nguyễn Linh,7500,Ký quỹ',
+            ])
+
+    def test_ocr_refreshes_existing_package_lists_when_required_packages_are_missing(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        missing = reader['ReadError']('dependency_unavailable', 'apt-get returned 100. Unable to locate package tesseract-ocr')
+        apt = Mock(side_effect=[missing, '', ''])
+        with patch.dict(reader, shutil=SimpleNamespace(which=Mock(return_value=None)),
+                        os=SimpleNamespace(geteuid=Mock(return_value=0)), execute=apt,
+                        Path=Mock(return_value=SimpleNamespace(glob=Mock(return_value=[Path('Packages')])))):
+            reader['ensure_ocr']('vie+eng')
+        install, refresh, retry = [call.args[0] for call in apt.call_args_list]
+        self.assertEqual(install, retry)
+        self.assertEqual(refresh[-2:], ['update', '-qq'])
+        self.assertIn('tesseract-ocr-vie', install)
+
+    def test_receipt_workbook_preserves_store_names_and_marks_only_its_unreadable_group(self):
+        from openpyxl import load_workbook
+
+        instruction = (
+            'Có 4 ảnh hóa đơn của 2 cửa hàng khác nhau. Ghi một sheet tên `Chi phí`. '
+            'Dòng đầu có hai cột: `Điểm bán` và `Số tiền`. Mỗi cửa hàng đúng một dòng. '
+            'Nếu không biết tổng, ghi đúng cụm `không rõ` vào ô tổng tiền.'
+        )
+        scope = receipt_workbook_scope(instruction)
+        texts = {
+            '/app/receipts/a.png': 'Cửa hàng: Quán Sông Lam (số 14/2 Lê Thánh Tông, Phường 3)\nTổng tiền thanh toán: 120.000 đ',
+            '/app/receipts/b.png': 'Quán Sông Lam (Địa chỉ: 88 Phan Đình Phùng) | Tổng cộng: 30,000 (50,000 - 20,000)',
+            '/app/receipts/c.png': 'Quán Sông Lâm\nTổng tiền: 425.000 đ',
+            '/app/receipts/d.png': 'Quán Sông Lâm\nTổng tiền thanh toán: không rõ',
+        }
+        images = set(texts)
+        self.assertIsNone(receipt_workbook_rows(scope, images, {key: value for key, value in texts.items() if key.endswith('a.png')}))
+        rows = receipt_workbook_rows(scope, images, texts)
+        self.assertEqual(rows, [['Điểm bán', 'Số tiền'], ['Quán Sông Lam', 150000], ['Quán Sông Lâm', 'không rõ']])
+        self.assertEqual(receipt_entry('Tên cửa hàng: Quán Sông Lam (Số 2)\nTổng tiền: 15000 đ', 'không rõ'),
+                         ('Quán Sông Lam (Số 2)', 15000))
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / 'result.xlsx'
+            argv = shlex.split(receipt_workbook_command(str(output), scope, rows))
+            with patch.object(sys, 'argv', argv[4:]):
+                exec(argv[4], {'__name__': '__main__'})
+            workbook = load_workbook(output, read_only=True, data_only=True)
+            try:
+                self.assertEqual(workbook.sheetnames, ['Chi phí'])
+                self.assertEqual(list(workbook.active.values), list(map(tuple, rows)))
+            finally:
+                workbook.close()
+
     def test_boxed_mark_distinguishes_ticks_crosses_and_uncertain_shapes(self):
         reader = {'__name__': 'test_reader'}
         exec(READER_PROGRAM, reader)
@@ -260,6 +365,31 @@ class DocumentReaderTests(unittest.TestCase):
         self.assertEqual(upper['region'], [0, 0, 320, 140])
         self.assertEqual(lower['region'], [0, 70, 320, 140])
 
+    def test_document_end_crop_includes_text_above_a_large_blank_margin(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        width, height = 180, 240
+        sketch = bytearray([255]) * (width * height)
+        for row in [*range(15, 19), *range(49, 54), 228]:
+            sketch[row * width + 90:row * width + 120] = bytes([20]) * 30
+        for row in range(233, 238):
+            sketch[row * width:(row + 1) * width] = bytes([20]) * width
+        reader['execute'] = Mock(return_value='1600 2100')
+        reader['shutil'] = SimpleNamespace(which=Mock(return_value='convert'))
+        path = Mock(suffix='.png')
+        path.read_bytes.return_value = b'input'
+        convert = Mock(side_effect=[
+            SimpleNamespace(returncode=0, stdout=bytes(sketch)),
+            SimpleNamespace(returncode=0, stdout=b'png'),
+        ])
+        reader['subprocess'] = SimpleNamespace(run=convert)
+        result = reader['view_image'](path, section='content_end')
+        left, top, span, depth = result['region']
+        self.assertEqual((left, span), (0, 1600))
+        self.assertLess(top, 420)
+        self.assertGreater(top + depth, 500)
+        self.assertLess(top + depth, 800)
+
     def test_workbook_overview_keeps_wide_tail_and_other_sheets(self):
         reader = {'__name__': 'test_reader'}
         exec(READER_PROGRAM, reader)
@@ -324,8 +454,43 @@ class DocumentReaderTests(unittest.TestCase):
         profile, = reader['workbook_text_values'](sheet)
         self.assertEqual(profile['header_row'], 3)
         self.assertEqual(profile['sampled_through_row'], 6)
+        self.assertEqual(profile['text_count'], 3)
+        self.assertFalse(profile['values_partial'])
         self.assertEqual([(item['text'], item['row'], item['count']) for item in profile['values']],
                          [('Đã xử lý', 4, 2), ('Chưa xử lý', 5, 1)])
+
+    def test_workbook_profile_marks_unread_rows_and_clipped_notes_as_partial(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        data = [('Mã', 'Ghi chú'), ('R1', 'Giữ nguồn theo biên bản ' * 10), ('R2', 'Đã duyệt')]
+
+        def rows(*, max_row, max_col, min_row=1, values_only=True):
+            return (row + (None,) * (max_col - len(row)) for row in data[min_row - 1:max_row])
+
+        sheet = SimpleNamespace(title='Tổng hợp', max_row=3, iter_rows=rows)
+        profile, = reader['workbook_text_values'](sheet)
+        self.assertTrue(profile['values_partial'])
+        self.assertTrue(profile['values'][0]['text_truncated'])
+        data[1] = ('R1', 'Chờ duyệt')
+        sheet.max_row = 260
+        profile, = reader['workbook_text_values'](sheet)
+        self.assertTrue(profile['values_partial'])
+        self.assertEqual(profile['sampled_through_row'], 200)
+        self.assertFalse(any(value['text_truncated'] for value in profile['values']))
+
+    def test_workbook_profiles_inline_notes_without_combining_opposite_meanings(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        rows = [('R7 (7)', 'A-82 (đã rút), A-99 (không rút)'),
+                ('R6', 'A-14 (đã rút)')]
+        worksheet = SimpleNamespace(title='Orders', max_row=2, max_column=2,
+                                    iter_rows=Mock(return_value=iter(rows)))
+        profile = reader['workbook_embedded_notes']([worksheet])
+        self.assertFalse(profile['partial'])
+        self.assertEqual(profile['values'], [
+            {'text': 'đã rút', 'sheet': 'Orders', 'row': 1, 'column': 2, 'count': 2},
+            {'text': 'không rút', 'sheet': 'Orders', 'row': 1, 'column': 2, 'count': 1},
+        ])
 
     def test_screen_text_uses_native_pixel_coordinates(self):
         reader = {'__name__': 'test_reader'}

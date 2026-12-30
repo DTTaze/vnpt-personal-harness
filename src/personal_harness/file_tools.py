@@ -1,6 +1,7 @@
 """Model-facing file tools. Their implementations only execute in the task container."""
 
 import json
+import re
 import shlex
 
 from .container_reader import READER_PROGRAM, exec_in_container
@@ -58,6 +59,8 @@ FILE_TOOLS = [
                   "formulas": {"type": "boolean", "description": "Trả công thức Excel thay cho giá trị đã lưu."},
                   "overview": {"type": "boolean", "description": "Tóm tắt workbook Excel từ các hàng đầu và cột cuối."},
                   "snapshot": {"type": "boolean", "description": "Lưu các sheet nhỏ thành các dãy hàng JSON khi lấy tổng quan."},
+                  "embedded_notes": {"type": "boolean",
+                                     "description": "Kèm cụm ghi chú trong ngoặc và vị trí mẫu khi overview=true."},
               }),
     file_tool("read_document", "Trích văn bản PDF theo trang hoặc DOCX theo dòng. "
               "Bắt đầu với OCR tắt để đọc lớp chữ của một nhóm trang. Để đọc tiếp, giữ path và truyền từng "
@@ -87,8 +90,8 @@ FILE_TOOLS = [
         "enhance": {"type": "boolean", "description": "Tăng tương phản khi ảnh mờ. Mặc định false."},
         "adaptive": ADAPTIVE,
         "coordinates": {"type": "boolean", "description": "Thêm thước tọa độ gốc quanh ảnh toàn cảnh."},
-        "section": {"type": "string", "enum": ["upper", "lower"],
-                    "description": "Phóng to phần trên hoặc dưới của ảnh, có vùng chồng lấn ở giữa."},
+        "section": {"type": "string", "enum": ["upper", "lower", "content_end"],
+                    "description": "Phóng phần trên, dưới hoặc phần cuối có chữ trên trang."},
     }),
 ]
 PDF_INDEX_TOOL = file_tool(
@@ -143,9 +146,12 @@ SCREEN_TOOL = {
     "function": {
         "name": "view_screen",
         "description": "Thao tác trên màn hình X11 rồi chụp lại. Đọc lô hàng bằng clicks, region và capture_each_click. "
-                       "Với quyết định có mã lý do, truyền clicks mở ô chọn, option và commit_click. "
-                       "Công cụ chỉ bấm nút quyết định sau khi đọc lại đúng mục vừa chọn trong ô đã đóng. "
-                       "Dùng click_label cho nhãn nút hoặc tab đang thấy, hoặc bấm theo tọa độ gốc rồi fill, keys và chụp.",
+                       "Để chọn và lưu mã trong một lần gọi, truyền click tại ô menu, option là mã và commit_click "
+                       "tại nút quyết định. Với menu đang mở, dùng option_region thay cho click. Công cụ đọc lại mã "
+                       "trước khi bấm commit_click. Nếu đã chọn mã và kiểm ở "
+                       "lượt trước, dùng click tại nút quyết định trong lời gọi riêng. "
+                       "Để điền form, dùng fields với tọa độ bên trong từng ô, xem ảnh sau khi điền, "
+                       "rồi gọi riêng để bấm Lưu. Dùng click_label cho nhãn nút hoặc tab đang thấy.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -170,10 +176,16 @@ SCREEN_TOOL = {
                 "option_region": {**REGION, "description": "Vùng danh sách mục trên màn hình gốc. Bắt buộc khi menu đang mở và không có điểm bấm."},
                 "commit_click": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 20_000},
                                  "minItems": 2, "maxItems": 2,
-                                 "description": "Tọa độ nút lưu quyết định, dùng với option và điểm bấm mở ô chọn lý do."},
+                                 "description": "Điểm nút lưu quyết định. Dùng với option và click mở menu hoặc option_region của menu đang mở."},
                 "fill": {"type": "array", "items": {"type": "string", "maxLength": 500},
                          "minItems": 1, "maxItems": 10,
                          "description": "Thay giá trị các ô một dòng bằng Unicode nguyên văn, từ ô đang focus, theo thứ tự Tab."},
+                "fields": {"type": "array", "minItems": 1, "maxItems": 10,
+                           "description": "Thay từng ô một dòng bằng giá trị Unicode. point là tọa độ bên trong ô nhập "
+                                          "trên ảnh gốc, value là toàn bộ giá trị cần lưu. region bao các ô để đọc lại.",
+                           "items": {"type": "object", "required": ["point", "value"], "additionalProperties": False,
+                                     "properties": {"point": SCREEN_POINT,
+                                                    "value": {"type": "string", "maxLength": 500}}}},
                 "keys": {"type": "array", "minItems": 1, "maxItems": 10,
                          "items": {"type": "string", "enum": ["Tab", "Shift+Tab", "ctrl+Tab", "ctrl+shift+Tab", "Return",
                                                                "Escape", "Up", "Down", "Left", "Right", "Home", "End",
@@ -291,10 +303,25 @@ async def run_file_tool(environment, name, arguments):
         return tool_error("invalid_arguments", "option cần điểm bấm mở menu hoặc option_region của danh sách đang mở.")
     if "option_region" in arguments and ("option" not in arguments or min(arguments["option_region"][2:]) == 0):
         return tool_error("invalid_arguments", "option_region cần option và một vùng có diện tích dương.")
-    if "commit_click" in arguments and ("option" not in arguments or not arguments.keys() & {"click", "clicks"}):
-        return tool_error("invalid_arguments", "commit_click cần option và điểm bấm mở ô chọn.")
-    if any("\n" in value or "\r" in value for value in arguments.get("fill", ())):
-        return tool_error("invalid_arguments", "fill chỉ nhận giá trị của ô một dòng.")
+    if "commit_click" in arguments and "option" not in arguments:
+        return tool_error("invalid_arguments", "commit_click cần option. Khi đã kiểm mã trên ảnh, dùng click ở nút ghi.")
+    if fields := arguments.get("fields"):
+        if arguments.keys() & {"click", "clicks", "click_label", "drag", "fill", "keys", "option"}:
+            return tool_error("invalid_arguments", "Gọi fields riêng để điền và xem lại trước khi bấm nút lưu.")
+        if len({tuple(field["point"]) for field in fields}) != len(fields):
+            return tool_error("invalid_arguments", "Mỗi ô trong fields cần một tọa độ riêng.")
+        if region := arguments.get("region"):
+            left, top, width, height = region
+            if any(not (left <= x < left + width and top <= y < top + height)
+                   for x, y in (field["point"] for field in fields)):
+                return tool_error("invalid_arguments", "region cần bao toàn bộ các ô trong fields để đọc lại.")
+    if any("\n" in value or "\r" in value
+           for value in (*arguments.get("fill", ()), *(field["value"] for field in fields or ()))):
+        return tool_error("invalid_arguments", "Công cụ điền chỉ nhận giá trị của ô một dòng.")
+    if arguments.get("fill") and re.match(
+        r"^\s*(?:lưu|luu|save|submit|gửi|gui)(?:\s|$)", arguments.get("click_label", ""), re.I
+    ):
+        return tool_error("invalid_arguments", "click_label bấm trước khi nhập. Điền vào ô, đọc lại rồi gọi riêng nút lưu.")
     if "encoding" in arguments and "encodings" in arguments:
         return tool_error("invalid_arguments", "Chọn encoding để đọc hoặc encodings để so mẫu.")
     if name == 'apply_screen_decisions':

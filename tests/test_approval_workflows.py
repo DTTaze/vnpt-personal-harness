@@ -1,20 +1,24 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import base64
 import json
 from pathlib import Path
-from shlex import split
+from shlex import quote, split
 from struct import pack
+from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory, mkdtemp
 from threading import Thread
 from time import monotonic
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
+import zlib
 
 from personal_harness.container_reader import READER_PROGRAM
 from personal_harness.minimal_harness import bounded_messages, initial_reads, preserve_desktop_frame, requires_web_write
 from personal_harness.remote_desktop import (
     REMOTE_PROGRAM, declared_body_enums, declared_desktop, desktop_action_arguments, matching_task_labels,
-    normalize_action, pending_queue_action, physical_actions, remote_action_list, run_remote_screen, same_page_controls,
+    normalize_action, pending_queue_action, physical_actions, remote_action_list, remote_python_command,
+    run_remote_screen, same_page_controls,
     stop_before_preview_history, valid_action,
     visible_start_url, wrapped_record_open,
 )
@@ -25,6 +29,21 @@ INSTRUCTION = ('Use token `/app/.desktop_token` as Authorization: Bearer. '
 
 
 class DesktopToolTests(IsolatedAsyncioTestCase):
+    async def test_long_detail_batch_reports_the_link_limit_before_clicking(self):
+        endpoint = declared_desktop(INSTRUCTION)
+        environment = SimpleNamespace(exec=AsyncMock())
+        data = {'type': 'visit_links', 'text': 'Danh sách', 'values': ['R-39', 'R-15'], 'scroll_detail': True}
+        result = await run_remote_screen(environment, endpoint, {'actions': [data]})
+        self.assertEqual(result['error'], 'invalid_arguments')
+        self.assertIn('một liên kết', result['message'])
+        environment.exec.assert_not_awaited()
+
+        alias = normalize_action({**data, 'scroll_detail': False, 'labels': data['values']})
+        self.assertTrue(valid_action(alias))
+        self.assertNotIn('labels', alias)
+        conflict = normalize_action({**data, 'scroll_detail': False, 'labels': ['R-95']})
+        self.assertFalse(valid_action(conflict))
+
     async def test_binds_declared_endpoints_and_rejects_bad_actions_before_exec(self):
         endpoint = declared_desktop(INSTRUCTION)
         self.assertEqual(endpoint, {'origin': 'http://desktop.local', 'token_path': '/app/.desktop_token'})
@@ -35,6 +54,11 @@ class DesktopToolTests(IsolatedAsyncioTestCase):
                        {'type': 'scroll', 'x': 2, 'y': 2, 'dy': 0}, {'type': 'key', 'key': 'Tab'}):
             result = await run_remote_screen(environment, endpoint, {'actions': [action]})
             self.assertEqual(result['error'], 'invalid_arguments')
+        actions = [{'type': 'choose_option', 'text': 'Chờ đối chiếu'}, {'type': 'click_control', 'text': 'Lưu'}]
+        result = await run_remote_screen(environment, endpoint, {'actions': actions})
+        self.assertEqual((result['error'], result['invalid_action']), ('invalid_arguments', 1))
+        self.assertIn('x và y hoặc center của ô chọn', result['message'])
+        self.assertIn('Nếu menu đang mở', result['message'])
         environment.exec.assert_not_called()
 
     def test_recognizes_gui_root_without_opening_other_task_links(self):
@@ -51,6 +75,13 @@ class DesktopToolTests(IsolatedAsyncioTestCase):
         self.assertEqual(normalize_action({'type': 'click', 'x': ['12', '21']}), {'type': 'click', 'x': 12, 'y': 21})
         self.assertFalse(valid_action(normalize_action({'type': 'click', 'x': '-1', 'y': 20})))
         self.assertFalse(valid_action(normalize_action({'type': 'click', 'x': '1.5', 'y': 20})))
+        self.assertEqual(remote_action_list([{'keys': ['alt', 'left']}]), [{'type': 'key', 'keys': ['alt', 'left']}])
+        option = normalize_action({'type': 'choose_option', 'center': [135, 240], 'text': 'Đã duyệt'})
+        self.assertEqual(option, {'type': 'choose_option', 'x': 135, 'y': 240, 'text': 'Đã duyệt'})
+        self.assertTrue(valid_action(option))
+        fill = {'type': 'fill_label', 'label': 'Mã lý do', 'value': 'MISSING_DOC'}
+        self.assertEqual(normalize_action(fill), {'type': 'fill_label', 'text': 'Mã lý do', 'values': ['MISSING_DOC']})
+        self.assertFalse(valid_action(normalize_action({**fill, 'text': 'OTHER_REASON'})))
 
     def test_find_and_fill_only_use_native_browser_input(self):
         search = physical_actions({'type': 'find_text', 'text': 'Chờ duyệt'})
@@ -74,6 +105,12 @@ class DesktopToolTests(IsolatedAsyncioTestCase):
         self.assertEqual(normalize_action(equivalent), option)
         equivalent['values'].append('Mở')
         self.assertFalse(valid_action(normalize_action(equivalent)))
+        inspect = {key: value for key, value in option.items() if key != 'text'}
+        self.assertTrue(valid_action(inspect))
+        self.assertEqual(physical_actions(inspect), [
+            {'type': 'focus_select', 'x': 55, 'y': 65}, {'type': 'wait', 'ms': 250},
+            {'type': 'capture', 'region': [50, 70, 100, 150]},
+        ])
 
     def test_fill_can_clear_an_input_but_link_batches_reject_empty_ids(self):
         fill = {'type': 'fill', 'x': 55, 'y': 65, 'values': ['', 'reviewed']}
@@ -133,12 +170,20 @@ class DesktopToolTests(IsolatedAsyncioTestCase):
             {'type': 'capture', 'label': 'REQ-18'},
             {'type': 'key', 'keys': ['end']},
         ])
+        heading_region = [12, 230, 240, 50]
+        self.assertEqual(physical_actions({**action, 'region': heading_region})[1]['region'], heading_region)
+        for scroll in (True, False):
+            explicit = {**action, 'scroll_detail': scroll}
+            self.assertTrue(valid_action(explicit))
+            self.assertEqual(physical_actions(explicit)[-1]['type'], 'key' if scroll else 'capture')
         self.assertFalse(valid_action({**action, 'region': [0, 87, 0, 130]}))
         self.assertEqual(normalize_action({'type': 'click_link', 'x': 12, 'y': 14}),
                          {'type': 'click', 'x': 12, 'y': 14})
         self.assertEqual(normalize_action({'type': 'click_control', 'label': 'Save'}),
                          {'type': 'click_control', 'text': 'Save'})
-        self.assertFalse(valid_action(normalize_action({'type': 'click_link', 'x': 12, 'y': 14, 'label': 'Link'})))
+        self.assertEqual(normalize_action({'type': 'click_link', 'center': [12, 14], 'label': 'Link'}),
+                         {'type': 'click_link', 'x': 12, 'y': 14, 'text': 'Link'})
+        self.assertFalse(valid_action(normalize_action({'type': 'click_link', 'x': 12, 'text': 'Link'})))
 
     async def test_save_checks_the_new_screen_before_browser_history_navigation(self):
         save = {'type': 'click_control', 'text': 'Lưu (2)'}
@@ -153,6 +198,14 @@ class DesktopToolTests(IsolatedAsyncioTestCase):
                 outgoing.append(json.loads(split(execute.call_args.args[1])[-1])['actions'])
                 self.assertIn('history_navigation_deferred', result)
         self.assertEqual(outgoing, [[save], [save]])
+
+        edit = {'type': 'fill', 'x': 288, 'y': 604, 'values': ['OUTSIDE_WINDOW']}
+        with patch('personal_harness.remote_desktop.exec_in_container', new_callable=AsyncMock,
+                   return_value=reply) as execute:
+            await run_remote_screen(environment, endpoint, {'actions': [edit, {'type': 'capture'}, save, {'type': 'back'}]})
+            steps = json.loads(split(execute.call_args.args[1])[-1])['actions']
+            self.assertEqual(steps[-1], {**save, 'allow_updated_save_count': True})
+            self.assertEqual(steps[-2], {'type': 'capture'})
 
     def test_visible_confirmation_click_defers_browser_toolbar_navigation(self):
         confirm = {'type': 'click', 'x': 320, 'y': 240}
@@ -203,6 +256,22 @@ class DesktopToolTests(IsolatedAsyncioTestCase):
                    {'text': '20.000 đ', 'center': [540, 341]}, {**state, 'center': [840, 341]}]
         self.assertIsNone(pending_queue_action(instruction, {**linked, 'labels': [state, *visible]}))
 
+    def test_split_queue_shortcut_uses_only_a_uniquely_identified_link(self):
+        instruction = 'Xét hồ sơ ở trạng thái "Chờ xác nhận nội bộ".'
+        left = {'text': 'Danh sách chờ xác n)', 'center': [290, 234]}
+        right = {'text': 'nội bộ.', 'center': [385, 236]}
+        record = {'text': 'HS-721', 'center': [270, 420]}
+        screen = {'size': [1280, 720], 'link_labels': [left, right, record]}
+
+        self.assertEqual(pending_queue_action(instruction, screen), {'type': 'click', 'x': 290, 'y': 234})
+        self.assertIsNone(pending_queue_action(instruction, {**screen, 'link_labels': [left, record]}))
+        unrelated = {**right, 'center': [385, 265]}
+        self.assertIsNone(pending_queue_action(instruction, {**screen, 'link_labels': [left, unrelated, record]}))
+        selected = {'text': 'Trạng thái Chờ xác nhận nội bộ', 'center': [430, 310]}
+        self.assertIsNone(pending_queue_action(instruction, {**screen, 'labels': [selected]}))
+        second_pair = [{**item, 'center': [item['center'][0], item['center'][1] + 35]} for item in (left, right)]
+        self.assertIsNone(pending_queue_action(instruction, {**screen, 'link_labels': [left, right, *second_pair, record]}))
+
     def test_link_layout_recognizes_a_stable_list_despite_one_ocr_change(self):
         links = [{'text': f'HS-{i}', 'center': [110, 80 + 30 * i]} for i in range(4)]
         before = {'link_labels': links}
@@ -220,12 +289,52 @@ class DesktopToolTests(IsolatedAsyncioTestCase):
         self.assertEqual(result['error'], 'outside_viewport')
         env.exec.assert_not_awaited()
 
+    async def test_remote_scroll_keeps_large_nonzero_moves_within_the_wheel_limit(self):
+        endpoint = {**declared_desktop(INSTRUCTION), 'viewport': [960, 640], 'taskbar_top': 600}
+        env = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='{"ok":true,"actions_applied":3}',
+        )))
+        actions = [{'type': 'scroll', 'dy': -360}, {'type': 'scroll', 'center': [385, 222], 'dy': '725'},
+                   {'type': 'capture'}]
+        result = await run_remote_screen(env, endpoint, {'actions': actions})
+        self.assertTrue(result['ok'])
+        wire = json.loads(split(env.exec.await_args.args[0])[-1])
+        self.assertEqual(wire['actions'], [
+            {'type': 'scroll', 'x': 480, 'y': 300, 'dy': -10},
+            {'type': 'scroll', 'x': 385, 'y': 222, 'dy': 10},
+            {'type': 'capture'},
+        ])
+        self.assertEqual(actions[0], {'type': 'scroll', 'dy': -360})
+        env.exec.reset_mock()
+        point_missing = {'type': 'scroll', 'x': 22, 'dy': 1}
+        result = await run_remote_screen(env, endpoint, {'actions': [point_missing]})
+        self.assertEqual(result['error'], 'invalid_arguments')
+        env.exec.assert_not_awaited()
+
     async def test_remote_coordinates_reject_clicks_that_would_minimize_a_visible_browser(self):
         endpoint = {**declared_desktop(INSTRUCTION), 'viewport': [1280, 720], 'taskbar_top': 691}
         env = AsyncMock()
         result = await run_remote_screen(env, endpoint, {'actions': [{'type': 'click', 'x': 275, 'y': 715}]})
         self.assertEqual(result['error'], 'desktop_taskbar')
         self.assertEqual(result['taskbar_top'], 691)
+        env.exec.assert_not_awaited()
+
+    async def test_remote_click_with_screen_center_and_bounded_wait_reaches_the_environment(self):
+        endpoint = {**declared_desktop(INSTRUCTION), 'viewport': [960, 640]}
+        env = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='{"ok":true,"actions_applied":2}',
+        )))
+        actions = [{'type': 'click', 'center': [211, 370]}, {'type': 'wait', 'ms': '2900'}]
+        self.assertTrue((await run_remote_screen(env, endpoint, {'actions': actions}))['ok'])
+        wire = json.loads(split(env.exec.await_args.args[0])[-1])
+        self.assertEqual(wire['actions'], [
+            {'type': 'click', 'x': 211, 'y': 370}, {'type': 'wait', 'ms': 2000},
+        ])
+        env.exec.reset_mock()
+        actions[1]['ms'] = -20
+        result = await run_remote_screen(env, endpoint, {'actions': actions})
+        self.assertEqual((result['error'], result['invalid_action']), ('invalid_arguments', 2))
+        self.assertIn('wait', result['message'])
         env.exec.assert_not_awaited()
 
     async def test_partial_fill_reports_physical_steps_without_counting_the_unfinished_action(self):
@@ -235,6 +344,24 @@ class DesktopToolTests(IsolatedAsyncioTestCase):
             {'type': 'fill', 'x': 10, 'y': 20, 'values': ['Giá trị mới']}, {'type': 'capture'},
         ]})
         self.assertEqual(result, {'ok': False, 'actions_applied': 0, 'steps_applied': 2})
+
+    async def test_failed_menu_selection_reports_fields_from_the_current_layout(self):
+        environment = AsyncMock()
+        field = {'kind': 'field', 'bounds': [74, 330, 126, 354], 'center': [100, 342], 'text': 'WAIT'}
+        reason = {'kind': 'field', 'bounds': [530, 330, 660, 354], 'center': [595, 342], 'text': ''}
+        frame = {'ok': False, 'actions_applied': 3, 'error': 'menu_option_unresolved',
+                 'region': None, 'controls': [field, reason]}
+        endpoint = declared_desktop(INSTRUCTION)
+        for y, expected in ((502, [field]), (342, None)):
+            actions = [{'type': 'click', 'x': 54, 'y': 196},
+                       {'type': 'choose_option', 'x': 100, 'y': y, 'text': 'DECLINED'},
+                       {'type': 'fill', 'x': 595, 'y': y, 'values': ['MISSING_APPROVAL']}]
+            environment.exec.return_value = SimpleNamespace(return_code=0, stdout=json.dumps(frame))
+            result = await run_remote_screen(environment, endpoint, {'actions': actions})
+            self.assertEqual(result['actions_applied'], 1)
+            self.assertEqual(result.get('menu_position_hint', {}).get('visible_fields'), expected)
+            if expected:
+                self.assertIn('(100, 342)', result['action_error'])
 
     async def test_exact_enum_codes_are_checked_before_any_form_actions(self):
         text = '  - `Trạng thái: HOAN_TAT | CHO_XU_LY`\n  - `Mã kiểm tra: <KHONG_CO | NHAP_LAI>`\n'
@@ -249,8 +376,14 @@ class DesktopToolTests(IsolatedAsyncioTestCase):
         environment.exec.assert_not_awaited()
 
         environment.exec.return_value = SimpleNamespace(return_code=0, stdout='{"ok":true,"actions_applied":3}')
-        action['values'] = ['Trạng thái: HOAN_TAT\nMã kiểm tra: KHONG_CO']
-        self.assertTrue((await run_remote_screen(environment, endpoint, {'actions': [action]}))['ok'])
+        body = 'Trạng thái: Hoàn_Tất\r\nMã kiểm tra: NHAP_LAI\r\nGhi chú: Hẹn lúc 08:00'
+        action['values'] = [body]
+        result = await run_remote_screen(environment, endpoint, {'actions': [action]})
+        self.assertTrue(result['ok'])
+        self.assertTrue(result['body_enum_normalized'])
+        actions = json.loads(split(environment.exec.call_args.args[0])[-1])['actions']
+        self.assertEqual(actions[-1], {'type': 'type', 'text': body.replace('Hoàn_Tất', 'HOAN_TAT')})
+        self.assertEqual(action['values'], [body])
         environment.exec.assert_awaited_once()
 
     async def test_returning_to_start_accepts_only_a_valid_observed_address(self):
@@ -274,6 +407,36 @@ class DesktopToolTests(IsolatedAsyncioTestCase):
 
 
 class DesktopProtocolTests(TestCase):
+    def test_desktop_program_and_arguments_fit_the_container_process_limit(self):
+        program = READER_PROGRAM.rsplit("if __name__ == '__main__':", 1)[0] + REMOTE_PROGRAM
+        arguments = {'actions': [{'type': 'click_label', 'text': 'Danh sách'}]}
+        command = remote_python_command(program, arguments)
+        _, _, _, _, _, payload, params = split(command)
+        self.assertEqual(zlib.decompress(base64.b64decode(payload)).decode(), program)
+        self.assertEqual(json.loads(params), arguments)
+        self.assertLess(len(quote(command).encode()), 120_000)
+
+    def test_pdf_screenshot_text_stays_above_the_taskbar_and_recovers_visible_labels(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        exec(REMOTE_PROGRAM.split('\ntry:\n    result = remote_desktop', 1)[0], scope)
+        rule = 'Nếu hồ sơ thiếu chữ ký thì giữ lại để đối chiếu.'
+        labels = [
+            {'text': 'desk.local/handbook.pdf', 'center': [250, 62]},
+            {'text': 'Recent documents shown in the browser taskbar', 'center': [310, 702]},
+        ]
+        for visible_rules in ([], [{'text': rule, 'center': [300, 360]}]):
+            with self.subTest(visible=bool(visible_rules)), TemporaryDirectory() as temporary:
+                frame = {'size': [1280, 720], 'taskbar_top': 690, 'labels': [*labels, *visible_rules]}
+                read = Mock(return_value='PDF preview')
+                with patch.dict(scope, fetch_screen=Mock(return_value=b'fixture'),
+                                screen_image=Mock(return_value=frame), visible_controls=Mock(return_value=[]),
+                                image_text=read), patch('tempfile.mkdtemp', return_value=temporary):
+                    result = scope['capture_frame'](None, 'http://desktop.local', {}, 'vie+eng', None)
+                self.assertEqual(read.call_args.args[3], (0, 130, 1280, 560))
+                self.assertEqual(result['document_text'], rule if visible_rules else 'PDF preview')
+                self.assertEqual(result.get('document_text_unreadable', False), not visible_rules)
+
     def test_open_detail_preserves_top_and_bottom_and_stops_at_the_wrong_heading(self):
         scope = {'__name__': 'desktop_test'}
         exec(READER_PROGRAM, scope)
@@ -282,22 +445,27 @@ class DesktopProtocolTests(TestCase):
         token.is_relative_to.return_value = True
         token.stat.return_value.st_size = 10
         token.read_text.return_value = 'fixture'
-        action = {'type': 'open_detail', 'x': 180, 'y': 300, 'text': 'REQ-18'}
+        action = normalize_action({'type': 'open_detail', 'center': [184, 308], 'text': 'DOC-742',
+                                   'region': [150, 296, 100, 30]})
+        record = action['text']
         for matched in (True, False):
-            value = [{'text': 'REQ-18', 'center': [80, 130]}] if matched else []
+            heading = {'text': record, 'center': [110, 175]}
+            find = Mock(side_effect=lambda png, text, lang, region, deadline, **kwargs:
+                        [heading] if matched and region == [0, 87, 1280, 130] else [])
             frames = [{'path': '/tmp/detail-top.png'}, {'path': '/tmp/detail-bottom.png'}] if matched else [
                 {'path': '/tmp/other-page.png'}]
             send = Mock(return_value=True)
             with (patch('shutil.which', return_value=None),
                   patch.dict(scope, safe_path=Mock(return_value=token), fetch_screen=Mock(return_value=b'page'),
-                             send_screen_action=send, find_screen_labels=Mock(return_value=value),
+                             send_screen_action=send, find_screen_labels=find,
                              capture_frame=Mock(side_effect=frames), sleep=Mock())):
                 result = scope['remote_desktop']('http://screen.local', '/app/.token', actions=physical_actions(action))
             self.assertEqual(result['ok'], matched)
-            expected = [{'type': 'click', 'x': 180, 'y': 300}]
+            self.assertEqual(find.call_args.args[1:4], (record, 'eng', [0, 87, 1280, 130]))
+            expected = [{'type': 'click', 'x': 184, 'y': 308}]
             if matched:
                 expected.append({'type': 'key', 'keys': ['end']})
-                self.assertEqual(result['checkpoints'], [{'after_action': 2, **frames[0], 'target_label': 'REQ-18'}])
+                self.assertEqual(result['checkpoints'], [{'after_action': 2, **frames[0], 'target_label': record}])
                 self.assertEqual(result['path'], frames[1]['path'])
             else:
                 self.assertNotIn('checkpoints', result)
@@ -315,7 +483,7 @@ class DesktopProtocolTests(TestCase):
             result = scope['remote_desktop']('http://screen.local', '/app/.token',
                                              actions=[earlier_link, *physical_actions(action)])
         self.assertFalse(result['ok'])
-        self.assertEqual([call.args[1] for call in find.call_args_list], ['REQ-17', 'REQ-18'])
+        self.assertEqual([call.args[1] for call in find.call_args_list], ['REQ-17', record])
         self.assertEqual([call.args[3]['type'] for call in send.call_args_list], ['click', 'click'])
 
     def test_native_select_recognizes_a_gray_control_next_to_a_label(self):
@@ -363,15 +531,19 @@ class DesktopProtocolTests(TestCase):
         for visible, expected in (([legend, option], [{'type': 'click', 'x': 56, 'y': 465}]), ([legend], [])):
             send = Mock(return_value=True)
             labels = Mock(side_effect=[visible, [legend]])
+            capture = Mock(side_effect=lambda *args: {'region': args[4]})
             with (patch('shutil.which', return_value=None),
                   patch.dict(scope, safe_path=Mock(return_value=token), fetch_screen=Mock(side_effect=[b'form', b'menu']),
                              move_focus_into_field=Mock(return_value=None), send_screen_action=send,
-                             find_screen_labels=labels, capture_frame=Mock(return_value={}), sleep=Mock())):
+                             find_screen_labels=labels, capture_frame=capture, sleep=Mock())):
                 result = scope['remote_desktop']('http://screen.local', '/app/.token', actions=actions)
             self.assertEqual(result['ok'], bool(expected))
             self.assertEqual([call.args[0] for call in labels.call_args_list], [b'menu', b'form'])
             self.assertEqual([call.args[3] for call in send.call_args_list],
                              [{'type': 'click', 'x': 62, 'y': 410}, *expected])
+            if not expected:
+                self.assertIn('menu', result['action_error'])
+                self.assertEqual(result['checkpoints'], [{'after_action': 2, 'region': actions[-1]['region']}])
 
     def test_recognizes_a_desktop_panel_and_leaves_plain_page_footers_available(self):
         scope = {'__name__': 'desktop_test'}
@@ -488,6 +660,25 @@ class DesktopProtocolTests(TestCase):
         actions = [call.args[0] for call in commands.call_args_list]
         self.assertEqual([command[0] for command in actions], ['env', 'import'] * 3 + ['identify'])
 
+    def test_x11_short_save_label_allows_one_ocr_typo_in_the_last_word(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        header = 'block_num\tpar_num\tline_num\tleft\ttop\twidth\theight\tconf\ttext\n'
+        first = '1\t1\t1\t380\t44\t95\t14\t91\tLuu ban men\n'
+        second = '1\t1\t2\t400\t83\t95\t14\t91\tLuu ban mới\n'
+        opposite = '1\t1\t1\t380\t44\t95\t14\t91\tHuy ban mei\n'
+        query = 'Lưu bản mới'
+        find = scope['screen_label_positions']
+        kwargs = {'allow_ocr_typo': True, 'whole_label': True}
+
+        self.assertEqual(find(header + first, query, **kwargs), [])
+        close = first.replace('men', 'mei')
+        self.assertEqual(find(header + close, query, **kwargs), [{'text': 'Luu ban mei', 'center': [427, 51]}])
+        self.assertEqual(find(header + close + second, query, **kwargs),
+                         [{'text': 'Luu ban mới', 'center': [447, 90]}])
+        self.assertEqual(find(header + opposite, query, **kwargs), [])
+        self.assertEqual(find(header + close, query, allow_ocr_typo=True), [])
+
     def test_x11_drag_releases_the_scrollbar_before_capturing(self):
         scope = {'__name__': 'desktop_test'}
         exec(READER_PROGRAM, scope)
@@ -501,6 +692,32 @@ class DesktopProtocolTests(TestCase):
                                             'mousemove', '710', '680', 'sleep', '0.15', 'mouseup', '1'])
         self.assertEqual(actions[1][:3], ['import', '-display', ':99'])
 
+    def test_x11_preserves_the_click_when_capture_region_crosses_the_screen_edge(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        screen_size = [960, 640]
+
+        def execute(command, **options):
+            if command[0] == 'import':
+                Path(command[-1]).write_bytes(b'\0' * 16 + b''.join(size.to_bytes(4, 'big') for size in screen_size))
+            return ''
+
+        def render(path, *, region):
+            return {'size': screen_size, 'region': region, 'image_base64': 'c2NyZWVu'}
+
+        commands = Mock(side_effect=execute)
+        image = Mock(side_effect=render)
+        with patch('time.sleep'), patch.dict(scope, execute=commands, view_image=image):
+            crossing = scope['view_screen'](':99', click=[420, 380], region=[240, 360, 800, 400], labels=False)
+            outside = scope['view_screen'](':99', region=[960, 360, 80, 100], labels=False)
+
+        self.assertEqual(crossing['region'], [240, 360, 720, 280])
+        self.assertEqual(crossing['requested_region'], [240, 360, 800, 400])
+        self.assertIsNone(outside['region'])
+        self.assertEqual(outside['requested_region'], [960, 360, 80, 100])
+        presses = [call.args[0][-5:] for call in commands.call_args_list if 'xdotool' in call.args[0]]
+        self.assertEqual(presses, [['mousemove', '420', '380', 'click', '1']])
+
     def test_x11_rereads_a_missing_menu_label_at_larger_scale(self):
         scope = {'__name__': 'desktop_test'}
         exec(READER_PROGRAM, scope)
@@ -508,14 +725,17 @@ class DesktopProtocolTests(TestCase):
         original = header + '1\t1\t1\t134\t96\t40\t16\t93\tIRETURN\n'
         enlarged = header + '1\t1\t1\t102\t48\t120\t48\t93\tRETURN\n'
         commands = Mock(side_effect=[original, enlarged])
-        region = [100, 80, 140, 100]
+        region = [100, 80, 140, 145]
+        clipped = [100, 80, 140, 100]
         crop = Mock(return_value={'image_base64': 'Y3JvcA=='})
-        with patch('shutil.which', return_value='/usr/bin/tesseract'), patch.dict(
+        with TemporaryDirectory() as tmp, patch('shutil.which', return_value='/usr/bin/tesseract'), patch.dict(
             scope, execute=commands, view_image=crop,
         ):
-            matches = scope['x11_label_matches'](Path('/tmp/example.png'), 'RETURN', region)
+            path = Path(tmp) / 'screen.png'
+            path.write_bytes(b'\0' * 16 + (400).to_bytes(4, 'big') + (180).to_bytes(4, 'big'))
+            matches = scope['x11_label_matches'](path, 'RETURN', region)
         self.assertEqual(matches, [{'text': 'RETURN', 'center': [154, 104]}])
-        crop.assert_called_once_with(Path('/tmp/example.png'), region=region)
+        crop.assert_called_once_with(path, region=clipped)
         self.assertEqual(commands.call_args.kwargs['stdin'], b'crop')
 
     def test_x11_menu_border_tolerance_is_limited_to_verified_selection(self):
@@ -567,10 +787,11 @@ class DesktopProtocolTests(TestCase):
         self.assertEqual(missed['action_error'], 'label_not_found')
         args = [call.args[0] for call in commands.call_args_list]
         self.assertEqual(args[0][-5:], ['mousemove', '100', '82', 'click', '1'])
-        self.assertEqual(args[1][-5:], ['mousemove', '185', '413', 'click', '1'])
-        self.assertEqual(args[2][:3], ['import', '-display', ':99'])
-        self.assertEqual(args[3][-5:], ['mousemove', '180', '460', 'click', '1'])
-        self.assertEqual(args[4][:3], ['import', '-display', ':99'])
+        self.assertEqual(args[1][:3], ['import', '-display', ':99'])
+        self.assertEqual(args[2][-5:], ['mousemove', '185', '413', 'click', '1'])
+        self.assertEqual(args[3][:3], ['import', '-display', ':99'])
+        self.assertEqual(args[4][-5:], ['mousemove', '180', '460', 'click', '1'])
+        self.assertEqual(args[5][:3], ['import', '-display', ':99'])
         self.assertEqual(sum('click' in command for command in args), 4)
 
     def test_x11_option_can_select_from_an_open_menu_in_a_specified_region(self):
@@ -612,13 +833,136 @@ class DesktopProtocolTests(TestCase):
         self.assertEqual(withheld['action_error'], 'selected_option_unverified')
         self.assertNotIn('commit_click', withheld)
         ordered = [call.args[0] for call in commands.call_args_list]
-        self.assertEqual([command[0] for command in ordered[:7]], ['env', 'import', 'env', 'env', 'import', 'env', 'import'])
-        self.assertEqual(ordered[3][-3:], ['key', '--clearmodifiers', 'Tab'])
-        self.assertEqual(ordered[5][-5:], ['mousemove', '180', '502', 'click', '1'])
-        self.assertEqual(sum(command[-5:] == ordered[5][-5:] for command in ordered), 1)
+        self.assertEqual([command[0] for command in ordered[:8]],
+                         ['import', 'env', 'import', 'env', 'env', 'import', 'env', 'import'])
+        self.assertEqual(ordered[4][-3:], ['key', '--clearmodifiers', 'Tab'])
+        self.assertEqual(ordered[6][-5:], ['mousemove', '180', '502', 'click', '1'])
+        self.assertEqual(sum(command[-5:] == ordered[6][-5:] for command in ordered), 1)
         self.assertTrue(matches.call_args_list[1].kwargs['whole_label'])
         self.assertTrue(matches.call_args_list[0].kwargs['menu_edge'])
         self.assertFalse(matches.call_args_list[1].kwargs['menu_edge'])
+
+    def test_x11_selects_from_an_open_menu_and_verifies_before_pressing_commit(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        selected = {'text': 'RETURN_TO_QUEUE', 'center': [280, 162]}
+        confirmed = {'text': 'RETURN_TO_QUEUE', 'center': [280, 119]}
+        region, button = [120, 154, 321, 17], [418, 119]
+
+        def execute(command, **kwargs):
+            if 'getmouselocation' in command:
+                return 'X=368\nY=119\nSCREEN=0\nWINDOW=42\n'
+            return ''
+
+        commands = Mock(side_effect=execute)
+        matches = Mock(side_effect=[[selected], [confirmed], [selected], []])
+        with patch('time.sleep'), patch.dict(
+            scope, execute=commands, screen_image=Mock(return_value={'size': [800, 600]}),
+            x11_label_matches=matches, x11_clip_region=Mock(return_value=[128, 107, 420, 26]),
+            x11_read_focused_code=Mock(return_value=None),
+        ):
+            applied = scope['view_screen'](':45', option=selected['text'], option_region=region, commit_click=button)
+            withheld = scope['view_screen'](':45', option=selected['text'], option_region=region, commit_click=button)
+        self.assertEqual(applied['option_read_back'], confirmed)
+        self.assertEqual(applied['commit_click'], button)
+        self.assertEqual(withheld['action_error'], 'selected_option_unverified')
+        self.assertNotIn('commit_click', withheld)
+        presses = [call.args[0][-5:] for call in commands.call_args_list if 'click' in call.args[0]]
+        self.assertEqual(presses, [['mousemove', '280', '162', 'click', '1'],
+                                   ['mousemove', '418', '119', 'click', '1'],
+                                   ['mousemove', '280', '162', 'click', '1']])
+
+    def test_x11_uses_visible_field_edges_to_fix_text_and_menu_points(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        width, height = 420, 160
+        rgb = bytearray(bytes([245]) * 3 * width * height)
+
+        def draw_pixel(x, y, color):
+            offset = 3 * (y * width + x)
+            rgb[offset:offset + 3] = bytes([color]) * 3
+
+        for left, top, right, bottom in ((105, 60, 204, 80), (105, 100, 204, 120), (247, 60, 365, 80)):
+            for y in range(top, bottom + 1):
+                for x in range(left, right + 1):
+                    draw_pixel(x, y, 174 if x in (left, right) or y in (top, bottom) else 255)
+        for x, y in ((354, 68), (355, 69), (356, 70), (357, 69), (358, 68)):
+            draw_pixel(x, y, 0)
+
+        def execute(command, **kwargs):
+            if command[0] == 'import':
+                Path(command[-1]).write_bytes(b'fixture')
+            elif command[0] == 'identify' and command[-2] == '%w %h':
+                return '420 160'
+            return ''
+
+        commands = Mock(side_effect=execute)
+        option = {'text': 'REVIEW_REQUIRED', 'center': [285, 107]}
+        verified = {'text': 'REVIEW_REQUIRED', 'center': [285, 70]}
+        with (patch('time.sleep'), patch('subprocess.run', return_value=SimpleNamespace(returncode=0)),
+              patch.dict(scope, execute=commands, screen_pixels=Mock(return_value=(rgb, width, height)),
+                         screen_image=Mock(return_value={'size': [width, height]}),
+                         x11_label_matches=Mock(side_effect=[[option], [verified]]),
+                         x11_clip_region=Mock(return_value=[110, 57, 305, 26]))):
+            text_edit = scope['view_screen'](':99', fields=[
+                {'point': [85, 70], 'value': 'Ngọc'}, {'point': [85, 110], 'value': '42.300'},
+            ])
+            selection = scope['view_screen'](':99', click=[225, 70], option='REVIEW_REQUIRED', commit_click=[390, 70])
+        self.assertEqual(text_edit['field_points'], [
+            {'requested': [85, 70], 'point': [117, 70]}, {'requested': [85, 110], 'point': [117, 110]},
+        ])
+        self.assertEqual(selection['option_open_point'], {'requested': [225, 70], 'point': [357, 70]})
+        self.assertEqual(selection['option_read_back'], verified)
+        self.assertEqual(selection['commit_click'], [390, 70])
+        presses = [call.args[0][-5:] for call in commands.call_args_list if 'click' in call.args[0]]
+        self.assertEqual(presses, [['mousemove', x, y, 'click', '1'] for x, y in [
+            ('117', '70'), ('117', '110'), ('357', '70'), ('285', '107'), ('390', '70'),
+        ]])
+
+    def test_x11_form_resolves_wide_fields_beyond_the_label_area(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        width, height = 760, 190
+        rgb = bytearray(bytes([245, 245, 245]) * width * height)
+        for left, top, right, bottom in (
+            (326, 37, 642, 59), (319, 80, 625, 102), (225, 125, 350, 147), (385, 125, 533, 147),
+        ):
+            for y in range(top, bottom + 1):
+                for x in range(left, right + 1):
+                    offset = 3 * (y * width + x)
+                    color = 174 if x in (left, right) or y in (top, bottom) else 255
+                    rgb[offset:offset + 3] = bytes([color]) * 3
+
+        self.assertIsNone(scope['nearby_text_field'](rgb, width, height, 130, 136, form_labels=True))
+
+        def execute(command, **kwargs):
+            if command[0] == 'import':
+                Path(command[-1]).write_bytes(b'fixture')
+            if command[0] == 'identify' and command[-2] == '%w %h':
+                return '760 190'
+            return ''
+
+        commands = Mock(side_effect=execute)
+        with (patch('time.sleep'), patch('subprocess.run', return_value=SimpleNamespace(returncode=0)),
+              patch.dict(scope, execute=commands, screen_pixels=Mock(return_value=(rgb, width, height)),
+                         screen_image=Mock(return_value={'size': [width, height]}))):
+            withheld = scope['view_screen'](':43', fields=[
+                {'point': [148, 91], 'value': 'Chi nhánh Bắc'}, {'point': [146, 136], 'value': '25,10'},
+            ])
+            self.assertFalse(any('xdotool' in call.args[0] for call in commands.call_args_list))
+            result = scope['view_screen'](':43', fields=[
+                {'point': [160, 48], 'value': '12,70'}, {'point': [148, 91], 'value': 'Chi nhánh Bắc'},
+            ])
+
+        self.assertEqual(withheld['action_error'], 'field_position_unverified')
+        self.assertEqual(withheld['field_positions_to_check'], [[146, 136]])
+        self.assertEqual(withheld['field_points'], [{'requested': [148, 91], 'point': [331, 91]}])
+        self.assertNotIn('form_readback', withheld)
+        self.assertEqual(result['field_points'], [
+            {'requested': [160, 48], 'point': [338, 48]}, {'requested': [148, 91], 'point': [331, 91]},
+        ])
+        presses = [call.args[0][-5:] for call in commands.call_args_list if 'click' in call.args[0]]
+        self.assertEqual(presses, [['mousemove', '338', '48', 'click', '1'], ['mousemove', '331', '91', 'click', '1']])
 
     def test_x11_reads_highlighted_code_on_a_single_line_and_requires_an_exact_match(self):
         scope = {'__name__': 'desktop_test'}
@@ -703,6 +1047,25 @@ class DesktopProtocolTests(TestCase):
         self.assertEqual(result['outcomes'], [])
         self.assertEqual(screen.call_count, 2)
         self.assertTrue(screen.call_args.kwargs['full_height_marks'])
+
+    def test_x11_batch_extends_a_clipped_detail_and_reads_the_list_status_column(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        row = [67, 109]
+        pending = {'labels': [{'text': 'AB-7', 'center': row}, {'text': 'Chờ duyệt', 'center': [391, 109]}]}
+        updated = {'labels': [{'text': 'AB-7', 'center': row}, {'text': 'Đã duyệt', 'center': [391, 109]}]}
+        clipped = {'size': [1280, 800], 'labels': [{'text': 'Tổng tiền', 'center': [675, 281]}]}
+        detail = {'labels': [{'text': 'Hồ sơ AB-7', 'center': [594, 142]}]}
+        screen = Mock(side_effect=[pending, clipped, detail, pending, updated])
+        with patch.dict(scope, view_screen=screen):
+            result = scope['apply_screen_decisions'](
+                ':99', region=[520, 175, 350, 420], list_region=[10, 60, 350, 180],
+                approve=[900, 84], items=[{'id': 'AB-7', 'row': row}],
+            )
+        self.assertEqual(screen.call_args_list[2].kwargs, {'region': [520, 0, 350, 595]})
+        self.assertEqual(screen.call_args_list[-1].kwargs['region'], [10, 60, 510, 180])
+        self.assertEqual(result['outcomes'], [{'id': 'AB-7', 'before_row': ['AB-7', 'Chờ duyệt'],
+                                               'after_row': ['AB-7', 'Đã duyệt']}])
 
     def test_x11_batch_withholds_lower_priority_reason_if_required_document_is_missing(self):
         scope = {'__name__': 'desktop_test'}
@@ -804,10 +1167,12 @@ class DesktopProtocolTests(TestCase):
         exec(READER_PROGRAM, scope)
         bitmap = {'size': [1280, 720], 'image_base64': 'cG5n'}
         labels = [{'text': 'Chọn', 'center': [120, 60]}]
-        with (patch('shutil.which', return_value='/usr/bin/tesseract'),
+        with (TemporaryDirectory() as tmp, patch('shutil.which', return_value='/usr/bin/tesseract'),
               patch.dict(scope, view_image=Mock(return_value=bitmap), execute=Mock(return_value='tsv'),
                          screen_label_positions=Mock(return_value=labels))):
-            result = scope['screen_image'](Path('/tmp/test.png'), region=[90, 40, 100, 50],
+            path = Path(tmp) / 'screen.png'
+            path.write_bytes(b'\0' * 16 + b''.join(size.to_bytes(4, 'big') for size in bitmap['size']))
+            result = scope['screen_image'](path, region=[90, 40, 100, 50],
                                            coordinates=True, labels=True, crop_labels=True)
         self.assertEqual(result['labels'], [{'text': 'Chọn', 'center': [130, 60]}])
 
@@ -820,6 +1185,24 @@ class DesktopProtocolTests(TestCase):
                '5\t1\t1\t1\t3\t1\t12\t264\t52\t16\t95\tREF-13\n')
         positions = scope['screen_label_positions'](tsv, 'REF-13')
         self.assertEqual(positions, [{'text': 'REF-13', 'center': [38, 272]}])
+
+    def test_remote_ocr_retries_an_early_timeout_only_if_ocr_is_missing(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        exec(REMOTE_PROGRAM.split('\ntry:\n    result = remote_desktop', 1)[0], scope)
+        for elapsed, installed, expected_calls in ((20, None, 2), (20, '/usr/bin/tesseract', 1), (62, None, 1)):
+            with self.subTest(elapsed=elapsed, installed=installed):
+                setup = Mock(side_effect=[TimeoutExpired(['apt-get'], elapsed), None])
+                with (patch.dict(scope, ensure_ocr=setup, time=SimpleNamespace(monotonic=Mock(side_effect=[0, elapsed]))),
+                      patch('shutil.which', return_value=installed)):
+                    result = scope['prepare_remote_ocr'](False)
+                self.assertEqual(setup.call_count, expected_calls)
+                self.assertTrue(setup.call_args_list[0].kwargs['skip_metadata'])
+                if expected_calls == 2:
+                    self.assertIn('đã sẵn sàng', result)
+                    self.assertEqual(setup.call_args.kwargs, {
+                        'update_timeout': 25, 'install_timeout': 30, 'skip_metadata': True,
+                    })
 
     def test_browser_pdf_uses_body_ocr_and_keeps_the_screenshot(self):
         scope = {'__name__': 'desktop_test'}
@@ -864,6 +1247,9 @@ class DesktopProtocolTests(TestCase):
         png = b'\x89PNG\r\n\x1a\n' + b'\x00\x00\x00\x0dIHDR' + pack('!II', 1280, 720)
         url = 'http://work.local:8040/records'
         actions = physical_actions({'type': 'return_to_start'}, start_url=url)
+        timed = {'type': 'return_to_start', 'ms': 350}
+        self.assertTrue(valid_action(timed))
+        self.assertEqual(physical_actions(timed, start_url=url), [*actions, {'type': 'wait', 'ms': 350}])
         for browser_seen in (False, True):
             with self.subTest(browser_seen=browser_seen):
                 send.reset_mock()
@@ -965,6 +1351,10 @@ class DesktopProtocolTests(TestCase):
         self.assertEqual([step['type'] for step in steps], ['click_link', 'require_record', 'capture', 'key'])
         prefix = json.dumps({'actions': [{'type': 'click', 'x': 31, 'y': 130}], 'delay_ms': 1000})
         self.assertEqual(wrapped_record_open(prefix, screen, instruction), adapted)
+        at_center = json.dumps({'actions': [{**action, 'center': [34, 150], 'capture': True}], 'delay_ms': 1000})
+        self.assertEqual(wrapped_record_open(at_center, screen, instruction), adapted)
+        off_center = json.dumps({'actions': [{**action, 'center': [34, 165]}]})
+        self.assertIsNone(wrapped_record_open(off_center, screen, instruction))
         gap = json.dumps({'actions': [{'type': 'click', 'x': 31, 'y': 140}]})
         self.assertIsNone(wrapped_record_open(gap, screen, instruction))
         self.assertIsNone(wrapped_record_open(args, screen, 'Process **Other Division**.'))
@@ -1018,6 +1408,28 @@ class DesktopProtocolTests(TestCase):
         self.assertEqual(matches, [{'text': 'Mã lý do', 'center': [357, 169], 'bounds': [265, 155, 450, 184],
                                     'kind': 'field'}])
 
+    def test_fill_label_checks_pale_outlines_only_when_the_label_matches_exactly(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        exec(REMOTE_PROGRAM.split('\ntry:\n    result = remote_desktop', 1)[0], scope)
+        width, height = 560, 290
+        rgb = bytearray([255]) * (3 * width * height)
+        for top in (128, 186):
+            for y in range(top, top + 32):
+                for x in range(180, 390):
+                    if y in (top, top + 31) or x in (180, 389):
+                        pixel = 3 * (y * width + x)
+                        rgb[pixel:pixel + 3] = bytes([225, 225, 228])
+        label = {'text': 'Lý do trả lại', 'center': [92, 202]}
+        find = Mock(return_value=[label])
+        focus = {'type': 'focus_label', 'text': label['text']}
+        with (patch('shutil.which', return_value=None),
+              patch.dict(scope, screen_pixels=Mock(return_value=(rgb, width, height)), find_screen_labels=find)):
+            matches = scope['control_matches'](b'png', focus, 'vie+eng', monotonic() + 7)
+            self.assertEqual(matches, [{**label, 'center': [285, 202], 'bounds': [180, 186, 390, 218], 'kind': 'field'}])
+            find.return_value = [label, {**label, 'center': [92, 144]}]
+            self.assertEqual(scope['control_matches'](b'png', focus, 'vie+eng', monotonic() + 7), [])
+
     def test_click_control_refuses_to_choose_between_two_matching_buttons(self):
         scope = {'__name__': 'desktop_test'}
         exec(READER_PROGRAM, scope)
@@ -1045,6 +1457,13 @@ class DesktopProtocolTests(TestCase):
             self.assertEqual(matches(b'png', action, 'vie+eng', monotonic() + 7), [exact])
             self.assertEqual(len(matches(b'png', action, 'vie+eng', monotonic() + 7)), 2)
 
+        stale = {**action, 'text': 'Lưu (1)'}
+        newest = {**counted, 'text': 'Lưu (4}'}
+        with patch.dict(scope, visible_controls=Mock(return_value=[exact, newest, other])):
+            self.assertEqual(matches(b'png', stale, 'vie+eng', monotonic() + 7), [])
+            self.assertEqual(matches(b'png', {**stale, 'allow_updated_save_count': True}, 'vie+eng', monotonic() + 7),
+                             [newest])
+
     def test_visit_links_stops_if_the_list_did_not_return(self):
         scope = {'__name__': 'desktop_test'}
         exec(READER_PROGRAM, scope)
@@ -1071,6 +1490,58 @@ class DesktopProtocolTests(TestCase):
         requested = [json.loads(call.args[0].data) for call in endpoints.open.call_args_list]
         self.assertEqual(requested, [{'type': 'click', 'x': 40, 'y': 70}, {'type': 'key', 'keys': ['alt', 'left']}])
 
+    def test_link_with_observed_center_still_requires_a_matching_label_nearby(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        exec(REMOTE_PROGRAM.split('\ntry:\n    result = remote_desktop', 1)[0], scope)
+        token = Mock()
+        token.is_relative_to.return_value = True
+        token.stat.return_value.st_size = 12
+        token.read_text.return_value = 'example-token'
+        near = {'text': 'REF-78', 'center': [103, 152]}
+        far = {'text': 'REF-78', 'center': [103, 209]}
+        find = Mock(side_effect=[[near, far], [far]])
+        send = Mock(return_value=True)
+        actions = remote_action_list([{'type': 'click_link', 'text': 'REF-78', 'center': [107, 151]}])
+        with patch.dict(scope, safe_path=lambda _path: token, build_opener=Mock(), send_screen_action=send,
+                        fetch_screen=Mock(return_value=b'png'), find_screen_labels=find,
+                        capture_frame=Mock(return_value={'path': '/tmp/end.png'}), sleep=Mock()):
+            clicked = scope['remote_desktop']('http://screen.local', '/app/token', actions=actions, delay_ms=0)
+            missed = scope['remote_desktop']('http://screen.local', '/app/token', actions=actions, delay_ms=0)
+        self.assertTrue(clicked['ok'])
+        self.assertFalse(missed['ok'])
+        self.assertEqual(missed['matching_labels'], [far])
+        self.assertIn('[103, 209]', missed['action_error'])
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args[3], {'type': 'click', 'x': 103, 'y': 152})
+
+    def test_positioned_label_and_button_clicks_require_a_current_nearby_match(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        exec(REMOTE_PROGRAM.split('\ntry:\n    result = remote_desktop', 1)[0], scope)
+        token = Mock()
+        token.is_relative_to.return_value = True
+        token.stat.return_value.st_size = 12
+        token.read_text.return_value = 'fixture'
+        near = {'text': 'Lưu', 'center': [205, 315]}
+        moved = {'text': 'Lưu', 'center': [205, 388]}
+        for kind, detector in (('click_label', 'find_screen_labels'), ('click_control', 'control_matches')):
+            with self.subTest(kind=kind):
+                action = normalize_action({'type': kind, 'text': 'Lưu', 'center': [203, 313]})
+                self.assertTrue(valid_action(action))
+                self.assertFalse(valid_action({key: value for key, value in action.items() if key != 'y'}))
+                send = Mock(return_value=True)
+                with patch.dict(scope, safe_path=lambda _path: token, build_opener=Mock(), send_screen_action=send,
+                                fetch_screen=Mock(return_value=b'png'), capture_frame=Mock(return_value={'path': '/tmp/end.png'}),
+                                sleep=Mock(), **{detector: Mock(side_effect=[[near, moved], [moved]])}):
+                    hit = scope['remote_desktop']('http://screen.local', '/app/token', actions=[action], delay_ms=0)
+                    miss = scope['remote_desktop']('http://screen.local', '/app/token', actions=[action], delay_ms=0)
+                self.assertTrue(hit['ok'])
+                self.assertFalse(miss['ok'])
+                self.assertEqual(miss['matching_labels'], [moved])
+                send.assert_called_once()
+                self.assertEqual(send.call_args.args[3], {'type': 'click', 'x': 205, 'y': 315})
+
     def test_visit_links_can_confirm_the_same_link_when_ocr_misses_the_list_heading(self):
         scope = {'__name__': 'desktop_test'}
         exec(READER_PROGRAM, scope)
@@ -1090,6 +1561,27 @@ class DesktopProtocolTests(TestCase):
         self.assertTrue(outcome['ok'])
         self.assertEqual([frame['target_label'] for frame in outcome['checkpoints']], ['HS-1', 'HS-2'])
         self.assertEqual(find.call_args_list[2].args[3], [30, 132, 80, 16])
+
+    def test_visit_links_can_read_both_views_for_a_wrapped_record_id(self):
+        scope = {'__name__': 'desktop_test'}
+        exec(READER_PROGRAM, scope)
+        exec(REMOTE_PROGRAM.split('\ntry:\n    result = remote_desktop', 1)[0], scope)
+        token = Mock()
+        token.is_relative_to.return_value = True
+        token.stat.return_value.st_size = 12
+        token.read_text.return_value = 'example-token'
+        link = {'text': 'REQ-27', 'center': [46, 184], 'row_y': 175}
+        find = Mock(side_effect=[[], [link], [{'center': [175, 105]}]])
+        capture = Mock(side_effect=[{'path': '/tmp/top.png'}, {'path': '/tmp/bottom.png'}, {'path': '/tmp/list.png'}])
+        send = Mock(return_value=True)
+        actions = physical_actions({'type': 'visit_links', 'values': ['REQ-27'], 'text': 'Danh sách', 'scroll_detail': True})
+        with patch.dict(scope, safe_path=lambda _path: token, build_opener=Mock(), send_screen_action=send,
+                        fetch_screen=Mock(return_value=b'png'), find_screen_labels=find, capture_frame=capture, sleep=Mock()):
+            outcome = scope['remote_desktop']('http://screen.local', '/app/token', actions=actions, delay_ms=0)
+        self.assertTrue(outcome['ok'])
+        self.assertEqual(find.call_args_list[1].kwargs, {'link_only': True})
+        self.assertEqual([frame['path'] for frame in outcome['checkpoints']], ['/tmp/top.png', '/tmp/bottom.png'])
+        self.assertEqual(send.call_args_list[0].args[3], {'type': 'click', 'x': 46, 'y': 184})
 
     def test_anchor_uses_the_matching_words_instead_of_the_center_of_a_whole_row(self):
         scope = {'__name__': 'desktop_test'}
@@ -1140,10 +1632,26 @@ class DesktopProtocolTests(TestCase):
         body = {'text': 'regionaI_payment_rules', 'center': [108, 150]}
         suffix = {'text': 'pdf.', 'center': [223, 152]}
         matcher = scope['split_pdf_link']
-        self.assertEqual(matcher(name, [body, suffix]), [suffix])
+        recovered = matcher(name, [body, suffix])
+        self.assertEqual(recovered, [{**suffix, 'pdf_span': [108, 223]}])
+        self.assertTrue(scope['near_screen_label'](recovered[0], 135, 150))
+        self.assertFalse(scope['near_screen_label'](recovered[0], 135, 170))
+        self.assertFalse(scope['near_screen_label'](recovered[0], 46, 150))
         self.assertEqual(matcher('unrelated_accounts.pdf', [body, suffix]), [])
         self.assertEqual(matcher(name, [body]), [])
         self.assertEqual(matcher(name, [body, {**suffix, 'center': [222, 163]}]), [])
+
+    def test_inline_desktop_capture_uses_visible_result_at_the_requested_step(self):
+        click = {'type': 'click_link', 'text': 'regional_payment_rules.pdf', 'center': [135, 150]}
+        positioned = {'type': 'click_link', 'text': 'regional_payment_rules.pdf', 'x': 135, 'y': 150}
+        wait = {'type': 'wait', 'ms': 400}
+        capture = {'type': 'capture'}
+        self.assertEqual(remote_action_list([{**click, 'capture': True}]), [positioned])
+        self.assertEqual(remote_action_list([{**click, 'capture': True}, wait]), [positioned, capture, wait])
+        self.assertEqual(remote_action_list([{**click, 'capture': True}, capture, wait]), [positioned, capture, wait])
+        self.assertEqual(remote_action_list([{**click, 'capture': False}, wait]), [positioned, wait])
+        invalid, = remote_action_list([{**click, 'capture': 'true'}])
+        self.assertFalse(valid_action(invalid))
 
     def test_fill_label_uses_field_directly_below_a_modal_label(self):
         scope = {'__name__': 'desktop_test'}

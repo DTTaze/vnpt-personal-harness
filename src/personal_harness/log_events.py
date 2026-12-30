@@ -3,7 +3,60 @@
 import json
 import re
 import shlex
+from collections import defaultdict
 from pathlib import PurePosixPath
+
+
+def apply_transcribed_aliases(plan, transcriptions):
+    """Use a uniquely approved mapping from transcribed, labeled checkbox rows."""
+    aliases = plan.get("aliases")
+    if not isinstance(aliases, dict):
+        return {}
+    approved, rejected = defaultdict(set), defaultdict(set)
+    names = (("tên phụ trong log", "tên phụ"), ("tên chuẩn báo cáo", "tên chuẩn"),
+             ("hiệu lực", "áp dụng", "đã duyệt"))
+    marks = re.compile(r"[✓✔☑✅✗✕✖☒❌]")
+    identifier = re.compile(r"[\w.-]{1,80}")
+    for text in transcriptions.values():
+        columns = None
+        for line in text.splitlines():
+            cells = [cell.strip().strip("`*").strip() for cell in line.strip().strip("|").split("|")]
+            cells[0] = re.sub(r"^(?:hàng|dòng|row)\s*\d+\s*:\s*", "", cells[0], flags=re.I).strip("`* ")
+            headings = [re.sub(r"^(?:\[[^\]]+\]\s*|cột\s*:\s*)", "", " ".join(cell.casefold().split()))
+                        for cell in cells]
+            matches = [[i for i, heading in enumerate(headings) if heading in options] for options in names]
+            if len(cells) == 3 and all(len(choices) == 1 for choices in matches):
+                columns = [choices[0] for choices in matches]
+                width = len(cells)
+                continue
+            if columns is None:
+                continue
+            if all(re.fullmatch(r":?-{2,}:?", cell) for cell in cells):
+                continue
+            if len(cells) != width:
+                columns = None
+                continue
+            alias, target, status = (cells[i] for i in columns)
+            if not identifier.fullmatch(alias) or not identifier.fullmatch(target):
+                columns = None
+                continue
+            if not marks.match(status):
+                continue
+            signs = marks.findall(status)
+            positive = any(mark in "✓✔☑✅" for mark in signs)
+            negative = any(mark in "✗✕✖☒❌" for mark in signs)
+            if positive:
+                approved[alias].add(target)
+            if negative:
+                rejected[alias].add(target)
+    corrections = {}
+    for alias, targets in approved.items():
+        if len(targets) == 1 and not targets & rejected[alias]:
+            target, = targets
+            if aliases.get(alias) != target:
+                corrections[alias] = {"previous": aliases.get(alias), "approved": target}
+                aliases[alias] = target
+    return corrections
 
 
 def maintenance_updates(documents):

@@ -8,6 +8,10 @@ Công ty Công nghệ Thông tin VNPT
 VNPT AI Hackathon - Sovereign Intelligence, NOW!  
 Phiên bản 1.2, ngày 24/12/2026
 
+[PDF gốc từ BTC](VNPT-AI-Hackathon-2026_LLM-API-Integration_v1.2.pdf)
+
+Thông số gateway, thứ tự mô hình và hạn mức khi chấm private được quy định riêng trong [hướng dẫn môi trường vòng 2](VNPT-AI-Hackathon-2026_Track-2-Round-2-Submission.md#6-môi-trường-chạy-ở-vòng-2).
+
 ## 1. Giới thiệu
 
 ### 1.1. Mục đích
@@ -58,7 +62,7 @@ Giới hạn ngữ cảnh tính trên toàn bộ tin nhắn, ảnh, khai báo c�
 
 - **Endpoint:** `https://api.genai.vnpt.vn/llm/v1/chat/completions`
 - **Chức năng:** Sinh câu trả lời từ lịch sử hội thoại. Ba mô hình dùng chung endpoint này, chọn mô hình bằng trường `model`.
-- **Quota:** 200.000 token/phút và 20 yêu cầu/phút cho API key của đội (mục 3.8). Khi vượt hạn mức, gateway trả về mã `429`.
+- **Quota vòng 1** là 200.000 token/phút và 20 yêu cầu/phút cho API key của đội (mục 3.8). Khi vượt hạn mức, gateway trả về mã `429`.
 - **Method:** `POST`
 
 #### Request header
@@ -371,7 +375,7 @@ Với SDK `openai`, mã `400` là ngoại lệ `BadRequestError`, mã `403` là 
 
 ### 3.8. Hạn mức sử dụng
 
-Mỗi API key được dùng tối đa 200.000 token/phút và 20 yêu cầu/phút, tính chung cả ba mô hình. Hạn mức này được đặt lại sau mỗi phút. Khi đội dùng cả ba mô hình, số token được phân bổ cho V Flash, V Swift và V Pro theo tỉ lệ 6:5:4, tương ứng với các mức sau:
+Ở vòng 1, mỗi API key được dùng tối đa 200.000 token/phút và 20 yêu cầu/phút, tính chung cả ba mô hình. Hạn mức này được đặt lại sau mỗi phút. Khi đội dùng cả ba mô hình, số token được phân bổ cho V Flash, V Swift và V Pro theo tỉ lệ 6:5:4, tương ứng với các mức sau:
 
 | Hạn mức | V Flash | V Swift | V Pro | Tổng |
 | --- | --- | --- | --- | --- |

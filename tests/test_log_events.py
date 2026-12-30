@@ -1,11 +1,36 @@
 import unittest
 from pathlib import Path
 
-from personal_harness.log_events import (LOG_PROGRAM, apply_maintenance, explicit_level, log_command,
+from personal_harness.log_events import (LOG_PROGRAM, apply_maintenance, apply_transcribed_aliases, explicit_level, log_command,
                                          log_tool, maintenance_updates)
 
 
 class LogTests(unittest.TestCase):
+    def test_alias_reconciliation_uses_labeled_approved_rows_and_preserves_handover(self):
+        transcripts = {
+            "matrix": (
+                "Cột: Tên chuẩn báo cáo | Hiệu lực | Tên phụ trong log\n"
+                "| --- | --- | --- |\n"
+                "Hàng1: search | ✗ | node-j\n"
+                "Hàng2: mail | ✓ (đã xác nhận) | node-j\n"
+                "Hàng3: alerts | ☑ | node-q\n"
+                "Hàng4: archive | ☒ | old-alias\n"
+                "Hàng5: indexer | ✓ hoặc ✗ | ambiguous\n"
+                "Hàng6: jobs | chưa thấy ✓ | uncertain\n"
+                "Nhóm | Ghi chú | Hiệu lực\n"
+                "other | merge | ✓"
+            ),
+            "alternate": "Tên phụ | Tên chuẩn | Áp dụng\nnode-q | inbox | ☑",
+        }
+        plan = {
+            "aliases": {"node-j": "search", "node-q": "alerts", "old-alias": "archive", "foreign": "jobs"},
+            "changes": [{"alias": "node-j", "target": "inbox", "from_time": "09:00:00"}],
+        }
+        corrections = apply_transcribed_aliases(plan, transcripts)
+        self.assertEqual(corrections, {"node-j": {"previous": "search", "approved": "mail"}})
+        self.assertEqual(plan["aliases"], {"node-j": "mail", "node-q": "alerts", "old-alias": "archive", "foreign": "jobs"})
+        self.assertEqual(plan["changes"], [{"alias": "node-j", "target": "inbox", "from_time": "09:00:00"}])
+
     def test_single_explicit_level_excludes_examples_and_ambiguous_rules(self):
         policy = "Chỉ đếm bản ghi có mức độ chính là WARN (không tính INFO)."
         self.assertEqual(explicit_level({"rules": policy}), "WARN")

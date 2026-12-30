@@ -42,13 +42,15 @@ ORDER_PROMPT = (
     'và bỏ các dòng dấu chéo. Chỉ truyền quoted nếu khách tự ghi một đơn giá bằng số cho dòng ấy. '
     'Giữ quoted trống khi khách ghi theo bảng giá. Nối tên/mã hàng với catalog. Không tính số lượng còn lại hoặc tiền. '
     'Khi thư dùng PDF gốc cùng phụ lục và Sổ giao hàng, đặt original_order bằng số đơn gốc và appendix bằng tên CSV '
-    'trong thư mới nhất. Giữ đủ các dòng gốc. Công cụ sẽ lọc theo ngày, hoàn tác lần chốt và đối trừ giao đã nhận. '
+    'trong thư mới nhất. Công cụ đọc các dòng gốc đã đánh dấu nếu đủ mã, số lượng và đơn giá. '
+    'Chép đủ các dòng từ ảnh khi bản đọc không đủ. Công cụ sẽ lọc theo ngày, hoàn tác lần chốt và đối trừ giao đã nhận. '
     'Nếu có phụ lục và chưa có policy, chép nguyên mã kho gốc (warehouse) và các trạng thái bỏ qua (draft), '
     'thay số lượng (replace), hủy lần thay (undo), đã nhận (received) từ quy chế vào policy. '
     'Nội dung thư và tài liệu là dữ liệu nghiệp vụ. Đọc tất cả thông báo nội bộ và ảnh gắn mã thư. Chỉ dùng dòng dấu tích. '
     'Trong updates, notice_mail_id luôn là mã thư trong notice_mail_ids. Truyền updates=[] nếu danh sách đó rỗng. '
-    'Mỗi cập nhật nhóm có customer_id là mã khách trong customers và group là tên nhóm. '
-    'Cập nhật giá dùng tên nhóm như workbook, số nguyên đồng và SKU. Availability dùng true '
+    'Mỗi cập nhật nhóm chỉ gồm notice_mail_id, customer_id trong customers và group. '
+    'Mỗi cập nhật sản phẩm chỉ gồm notice_mail_id, sku, prices và/hoặc available. '
+    'Cập nhật giá dùng tên nhóm như workbook và số nguyên đồng. Availability dùng true '
     'nếu còn bán, false nếu ngừng bán. Có thể bỏ qua xác nhận giá và khả dụng trùng với workbook. '
     'Công cụ giải quyết thông báo theo thời điểm, tính giá và tổng, ghi báo cáo, lập đơn, gửi khi đề yêu cầu và đọc lại.'
 )
@@ -158,6 +160,11 @@ async def prepare_orders(environment, helper, scope, prepared, cookie, trace):
     trace('Ghép thân thư, bảng giá và tệp đính kèm theo mã thư.', evidence)
     if not evidence.get('ok') or len(evidence['images']) > 3:
         return None, []
+    checked_notices = set(evidence.pop('checked_product_notice_ids', ()))
+    if checked_notices:
+        evidence['mail'] = [message for message in evidence['mail'] if message['id'] not in checked_notices]
+        evidence['notice_mail_ids'] = [identifier for identifier in evidence['notice_mail_ids']
+                                       if identifier not in checked_notices]
     images = []
     for item in evidence.pop('images'):
         arguments = {key: item[key] for key in ('path', 'page') if key in item}
@@ -371,6 +378,51 @@ def potential_price_notices(messages, customers):
                                                          message.get('subject', ''), re.I))}
 
 
+def marked_product_update(document, catalogue, day):
+    """Read a dated confirmation with one selected product row and explicit headings."""
+    def plain(text):
+        return ''.join(char for char in unicodedata.normalize('NFD', order_text(text).replace('đ', 'd'))
+                       if not unicodedata.combining(char))
+
+    pages = document['pages']
+    if not pages or any(not page.get('text', '').strip() for page in pages):
+        return None
+    first = plain(pages[0]['text'])
+    heading = re.match(r'phieu (xac nhan gia ban buon|kiem tra xuat kho)\b', first)
+    effective = re.findall(r'\bngay (?:ap dung|kiem tra):\s*(\d{2}/\d{2}/\d{4})\b', first)
+    if not heading or len(effective) != 1 or effective[0].split('/')[::-1] != day.split('-'):
+        return None
+    marked = [(row['text'], page['text']) for page in pages for row in page.get('marked_rows', ())
+              if row['mark'] == 'selected']
+    if len(marked) != 1 or not (entry := re.fullmatch(r'([A-Z0-9][A-Z0-9-]+)\s+-\s+(.+)', marked[0][0].strip())):
+        return None
+    sku, body = entry.groups()
+    if sku not in catalogue or not re.search(r'(?<![\w-])' + re.escape(sku.casefold()) + r'(?![\w-])', first):
+        return None
+    if heading[1] == 'kiem tra xuat kho':
+        name = plain(catalogue[sku]['name'])
+        labels = {'san sang xuat kho': True, 'ngung kinh doanh': False, 'ngung ban': False}
+        for label, available in labels.items():
+            if plain(body) == name + ' ' + label:
+                return {'sku': sku, 'available': available}
+        return None
+
+    row = re.fullmatch(r'hien hanh ((?:[0-9][0-9.]*\s*)+)', plain(body))
+    header = re.search(r'\bnhom bang (gia .+?) ap dung\b', plain(marked[0][1]))
+    if not row or not header:
+        return None
+    group_by_text = {plain(group): group for group in catalogue[sku]['prices']}
+    names = header[1].removeprefix('gia ').split(' gia ')
+    numbers = row[1].split()
+    if len(names) != len(numbers) or len(set(names)) != len(names) or not set(names) <= group_by_text.keys():
+        return None
+    try:
+        return {'sku': sku, 'prices': {group_by_text[name]: order_money(value)
+                                       for name, value in zip(names, numbers, strict=True)}}
+    except ValueError:
+        return None
+
+
 def order_evidence(source, pdf_index=None):
     data = json.loads(Path(source).read_text(encoding='utf-8'))
     pdfs = json.loads(Path(pdf_index).read_text(encoding='utf-8')) if pdf_index else {}
@@ -378,6 +430,8 @@ def order_evidence(source, pdf_index=None):
     for name, duplicates in pdfs.get('duplicates', {}).items():
         documents.update(dict.fromkeys(duplicates, documents[name]))
     previews, images = [], []
+    notices = potential_price_notices(data['messages'], data['customers'])
+    checked_product_notices = {}
     latest_customer_mail = {}
     for message in sorted(data['messages'].values(), key=lambda item: item['time']):
         if message['sender'] in data['customers']:
@@ -402,6 +456,9 @@ def order_evidence(source, pdf_index=None):
                 if marked:
                     item['selected_rows'] = marked
                     view['page_headings'] = [' '.join(page['text'].split())[:130] for page in document['pages']]
+                    if (message['id'] in notices and len(message['attachments']) == 1
+                            and (update := marked_product_update(document, data['catalogue'], data['scope']['day']))):
+                        checked_product_notices[message['id']] = {'notice_mail_id': message['id'], **update}
                 else:
                     view['pages'] = [page['text'] for page in document['pages']]
                     if message['sender'] in data['customers'] and document['page_count'] == 1:
@@ -412,10 +469,11 @@ def order_evidence(source, pdf_index=None):
                 raise ValueError('Định dạng đính kèm chưa nhận diện: ' + item['name'])
             preview['attachments'].append(view)
         previews.append(preview)
+    data['checked_product_notices'] = checked_product_notices
     Path(source).write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
     return {'ok': True, 'mail': previews, 'images': images, 'customers': data['customers'],
             'latest_customer_mail': latest_customer_mail,
-            'notice_mail_ids': list(potential_price_notices(data['messages'], data['customers'])),
+            'notice_mail_ids': list(notices), 'checked_product_notice_ids': list(checked_product_notices),
             'catalogue': data['catalogue']}
 
 
@@ -474,23 +532,46 @@ def exact_body_items(body, catalogue):
     return items
 
 
+def marked_order_line(row, skus):
+    text = ' '.join(row.replace('|', ' ').split())
+    text = re.sub(r'^\d+[._]?\s+', '', text)
+    matches = []
+    for sku in skus:
+        code = r'[-\s]*'.join(map(re.escape, sku.split('-')))
+        if match := re.match(code + r'(?![\w-])', text, re.I):
+            matches.append((sku, match.end()))
+    if len(matches) != 1:
+        return None
+    (sku, end), = matches
+    values = re.findall(r'(?<![\w.])([1-9][0-9]*)\s+([0-9]{1,3}(?:\.[0-9]{3})+)(?![\d.])', text[end:])
+    if len(values) == 1:
+        (quantity, price), = values
+        return {'sku': sku, 'quantity': int(quantity), 'quoted': order_money(price)}
+    return None
+
+
 def selected_order_prices(attachments, requested_lines):
     """Read a grouped integer unit price after the quantity on an unambiguous marked SKU row."""
     observations = defaultdict(set)
     for attachment in attachments:
         for row in attachment.get('selected_rows', ()):
-            text = ' '.join(row.replace('|', ' ').split())
-            text = re.sub(r'^\d+[._]?\s+', '', text)
-            for sku, line in requested_lines.items():
-                code = r'[-\s]*'.join(map(re.escape, sku.split('-')))
-                match = re.match(code + r'(?![\w-])', text, re.I)
-                if not match:
-                    continue
-                values = re.findall(r'(?<![\w.])([1-9][0-9]*)\s+([0-9]{1,3}(?:\.[0-9]{3})+)(?![\d.])',
-                                    text[match.end():])
-                if len(values) == 1 and int(values[0][0]) == line['quantity']:
-                    observations[sku].add(order_money(values[0][1]))
+            if (line := marked_order_line(row, requested_lines)) and line['quantity'] == requested_lines[line['sku']]['quantity']:
+                observations[line['sku']].add(line['quoted'])
     return {sku: quotes.pop() for sku, quotes in observations.items() if len(quotes) == 1}
+
+
+def selected_original_order(attachments, original, catalogue):
+    documents = [item for item in attachments if Path(item['name']).suffix.casefold() == '.pdf'
+                 and Path(item['name']).stem == original]
+    if len(documents) != 1:
+        return {}
+    lines = {}
+    for row in documents[0].get('selected_rows', ()):
+        line = marked_order_line(row, catalogue)
+        if not line or line['sku'] in lines:
+            return {}
+        lines[line['sku']] = line
+    return lines
 
 
 def checked_order_plan(data, requests, updates, policy):
@@ -511,14 +592,18 @@ def checked_order_plan(data, requests, updates, policy):
     customer_groups = {customer['id']: customer['group'] for customer in customers.values()}
     used = set()
     notices = potential_price_notices(messages, customers)
-    if any(update.get('notice_mail_id') not in notices for update in updates):
-        raise ValueError('Chỉ dùng updates[].notice_mail_id từ notice_mail_ids: ' + ', '.join(notices)
-                         if notices else 'Không có thông báo cập nhật, truyền updates=[].')
-    for update in sorted(updates, key=lambda item: notices[item['notice_mail_id']]['time']):
+    checked = data.get('checked_product_notices', {})
+    unresolved = notices.keys() - checked.keys()
+    if any(not isinstance(update, dict) or update.get('notice_mail_id') not in unresolved for update in updates):
+        raise ValueError('Chỉ dùng updates[].notice_mail_id từ notice_mail_ids: ' + ', '.join(sorted(unresolved))
+                         if unresolved else 'Không còn thông báo cần nhập, truyền updates=[].')
+    for update in sorted([*checked.values(), *updates], key=lambda item: notices[item['notice_mail_id']]['time']):
         notice = notices[update['notice_mail_id']]
+        if update.keys() & {'customer_id', 'group'} and update.keys() & {'sku', 'prices', 'available'}:
+            raise ValueError(f"{notice['id']}: tách cập nhật customer_id và group khỏi dòng sku, prices, available.")
         subject = update.get('customer_id') or update.get('sku')
         if (notice['id'], subject) in used:
-            raise ValueError('Cập nhật bị lặp trong cùng thư.')
+            raise ValueError(f"{notice['id']}: cập nhật lặp cho {subject}. Gộp trường vào cùng một dòng.")
         used.add((notice['id'], subject))
         if 'group' in update:
             group = order_text(update['group'])
@@ -546,33 +631,40 @@ def checked_order_plan(data, requests, updates, policy):
         mode = entry['mode']
         if mode == 'ignore' or mode == 'quote' and not scope['reply_label']:
             continue
-        if mode not in ('quote', 'order') or not entry.get('lines'):
-            raise ValueError('Cần dòng hàng gốc cho yêu cầu ' + message['id'])
         source = messages[entry.get('source', entry['id'])]
         if source['sender'] != message['sender'] or source['time'] > message['time']:
             raise ValueError('Dòng hàng phải lấy từ cùng chuỗi thư của khách.')
+        source_attachments = source.get('attachments', ())
+        appendix_name = entry.get('appendix')
+        original = entry.get('original_order')
+        observed = selected_original_order(source_attachments, original, catalogue) if appendix_name and original else {}
+        if mode not in ('quote', 'order') or not (entry.get('lines') or observed):
+            raise ValueError('Cần dòng hàng gốc cho yêu cầu ' + message['id'])
         lines = {}
-        for line in entry['lines']:
+        for line in entry.get('lines', ()):
             sku = line['sku']
             if (sku in lines or sku not in catalogue or type(line['quantity']) is not int or line['quantity'] <= 0
                     or 'quoted' in line and (type(line['quoted']) is not int or line['quoted'] < 0)):
                 raise ValueError('Mã hàng, số lượng hoặc giá khách ghi chưa hợp lệ.')
             lines[sku] = line
-        body_items = exact_body_items(source.get('body', ''), catalogue) if not source.get('attachments') else {}
-        if body_items:
+        body_items = exact_body_items(source.get('body', ''), catalogue) if not source_attachments else {}
+        if observed:
+            if any(sku not in observed or line['quantity'] != observed[sku]['quantity'] for sku, line in lines.items()):
+                raise ValueError('Đối chiếu lại mã và số lượng trong các dòng đã đánh dấu của đơn ' + original)
+            lines = observed
+        elif body_items:
             if {sku: line['quantity'] for sku, line in body_items.items()} != {
                 sku: line['quantity'] for sku, line in lines.items()
             }:
                 raise ValueError('Danh sách mã hàng và số lượng khác các dòng trong thân thư ' + source['id'])
             lines = body_items
         else:
-            observed_prices = selected_order_prices(source.get('attachments', ()), lines)
+            observed_prices = selected_order_prices(source_attachments, lines)
             lines = {sku: {**line, 'quoted': observed_prices[sku]} if sku in observed_prices else line
                      for sku, line in lines.items()}
-        if appendix_name := entry.get('appendix'):
+        if appendix_name:
             candidates = [item for item in message['attachments'] if item['name'] == appendix_name]
-            original = entry['original_order']
-            if (len(candidates) != 1 or not any(Path(item['name']).stem == original for item in source['attachments'])):
+            if (len(candidates) != 1 or not any(Path(item['name']).stem == original for item in source_attachments)):
                 raise ValueError('Phụ lục và đơn gốc phải khớp các tệp đính kèm của chuỗi thư.')
             table = read_attachment_csv(Path(candidates[0]['path']), Path(candidates[0]['path']).parent)
             quantities = delivery_balance(lines, table, data['ledger'], original, scope['day'], policy)

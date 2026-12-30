@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from personal_harness.web_approval import REVIEW_PROGRAM, approval_scope, filing_deadlines, reimbursement_checks, run_approval
 from personal_harness.web_reader import WEB_READER_PROGRAM
@@ -98,6 +98,49 @@ Ghi /app/output/result.json:
                         [{**approved, 'components': [True]}, rejected], [{**approved, 'reason': 'LATE'}, rejected]):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 summarize(invalid, records, scope)
+
+    def test_full_claim_checks_each_payable_receipt_before_the_first_post(self):
+        policy = {'lines': [
+            'Vùng P gồm: Nha Trang, Hà Nội. Các địa phương khác là vùng Q.',
+            'Tính cả ngày đi và ngày về: vùng P 275.000 đồng/ngày, vùng Q 160.000 đồng/ngày.',
+            'Chức danh    Vùng P    Vùng Q', 'Trợ lý    500.000    300.000',
+            'Điều 4. Đi lại. Vé máy bay, tàu, xe khách và taxi thanh toán theo hóa đơn hoặc vé điện tử.',
+            'Khoản không có hóa đơn hoặc vé hợp lệ không được thanh toán.',
+            'Điều 5. Thời hạn.',
+        ]}
+        table = (
+            'TT  Khoản  Diễn giải  Số tiền  Chứng từ kèm theo\n'
+            '1  Taxi  Từ ga đến khách sạn  145.000 Không có hóa đơn\n'
+            '2  Tiền thuê  2 đêm × 760.000 đ  1.520.000 Hóa đơn GTGT số 195\n'
+            '3  Phụ cấp lưu  3 ngày  825.000 Không cần chứng từ\n'
+            '4  Vé tàu  Vé khứ hồi  590.000 Vé điện tử số A01\n'
+            '5  Taxi  Từ nơi họp đến ga  180.000 Hóa đơn GTGT số\n'
+            '  00271\n'
+            'Tổng đề nghị  3.260.000\n'
+        )
+        item = {'id': 'TA-72', 'service': {'destination': 'Nha Trang', 'employeeTitle': 'Trợ lý',
+                                           'tripFrom': '2026-04-06', 'tripTo': '2026-04-08'},
+                'pdf': {'text': table}}
+        records = {'TA-72': {}}
+        scope = {'total_key': 'total', 'rejected_key': 'rejected'}
+        checks = reimbursement_checks([policy], [item], {})
+        full = [825_000, 1_000_000, 590_000, 180_000]
+        self.assertEqual(checks, {'TA-72': {'components': full, 'components_complete': True}})
+        read_record = Mock()
+        with patch.dict(self.runtime, read_record=read_record):
+            for amounts in (full[:2], [*full, 145_000], [*full[:2], 770_000]):
+                with self.subTest(amounts=amounts), self.assertRaisesRegex(ValueError, 'khoản đủ điều kiện'):
+                    self.runtime['execute_review'](scope, records, {}, [{'id': 'TA-72', 'components': amounts}],
+                                                   None, checks)
+        read_record.assert_not_called()
+        _, report = self.runtime['review_plan']([{'id': 'TA-72', 'components': full}], records, scope, checks)
+        self.assertEqual(report['total'], 2_595_000)
+        for changed in (table.replace('3.260.000', '3.261.000'),
+                        table.replace('Vé tàu', 'Phí khác'),
+                        table.replace('số A01', 'số A01 không hợp lệ')):
+            with self.subTest(changed=changed):
+                partial = reimbursement_checks([policy], [{**item, 'pdf': {'text': changed}}], {})
+                self.assertEqual(partial, {'TA-72': {'components': full[:2]}})
 
     def test_indexed_form_submits_only_the_scoped_record_and_uses_the_status_legend(self):
         endpoint = 'http://tasks.local/receipts?id=R-7'

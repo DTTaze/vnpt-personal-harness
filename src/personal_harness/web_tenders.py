@@ -81,12 +81,25 @@ async def run_tenders(environment, helper, operation, **arguments):
 
 async def prepare_tender(environment, helper, scope, prepared, cookie, trace):
     pages = [page for read in prepared if read['tool'] == 'read_web' for page in read['result']['pages']]
-    indices = [read['result']['index_path'] for read in prepared if read['tool'] == 'index_pdfs'
+    indices = [read for read in prepared if read['tool'] == 'index_pdfs'
                and read['arguments'].get('path', '').rstrip('/') == scope['directory'].rstrip('/')]
     if not pages or len(indices) != 1:
         return None, []
+    read, = indices
+    index = read['result']
+    if not complete_tender_index(index):
+        args = {**read['arguments'], 'ocr': True}
+        _, retried = await run_tool(environment, SimpleNamespace(name='index_pdfs', arguments=json.dumps(args)))
+        trace('Đọc lại chỉ mục hồ sơ dự thầu còn thiếu trang.', {
+            'ok': complete_tender_index(retried), 'index_path': retried.get('index_path'),
+            'ocr_error': retried.get('ocr_error'), 'unindexed_files': retried.get('unindexed_files', []),
+            'unread_files': [item['file'] for item in retried.get('documents', ()) if item.get('unread')],
+        })
+        if not complete_tender_index(retried):
+            return None, []
+        index = read['result'] = retried
     batch = await run_tenders(environment, helper, 'collect', scope=scope, pages=pages, cookie=cookie,
-                              pdf_index=indices[0])
+                              pdf_index=index['index_path'])
     trace('Thu thư gốc, phụ lục và công văn từ hộp thư.', batch)
     if not batch.get('ok') or len(batch['images']) > 4:
         return None, []
@@ -101,6 +114,12 @@ async def prepare_tender(environment, helper, scope, prepared, cookie, trace):
         images.extend([{'type': 'text', 'text': f"{item['role']} · {item['mail']} · {item['name']}"},
                        {'type': 'image_url', 'image_url': {'url': f"data:{result['media_type']};base64,{encoded}"}}])
     return {**batch, 'cookie': cookie}, images
+
+
+def complete_tender_index(index):
+    return bool(index.get('ok') and index.get('index_path') and index.get('documents')
+                and not index.get('ocr_error') and not index.get('unindexed_files')
+                and all(not item.get('unread') for item in index['documents']))
 
 
 TENDER_READER_INSTALL = '''

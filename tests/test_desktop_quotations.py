@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 from personal_harness.desktop_quotations import (
     attachment_action, collect_quotation_evidence, mailbox_quotations, modal_body_center, observed_quote,
-    quotation_task, send_quotation_reply, supplier_reply,
+    quotation_report, quotation_report_tool, quotation_source_facts, quotation_task, send_quotation_reply, supplier_reply,
 )
 
 
@@ -23,6 +23,72 @@ def listing():
 
 
 class QuotationTests(TestCase):
+    def test_report_prices_each_warehouse_and_keeps_costlier_valid_quotes_eligible(self):
+        policy = ('Giá đã gồm VAT. Mua trọn kiện và làm tròn lên cho từng kho. Áp dụng chiết khấu '
+                  'trên toàn bộ tiền hàng của kho nếu số kiện đạt ngưỡng. So tiền hàng sau chiết khấu '
+                  'với ngưỡng miễn phí giao, bằng hoặc cao hơn thì miễn, thấp hơn thì tính phí giao một lần cho kho. '
+                  'Chọn theo tổng tiền hàng và phí giao của các kho thấp nhất. Mã quá hạn là EXPIRED_QUOTE.')
+        evidence = {'request': {'policy': policy}, 'quotes': [
+            {'supplier': 'BID-W'}, {'supplier': 'BID-Z'}, {'supplier': 'BID-U'},
+        ]}
+        standard = {'supplier': 'BID-W', 'units_per_pack': 5, 'pack_price': 320,
+                    'discount_from_packs': 3, 'discount_percent': 12.5, 'shipping_fee': 80, 'free_shipping_from': 870}
+        quotes = [{**standard, 'supplier': 'BID-U', 'pack_price': 350},
+                  {'supplier': 'BID-Z', 'rejection_code': 'EXPIRED_QUOTE'}, standard]
+        inputs = {'warehouse_quantities': [16, 6, 13], 'quotes': quotes}
+
+        self.assertIsNotNone(quotation_report_tool(evidence))
+        self.assertIsNone(quotation_report_tool({'request': {'policy': policy.replace('sau chiết khấu', 'trước chiết khấu')}}))
+        self.assertEqual(quotation_report(inputs, evidence), {
+            'de_xuat': 'BID-W', 'tong_gia_tri': 2760, 'bi_loai': {'BID-Z': 'EXPIRED_QUOTE'},
+        })
+        with self.assertRaisesRegex(ValueError, 'Cần đủ báo giá'):
+            quotation_report({**inputs, 'quotes': quotes[:-1]}, evidence)
+        with self.assertRaisesRegex(ValueError, 'Kiểm ngày hiệu lực'):
+            quotation_report({**inputs, 'quotes': [quotes[0], {**quotes[1], 'rejection_code': 'HIGH_PRICE'}, standard]}, evidence)
+
+        tied = {**inputs, 'quotes': [{**standard, 'supplier': 'BID-U'}, quotes[1], standard]}
+        with self.assertRaisesRegex(ValueError, 'phân xử'):
+            quotation_report(tied, evidence)
+        evidence['request']['policy'] += ' Nếu bằng nhau, chọn mã nhà cung cấp nhỏ hơn theo thứ tự chữ cái.'
+        self.assertEqual(quotation_report(tied, evidence)['de_xuat'], 'BID-U')
+
+    def test_quotation_report_completes_readable_terms_and_proven_expiry(self):
+        policy = ('Ngày xét báo giá là 23/08/2026. Báo giá hết hạn bị loại với mã QUOTE_EXPIRED. '
+                  'Giá đã gồm VAT và làm tròn lên cho từng kho. Chiết khấu trên toàn bộ tiền hàng của kho '
+                  'nếu số kiện đạt ngưỡng, so tiền hàng sau chiết khấu với ngưỡng miễn phí giao: bằng hoặc '
+                  'cao hơn thì miễn, thấp hơn thì tính phí giao một lần cho kho. Chọn theo tổng tiền hàng '
+                  'và phí giao của các kho thấp nhất.')
+        active = ('7 chiếc/kiện | 4.250.000 đ/kiện | Từ 2 kiện: 5% | 320.000 d/kho | '
+                  'Tir 12.000.000 d/kho | Có hiệu lực đến hết ngày 23/08/2026.')
+        evidence = {'request': {'policy': policy}, 'quotes': [
+            {'supplier': 'BID-X', 'text': active.replace('23/08/2026', '21/08/2026')},
+            {'supplier': 'BID-Y', 'text': active},
+        ]}
+        facts = quotation_source_facts(evidence)
+        self.assertEqual(facts['BID-X'], {'expired_code': 'QUOTE_EXPIRED'})
+        self.assertEqual(facts['BID-Y']['costs'], {
+            'units_per_pack': 7, 'pack_price': 4250000, 'discount_from_packs': 2,
+            'discount_percent': 5, 'shipping_fee': 320000, 'free_shipping_from': 12000000,
+        })
+        schema = quotation_report_tool(evidence)['function']['parameters']['properties']['quotes']
+        self.assertEqual((schema['minItems'], schema['maxItems']), (1, 2))
+        inputs = {'warehouse_quantities': [8, 14], 'quotes': [{'supplier': 'BID-Y'}]}
+        self.assertEqual(quotation_report(inputs, evidence), {
+            'de_xuat': 'BID-Y', 'tong_gia_tri': 16790000, 'bi_loai': {'BID-X': 'QUOTE_EXPIRED'},
+        })
+        inputs['quotes'][0]['shipping_fee'] = 400000
+        self.assertEqual(quotation_report(inputs, evidence)['tong_gia_tri'], 16950000)
+        evidence['quotes'][1]['text'] += ' | 450.000 d/kho'
+        del inputs['quotes'][0]['shipping_fee']
+        with self.assertRaisesRegex(ValueError, 'BID-Y.*shipping_fee'):
+            quotation_report(inputs, evidence)
+        evidence['quotes'][1]['text'] = active.replace('4.250.000', '4.25')
+        with self.assertRaisesRegex(ValueError, 'BID-Y.*pack_price'):
+            quotation_report(inputs, evidence)
+        evidence['request']['policy'] += ' Báo giá hết hạn bị loại với mã OUT_OF_DATE.'
+        self.assertNotIn('expired_code', quotation_source_facts(evidence)['BID-X'])
+
     def test_quotation_list_scopes_to_request_pdf_and_quote_images(self):
         frame = listing()
         request, quotes = mailbox_quotations(frame)
@@ -130,3 +196,25 @@ class QuotationCollectionTests(IsolatedAsyncioTestCase):
         _, attempted, verified = await send_quotation_reply(inbox, reply, bad_screen, draft_text)
         self.assertFalse(attempted or verified)
         self.assertEqual(bad_screen.await_count, 3)
+
+    async def test_existing_sent_reply_requires_the_subject_and_skips_a_second_send(self):
+        frame = {**listing(), 'path': '/tmp/sent.png'}
+        frame['labels'] = [*frame['labels'], label('Thư đã gửi', 245, 490),
+                           label('buyer@example.test', 340, 550), label('Tờ trình mua linh kiện', 590, 550),
+                           label('ML-10', 850, 550), label('Gửi thư', 245, 610)]
+        reply = ['buyer@example.test', 'Tờ trình mua linh kiện', 'ML-10', 'Nội dung đã kiểm']
+        screen = AsyncMock()
+
+        final, attempted, verified = await send_quotation_reply(frame, reply, screen, AsyncMock())
+
+        self.assertIs(final, frame)
+        self.assertFalse(attempted)
+        self.assertTrue(verified)
+        screen.assert_not_awaited()
+
+        screen = AsyncMock(return_value={'size': [1280, 720], 'labels': []})
+        _, attempted, verified = await send_quotation_reply(
+            frame, [reply[0], 'Một tiêu đề khác', *reply[2:]], screen, AsyncMock(),
+        )
+        self.assertFalse(attempted or verified)
+        self.assertGreater(screen.await_count, 0)

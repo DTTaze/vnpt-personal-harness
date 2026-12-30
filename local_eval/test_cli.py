@@ -52,6 +52,31 @@ class LocalRunTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cli['require_matching_run_options'](jobs)
 
+    def test_latest_completed_combines_matching_packages_with_the_local_observer(self):
+        cli = runpy.run_path(str(Path(__file__).with_name('track2')))
+        with TemporaryDirectory() as root:
+            runs = [Path(root) / name for name in ('first', 'observed')]
+            jobs = [run / 'jobs/public' for run in runs]
+            wrapper = runs[1] / 'agent-src/local_observer.py'
+            for run, job, entry in zip(runs, jobs, (cli['AGENT'], cli['OBSERVED_AGENT']), strict=True):
+                job.mkdir(parents=True)
+                snapshot = run / 'agent-src'
+                package = snapshot / 'personal_harness'
+                package.mkdir(parents=True)
+                (package / 'minimal_harness.py').write_text('VERSION = 1\n', encoding='utf-8')
+                if entry == cli['OBSERVED_AGENT']:
+                    wrapper.write_bytes(Path(__file__).with_name(wrapper.name).read_bytes())
+                (run / 'agent-source.sha256').write_text(cli['source_digest'](snapshot), encoding='ascii')
+                (job / 'config.json').write_text(json.dumps({'agents': [{'import_path': entry, 'kwargs': {'max_turns': 24}}]}),
+                                                 encoding='utf-8')
+            cli['require_matching_run_options'](jobs)
+            wrapper.write_text('raise RuntimeError("different wrapper")\n', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'SHA-256'):
+                cli['require_matching_run_options'](jobs)
+            (runs[1] / 'agent-source.sha256').write_text(cli['source_digest'](wrapper.parent), encoding='ascii')
+            with self.assertRaisesRegex(ValueError, 'observer'):
+                cli['require_matching_run_options'](jobs)
+
     def test_reuses_a_saved_agent_package_without_changing_the_original(self):
         cli = runpy.run_path(str(Path(__file__).with_name('track2')))
         with TemporaryDirectory() as root:

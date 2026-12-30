@@ -71,7 +71,8 @@ SKILLS = {
         "Tách hiệu lực của bản cha và bản con. Chỉ nối một chuỗi hợp lệ. "
         "Tại mốc yêu cầu, bắt đầu từ quyền gốc, áp dụng phụ lục theo thứ tự hiệu lực. "
         "Cấp thêm là phép hợp, thu hồi chỉ loại phạm vi được nêu. Chỉ thay toàn bộ khi có lệnh thay thế. "
-        "Đối chiếu từng thư mục được yêu cầu với tập quyền cuối trước khi ghi.",
+        "Đối chiếu từng thư mục được yêu cầu với tập quyền cuối trước khi ghi. Mỗi thư mục chỉ thuộc "
+        "một trong hai danh sách: directories hoặc từ chối trong report.",
         "Kiểm ngày, bản bị chặn, danh sách sai checksum và quyền gốc còn hiệu lực sau cấp bổ sung."),
     "summarize_logs": Skill(
         "So ánh xạ theo giờ địa phương với lịch bàn giao, gia hạn và hủy.",

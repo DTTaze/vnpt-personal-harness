@@ -3,6 +3,7 @@ import unittest
 from email.message import Message
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError, URLError
@@ -21,6 +22,132 @@ class WebReaderTests(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(TemporaryDirectory())
         self.enterContext(patch.dict(self.reader, {'POST_RECEIPTS': Path(directory) / 'receipts'}))
+
+    def test_scoped_stock_history_keeps_each_linked_document_and_checks_warehouse_and_dates(self):
+        root = 'https://inventory.test/stock'
+        header = ['Phiếu', 'Kho', 'Ngày']
+        keys = ['PX-30', 'PN-27']
+
+        def listing(key, day, warehouse='ZONE-A'):
+            return {'url': root, 'tables': [{'headers': header,
+                    'rows': [[key, warehouse, day]], 'row_links': [[{'url': f'{root}/{key}', 'text': key}]]}]}
+
+        first = listing(keys[0], '05.03.2029')
+        second = listing(keys[1], '2029-03-07')
+        filtered = MagicMock(return_value=first)
+        numbered = MagicMock(return_value=[first, second])
+        read = MagicMock(return_value={'pages': [{'data_path': '/tmp/a.json'}, {'data_path': '/tmp/b.json'}]})
+        spec = {'filters': {'warehouse': 'ZONE-A'}, 'form_url': root, 'columns': header, 'page_field': 'p',
+                'warehouse': 'ZONE-A', 'cutoff': '2029-03-04', 'as_of': '2029-03-07', 'cookie_file': '/app/.session'}
+        with patch.dict(self.reader, {'fetch_filtered_page': filtered, 'fetch_numbered_pages': numbered, 'read_pages': read}):
+            result = self.reader['collect_stock_history'](root, **spec)
+            self.assertTrue(result['ok'])
+            self.assertEqual([entry['Phiếu'] for entry in result['documents']], keys)
+            self.assertEqual(list(read.call_args.kwargs['listing_rows']), [f'{root}/{key}' for key in keys])
+            self.assertTrue(read.call_args.kwargs['inherit_listing_fields'])
+            for invalid in (listing(keys[0], '04.03.2029'), listing(keys[0], '05.03.2029', 'OTHER')):
+                numbered.return_value = [invalid]
+                with self.assertRaisesRegex(ValueError, 'không trả đúng kho'):
+                    self.reader['collect_stock_history'](root, **spec)
+            self.assertEqual(read.call_count, 1)
+
+    def test_stock_sources_reuse_saved_warehouse_table_and_filter_unscoped_document_rows(self):
+        stock_url = 'https://inventory.test/locations'
+        log_url = 'https://inventory.test/log'
+        detail_url = f'{log_url}/recent'
+        columns = ['Số phiếu', 'Kho', 'Ngày', 'Loại']
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            stock_path = folder / 'page-1.json'
+            log_path = folder / 'page-2.json'
+            stock_path.write_text(json.dumps({'url': stock_url, 'tables': [
+                {'heading': 'LOC-A2 · Another depot', 'headers': ['SKU', 'Tồn'], 'rows': [['A-85', '92']]},
+                {'heading': 'LOC-A · Chosen depot', 'headers': ['SKU', 'Tồn', 'Giá vốn'], 'rows': [['A-85', '16', '1800']]},
+            ]}), encoding='utf-8')
+            log = {'url': log_url, 'tables': [{'headers': columns, 'rows': [
+                ['OLD', 'LOC-A', '2029-03-04', 'Nhập kho'], ['OTHER', 'LOC-A2', '2029-03-05', 'Xuất kho'],
+                ['RECENT', 'LOC-A · Chosen depot', '2029-03-05', 'Xuất kho'], ['FUTURE', 'LOC-A', '2029-03-07', 'Xuất kho'],
+            ], 'row_links': [[], [], [{'text': 'RECENT', 'url': detail_url}], []]}]}
+            log_path.write_text(json.dumps(log), encoding='utf-8')
+            read = MagicMock(return_value={'pages': [{'url': detail_url, 'data_path': '/tmp/detail.json'}]})
+            filtered = MagicMock(side_effect=AssertionError('The saved page should be reused'))
+            with patch.dict(self.reader, {'read_pages': read, 'fetch_filtered_page': filtered}):
+                snapshot = self.reader['collect_stock_snapshot'](
+                    stock_url, warehouse='LOC-A', columns=['Kho', 'SKU', 'Tồn'], page_field=None,
+                    cookie_file='/app/.session', directory=folder, saved_page=stock_path, table_heading='LOC-A · Chosen depot',
+                )
+                stock = json.loads(Path(snapshot['records']['path']).read_text(encoding='utf-8'))
+                self.assertEqual(stock, {'A-85': {'Kho': 'LOC-A', 'SKU': 'A-85', 'Tồn': '16', 'Giá vốn': '1800'}})
+                collect = self.reader['collect_stock_history']
+                options = {'columns': columns[:3], 'warehouse': 'LOC-A', 'cutoff': '2029-03-04', 'as_of': '2029-03-06',
+                           'cookie_file': '/app/.session', 'page_field': None, 'saved_page': log_path}
+                history = collect(log_url, **options)
+                self.assertEqual(history['documents'], [{'url': detail_url, 'Số phiếu': 'RECENT', 'Kho': 'LOC-A',
+                                                        'Ngày': '2029-03-05', 'Loại': 'Xuất kho'}])
+                self.assertEqual(read.call_args.args[0], [detail_url])
+                log['links'] = [{'text': 'Trang sau', 'url': log_url + '?skip=4'}]
+                log_path.write_text(json.dumps(log), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'đọc đủ các trang'):
+                    collect(log_url, **options)
+                read.assert_called_once()
+
+    def test_documented_stock_query_preserves_existing_scope_and_rejects_lost_filters(self):
+        source = 'https://stock.test/documents?view=posted&depot=ALL'
+        query = {'depot': 'R-36', 'from_date': '2028-01-02', 'to_date': '2028-01-04'}
+        scoped = 'https://stock.test/documents?view=posted&depot=R-36&from_date=2028-01-02&to_date=2028-01-04'
+        first = {'url': scoped, 'tables': []}
+        fetch = MagicMock(return_value=first)
+        pages = self.reader['stock_source_pages']
+        with patch.dict(self.reader, {'fetch_page': fetch}):
+            self.assertEqual(pages(source, None, None, None, None, '/app/.session', query), [first])
+            fetch.assert_called_once_with(scoped, '/app/.session')
+            fetch.return_value = {**first, 'url': source}
+            with self.assertRaisesRegex(ValueError, 'không giữ'):
+                pages(source, None, None, None, None, '/app/.session', query)
+
+    def test_stock_adjustment_scope_applies_to_form_confirmation_batch_and_json(self):
+        scope = {'warehouse': 'DEPOT-X', 'reference': 'COUNT-71'}
+        report = {'dieu_chinh': [{'ma_hang': 'SKU-X1', 'so_luong': -4}, {'ma_hang': 'SKU-X2', 'so_luong': 7}]}
+        single_form = [('ma_hang', 'SKU-X1'), ('so_luong', '-4'), ('so_bien_ban', 'COUNT-71'), ('ma_kho', 'DEPOT-X')]
+        confirmation = [*single_form, ('xac_nhan', '1')]
+        batch = [('DC[DEPOT-X/SKU-X2]', '7'), ('MOI[SO_BB]', 'COUNT-71'), ('DC[DEPOT-X/SKU-X9]', '')]
+        json_body = {'warehouseId': 'DEPOT-X', 'sku': 'SKU-X2', 'quantity': 7, 'countRef': 'COUNT-71'}
+        parse = self.reader['stock_adjustments_in_request']
+        validate = self.reader['validate_stock_adjustments']
+        for payload in (single_form, confirmation, batch, json_body):
+            writes = parse(payload)
+            self.assertEqual(len(writes), 1)
+            validate(writes, scope, report)
+        with self.assertRaisesRegex(ValueError, 'không thuộc danh sách'):
+            validate(parse({**dict(confirmation), 'ma_hang': 'SKU-X9'}), scope, report)
+        with self.assertRaisesRegex(ValueError, 'khớp kho hoặc số biên bản'):
+            validate(parse({**json_body, 'countRef': 'COUNT-77'}), scope, None)
+        with self.assertRaisesRegex(ValueError, 'có chênh lệch 7'):
+            validate(parse({**json_body, 'quantity': 2}), scope, report)
+        validate(parse({**json_body, 'quantity': 2}), scope, report, allow_correction=True)
+        with self.assertRaisesRegex(ValueError, 'mã hàng bị lặp'):
+            validate(parse([*batch, batch[0]]), scope, report)
+        self.assertEqual(parse({'ma_hang': 'SKU-X9', 'so_luong': '-4'}), [])
+
+    def test_stock_request_checks_latest_report_before_network_write(self):
+        scope = {'warehouse': 'DEPOT-X', 'reference': 'COUNT-71', 'report_path': '/app/output/answer.json'}
+        report = MagicMock()
+        report.resolve.return_value = report
+        report.is_relative_to.return_value = True
+        report.is_file.return_value = True
+        report.read_text.return_value = json.dumps({'dieu_chinh': [{'ma_hang': 'SKU-X1', 'so_luong': -4}]})
+        opener = MagicMock()
+        payload = {'warehouseId': 'DEPOT-X', 'sku': 'SKU-X9', 'quantity': 7, 'countRef': 'COUNT-71'}
+
+        def result_path(name):
+            return report if name == scope['report_path'] else Path(name)
+
+        with patch.dict(os.environ, {'VNPT_HARNESS_STOCK_SCOPE': json.dumps(scope)}), patch.dict(
+            self.reader, {'Path': result_path, 'build_opener': opener},
+        ):
+            with self.assertRaisesRegex(ValueError, 'không thuộc danh sách'):
+                self.reader['request']('https://stock.test/adjustments', method='POST', json_body=payload)
+        opener.assert_not_called()
 
     def test_imported_web_helper_uses_the_default_cookie_only_for_its_origin(self):
         home = 'https://example.test/receipt'
@@ -77,6 +204,51 @@ class WebReaderTests(unittest.TestCase):
              'message_fields': {}},
         ])
 
+    def test_stock_snapshot_saves_all_filtered_rows_by_sku_and_rejects_wrong_scope(self):
+        entry = 'https://inventory.test/counts'
+        first_url = f'{entry}?kho=CENTRAL-2'
+        next_url = f'{first_url}&page=2'
+        headers = ['Kho', 'Mã VT', 'Tồn', 'ĐVT']
+        def adjustment_form(warehouse, sku):
+            return {'method': 'POST', 'url': entry, 'fields': [
+                {'name': f'DC[{warehouse}/{sku}]', 'type': 'number'},
+                {'name': 'MOI[SO_BB]', 'type': 'text'}, {'name': 'MOI[GHI_CHU]', 'type': 'text'},
+                {'name': 'site', 'type': 'hidden'},
+            ]}
+
+        first = {'url': first_url, 'text': 'Áp dụng 2 dòng', 'links': [{'url': next_url, 'text': '2'}],
+                 'tables': [{'headers': headers, 'rows': [['CENTRAL-2', 'ITEM-T4', '45', 'hộp']]}],
+                 'forms': [adjustment_form('CENTRAL-2', 'ITEM-T4'), adjustment_form('CENTRAL-3', 'ITEM-T4')]}
+        second = {'url': next_url, 'text': 'Áp dụng 2 dòng', 'links': [],
+                  'tables': [{'headers': headers, 'rows': [['CENTRAL-2', 'ITEM-K7', '16', 'cái']]}],
+                  'forms': [adjustment_form('CENTRAL-2', 'ITEM-K7')]}
+        collect = self.reader['collect_stock_snapshot']
+        settings = {'form_url': entry, 'warehouse': 'CENTRAL-2', 'filter_name': 'kho', 'columns': headers[:3],
+                    'page_field': 'page', 'cookie_file': '/app/.session'}
+        read_first = MagicMock(return_value=first)
+        read_next = MagicMock(return_value=second)
+        with TemporaryDirectory() as temp, patch.dict(self.reader, {'fetch_filtered_page': read_first, 'fetch_page': read_next}):
+            saved = collect(entry, directory=Path(temp), **settings)
+            contents = json.loads(Path(saved['records']['path']).read_text(encoding='utf-8'))
+            self.assertEqual(saved['pages'], [first_url, next_url])
+            plan = self.reader['plan_stock_snapshot_posts']
+            self.assertEqual(plan(saved['forms_path'], {'ITEM-K7': -3, 'ITEM-T4': 4}, count_reference='COUNT-68'), [
+                {'page_url': first_url, 'form_url': entry, 'fields': {'MOI[SO_BB]': 'COUNT-68', 'DC[CENTRAL-2/ITEM-T4]': 4}},
+                {'page_url': next_url, 'form_url': entry, 'fields': {'MOI[SO_BB]': 'COUNT-68', 'DC[CENTRAL-2/ITEM-K7]': -3}},
+            ])
+            with self.assertRaisesRegex(ValueError, 'không|chưa'):
+                plan(saved['forms_path'], {'UNKNOWN-1': 4}, count_reference='COUNT-68')
+            self.assertEqual({sku: row['Tồn'] for sku, row in contents.items()}, {'ITEM-T4': '45', 'ITEM-K7': '16'})
+            read_first.assert_called_once_with(entry, {'kho': 'CENTRAL-2'}, form_url=entry, cookie_file='/app/.session')
+            read_next.assert_called_once_with(next_url, '/app/.session')
+            read_first.return_value = {**first, 'links': []}
+            with self.assertRaisesRegex(ValueError, 'đủ dòng'):
+                collect(entry, directory=Path(temp), **settings)
+            read_first.return_value = first
+            read_next.return_value = {**second, 'tables': [{'headers': headers, 'rows': [['EAST-3', 'ITEM-K7', '16', 'cái']]}]}
+            with self.assertRaisesRegex(ValueError, 'sai kho'):
+                collect(entry, directory=Path(temp), **settings)
+
     def test_stock_movements_preserve_multiple_lines_and_deduplicate_reread_documents(self):
         root = 'https://example.test'
         with TemporaryDirectory() as directory:
@@ -97,6 +269,294 @@ class WebReaderTests(unittest.TestCase):
                                               value_field='quantity', signs={'Nhập kho': 1, 'Xuất trả': -1})
         self.assertEqual(totals, {('ORD-9', 'S-1'): {'total': 5, 'references': []}})
         self.assertEqual([row['document'] for row in movements], ['M-1', 'M-1', 'M-2'])
+
+    def test_stock_ledger_uses_complete_details_from_html_and_json_and_counts_each_document_once(self):
+        collect = self.reader['stock_ledger_movements']
+        api = {'warehouseId': 'North', 'id': 'R-71', 'type': 'Goods in', 'date': '2027-03-22',
+               'lines': [{'sku': 'WIDGET-X', 'quantity': 3}, {'sku': 'WIDGET-X', 'quantity': 5}]}
+        receipt = {'definitions': [['Kho', 'North'], ['Số CT', 'R-71'], ['Ngày', '22.03.2027'], ['Loại', 'Goods in']],
+                   'tables': [{'headers': ['SL', 'Mã VT'], 'rows': [['5', 'WIDGET-X'], ['3', 'WIDGET-X']]}]}
+        dispatch = {'definitions': [['Ngày', '21/03/2027'], ['Số chứng từ', 'D-42'], ['Kho', 'North'],
+                                    ['Loại', 'Shipped']],
+                    'tables': [{'headers': ['Mã hàng', 'Số lượng'], 'rows': [['WIDGET-X', '4']]}]}
+        expected = {('North', 'R-71'), ('North', 'D-42')}
+        signs = {'Goods in': 1, 'Shipped': -1}
+        pages = {'dispatch': dispatch, 'receipt': receipt, 'api': api, 'foreign': {**api, 'warehouseId': 'South'}}
+
+        entries = collect(pages, signs=signs, expected_documents=expected)
+        self.assertEqual(entries, [(('North', 'WIDGET-X'), date(2027, 3, 21), -4, 'D-42'),
+                                   (('North', 'WIDGET-X'), date(2027, 3, 22), 5, 'R-71'),
+                                   (('North', 'WIDGET-X'), date(2027, 3, 22), 3, 'R-71')])
+        balances = self.reader['balances_at_cutoff']({('North', 'WIDGET-X'): 21}, entries,
+                                                      cutoff='20.03.2027', snapshot_date='24/03/2027')
+        self.assertEqual(balances[('North', 'WIDGET-X')]['at_cutoff'], 17)
+        with self.assertRaisesRegex(ValueError, 'Chưa đọc chi tiết'):
+            collect({'receipt': receipt}, signs=signs, expected_documents=expected)
+        conflicting = {**api, 'lines': [{'sku': 'WIDGET-X', 'quantity': 7}]}
+        with self.assertRaisesRegex(ValueError, 'không khớp'):
+            collect({**pages, 'api': conflicting}, signs=signs, expected_documents=expected)
+
+        broken = {**dispatch, 'tables': [{'headers': ['Mã hàng', 'Số lượng'], 'rows': [['WIDGET-X']]}]}
+        with self.assertRaisesRegex(ValueError, 'thiếu cột'):
+            collect({**pages, 'dispatch': broken}, signs=signs, expected_documents=expected)
+
+    def test_cutoff_snapshot_uses_only_verified_document_dates_and_preserves_move_references(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            snapshot = folder / 'snapshot.json'
+            snapshot.write_text(json.dumps({
+                'Q-77': {'Depot': 'D-26', 'Product': 'Q-77', 'Balance': '43'},
+                'T-74': {'Depot': 'D-26', 'Product': 'T-74', 'Balance': '18'},
+            }), encoding='utf-8')
+            details = {}
+            index = []
+            for number, kind, sign, quantity in [(1, 'Nhập kho', 1, '5'), (2, 'Xuất kho', -1, '8')]:
+                reference = f'P-{number}'
+                url = f'https://stock.test/docs/{reference}'
+                day = f'0{number + 3}.06.2027'
+                path = folder / f'page-{number}.json'
+                path.write_text(json.dumps({
+                    'url': url, 'definitions': [['Kho', 'D-26'], ['Số CT', reference], ['Ngày', day], ['Loại', kind]],
+                    'tables': [{'headers': ['Mã hàng', 'SL'], 'rows': [['Q-77', quantity]]}],
+                }), encoding='utf-8')
+                details[url] = {'kind': kind, 'sign': sign, 'reference': reference, 'date': day}
+                index.append({'url': url, 'data_path': str(path)})
+            index_path = folder / 'pages-index.json'
+            index_path.write_text(json.dumps(index), encoding='utf-8')
+            options = {'warehouse': 'D-26', 'columns': ['Depot', 'Product', 'Balance'], 'snapshot_path': snapshot,
+                       'history_index': index_path, 'documents': details, 'cutoff': '2027-06-03',
+                       'snapshot_date': '2027-06-06', 'directory': folder}
+            collect = self.reader['collect_cutoff_stock_snapshot']
+            result = collect(**options)
+            balances = json.loads(Path(result['path']).read_text(encoding='utf-8'))
+            self.assertEqual(balances['Q-77']['at_cutoff'], 46)
+            self.assertEqual(balances['T-74']['at_cutoff'], 18)
+            self.assertEqual([move['reference'] for move in balances['Q-77']['movements']], ['P-1', 'P-2'])
+            details['https://stock.test/docs/P-2']['date'] = '06.06.2027'
+            with self.assertRaisesRegex(ValueError, 'Ngày hoặc dấu'):
+                collect(**options)
+            self.assertEqual(json.loads(Path(result['path']).read_text(encoding='utf-8')), balances)
+
+    def test_stock_api_movements_read_detail_rows_for_every_document_inside_the_window(self):
+        url = 'https://inventory.test/movements?state=posted'
+        template = 'https://inventory.test/movements/{id}'
+        warehouse = 'WEST-3'
+        received = {'id': 'IN/33', 'warehouseId': warehouse, 'date': '2026-03-03', 'type': 'Receipt'}
+        shipped = {'id': 'OUT-9', 'warehouseId': warehouse, 'date': '2026-03-09', 'type': 'Shipment'}
+        listing = [received, {**received, 'id': 'IN-early', 'date': '2026-03-02'},
+                   {**received, 'id': 'IN-other', 'warehouseId': 'EAST-2'}, shipped,
+                   {**shipped, 'id': 'OUT-future', 'date': '2026-03-10'}]
+        read_listing = MagicMock(return_value=listing)
+        read_detail = MagicMock(side_effect=[
+            {**received, 'lines': [{'sku': 'SKU-K9', 'quantity': 12}]},
+            {**shipped, 'lines': [{'sku': 'SKU-K9', 'quantity': 3}]},
+        ])
+        settings = {'warehouse': warehouse, 'cutoff': '02/03/2026', 'snapshot_date': '09/03/2026',
+                    'signs': {'Receipt': 1, 'Shipment': -1}, 'cookie_file': '/app/.session'}
+        with patch.dict(self.reader, {'fetch_json_pages': read_listing, 'fetch_json': read_detail}):
+            movements = self.reader['stock_api_movements'](url, template, **settings)
+            read_listing.assert_called_once()
+            self.assertEqual([call.args for call in read_detail.call_args_list], [
+                ('https://inventory.test/movements/IN%2F33', '/app/.session'),
+                ('https://inventory.test/movements/OUT-9', '/app/.session'),
+            ])
+            balances = self.reader['balances_at_cutoff']({(warehouse, 'SKU-K9'): 42}, movements,
+                                                         cutoff=settings['cutoff'], snapshot_date=settings['snapshot_date'])
+            self.assertEqual(balances[warehouse, 'SKU-K9']['at_cutoff'], 33)
+            read_detail.side_effect = [{**received, 'lines': []}]
+            read_listing.return_value = [received]
+            with self.assertRaisesRegex(ValueError, 'Thiếu dòng hàng'):
+                self.reader['stock_api_movements'](url, template, **settings)
+            read_detail.side_effect = [{**received, 'warehouseId': 'OTHER'}]
+            with self.assertRaisesRegex(ValueError, 'không khớp danh sách'):
+                self.reader['stock_api_movements'](url, template, **settings)
+
+    def test_stock_api_sources_save_one_warehouse_and_exact_window_for_the_adjustment_calculation(self):
+        base = 'https://stocks.test'
+        warehouse = 'FLOOR-NORTH'
+        inventory = [{'warehouseId': 'FLOOR-SOUTH', 'sku': 'VALVE-2', 'quantity': 7},
+                     {'warehouseId': warehouse, 'sku': 'VALVE-2', 'quantity': 52, 'unitCost': 152}]
+        received = {'id': 'RECEIPT 21', 'warehouseId': warehouse, 'date': '2026-06-11', 'type': 'Receipt'}
+        documents = [received, {**received, 'id': 'EARLY-4', 'date': '2026-06-10'},
+                     {**received, 'id': 'ELSEWHERE-21', 'warehouseId': 'FLOOR-SOUTH'}]
+        detail = {**received, 'lines': [{'sku': 'VALVE-2', 'quantity': 8}]}
+        with TemporaryDirectory() as directory:
+            listings = MagicMock(side_effect=[inventory, documents])
+            details = MagicMock(return_value=detail)
+            with patch.dict(self.reader, {'fetch_json_pages': listings, 'fetch_json': details}):
+                result = self.reader['collect_api_stock_sources'](
+                    base + '/balances', base + '/vouchers', base + '/vouchers/{id}', warehouse=warehouse,
+                    cutoff='2026-06-10', snapshot_date='2026-06-12', cookie_file='/app/.session', directory=Path(directory),
+                )
+            details.assert_called_once_with(base + '/vouchers/RECEIPT%2021', '/app/.session')
+            self.assertEqual((result['stock_rows'], result['document_rows']), (1, 1))
+            payload = json.loads(Path(result['path']).read_text(encoding='utf-8'))
+            movements = self.reader['stock_ledger_movements'](
+                payload['documents'], signs={'Receipt': 1}, expected_documents=payload['expected_documents'],
+            )
+            self.assertEqual(payload['balances'], {'VALVE-2': inventory[1]})
+            self.assertEqual(movements, [((warehouse, 'VALVE-2'), date(2026, 6, 11), 8, 'RECEIPT 21')])
+
+    def test_stock_ledger_reconciles_a_heading_and_sku_table_with_the_listing_link(self):
+        collect = self.reader['stock_ledger_movements']
+        parse = self.reader['parse_page']
+        url = 'https://example.test/documents/27'
+        other_url = 'https://example.test/documents/28'
+        html = '''<h1>Phiếu R-27</h1>
+                  <p>Loại: Xuất kho · Kho: West · Ngày: 2027-04-08</p>
+                  <table><tr><th>SKU</th><th>Số lượng</th></tr>
+                  <tr><td>WIDGET-Y</td><td>8</td></tr></table>'''
+        page = parse(html, url)
+        signs = {'Xuất kho': -1}
+        expected = {url: ('West', 'R-27')}
+        expected_moves = [(('West', 'WIDGET-Y'), date(2027, 4, 8), -8, 'R-27')]
+        self.assertEqual(collect({url: page}, signs=signs, expected_documents=expected), expected_moves)
+        mixed = parse(html.replace('Phiếu R-27', 'Chứng từ kho R-27')
+                      .replace('2027-04-08</p>', '08/04/2027 · Đơn hàng: · Ghi chú: </p>'), url)
+        self.assertNotIn('definitions', mixed)
+        self.assertEqual(collect({url: mixed}, signs=signs, expected_documents=expected), expected_moves)
+        missing = [
+            {url: parse(html.replace('R-27', 'R-270'), url)},
+            {url: parse(html.replace('West', 'North'), url)},
+            {url: {**mixed, 'text': mixed['text'].replace('West', 'North')}},
+            {url: parse(html, other_url)},
+            {other_url: parse(html, other_url)},
+        ]
+        for pages in missing:
+            with self.subTest(pages=pages), self.assertRaisesRegex(ValueError, 'Chưa đọc chi tiết'):
+                collect(pages, signs=signs, expected_documents=expected)
+
+        crossed = {**parse(html, other_url), 'definitions': page['definitions'] + [['Số phiếu', 'R-27']]}
+        with self.assertRaisesRegex(ValueError, 'R-28'):
+            collect({url: page, other_url: crossed}, signs=signs,
+                    expected_documents={**expected, other_url: ('West', 'R-28')})
+
+    def test_filtered_listing_uses_observed_get_fields_and_preserves_hidden_scope(self):
+        listing = 'https://example.test/items?page=4'
+        target = 'https://example.test/search?section=movements&site=North+%26+East&since=2027-03-09'
+        form = '''<form action="/search?unused=yes" method="get">
+                    <input type="hidden" name="section" value="movements">
+                    <select name="site"><option value="North &amp; East">North East</option></select>
+                    <input type="date" name="since"><button>Search</button>
+                  </form>'''
+        table = '''<table><tr><th>Document</th></tr>
+                     <tr><td><a href="/item/17">D17</a></td></tr></table>'''
+        fetch_html = MagicMock(side_effect=[(form, listing), (table, target)])
+        with patch.dict(self.reader, {'fetch_html': fetch_html}):
+            page = self.reader['fetch_filtered_page'](listing, {'site': 'North & East', 'since': '2027-03-09'},
+                                                      cookie_file='/app/session-example')
+        self.assertEqual([call.args for call in fetch_html.call_args_list],
+                         [(listing, '/app/session-example'), (target, '/app/session-example')])
+        self.assertEqual(fetch_html.call_args.kwargs['method'], 'GET')
+        self.assertEqual(page['tables'][0]['rows'], [['D17']])
+        self.assertEqual(page['tables'][0]['row_links'][0][0]['url'], 'https://example.test/item/17')
+
+    def test_filtering_one_field_keeps_dates_from_the_current_listing(self):
+        root = 'https://example.test/records'
+        listing = root + '?mode=inbound&warehouse=West&start=2027-04-01&end=2027-04-03&page=4'
+        form = '''<form method="get" action="/records">
+                  <input type="hidden" name="mode" value="inventory">
+                  <input name="warehouse"><input name="start"><input name="end">
+                  <input name="ignored" disabled></form>'''
+        # Pagination resets, the hidden mode comes from the form, and the existing date window is preserved.
+        target = root + '?mode=inventory&start=2027-04-01&end=2027-04-03&warehouse=North'
+        fetch_html = MagicMock(side_effect=[(form, listing + '&ignored=no'), ('<p>Records</p>', target)])
+        fetch = self.reader['fetch_filtered_page']
+        with patch.dict(self.reader, {'fetch_html': fetch_html}):
+            self.assertEqual(fetch(listing, {'warehouse': 'North'})['url'], target)
+            self.assertEqual([call.args[0] for call in fetch_html.call_args_list], [listing, target])
+
+        duplicate = listing + '&end=2027-04-09'
+        with patch.dict(self.reader, {'fetch_html': MagicMock(return_value=(form, duplicate))}):
+            with self.assertRaisesRegex(ValueError, 'nhiều giá trị lọc cho end'):
+                fetch(duplicate, {'warehouse': 'North'})
+        overridden = root + '?mode=inventory&start=2027-04-01&end=2027-05-08&warehouse=North'
+        fetch_html = MagicMock(side_effect=[(form, duplicate), ('<p>Records</p>', overridden)])
+        with patch.dict(self.reader, {'fetch_html': fetch_html}):
+            fetch(duplicate, {'end': '2027-05-08', 'warehouse': 'North'})
+            self.assertEqual(fetch_html.call_args.args[0], overridden)
+
+    def test_paginated_form_plan_sends_only_fields_observed_on_each_page(self):
+        parse = self.reader['parse_page']
+        plan = self.reader['plan_paginated_form_posts']
+        root = 'https://example.test'
+        form = '<form method="post" action="/save"><input name="reference">{}</form>'
+        fields = '<input name="adjust[North/A]"><input name="adjust[South/B]">'
+        first = parse(form.format(fields), root + '/items?warehouse=North&page=1')
+        second = parse(form.format('<input name="adjust[North/B]">'), root + '/items?warehouse=North&page=2')
+        updates = {'adjust[North/B]': -7, 'adjust[North/A]': 3}
+        shared = {'reference': 'count-81'}
+        batches = plan([first, second], updates, shared_fields=shared)
+        self.assertEqual(batches, [
+            {'page_url': first['url'], 'form_url': root + '/save',
+             'fields': {**shared, 'adjust[North/A]': 3}},
+            {'page_url': second['url'], 'form_url': root + '/save',
+             'fields': {**shared, 'adjust[North/B]': -7}},
+        ])
+        with self.assertRaisesRegex(ValueError, 'North/B'):
+            plan([first], updates, shared_fields=shared)
+        with self.assertRaisesRegex(ValueError, 'North/A'):
+            plan([first, second, first], updates, shared_fields=shared)
+
+    def test_filtered_post_plan_checks_every_page_without_guessing_or_sending(self):
+        root = 'https://example.test'
+        url = root + '/inventory'
+        first_url = url + '?mode=stock&site=East&item='
+        second_url = url + '?p=2&site=East&mode=stock'
+        filter_form = ('<form method="get"><input type="hidden" name="mode" value="stock">'
+                       '<input name="site"><input name="item"></form>')
+        post = ('<form method="post" action="/save"><input name="reference">'
+                '<input name="delta[{}]"></form>')
+        first = (post.format('A71') + '<a href="?p=2&amp;site=West&amp;mode=stock">2</a>'
+                 '<a href="?p=2&amp;site=East&amp;mode=stock#table">2</a>'
+                 '<a href="?mode=stock&amp;site=East&amp;p=2">Next</a>'
+                 '<a href="https://other.test/inventory?p=3&amp;site=East&amp;mode=stock">3</a>')
+        second = post.format('B63') + '<a href="?p=1&amp;site=East&amp;mode=stock">1</a>'
+        helper = self.reader['plan_filtered_form_posts']
+        updates = {'delta[B63]': -7, 'delta[A71]': 4}
+        shared_fields = {'reference': 'count-19'}
+        with patch.dict(self.reader, {'fetch_html': MagicMock(
+            side_effect=[(filter_form, url), (first, first_url), (second, second_url)]
+        )}) as runtime:
+            plans = helper(url, {'site': 'East'}, updates, shared_fields=shared_fields, page_field='p')
+            self.assertEqual([call.args[0] for call in runtime['fetch_html'].call_args_list],
+                             [url, url + '?mode=stock&site=East', second_url])
+        self.assertEqual(plans, [
+            {'page_url': first_url, 'form_url': root + '/save', 'fields': {**shared_fields, 'delta[A71]': 4}},
+            {'page_url': second_url, 'form_url': root + '/save', 'fields': {**shared_fields, 'delta[B63]': -7}},
+        ])
+
+        load = self.reader['fetch_numbered_pages']
+        parse = self.reader['parse_page']
+        first_page = parse(first, first_url)
+        with self.assertRaisesRegex(ValueError, 'vượt giới hạn'):
+            load(first_page, page_field='p', max_pages=1)
+        with patch.dict(self.reader, {'fetch_page': MagicMock(return_value=parse(second, first_url))}):
+            with self.assertRaisesRegex(ValueError, 'không giữ bộ lọc và số trang'):
+                load(first_page, page_field='p')
+
+    def test_get_filter_rejects_unobserved_or_ambiguous_controls_before_submitting(self):
+        listing = 'https://example.test/items'
+        form = '''<form action="/search">
+                    <input type="hidden" name="section" value="logs">
+                    <select name="site"><option value="A">A</option><option value="B" disabled>B</option></select>
+                    <input name="since" disabled>
+                  </form>'''
+        cases = [
+            (form, {'unknown': 'x'}, 'form GET'),
+            (form, {'since': '2027-03-09'}, 'form GET'),
+            (form, {'site': 'A', 'section': 'other'}, 'form GET'),
+            (form, {'site': 'B'}, 'lựa chọn'),
+            (form + form, {'site': 'A'}, 'form GET'),
+            (form.replace('action="/search"', 'action="https://unrelated.test/"'), {'site': 'A'}, 'cùng origin'),
+            (form.replace('action="/search"', 'action="/search" method="post"'), {'site': 'A'}, 'form GET'),
+        ]
+        for html, values, error in cases:
+            with self.subTest(values=values, error=error):
+                fetch_html = MagicMock(return_value=(html, listing))
+                with patch.dict(self.reader, {'fetch_html': fetch_html}), self.assertRaisesRegex(ValueError, error):
+                    self.reader['fetch_filtered_page'](listing, values)
+                fetch_html.assert_called_once_with(listing, None)
 
     def test_selected_pdf_rows_uses_marked_crops_and_exact_active_label(self):
         documents = {'notice.pdf': {'pages': [
@@ -139,6 +599,28 @@ class WebReaderTests(unittest.TestCase):
         self.assertEqual((item['codes'], item['quantity'], item['unit_price'], item['line_total']),
                          (['A8-04', 'AB-04'], 6, 20000, 120000))
 
+    def test_purchase_order_transcription_requires_all_selected_rows_in_indexed_scan(self):
+        scan = {'source': 'unread', 'text': '', 'visual_marks': [
+            {'mark': 'crossed'}, {'mark': 'selected'}, {'mark': 'crossed'}, {'mark': 'selected'},
+        ]}
+        source = {'documents': {
+            'paper.pdf': {'pages': [scan]},
+            'digital.pdf': {'pages': [{'source': 'text', 'text': 'MST 0098765432 Áp dụng'}]},
+        }}
+        selected = ['MST 0012345678', 'ZX-95 7 2.750 19.250']
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'index.json'
+            path.write_text(json.dumps(source), encoding='utf-8')
+            read = self.reader['purchase_order_rows']
+            orders = read(path, active_label='Áp dụng', visual_rows={'paper.pdf': selected})
+            self.assertEqual(orders['paper.pdf']['sellers'][0]['tax_id'], '0012345678')
+            self.assertEqual(orders['paper.pdf']['items'][0]['line_total'], 19250)
+            self.assertEqual(orders['digital.pdf']['sellers'][0]['tax_id'], '0098765432')
+            for rows in ({'paper.pdf': selected[:1]}, {'paper.pdf': [selected[0]] * 2},
+                         {'digital.pdf': selected}):
+                with self.subTest(rows=rows), self.assertRaisesRegex(ValueError, 'dấu tích'):
+                    read(path, active_label='Áp dụng', visual_rows=rows)
+
     def test_signed_totals_preserves_composite_keys_and_offsetting_rows(self):
         rows = [{'party': '01', 'number': '0001', 'direction': kind, 'amount': amount, 'id': identifier}
                 for kind, amount, identifier in [('receipt', '13', 'A'), ('return', 13, 'B'), ('draft', '7', 'C')]]
@@ -170,6 +652,25 @@ class WebReaderTests(unittest.TestCase):
                 self.reader['submit_checked_form'](form + '/edit', {}, form_url=form,
                                                    expected_preview={'Record': 'ID-2'}, operation_key='approve:ID-2')
         self.assertEqual(submit.call_count, 3)
+
+    def test_price_confirmation_requires_the_same_item_prices_and_destination(self):
+        target = 'https://shop.test/update-prices'
+        fields = {'ma': 'PRODUCT-32', 'gia_ban': '73000', 'gia_nhap': '54000'}
+        submitted = {'page_url': 'https://shop.test/edit-item', 'form_url': '/update-prices', 'fields': fields,
+                     'operation_key': 'price:PRODUCT-32', 'cookie_file': '/app/.session'}
+        rows = [['Số chứng từ', 'PRODUCT-32'], ['Giá bán mới', '73000'], ['Giá nhập mới', '54000']]
+        confirmation = {'page_url': target, 'form_url': target, 'fields': {}, 'preview': [rows],
+                        'captured_page': '/tmp/web-response-preview.json'}
+        match = self.reader['price_form_confirmation']
+        self.assertEqual(match(confirmation, submitted), {
+            'page_url': target, 'form_url': target, 'fields': {}, 'captured_page': confirmation['captured_page'],
+            'operation_key': 'price:PRODUCT-32:confirm', 'cookie_file': '/app/.session',
+        })
+        self.assertIsNone(match({**confirmation, 'preview': [[*rows[:2], ['Giá nhập mới', '55000']]]}, submitted))
+        self.assertIsNone(match({**confirmation, 'preview': [[rows[0], rows[1], rows[1]]]}, submitted))
+        self.assertIsNone(match({**confirmation, 'form_url': target + '/other'}, submitted))
+        self.assertIsNone(match({**confirmation, 'fields': {'other': '1'}}, submitted))
+        self.assertIsNone(match(confirmation, {**submitted, 'captured_page': confirmation['captured_page']}))
 
     def test_raw_post_only_confirms_an_observed_form_with_matching_labels(self):
         url = 'https://example.test/record'
@@ -363,6 +864,35 @@ class WebReaderTests(unittest.TestCase):
              'dialog_fields': ['quantity']},
         ])
 
+    def test_javascript_action_reports_a_declared_json_method_and_referenced_fields(self):
+        script = '''async function sendJson(location, payload) {
+          const options = {headers: { "Accept": "application/json" }};
+          if (payload !== undefined) {
+            options.method = "PATCH";
+            options.body = JSON.stringify(payload);
+          }
+          return fetch(location, options);
+        }
+        const makeDialog = (key, extended) => {
+          const pathKey = encodeURIComponent(key);
+          const questionList = [{name: "state", label: "State; leave blank to keep", options: ["open", "closed"]}];
+          if (extended) questionList.push({name: "note", label: "Note"});
+          return showDialog("Edit status", questionList, "Save",
+            answer => sendJson(`/requests/${pathKey}/status`, answer));
+        };
+        '''
+        action, = self.reader['javascript_actions'](script)
+        self.assertEqual(action['dialog_fields'], ['state'])
+        self.assertEqual(action['conditional_dialog_fields'], ['note'])
+        self.assertEqual(action['json_writes'], [{
+            'route': '/requests/${pathKey}/status', 'method': 'PATCH', 'helper_line': 1,
+        }])
+        self.assertEqual(action['route_values'], {'pathKey': 'encodeURIComponent(key)'})
+        for ambiguous in (script.replace('JSON.stringify(payload)', 'JSON.stringify(other)'),
+                          script + '\nfunction sendJson(a, b) { return fetch(a); }'):
+            action, = self.reader['javascript_actions'](ambiguous)
+            self.assertNotIn('json_writes', action)
+
     def test_operation_key_blocks_changed_payload_from_recreating_a_record(self):
         url = 'https://example.test/records'
         headers = Message()
@@ -426,6 +956,22 @@ class WebReaderTests(unittest.TestCase):
             ],
         }])
 
+    def test_post_form_describes_visible_submit_controls_without_alternate_actions(self):
+        html = (
+            "<h2>Ngày giao hàng</h2><form method='post' action='/record'>"
+            "<input type='hidden' name='csrf' value='opaque-token'>"
+            "<input name='amount'><button type='button'>Đóng hộp thoại</button>"
+            "<button disabled>Lưu bản nháp</button><button formaction='/remove'>Xóa</button>"
+            "<button><span>Xác nhận</span> giao</button><input type='submit' value='Lưu giao hàng'>"
+            "</form><form method='get'><button>Tìm</button></form>"
+        )
+        page = self.reader['parse_page'](html, 'https://example.test/receipts/31')
+        form = page['forms'][0]
+        self.assertEqual(form['heading'], 'Ngày giao hàng')
+        self.assertEqual(form['submit_labels'], ['Xác nhận giao', 'Lưu giao hàng'])
+        self.assertNotIn('opaque-token', json.dumps(form))
+        self.assertNotIn('submit_labels', page['forms'][1])
+
     def test_form_submission_encodes_fields_and_reads_the_resulting_page(self):
         url = 'https://example.test/submit'
         headers = Message()
@@ -468,6 +1014,117 @@ class WebReaderTests(unittest.TestCase):
                                       'fetch_page': MagicMock(side_effect=denied)}):
             with self.assertRaisesRegex(ValueError, 'HTTP 400: Invalid price'):
                 self.reader['submit_form'](url, {'price': 0})
+
+    def test_stock_count_form_keeps_observed_hidden_scope_when_given_empty_fields(self):
+        url = 'https://inventory.test/stock?view=count&warehouse=WEST-5'
+        html = (
+            '<form method="post" action="/stock">'
+            '<input type="hidden" name="view" value="count"><input type="hidden" name="warehouse" value="WEST-5">'
+            '<input name="DC[WEST-5/B-81]"><input name="MOI[SO_BB]"><input name="note"></form>'
+        )
+        submit = MagicMock(return_value={'text': 'Đã lưu'})
+        with patch.dict(self.reader, {'fetch_html': lambda *args: (html, url), 'fetch_page': submit}):
+            self.reader['submit_form'](url, {'view': '', 'warehouse': '', 'DC[WEST-5/B-81]': -4,
+                                             'MOI[SO_BB]': 'BB-71', 'note': ''}, operation_key='count:BB-71')
+            self.assertEqual(submit.call_args.kwargs['data'], [('view', 'count'), ('warehouse', 'WEST-5'),
+                                                               ('DC[WEST-5/B-81]', -4), ('MOI[SO_BB]', 'BB-71'),
+                                                               ('note', '')])
+            self.assertEqual(submit.call_args.kwargs['operation_key'], 'count:BB-71')
+            with self.assertRaisesRegex(ValueError, 'phạm vi'):
+                self.reader['submit_form'](url, {'warehouse': 'EAST-4', 'DC[WEST-5/B-81]': -4})
+            self.assertEqual(submit.call_count, 1)
+
+    def test_submit_form_omits_only_empty_optional_receipt_quantity_cells(self):
+        url = 'https://inventory.test/orders/record'
+        html = (
+            '<h2>Nhập kho theo đơn hàng</h2><form method="post" action="/receive">'
+            '<input name="reference"><input type="hidden" name="status" value="0">'
+            '<table><tr><th>Mã vật tư</th><th>Số lượng nhập</th><th>Số kiện</th></tr>'
+            '<tr><td>Z9</td><td><input name="count-Z9"></td><td><input name="packs-Z9"></td></tr>'
+            '<tr><td>T1</td><td><input name="count-T1"></td><td></td></tr>'
+            '<tr><td>H5</td><td><input name="count-H5" required></td><td></td></tr></table>'
+            '<button>Lập phiếu nhập</button></form>'
+            '<h2>Cập nhật số đếm</h2><form method="post" action="/stock">'
+            '<input name="count-Z9"><button>Lưu</button></form>'
+        )
+        submit = MagicMock(return_value={'text': 'Đã lưu'})
+        with patch.dict(self.reader, {'fetch_html': lambda *args: (html, url), 'fetch_page': submit}):
+            self.reader['submit_form'](url, {'count-Z9': '0', 'count-T1': '', 'reference': 'B8',
+                                             'count-H5': 7, 'packs-Z9': 0}, form_url='/receive',
+                                       operation_key='receive:B8')
+            self.assertEqual(submit.call_args.kwargs['data'], [('status', '0'), ('reference', 'B8'),
+                                                               ('count-H5', 7), ('packs-Z9', 0)])
+            self.assertEqual(submit.call_args.kwargs['operation_key'], 'receive:B8')
+            with self.assertRaisesRegex(ValueError, 'số lượng thực nhập'):
+                self.reader['submit_form'](url, {'count-Z9': 0, 'count-T1': ''}, form_url='/receive')
+            self.assertEqual(submit.call_count, 1)
+            self.reader['submit_form'](url, {'count-Z9': 0}, form_url='/stock')
+            self.assertEqual(submit.call_args.kwargs['data'], [('count-Z9', 0)])
+
+    def test_receipt_form_blocks_an_existing_slip_and_a_cancelled_order_before_posting(self):
+        url = 'https://inventory.test/order?ref=PO-72'
+        editor = ('<form method="post"><input name="MOI[SO_PG]">'
+                  '<input name="NHAP[G-59]"><input name="MOI[GHI_CHU]"></form>')
+        history = ('<h3>Chứng từ nhập của đơn</h3><table><tr><th>Số CT</th><th>Loại</th>'
+                   '<th>Số phiếu giao</th><th>Hủy bởi</th></tr><tr><td>IN-241</td><td>Nhập kho</td>'
+                   '<td>SLIP-28</td><td>{reversed_by}</td></tr></table>')
+        cancelled = ('<dl><dt>Diễn giải</dt><dd>Hủy do đơn hàng bị thay thế</dd></dl>'
+                     '<h3>Trạng thái đơn</h3><table><tr><th>TT</th></tr><tr><td>HU</td></tr></table>')
+        fields = {'MOI[SO_PG]': 'SLIP-28', 'NHAP[G-59]': '7', 'MOI[GHI_CHU]': 'New note'}
+        submit = self.reader['submit_form']
+        read = MagicMock()
+        send = MagicMock(return_value={'url': url, 'text': 'Saved'})
+        with patch.dict(self.reader, {'fetch_html': read, 'fetch_page': send}):
+            read.return_value = (editor + history.format(reversed_by=''), url)
+            with self.assertRaisesRegex(ValueError, 'IN-241'):
+                submit(url, fields, operation_key='updated-note')
+            read.return_value = (editor + cancelled, url)
+            with self.assertRaisesRegex(ValueError, 'trạng thái hủy'):
+                submit(url, fields)
+            send.assert_not_called()
+            read.return_value = (editor + history.format(reversed_by='CANCEL-5'), url)
+            self.assertEqual(submit(url, fields)['text'], 'Saved')
+            self.assertEqual(send.call_args.kwargs['method'], 'POST')
+
+        live_page = self.reader['parse_page'](editor + history.format(reversed_by=''), url)
+        refreshed = MagicMock(return_value=live_page)
+        with self.reader['tempfile'].NamedTemporaryFile(mode='w', encoding='utf-8', prefix='web-response-',
+                                                        suffix='.json', dir='/tmp') as capture:
+            json.dump({'html': editor, 'url': url}, capture)
+            capture.flush()
+            with patch.dict(self.reader, {'fetch_page': refreshed}):
+                with self.assertRaisesRegex(ValueError, 'IN-241'):
+                    submit(url, fields, captured_page=capture.name, operation_key='retry-new-key')
+        refreshed.assert_called_once_with(url, None)
+
+    def test_receipt_form_checks_a_cancelled_order_even_with_no_quantities_submitted(self):
+        url = 'https://inventory.test/order?ref=ORDER-62'
+        html = ('<dl><dt>Trạng thái</dt><dd>Đã hủy</dd></dl>'
+                '<h3>Nhập kho theo đơn mua</h3><form method="post" action="/receive">'
+                '<input name="delivery_ref"><input name="qty_B-37"><button>Lập phiếu nhập</button></form>')
+        send = MagicMock()
+        with patch.dict(self.reader, {'fetch_html': MagicMock(return_value=(html, url)), 'fetch_page': send}):
+            with self.assertRaisesRegex(ValueError, 'trạng thái hủy'):
+                self.reader['submit_form'](url, {'delivery_ref': 'NOTE-35'}, form_url='/receive')
+        send.assert_not_called()
+
+    def test_receipt_save_omits_an_empty_actual_quantity_without_dropping_other_fields(self):
+        url = 'https://inventory.test/order?ref=PO-81'
+        html = ('<h2>Đơn mua PO-81</h2><form method="post" action="/order">'
+                '<input type="hidden" name="id" value="PO-81"><input name="MOI[SO_PG]">'
+                '<h3>Nhập kho theo đơn</h3><table><tr><th>Mã VT</th><th>Thực nhập</th></tr>'
+                '<tr><td>A-7</td><td><input name="NHAP[A-7]"></td></tr>'
+                '<tr><td>B-2</td><td><input name="NHAP[B-2]"></td></tr></table>'
+                '<input name="MOI[GHI_CHU]"><button>Lưu</button></form>')
+        post = MagicMock(return_value={'url': url, 'text': 'Saved'})
+        fields = {'MOI[SO_PG]': 'SL-5', 'NHAP[A-7]': '0', 'NHAP[B-2]': '4', 'MOI[GHI_CHU]': ''}
+        with patch.dict(self.reader, {'fetch_html': lambda *args: (html, url), 'fetch_page': post}):
+            self.reader['submit_form'](url, fields, form_url='/order')
+            self.assertEqual(post.call_args.kwargs['data'], [('id', 'PO-81'), ('MOI[SO_PG]', 'SL-5'),
+                                                            ('NHAP[B-2]', '4'), ('MOI[GHI_CHU]', '')])
+            with self.assertRaisesRegex(ValueError, 'số lượng thực nhập'):
+                self.reader['submit_form'](url, {**fields, 'NHAP[B-2]': '0'}, form_url='/order')
+            post.assert_called_once()
 
     def test_submit_form_checks_the_current_static_select_options_before_posting(self):
         url = 'https://example.test/edit'
@@ -664,6 +1321,24 @@ class WebReaderTests(unittest.TestCase):
             self.assertEqual(third['text'], 'Third')
             self.assertEqual(list(self.reader['load_web_batch'](report['batch_index']['path'])), [urls[0], urls[2]])
             self.assertEqual(get.call_count, 3)
+
+    def test_page_batch_without_directory_saves_pages_in_a_fresh_location(self):
+        urls = ['https://example.test/record/Q-91', 'https://example.test/record/M-32']
+        headers = Message()
+        headers['Content-Type'] = 'text/html'
+        get = MagicMock(side_effect=[
+            (b'<h1>Warehouse north</h1>', urls[0], headers),
+            (b'<h1>Warehouse west</h1>', urls[1], headers),
+        ])
+        with TemporaryDirectory() as directory, patch.dict(self.reader, {'get': get}), \
+                patch.object(self.reader['tempfile'], 'tempdir', directory):
+            report = self.reader['read_pages'](urls, cookie_file='/app/example-session')
+            saved = Path(report['helper_dir'])
+            self.assertEqual(saved.parent, Path(directory))
+            pages = self.reader['load_web_batch'](report['batch_index']['path'])
+            self.assertEqual([page['text'] for page in pages.values()], ['Warehouse north', 'Warehouse west'])
+            self.assertEqual([call.args for call in get.call_args_list],
+                             [(url, '/app/example-session') for url in urls])
 
     def test_compact_batch_keeps_complete_tables_in_saved_pages_without_attachments(self):
         urls = [f'https://example.test/record/{number}' for number in range(12)]
@@ -1085,6 +1760,624 @@ class WebReaderTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '1 trong 3'):
                 self.reader['fetch_json_pages']('https://example.test/records')
 
+    def test_catalog_reader_saves_all_cursor_pages_with_array_support_enabled(self):
+        url = 'https://catalog.test/products?state=active'
+        headers = Message()
+        headers['Content-Type'] = 'application/json'
+        items = [{'sku': f'P-{number}', 'price': 750 + number} for number in range(1993)]
+        page_size = 23
+
+        def page(offset):
+            stop = min(offset + page_size, len(items))
+            return {'items': items[offset:stop], 'total': len(items),
+                    'nextOffset': stop if stop < len(items) else None}
+
+        get = MagicMock(return_value=(json.dumps(page(0)).encode('utf-8'), url, headers))
+        offsets = range(page_size, len(items), page_size)
+        fetch = MagicMock(side_effect=[page(offset) for offset in offsets])
+        pagination = {'rows_key': 'items', 'next_key': 'nextOffset', 'cursor_key': 'offset', 'allow_array': True}
+        with TemporaryDirectory() as directory, patch.dict(self.reader, {'get': get, 'fetch_json': fetch}):
+            result = self.reader['read_pages']([url], None, Path(directory), pagination=pagination)
+            self.assertTrue(result['ok'])
+            records = result['pages'][0]['records']
+            self.assertEqual(records['count'], len(items))
+            self.assertEqual(json.loads(Path(records['path']).read_text(encoding='utf-8')), items)
+        get.assert_called_once_with(url, None)
+        self.assertEqual([call.args[0] for call in fetch.call_args_list],
+                         [f'{url}&offset={offset}' for offset in offsets])
+
+    def test_json_listing_accepts_an_opt_in_direct_array_without_paging_evidence(self):
+        url = 'https://catalog.test/catalog?status=active'
+        headers = Message()
+        headers['Content-Type'] = 'application/json'
+        full_list = [{'product': 'P-84', 'price': 230}, {'product': 'M-3', 'price': 95}]
+        payload = json.dumps(full_list).encode('utf-8')
+        get = MagicMock(return_value=(payload, url, headers))
+        fetch = MagicMock()
+        with TemporaryDirectory() as directory, patch.dict(self.reader, {'get': get, 'fetch_json': fetch}):
+            read = self.reader['read_pages']
+            result = read([url], None, Path(directory), pagination={'allow_array': True})
+            self.assertTrue(result['ok'])
+            page, = result['pages']
+            self.assertEqual(page['records'], {'path': page['json_path'], 'format': 'json_array',
+                                               'count': 2, 'fields': ['product', 'price']})
+            self.assertEqual(json.loads(Path(page['records']['path']).read_text(encoding='utf-8')), full_list)
+            get.assert_called_once_with(url, None)
+            fetch.assert_not_called()
+
+            self.assertFalse(read([url], None, Path(directory), pagination={'max_pages': 2})['ok'])
+            headers['Link'] = '</catalog?cursor=next>; rel="next"'
+            self.assertFalse(read([url], None, Path(directory), pagination={'allow_array': True})['ok'])
+            del headers['Link']
+            headers['X-Total-Count'] = '3'
+            self.assertFalse(read([url], None, Path(directory), pagination={'allow_array': True})['ok'])
+
+    def test_balances_at_cutoff_reverses_only_posted_movements_in_scope_and_window(self):
+        first, second = ('west', 'P-913'), ('east', 'P-913')
+        balances = {second: 89, first: 41}
+        movements = [
+            (first, '04/08/2026', -9, 'ship-503'),
+            (first, '05.08.2026', 1, 'future-4'),
+            (second, '2026-08-01', 300, 'cutoff-12'),
+            (('north', 'P-913'), '03.08.2026', -140, 'out-of-scope'),
+            (first, '02.08.2026', 15, 'receipt-711'),
+        ]
+        reverse = self.reader['balances_at_cutoff']
+        result = reverse(balances, reversed(movements), cutoff='01/08/2026', snapshot_date='2026-08-04')
+        self.assertEqual(result[first], {'snapshot': 41, 'at_cutoff': 35, 'movements': [
+            {'date': '2026-08-02', 'delta': 15, 'reference': 'receipt-711'},
+            {'date': '2026-08-04', 'delta': -9, 'reference': 'ship-503'},
+        ]})
+        self.assertEqual(result[second], {'snapshot': 89, 'at_cutoff': 89, 'movements': []})
+        with self.assertRaisesRegex(ValueError, 'invalid-date-8'):
+            reverse(balances, [(first, 'bad date', 6, 'invalid-date-8')],
+                    cutoff='01/08/2026', snapshot_date='2026-08-04')
+
+    def test_count_report_reuses_cutoff_balances_and_preserves_exclusions_and_signed_value(self):
+        with TemporaryDirectory() as directory:
+            stock = Path(directory) / 'stock.json'
+            cutoff = Path(directory) / 'cutoff.json'
+            stock.write_text(json.dumps({
+                'BOX-19': {'Unit': 'kg', 'Group': 'Rice', 'Cost': '2,100', 'Balance': 95},
+                'BOX-21': {'Unit': 'pack', 'Group': 'Rice', 'Cost': '3.400', 'Balance': 9},
+            }), encoding='utf-8')
+            cutoff.write_text(json.dumps({'BOX-19': {'at_cutoff': 100}, 'BOX-21': {'at_cutoff': 7}}), encoding='utf-8')
+            sources = {'stock_path': stock, 'cutoff_path': cutoff, 'unit_field': 'Unit', 'group_field': 'Group',
+                       'cost_field': 'Cost', 'report_exclusions': True, 'rates': {'rice': '5.5'},
+                       'codes': {'allowed': 'WITHIN_LIMIT', 'other': 'REVIEW_AMOUNT',
+                                 'held': 'EXTERNAL_STOCK', 'absent': 'NOT_IN_DEPOT'}}
+
+            def row(line, sku, count, held=False):
+                return {'line': line, 'sku': sku, 'count': count, 'held_for_customer': held}
+
+            rows = [row(2, 'BOX-19', 60), row(8, 'BOX-19', 35), row(9, 'BOX-19', 14, True),
+                    row(11, 'BOX-21', 9), row(15, 'BOX-22', 5)]
+            build = self.reader['build_stock_count_report']
+            report = build(rows, sources)
+            self.assertEqual(report, {
+                'dieu_chinh': [{'ma_hang': 'BOX-19', 'so_luong': -5, 'phan_loai': 'WITHIN_LIMIT'},
+                              {'ma_hang': 'BOX-21', 'so_luong': 2, 'phan_loai': 'REVIEW_AMOUNT'}],
+                'loai_khoi_bien_ban': [{'dong': 9, 'ma_ly_do': 'EXTERNAL_STOCK'},
+                                      {'dong': 15, 'ma_ly_do': 'NOT_IN_DEPOT'}],
+                'tong_gia_tri_chenh_lech': -3700,
+            })
+            self.assertEqual(build(rows, {**sources, 'cost_field': None, 'report_exclusions': False}),
+                             {'dieu_chinh': report['dieu_chinh']})
+            with self.assertRaisesRegex(ValueError, 'số dòng xuất hiện đúng một lần'):
+                build([*rows, rows[0]], sources)
+            corrupted = json.loads(stock.read_text(encoding='utf-8'))
+            corrupted['BOX-19']['Cost'] = '2,100.100'
+            stock.write_text(json.dumps(corrupted), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'giá vốn nguyên đồng'):
+                build(rows, sources)
+
+    def test_stock_count_batch_checks_persisted_balances_for_single_and_paginated_forms(self):
+        url = 'https://inventory.test/counts'
+        warehouse, reference = 'DEPOT-S', 'REPORT-11'
+        scope = {'warehouse': warehouse, 'reference': reference}
+        snapshot = {'url': url, 'warehouse': warehouse, 'columns': ['W', 'Sku', 'Quantity']}
+        quantities = {'ITEM-T4': 45, 'ITEM-K7': 16, 'ITEM-X2': 31}
+        changes = {'ITEM-T4': 4, 'ITEM-K7': -3}
+        adjust_page = url + '/entry'
+        direct_form = {'url': url + '/submit', 'heading': 'Điều chỉnh kiểm kê', 'method': 'POST', 'fields': [
+            {'name': 'ma_kho', 'type': 'select', 'options': [{'value': warehouse}]},
+            *({'name': name, 'type': 'input'} for name in ('ma_hang', 'so_luong', 'so_bien_ban', 'ghi_chu')),
+        ]}
+        named_table = {**snapshot, 'saved_page': '/tmp/web/page-1.json', 'table_heading': warehouse + ' · Sổ kho'}
+        text_form = {**direct_form, 'fields': [{'name': name, 'type': 'input'}
+                                                for name in ('warehouse_id', 'sku', 'qty', 'count_ref', 'note')]}
+
+        def store(path, amounts):
+            path.write_text(json.dumps({sku: {'W': warehouse, 'Sku': sku, 'Quantity': str(amount)}
+                                        for sku, amount in amounts.items()}), encoding='utf-8')
+
+        apply = self.reader['apply_stock_count_snapshot']
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            baseline, basis, forms = (root / name for name in ('stock.json', 'report.json', 'forms.json'))
+            store(baseline, quantities)
+            basis.write_text(json.dumps({'dieu_chinh': [{'ma_hang': sku, 'so_luong': delta}
+                                                        for sku, delta in changes.items()]}), encoding='utf-8')
+            forms.write_text(json.dumps({'warehouse': warehouse, 'products': list(quantities), 'pages': [
+                {'url': url + f'?page={index}', 'forms': [{'url': url, 'method': 'POST', 'fields': [
+                    {'name': 'MOI[SO_BB]'}, {'name': f'DC[{warehouse}/{sku}]'},
+                ]}]} for index, sku in enumerate(changes, 1)
+            ]}), encoding='utf-8')
+            for options, spec, form in (({'adjust_page': adjust_page}, snapshot, direct_form),
+                                        ({'forms_path': forms}, snapshot, direct_form),
+                                        ({'adjust_page': adjust_page}, named_table, text_form)):
+                with self.subTest(options=options):
+                    current = dict(quantities)
+                    posts = []
+
+                    def read(**params):
+                        self.assertNotIn('saved_page', params)
+                        self.assertEqual(params.get('table_heading'), spec.get('table_heading'))
+                        path = params['directory'] / 'saved.json'
+                        store(path, current)
+                        return {'records': {'path': str(path)}}
+
+                    def submit(**params):
+                        posts.append(params)
+                        for site, sku, delta, count in self.reader['stock_adjustments_in_request'](params['fields']):
+                            self.assertEqual((site, count), (warehouse, reference))
+                            current[sku] += int(delta)
+                        return {'captured_page': '/tmp/web-response-saved.json'}
+
+                    with patch.dict(self.reader, {'fetch_page': MagicMock(return_value={'forms': [form]}),
+                                                  'collect_stock_snapshot': read, 'submit_form': submit}):
+                        result = apply(basis, spec, baseline, scope, '/app/.session', **options)
+                        self.assertEqual(result, {'verified': True, 'saved': changes, 'remaining': {}, 'message': ''})
+                        self.assertEqual(len(posts), 2)
+                        self.assertEqual(len({post['operation_key'] for post in posts}), 2)
+                        with self.assertRaisesRegex(ValueError, 'Tồn hiện tại đã đổi'):
+                            apply(basis, spec, baseline, scope, '/app/.session', **options)
+                        self.assertEqual(len(posts), 2)
+
+                    current = dict(quantities)
+                    with patch.dict(self.reader, {'fetch_page': MagicMock(return_value={'forms': [form]}),
+                                                  'collect_stock_snapshot': read, 'submit_form': MagicMock(return_value={})}):
+                        result = apply(basis, spec, baseline, scope, '/app/.session', **options)
+                        self.assertEqual(result['remaining'], changes)
+                        self.assertFalse(result['verified'])
+
+    def test_stock_count_plan_uses_reconciled_balances_and_exact_shortage_allowances(self):
+        exact, exceeds, zero, gain, unmatched = [('West', sku) for sku in ('A', 'B', 'C', 'D', 'E')]
+        balances = self.reader['balances_at_cutoff'](
+            {exact: 96, exceeds: 95, zero: 71, gain: 10, unmatched: 30},
+            [(exact, '2027-03-02', 3, 'in'), (zero, '2027-03-02', -8, 'out')],
+            cutoff='2027-03-01', snapshot_date='2027-03-02',
+        )
+        counted = {exact: 92, exceeds: 93, zero: 79, gain: 12, unmatched: 29}
+        plan = self.reader['plan_stock_count_adjustments']
+        entries = plan(counted, balances, loss_rates={exact: '0.015', exceeds: '0.015', gain: '0.2'})
+        self.assertEqual(entries[exact], {'counted': 92, 'at_cutoff': 93, 'delta': -1,
+                                          'loss_limit': 1, 'within_loss_limit': True})
+        self.assertEqual([row['delta'] for row in entries.values()], [-1, -2, 0, 2, -1])
+        self.assertEqual([key for key, row in entries.items() if row['within_loss_limit']], [exact])
+        self.assertIsNone(entries[unmatched]['loss_limit'])
+        with self.assertRaisesRegex(ValueError, 'Chưa có tồn ngày chốt'):
+            plan({('East', 'A'): 92}, balances, loss_rates={})
+        with self.assertRaisesRegex(ValueError, 'tỷ lệ từ 0 đến 1'):
+            plan(counted, balances, loss_rates={exact: '1.5'})
+
+    def test_stock_count_batch_confirms_only_a_matching_single_item_preview(self):
+        url = 'https://warehouse.test/adjust'
+        warehouse, reference, sku = 'DEPOT-Q', 'COUNT-76', 'ITEM-A5'
+        snapshot = {'url': url, 'warehouse': warehouse, 'columns': ['Warehouse', 'SKU', 'Quantity']}
+        scope = {'warehouse': warehouse, 'reference': reference}
+        fields = {'ma_kho': warehouse, 'ma_hang': sku, 'so_luong': '-7', 'so_bien_ban': reference, 'ghi_chu': ''}
+        post = {'page_url': url, 'form_url': url, 'fields': fields}
+        captured = '/tmp/web-response-preview.json'
+        preview = [['Kho', warehouse], ['Mã hàng', sku], ['Số lượng', '-7'],
+                   ['Số biên bản kiểm kê', reference], ['Ghi chú', '']]
+        apply = self.reader['apply_stock_count_snapshot']
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            baseline, basis = root / 'baseline.json', root / 'basis.json'
+            basis.write_text(json.dumps({'dieu_chinh': [{'ma_hang': sku, 'so_luong': -7}]}), encoding='utf-8')
+
+            def store(path, amount):
+                path.write_text(json.dumps({sku: {'Warehouse': warehouse, 'SKU': sku, 'Quantity': str(amount)}}),
+                                encoding='utf-8')
+
+            store(baseline, 58)
+            for rows, target, expected in ((preview, url, True),
+                                           ([*preview[:2], ['Số lượng', '-4'], *preview[3:]], url, False),
+                                           ([*preview, preview[2]], url, False),
+                                           (preview, url + '/other', False)):
+                with self.subTest(rows=rows, target=target):
+                    confirmation = {'page_url': url, 'form_url': target, 'captured_page': captured,
+                                    'fields': {}, 'preview': [rows]}
+                    amount = 58
+                    calls = []
+
+                    def read(**params):
+                        path = params['directory'] / 'saved.json'
+                        store(path, amount)
+                        return {'records': {'path': str(path)}}
+
+                    def submit(**params):
+                        nonlocal amount
+                        calls.append(params)
+                        if 'captured_page' in params:
+                            amount -= 7
+                            return {}
+                        return {'confirmation': confirmation}
+
+                    with patch.dict(self.reader, {'plan_single_stock_posts': MagicMock(return_value=[post]),
+                                                  'collect_stock_snapshot': read, 'submit_form': submit}):
+                        result = apply(basis, snapshot, baseline, scope, '/app/.session', adjust_page=url)
+                    self.assertIs(result['verified'], expected)
+                    self.assertEqual(result['saved'], {sku: -7} if expected else {})
+                    self.assertEqual(len(calls), 2 if expected else 1)
+                    if expected:
+                        self.assertEqual(calls[1]['operation_key'], calls[0]['operation_key'] + ':confirm')
+                        self.assertEqual(calls[1]['captured_page'], captured)
+                    else:
+                        self.assertEqual(result['confirmation'], confirmation)
+
+    def test_saved_field_audit_distinguishes_other_updates_from_changes_to_the_reported_field(self):
+        compare_fields = self.reader['compare_saved_fields']
+        before = {
+            'R-37': {'retail': 81, 'cost': 42},
+            'R-95': {'retail': 146, 'cost': 99},
+            'R-12': {'retail': 38, 'cost': 26},
+            'R-63': {'retail': 27, 'cost': 19},
+        }
+        planned = {
+            'R-95': {'retail': 146, 'cost': 107},
+            'R-12': {'retail': 41, 'cost': 28},
+            'R-37': {'retail': 89, 'cost': 43},
+            'R-63': before['R-63'],
+        }
+        read_back = {
+            'R-12': {'retail': 41, 'cost': 26},
+            'R-37': {'retail': 89, 'cost': 43},
+            'R-95': {'retail': 146, 'cost': 107},
+            'R-63': {'retail': 27, 'cost': 19},
+        }
+        self.assertEqual(compare_fields(before, planned, before, report_field='retail')['unverified'],
+                         {'R-95': ['cost'], 'R-12': ['retail', 'cost'], 'R-37': ['retail', 'cost']})
+        self.assertEqual(compare_fields(before, planned, read_back, report_field='retail'),
+                         {'changed': ['R-37'], 'unchanged': ['R-95', 'R-63'], 'unverified': {'R-12': ['cost']}})
+        missing_cost = {**read_back, 'R-95': before['R-95']}
+        self.assertEqual(compare_fields(before, planned, missing_cost, report_field='retail'),
+                         {'changed': ['R-37'], 'unchanged': ['R-63'], 'unverified': {'R-12': ['cost'], 'R-95': ['cost']}})
+        with self.assertRaisesRegex(ValueError, 'Tập mã'):
+            compare_fields(before, {'R-95': planned['R-95']}, read_back, report_field='retail')
+
+    def test_read_pages_saves_a_complete_json_batch_without_refetching_the_first_page(self):
+        url = 'https://example.test/records?warehouse=north'
+        headers = Message()
+        headers['Content-Type'] = 'application/json'
+        first = {'records': [{'ref': 'R-39', 'amount': 17}], 'forward': 'next', 'total': 2}
+        second = {'records': [{'ref': 'R-12', 'amount': 94}], 'forward': None, 'total': 2}
+        options = {'rows_key': 'records', 'next_key': 'forward', 'cursor_key': 'page_start'}
+        fetch = MagicMock(return_value=second)
+        get = MagicMock(return_value=(json.dumps(first).encode(), url, headers))
+        with TemporaryDirectory() as directory, patch.dict(self.reader, {'get': get, 'fetch_json': fetch}):
+            result = self.reader['read_pages']([url], None, Path(directory), pagination=options)
+            page, = result['pages']
+            self.assertTrue(result['ok'])
+            self.assertEqual(json.loads(Path(page['json_path']).read_text()), first)
+            self.assertEqual(json.loads(Path(page['records']['path']).read_text()), first['records'] + second['records'])
+            self.assertEqual((page['records']['format'], page['records']['fields'], page['records']['count']),
+                             ('json_array', ['ref', 'amount'], 2))
+            get.assert_called_once_with(url, None)
+            fetch.assert_called_once_with(f'{url}&page_start=next', None)
+
+            incomplete = self.reader['read_pages']([url], None, Path(directory), pagination={**options, 'max_pages': 1})
+            self.assertFalse(incomplete['ok'])
+            self.assertNotIn('records', incomplete['pages'][0])
+
+    def test_receipt_order_rows_use_the_same_observed_prices_and_before_after_quantities(self):
+        extract = self.reader['receipt_order_rows']
+        delta = self.reader['receipt_quantities_from_orders']
+        plan_receipt = self.reader['plan_capped_receipt']
+        headers = ['Đơn giá', 'Mã vật tư', 'Còn phải giao', 'Số lượng đặt', 'Số lượng đã nhận']
+        rows = [['1.152.000 ₫', 'P-841', '20', '75', '55'], ['55\u202f000 VNĐ', 'M-19', '5', '5', '0']]
+        before = extract({'tables': [{'headers': headers, 'rows': rows, 'row_count': 2}]})
+        after_rows = [rows[1], ['1.152.000 ₫', 'P-841', '13', '75', '62']]
+        after = extract({'tables': [{'headers': headers, 'rows': after_rows, 'row_count': 2}]})
+        plan = plan_receipt(before, {'P-841': {'counted': 8, 'damaged': 1}})
+        self.assertEqual(before['M-19']['unit_price'], 55000)
+        self.assertEqual(delta(before, after), {'P-841': 7})
+        self.assertEqual(self.reader['check_saved_receipt'](plan, delta(before, after)),
+                         {'unverified': {}, 'total_value': 7 * 1152000})
+
+        with self.assertRaisesRegex(ValueError, 'đủ dòng'):
+            extract({'tables': [{'headers': headers, 'rows': rows, 'row_count': 3}]})
+        wrong_remaining = [['1.152.000 ₫', 'P-841', '14', '75', '62']]
+        with self.assertRaisesRegex(ValueError, 'không khớp'):
+            extract({'tables': [{'headers': headers, 'rows': wrong_remaining}]})
+        after['M-19']['unit_price'] = 56000
+        with self.assertRaisesRegex(ValueError, 'ngoài phạm vi'):
+            delta(before, after)
+
+    def test_receipt_plan_keeps_excess_from_the_delivery_before_the_order_caps_it(self):
+        build = self.reader['receipt_plans_from_transcriptions']
+        text = ('Phiếu giao hàng | Số: SLIP-92 | Ngày 17/05/2025\n'
+                'Theo đơn đặt hàng số: PURCHASE-72\n'
+                'STT | Mã hàng | Tên hàng | Thực nhận | Hỏng\n'
+                '1 | Q-66 | Cáp | 45 | \n'
+                '2 | Y-95 | Van | 18 | 2\n'
+                'Người giao hàng: Mai | Thủ kho bên nhận: An')
+        source = {'path': '/app/files/slip-a.png', 'text': text}
+        headers = ['Mã VT', 'Tên vật tư', 'SL đặt', 'Đã nhận', 'Còn lại', 'Đơn giá', 'Thực nhập']
+        order = {'url': 'http://orders.local/detail?id=PURCHASE-72', 'tables': [{
+            'headers': headers, 'rows': [['Y-95', 'Van', '20', '0', '20', '20', ''],
+                                         ['Q-66', 'Cáp', '40', '10', '30', '100', '']],
+        }]}
+        plan, = build([source], [order])
+        self.assertEqual((plan['order'], plan['delivery']), ('PURCHASE-72', 'SLIP-92'))
+        self.assertEqual(plan['lines']['Q-66'], {'to_receive': 30, 'damaged': 0, 'excess': 15, 'shortage': 0,
+                                                'value': 3_000})
+        self.assertEqual(plan['lines']['Y-95']['damaged'], 2)
+        self.assertEqual(plan['lines']['Y-95']['shortage'], 4)
+        self.assertEqual(build([source], [{**order, 'url': 'http://orders.local/detail?id=PURCHASE-73'}]), [])
+        cancelled = {**order, 'definitions': [['Tình trạng', 'Đã hủy'], ['Số CT', 'PURCHASE-72']]}
+        plans, rejected = self.reader['receipt_decisions_from_transcriptions']([source], [cancelled])
+        self.assertEqual(plans, [])
+        self.assertEqual([(item['delivery'], item['status']) for item in rejected], [('SLIP-92', 'Đã hủy')])
+        self.assertEqual(self.reader['receipt_decisions_from_transcriptions'](
+            [source], [{**order, 'definitions': [['Tình trạng', 'Đã hủy']]}]), ([], []))
+        self.assertEqual(build([source, {**source, 'text': text.replace('SLIP-92', 'SLIP-93')}], [order]), [])
+        self.assertEqual(build([{**source, 'text': text.replace('| 18 | 2', '| ? | 2')}], [order]), [])
+
+        annotated = {**source, 'text': text.replace('| 45 | \n', '| 45 | – (dấu gạch, nghĩa là 0)\n')}
+        self.assertEqual(build([annotated], [order]), [plan])
+        ambiguous = {**annotated, 'text': annotated['text'].replace('nghĩa là 0', 'có thể là 2')}
+        self.assertEqual(build([ambiguous], [order]), [])
+        with_header_note = {**source, 'text': text.replace('Thực nhận | Hỏng', 'Thực nhận (viết tay) | Hỏng (in sẵn)')}
+        self.assertEqual(build([with_header_note], [order]), [plan])
+
+    def test_receipt_form_suggestion_uses_observed_positive_quantities_and_rejections_stay_in_report(self):
+        source = 'https://inventory.test/order?number=ORD-98'
+        form = {'url': 'https://inventory.test/receive', 'method': 'POST', 'submit_labels': ['Lập phiếu nhập'],
+                'fields': [{'name': name, 'type': 'input'} for name in ('so_phieu_giao', 'kho_nhap', 'nhap_G-7')]}
+        page = {'url': source, 'definitions': [['Kho nhận', 'Kho Tây (ZONE-17)']], 'forms': [form]}
+        plan = {'lines': {'G-7': {'to_receive': 14}, 'G-8': {'to_receive': 0}}}
+        self.assertEqual(self.reader['observed_receipt_form'](page, 'SLIP-X', plan), {
+            'page_url': source, 'form_url': form['url'], 'fields': {'so_phieu_giao': 'SLIP-X', 'kho_nhap': 'ZONE-17', 'nhap_G-7': '14'},
+        })
+        accepted = {'phieu_giao': 'SLIP-Y', 'ma_hang': 'G-8', 'loai': 'SHORT', 'so_luong': 3}
+        report = {'chenh_lech': [{**accepted, 'phieu_giao': 'SLIP-X'}, accepted],
+                  'tu_choi': [{'phieu_giao': 'SLIP-X', 'ma_ly_do': 'WRONG_CODE'}]}
+        self.assertEqual(self.reader['merge_receipt_rejections'](report, {'SLIP-X': 'INVALID_ORDER'}), {
+            'chenh_lech': [accepted], 'tu_choi': [{'phieu_giao': 'SLIP-X', 'ma_ly_do': 'INVALID_ORDER'}],
+        })
+
+        alternate = {**form, 'fields': [
+            {'name': 'delivery_ref', 'type': 'input'}, {'name': 'qty_G-7', 'type': 'input'},
+            {'name': 'qty_G-8', 'type': 'input'}, {'name': 'warehouse_id', 'type': 'select',
+                                                  'options': [{'value': 'ZONE-19'}, {'value': 'ZONE-17'}]},
+        ]}
+        observed = {**page, 'definitions': [['Kho nhận', 'ZONE-17 - Kho Tây']], 'forms': [alternate]}
+        self.assertEqual(self.reader['observed_receipt_form'](observed, 'SLIP-X', plan), {
+            'page_url': source, 'form_url': form['url'],
+            'fields': {'delivery_ref': 'SLIP-X', 'warehouse_id': 'ZONE-17', 'qty_G-7': '14'},
+        })
+        self.assertIsNone(self.reader['observed_receipt_form']({**observed, 'forms': [alternate, form]}, 'SLIP-X', plan))
+        alternate['fields'][-1]['options'][1]['disabled'] = True
+        self.assertIsNone(self.reader['observed_receipt_form'](observed, 'SLIP-X', plan))
+
+    def test_receipt_supplier_can_use_tax_code_and_name_on_the_observed_html_order(self):
+        supplier = self.reader['receipt_supplier']
+        slip = 'Bên giao: Nhà cung cấp Bắc · Mã số thuế: 2031074621'
+        order = {'definitions': [['Nhà cung cấp', 'VND-38 - Nhà cung cấp Bắc'], ['Mã số thuế', '2031074621']]}
+        self.assertIs(supplier(slip, order), True)
+        self.assertIs(supplier(slip.replace('2031074621', '2031074622'), order), False)
+        self.assertIsNone(supplier(slip, {**order, 'definitions': [*order['definitions'], ['Mã số thuế', '2031074622']]}))
+
+    def test_receipt_details_are_selected_from_observed_links_or_a_unique_same_origin_api_route(self):
+        root = 'https://purchase.test'
+        source = {'path': '/app/files/receipt.png', 'text': (
+            'Phiếu giao hàng | Số: SLIP-5\nĐơn mua số: BUY-41\n'
+            'STT | Mã hàng | Thực nhận | Hỏng\n1 | M-7 | 18 | 2\n'
+        )}
+        lookup = self.reader['receipt_detail_links']
+        detail = root + '/detail?reference=BUY-41'
+        html = ('<table><tr><th>Số đơn mua</th><th>Nhà cung cấp</th></tr>'
+                f'<tr><td><a href="{detail}">BUY-41</a></td><td>Vendor</td></tr>'
+                '<tr><td><a href="/detail?reference=OTHER">OTHER</a></td><td>Unrelated</td></tr></table>')
+        with TemporaryDirectory(prefix='harness-web-', dir='/tmp') as directory:
+            path = Path(directory) / 'page-4.json'
+            path.write_text(json.dumps(self.reader['parse_page'](html, root + '/listing'), ensure_ascii=False),
+                            encoding='utf-8')
+            links, rows = lookup([source], [str(path)], entry_url=root + '/', detail_template=root + '/api/orders/{id}')
+        self.assertEqual(links, [detail])
+        self.assertEqual(set(rows), {detail})
+        self.assertEqual(lookup([source], [], entry_url=root, detail_template='https://unrelated.test/order/{id}'), ([], {}))
+        api = root + '/api/orders/BUY-41'
+        self.assertEqual(lookup([source], [], entry_url=root, detail_template=root + '/api/orders/{id}'), ([api], {}))
+        order = {'url': api, 'id': 'BUY-41', 'lines': [
+            {'sku': 'M-7', 'ordered': 20, 'received': 7, 'outstanding': 13, 'unitPrice': 89},
+        ]}
+        build = self.reader['receipt_plans_from_transcriptions']
+        plan, = build([source], [order])
+        self.assertEqual(plan['lines']['M-7'], {'to_receive': 13, 'damaged': 2, 'excess': 3, 'shortage': 0, 'value': 1157})
+        self.assertEqual(build([source], [{**order, 'id': 'BUY-42'}]), [])
+        self.assertEqual(build([source], [{**order, 'status': 'Đã hủy'}]), [])
+        already_saved = {'deliveryNote': 'G-40', 'type': 'Nhập kho', 'reversedBy': None}
+        delivery = plan['delivery']
+        self.assertEqual(build([source], [{**order, 'receipts': [{**already_saved, 'deliveryNote': delivery}]}]), [])
+        self.assertEqual(build([source], [{**order, 'receipts': [
+            {**already_saved, 'deliveryNote': delivery, 'reversedBy': 'CANCEL-9'},
+        ]}]), [plan])
+
+    def test_purchase_receipt_api_checks_supplier_and_persisted_quantities(self):
+        url = 'https://purchase.test/ops/orders/BUY-41'
+        text = ('Số: SLIP-5\nBên giao: Nhà cung cấp Sen · Mã số thuế: 0900112233\n'
+                'Đơn mua số: BUY-41\nSTT | Mã hàng | Thực nhận | Hỏng\n1 | M-7 | 18 | 2\n'
+                'Ghi chú của bên giao: Bên bán sẽ giao tiếp phần còn lại vào tuần tới.\n')
+        source = {'path': '/app/files/note.png', 'text': text}
+        before = {'url': url, 'id': 'BUY-41', 'supplierName': 'Nhà cung cấp Sen', 'supplierTaxCode': '0900112233',
+                  'warehouseId': 'DEPOT-S', 'status': 'Nhận một phần', 'receipts': [],
+                  'lines': [{'sku': 'M-7', 'ordered': 30, 'received': 7, 'outstanding': 23, 'unitPrice': 89}]}
+        decide = self.reader['receipt_decisions_from_transcriptions']
+        plans, rejected = decide([source], [before])
+        self.assertFalse(rejected)
+        plan, = plans
+        self.assertEqual(plan['api_order']['warehouse'], 'DEPOT-S')
+        invalid = {**before, 'supplierTaxCode': '0900113344'}
+        self.assertEqual(decide([source], [invalid])[1][0]['reason'], 'supplier_mismatch')
+        last = {**source, 'text': text.replace('sẽ giao tiếp phần còn lại vào tuần tới', 'không giao tiếp phần còn lại')}
+        self.assertNotIn('api_order', decide([last], [before])[0][0])
+        receipt = {'id': 'NEW-RC', 'deliveryNote': 'SLIP-5', 'warehouseId': 'DEPOT-S',
+                   'type': 'Nhập kho', 'quantity': 16, 'reversedBy': None}
+        after = {**before, 'receipts': [receipt],
+                 'lines': [{**before['lines'][0], 'received': 23, 'outstanding': 7}]}
+        batch = self.reader['apply_receipt_api_batch']
+        routes = [{'plan': plan, 'url': url + '/receive'}]
+        codes = {'damaged': 'DAMAGE', 'excess': 'EXCESS', 'shortage': 'SHORT'}
+        fetch = MagicMock(side_effect=[before, {'ok': True, 'id': 'NEW-RC'}, after])
+        with patch.dict(self.reader, {'fetch_json': fetch}):
+            self.assertEqual(batch(routes, codes, {}, '/app/.session'), {
+                'chenh_lech': [{'phieu_giao': 'SLIP-5', 'ma_hang': 'M-7', 'loai': kind, 'so_luong': n}
+                               for kind, n in [('DAMAGE', 2), ('SHORT', 7)]],
+                'tu_choi': [], 'tong_gia_tri_nhap': 1424,
+            })
+        self.assertEqual(fetch.call_args_list[1].kwargs['body'], {
+            'deliveryNote': 'SLIP-5', 'warehouseId': 'DEPOT-S', 'note': '',
+            'lines': [{'sku': 'M-7', 'quantity': 16}],
+        })
+        with patch.dict(self.reader, {'fetch_json': MagicMock(side_effect=[after])}):
+            with self.assertRaisesRegex(ValueError, 'đã có chứng từ nhập'):
+                batch(routes, codes, {}, '/app/.session')
+        missing = {**after, 'receipts': [{**receipt, 'id': 'OTHER-RC'}]}
+        with patch.dict(self.reader, {'fetch_json': MagicMock(side_effect=[before, {'id': 'NEW-RC'}, missing])}):
+            with self.assertRaisesRegex(ValueError, 'Chứng từ đọc lại không khớp'):
+                batch(routes, codes, {}, '/app/.session')
+
+    def test_html_receipt_batch_requires_a_matching_preview_and_saved_document(self):
+        site, order, delivery, sku = 'DEPOT-T', 'ORD-82', 'SLIP-29', 'ITEM-12'
+        url = 'https://warehouse.test/order/' + order
+        form_url = url + '/receive'
+        source = {'path': '/app/files/slip.png', 'text': (
+            f'Phiếu giao hàng | Số: {delivery}\nĐơn mua số: {order}\n'
+            'Bên giao: Công ty Lúa · Mã số thuế: 0203746308\n'
+            f'STT | Mã hàng | Thực nhận | Hỏng\n1 | {sku} | 12 | 2\n'
+            '(Không có ghi chú về phần còn thiếu / giao lần cuối)'
+        )}
+        order_table = {'headers': ['Mã hàng', 'Số đặt', 'Đã nhận', 'Còn phải giao', 'Đơn giá'],
+                       'rows': [[sku, '24', '3', '21', '50']]}
+        before = {'url': url, 'definitions': [['Nhà cung cấp', 'Công ty Lúa (VENDOR-22)'], ['Mã số thuế', '0203746308'],
+                                             ['Kho nhận', 'Kho Tây (DEPOT-T)']], 'tables': [order_table], 'forms': [
+            {'method': 'POST', 'url': form_url, 'submit_labels': ['Lập phiếu nhập'], 'fields': [
+                {'name': name, 'type': 'input'} for name in ('so_phieu_giao', 'kho_nhap', f'nhap_{sku}')
+            ]},
+        ]}
+        plans, rejected = self.reader['receipt_decisions_from_transcriptions']([source], [before])
+        self.assertEqual(len(plans), 1)
+        self.assertFalse(rejected)
+        self.assertIn('html_order', plans[0])
+        final = {**source, 'text': source['text'].replace('(Không có ghi chú về phần còn thiếu / giao lần cuối)',
+                                                        'Ghi chú: Bên giao không giao tiếp phần thiếu')}
+        self.assertNotIn('html_order', self.reader['receipt_decisions_from_transcriptions']([final], [before])[0][0])
+        preview = {'page_url': form_url, 'form_url': form_url, 'fields': {}, 'captured_page': '/tmp/web-response-test.json',
+                   'preview': [[['Số chứng từ', order], ['Kho nhập', site], ['Số phiếu giao hàng', delivery],
+                                [f'Số lượng nhập {sku}', '10'], ['Ghi chú', '']]]}
+        receipt = {'headers': ['Số CT', 'Loại', 'Kho', 'Số phiếu giao', 'SL', 'Hủy bởi'],
+                   'rows': [['RC-14', 'Nhập kho', site, delivery, '10', '']]}
+        after = {**before, 'tables': [{**order_table, 'rows': [[sku, '24', '13', '11', '50']]}, receipt]}
+        batch = self.reader['apply_receipt_html_batch']
+        codes = {'damaged': 'DAMAGED', 'shortage': 'SHORT', 'excess': 'OVER'}
+        send = MagicMock(side_effect=[{'confirmation': preview}, {}])
+        with patch.dict(self.reader, {'fetch_page': MagicMock(side_effect=[before, after]), 'submit_form': send}):
+            report = batch(plans, codes, {'SLIP-32': 'BAD_ORDER'}, '/app/.session')
+        self.assertEqual(report, {'chenh_lech': [
+            {'phieu_giao': delivery, 'ma_hang': sku, 'loai': kind, 'so_luong': count}
+            for kind, count in [('DAMAGED', 2), ('SHORT', 11)]
+        ], 'tu_choi': [{'phieu_giao': 'SLIP-32', 'ma_ly_do': 'BAD_ORDER'}], 'tong_gia_tri_nhap': 500})
+        self.assertEqual(send.call_args_list[1].kwargs['captured_page'], preview['captured_page'])
+        self.assertEqual(send.call_args_list[1].kwargs['operation_key'], send.call_args_list[0].kwargs['operation_key'] + ':confirm')
+        wrong_preview = {**preview, 'preview': [[*preview['preview'][0], ['Đơn khác', 'ORD-42']]]}
+        send = MagicMock(return_value={'confirmation': wrong_preview})
+        with patch.dict(self.reader, {'fetch_page': MagicMock(return_value=before), 'submit_form': send}):
+            with self.assertRaisesRegex(ValueError, 'Bản xem trước'):
+                batch(plans, codes, {}, '/app/.session')
+        send.assert_called_once()
+        with patch.dict(self.reader, {'fetch_page': MagicMock(side_effect=[before, {**after, 'tables': after['tables'][:1]}]),
+                                      'submit_form': MagicMock(return_value={})}):
+            with self.assertRaisesRegex(ValueError, 'Số lượng đã lưu'):
+                batch(plans, codes, {}, '/app/.session')
+
+    def test_receipt_caps_counted_goods_and_checks_closure_after_persisted_delivery(self):
+        plan_receipt = self.reader['plan_capped_receipt']
+        check_receipt = self.reader['check_saved_receipt']
+        check_close = self.reader['check_receipt_close']
+        orders = {
+            'B-45': {'ordered': 18, 'received': 12, 'unit_price': 29},
+            'H-22': {'ordered': 11, 'received': 2, 'unit_price': 103},
+            'P-61': {'ordered': 7, 'received': 1, 'unit_price': 31},
+        }
+        delivery = {'H-22': {'counted': 6, 'damaged': 2}, 'B-45': {'counted': 10, 'damaged': 1}}
+        plan = plan_receipt(orders, delivery)
+        self.assertEqual(plan['lines']['B-45'], {'to_receive': 6, 'damaged': 1, 'excess': 3, 'shortage': 0,
+                                                  'value': 174})
+        self.assertEqual(plan['lines']['H-22']['shortage'], 5)
+        self.assertEqual(plan['total_value'], 586)
+        self.assertEqual(check_receipt(plan, {'H-22': 4, 'B-45': 6}), {'unverified': {}, 'total_value': 586})
+        self.assertEqual(check_receipt(plan, {'B-45': 18, 'P-61': 1}), {
+            'unverified': {'B-45': {'expected': 6, 'observed': 18}, 'H-22': {'expected': 4, 'observed': None},
+                           'P-61': {'expected': None, 'observed': 1}},
+            'total_value': None,
+        })
+        observations = {'H-22': 6, 'P-61': 1, 'B-45': 18}
+        notice = 'Phần chưa giao của đơn này\n sẽ không giao tiếp.'
+        missing_note = check_close(plan, observations)
+        self.assertFalse(missing_note['can_close'])
+        self.assertIsNone(missing_note['close_reason'])
+        self.assertEqual(check_close(plan, observations, final_delivery_note=notice), {
+            'can_close': True, 'unverified': [], 'remaining': {'H-22': 5, 'P-61': 6}, 'final_delivery_note': notice,
+            'close_reason': 'Phần chưa giao của đơn này sẽ không giao tiếp.',
+        })
+        partial = check_close(plan, {'H-22': 6, 'B-45': 18}, final_delivery_note=notice)
+        self.assertFalse(partial['can_close'])
+        self.assertIsNone(partial['close_reason'])
+        self.assertEqual(partial['unverified'], ['P-61'])
+        full = plan_receipt({'B-45': orders['B-45']}, {'B-45': delivery['B-45']})
+        self.assertFalse(check_close(full, {'B-45': 18}, final_delivery_note=notice)['can_close'])
+        with self.assertRaisesRegex(ValueError, 'không khớp đơn mua'):
+            plan_receipt(orders, {'OTHER': delivery['B-45']})
+        with self.assertRaisesRegex(ValueError, 'số hỏng không hợp lệ'):
+            plan_receipt(orders, {'B-45': {'counted': 2, 'damaged': 3}})
+
+    def test_delivery_report_verifies_each_purchase_order_before_adding_receipt_totals(self):
+        plan_receipt = self.reader['plan_capped_receipt']
+        reconcile = self.reader['reconcile_delivery_receipts']
+        first, second = ('Delivery-8', 'Order-A'), ('Delivery-8', 'Order-B')
+        plans = {
+            first: plan_receipt({'SKU-Z': {'ordered': 12, 'received': 7, 'unit_price': 10}},
+                                {'SKU-Z': {'counted': 8, 'damaged': 2}}),
+            second: plan_receipt({'SKU-Z': {'ordered': 9, 'received': 3, 'unit_price': 20}},
+                                 {'SKU-Z': {'counted': 4, 'damaged': 1}}),
+        }
+        codes = {'damaged': 'DAMAGE', 'excess': 'OVER', 'shortage': 'SHORT'}
+        receipts = {first: {'SKU-Z': 5}, second: {'SKU-Z': 3}}
+        report = reconcile(plans, receipts, discrepancy_codes=codes)
+        self.assertEqual(report['unverified'], {})
+        self.assertEqual(report['total_value'], 110)
+        self.assertEqual([(row['order'], row['kind'], row['quantity']) for row in report['discrepancies']],
+                         [('Order-A', 'DAMAGE', 2), ('Order-A', 'OVER', 1),
+                          ('Order-B', 'DAMAGE', 1), ('Order-B', 'SHORT', 3)])
+        cumulative = reconcile(plans, {first: {'SKU-Z': 12}, second: {'SKU-Z': 3}}, discrepancy_codes=codes)
+        self.assertEqual(cumulative['unverified'], {first: {'SKU-Z': {'expected': 5, 'observed': 12}}})
+        self.assertIsNone(cumulative['total_value'])
+        self.assertTrue(reconcile(plans, {first: receipts[first]}, discrepancy_codes=codes)['unverified'])
+        checked = self.reader['checked_delivery_report']
+        self.assertEqual(checked(plans, receipts, codes, {'Delivery-9': 'INVALID_ORDER'}), {
+            'chenh_lech': [{'phieu_giao': 'Delivery-8', 'ma_hang': 'SKU-Z', 'loai': code, 'so_luong': quantity}
+                           for code, quantity in [('DAMAGE', 2), ('OVER', 1), ('DAMAGE', 1), ('SHORT', 3)]],
+            'tu_choi': [{'phieu_giao': 'Delivery-9', 'ma_ly_do': 'INVALID_ORDER'}],
+            'tong_gia_tri_nhap': 110,
+        })
+        with self.assertRaisesRegex(ValueError, 'Chưa đọc lại đủ'):
+            checked(plans, {first: receipts[first]}, codes, {})
+        with self.assertRaisesRegex(ValueError, 'ngoài các lô'):
+            reconcile(plans, {**receipts, ('Delivery-9', 'Order-B'): {}}, discrepancy_codes=codes)
+
     def test_script_index_keeps_routes_after_early_navigation_sections(self):
         script = '\n'.join(f"fetch('/navigation/{number}');" for number in range(40))
         script += "\nfetch(`/records/${key}`, {method: 'POST'});"
@@ -1112,13 +2405,18 @@ class WebReaderTests(unittest.TestCase):
         opener = MagicMock()
         opener.open.return_value.__enter__.return_value = response
 
-        with patch.dict(self.reader, {'build_opener': lambda *args: opener}):
+        with patch.dict(self.reader, {'build_opener': lambda *args: opener}), patch('builtins.print') as printed:
             first = self.reader['fetch_json'](url, method='POST', body={'a': 1, 'b': 2})
             restarted = self.reader['fetch_json'](url, method='POST', body={'b': 2, 'a': 1})
             self.assertEqual(opener.open.call_count, 1)
             repeated = self.reader['fetch_json'](url, method='POST', body={'a': 1, 'b': 2}, allow_repeat=True)
         self.assertEqual((first, restarted, repeated), ({'saved': True},) * 3)
         self.assertEqual(opener.open.call_count, 2)
+        self.assertEqual([call.args[0] for call in printed.call_args_list], [
+            'HARNESS_WEB_WRITE=POST /records HTTP 201',
+            'HARNESS_WEB_REPLAY=POST /records',
+            'HARNESS_WEB_WRITE=POST /records HTTP 201',
+        ])
 
     def test_post_with_unknown_result_requires_a_check_before_resending(self):
         url = 'https://example.test/save'

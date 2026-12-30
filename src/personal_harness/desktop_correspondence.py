@@ -380,54 +380,124 @@ def loses_address_marks(address, excerpt):
     return address_marks < observed_marks
 
 
-def case_reply_plan(instruction, path, output, tickets, inbox, evidence):
+def correspondence_contract(instruction):
     fields = {label.strip() for label, _ in BODY_FORMAT.findall(instruction)}
-    if not all(label in fields for label in PROFILE_LABELS) or not correspondence_ready(tickets, inbox, evidence):
+    if not all(label in fields for label in PROFILE_LABELS):
         return None
     statuses = declared_body_enums(instruction)
-    decision, customer_id, reason, address = PROFILE_LABELS
-    if not statuses.get(decision) or not statuses.get(reason):
+    verdicts = statuses.get(PROFILE_LABELS[0])
+    reasons = statuses.get(PROFILE_LABELS[2], ())
+    empty = [code for code in reasons if fold(code) in {'khong', 'none'}]
+    if not verdicts or len(empty) != 1:
+        return None
+    return verdicts, [code for code in reasons if code != empty[0]], empty[0]
+
+
+def accepted_case(verdict):
+    return fold(verdict) in {'chap nhan', 'accept', 'accepted', 'approve', 'approved'}
+
+
+def correspondence_report_tool(instruction, tickets):
+    if not (contract := correspondence_contract(instruction)):
+        return None
+    verdicts, reasons, _ = contract
+    customers = sorted({entry['customer'] for entry in tickets.values()})
+    return {'type': 'function', 'function': {
+        'name': 'build_json',
+        'description': 'Ghi kết quả hồ sơ đã đối chiếu và tạo nội dung trả lời từng thư gốc. '
+                       'Chỉ chép địa chỉ trụ sở cho hồ sơ chấp nhận và mã lý do cho hồ sơ từ chối.',
+        'parameters': {'type': 'object', 'additionalProperties': False, 'required': ['cases'], 'properties': {
+            'cases': {'type': 'array', 'minItems': len(customers), 'maxItems': len(customers), 'items': {
+                'type': 'object', 'additionalProperties': False, 'required': ['customer', 'ket_qua'],
+                'properties': {
+                    'customer': {'type': 'string', 'enum': customers},
+                    'ket_qua': {'type': 'string', 'enum': verdicts},
+                    'reason_code': {'type': ['string', 'null'], 'enum': [*reasons, None]},
+                    'dia_chi_moi': {'type': ['string', 'null'], 'minLength': 1, 'maxLength': 500},
+                },
+            }},
+        }},
+    }}
+
+
+def correspondence_report(inputs, instruction, tickets, inbox, evidence):
+    contract = correspondence_contract(instruction)
+    if not contract or not correspondence_ready(tickets, inbox, evidence):
+        raise ValueError('Cần hồ sơ trong phạm vi và ảnh giấy chứng nhận từ thư mới nhất cho từng khách.')
+    verdicts, reasons, empty = contract
+    if not isinstance(inputs, dict) or inputs.keys() != {'cases'} or not isinstance(inputs['cases'], list):
+        raise ValueError('Truyền cases gồm dữ kiện đã đối chiếu cho từng khách.')
+    customers = {item['customer'] for item in tickets.values()}
+    cases = {}
+    for entry in inputs['cases']:
+        if not isinstance(entry, dict) or entry.keys() - {'customer', 'ket_qua', 'reason_code', 'dia_chi_moi'}:
+            raise ValueError('Mỗi mục cần customer, ket_qua và trường địa chỉ hoặc mã lý do tương ứng.')
+        customer, verdict = entry.get('customer'), entry.get('ket_qua')
+        if not isinstance(customer, str) or customer not in customers or customer in cases:
+            raise ValueError('Khai báo mỗi mã khách hàng đã đọc đúng một lần.')
+        if verdict not in verdicts:
+            raise ValueError(f'{customer} cần một kết quả đúng mã trong đề.')
+        reason, address = entry.get('reason_code'), entry.get('dia_chi_moi')
+        if accepted_case(verdict):
+            if reason not in (None, empty):
+                raise ValueError(f'{customer} đã chấp nhận, kiểm lại mã lý do.')
+            reason = None
+        else:
+            if reason not in reasons:
+                raise ValueError(f'{customer} bị từ chối, cần mã lý do trong đề.')
+            address = None
+        cases[customer] = {'ket_qua': verdict, 'reason_code': reason, 'dia_chi_moi': address}
+    report = {'khach_hang': cases}
+    return report, case_replies(report, contract, tickets, inbox, evidence)
+
+
+def case_reply_plan(instruction, path, output, tickets, inbox, evidence):
+    contract = correspondence_contract(instruction)
+    if not contract or not correspondence_ready(tickets, inbox, evidence):
         return None
     marker = f'Đã ghi {path}: '
     if marker not in output:
         return None
     try:
         report, _ = json.JSONDecoder().raw_decode(output.split(marker, 1)[1].strip())
+        return case_replies(report, contract, tickets, inbox, evidence)
     except ValueError:
         return None
+
+
+def case_replies(report, contract, tickets, inbox, evidence):
     if not isinstance(report, dict) or report.keys() != {'khach_hang'}:
-        return None
+        raise ValueError('Báo cáo cần đúng trường khach_hang.')
     cases = report['khach_hang']
     if not isinstance(cases, dict) or cases.keys() != {item['customer'] for item in tickets.values()}:
-        return None
+        raise ValueError('Kiểm đủ từng khách từ danh sách yêu cầu đang mở.')
+    verdicts, reasons, empty = contract
     replies = {}
     accepted = set()
-    empty_codes = [code for code in statuses[reason] if fold(code) in {'khong', 'none'}]
     for customer, entry in cases.items():
         if not isinstance(entry, dict) or entry.keys() != {'ket_qua', 'reason_code', 'dia_chi_moi'}:
-            return None
+            raise ValueError(f'{customer} cần đủ ket_qua, reason_code và dia_chi_moi.')
         verdict, reason_code, new_address = (entry[key] for key in ('ket_qua', 'reason_code', 'dia_chi_moi'))
-        if verdict not in statuses[decision]:
-            return None
-        approved = fold(verdict) in {'chap nhan', 'accept', 'accepted', 'approve', 'approved'}
-        if approved and (reason_code is not None or len(empty_codes) != 1 or not isinstance(new_address, str)
-                         or not new_address.strip()):
-            return None
-        if not approved and (reason_code not in statuses[reason] or reason_code in empty_codes or new_address is not None):
-            return None
+        if verdict not in verdicts:
+            raise ValueError(f'{customer} cần một kết quả đúng mã trong đề.')
+        approved = accepted_case(verdict)
+        if approved and (reason_code is not None or not isinstance(new_address, str) or not new_address.strip()):
+            raise ValueError(f'{customer} đã chấp nhận, cần nguyên văn địa chỉ mới và mã lý do null.')
+        if not approved and (reason_code not in reasons or new_address is not None):
+            raise ValueError(f'{customer} bị từ chối, cần đúng mã lý do và địa chỉ null.')
         if approved:
             accepted.add(customer)
         record = inbox[customer]['record']
         if approved and loses_address_marks(new_address, evidence[record].get('address_excerpt', '')):
-            return None
+            raise ValueError(f'{customer} còn thiếu dấu trong địa chỉ nếu đối chiếu với dòng trụ sở đã đọc.')
+        values = (verdict, customer, reason_code or empty, new_address or 'Không')
+        if any(not isinstance(value, str) or '\n' in value or '\r' in value for value in values):
+            raise ValueError(f'{customer} cần đủ bốn trường, mỗi trường nằm trên một dòng.')
         sender = inbox[customer].get('sender') or evidence[record].get('sender')
         if not sender or not ADDRESS.fullmatch(sender):
             continue
-        values = (verdict, customer, reason_code or empty_codes[0], new_address or 'Không')
-        if any(not isinstance(value, str) or '\n' in value or '\r' in value for value in values):
-            return None
-        body = '\n'.join(f'{label}: {value}' for label, value in zip((decision, customer_id, reason, address), values))
-        replies[record] = [sender, f'{decision} hồ sơ doanh nghiệp - {customer}', record, body]
+        body = '\n'.join(f'{label}: {value}' for label, value in zip(PROFILE_LABELS, values))
+        replies[record] = [sender, f'{PROFILE_LABELS[0]} hồ sơ doanh nghiệp - {customer}', record, body]
     return replies, {record for record, entry in tickets.items() if entry['customer'] in accepted}
 
 
@@ -447,8 +517,8 @@ def compose_heading(frame):
 def compose_layout(frame, heading):
     _, y = heading['center']
     controls = frame.get('compose_controls', frame.get('controls', ()))
-    fields = [item for item in controls if item['bounds'][1] > y
-              and item['kind'] == 'field' and item['bounds'][2] - item['bounds'][0] >= 100]
+    fields = [item for item in controls if item['kind'] == 'field' and item['bounds'][1] > y
+              and item['bounds'][2] - item['bounds'][0] >= 100]
     recipients = [item for item in frame.get('labels', ()) if item['center'][1] > y
                   and fold(item['text']) in {'den', 'nguoi nhan', 'to', 'recipient'}]
     starts = [item for item in fields if any(0 < item['bounds'][0] - label['center'][0] <= 190
@@ -466,6 +536,24 @@ def compose_layout(frame, heading):
     return [item['center'] for item in fields] if fields[0]['center'] == [x, y] else None
 
 
+def compose_body_point(frame, heading):
+    top = heading['center'][1]
+    bottom = frame.get('taskbar_top', frame['size'][1])
+    labels = [item['center'] for item in frame.get('labels', ())
+              if top < item['center'][1] < bottom and fold(item['text']) in {'noi dung', 'body', 'message body'}]
+    if len(labels) == 1:
+        (x, y), = labels
+        fields = [item['center'] for item in frame.get('compose_controls', frame.get('controls', ()))
+                  if item['kind'] == 'field' and 5 <= item['bounds'][0] - x <= 160
+                  and item['bounds'][2] - item['bounds'][0] >= 100
+                  and top < item['bounds'][1] <= y < item['bounds'][3] <= bottom]
+        if len(fields) == 1:
+            return fields[0]
+    if layout := compose_layout(frame, heading):
+        return layout[3]
+    return None
+
+
 def compose_guide(frame):
     if not (heading := compose_heading(frame)):
         return None
@@ -475,6 +563,9 @@ def compose_guide(frame):
         message = (f'Ô người nhận ở x={x}, y={entry_y}. Khi thứ tự trên ảnh khớp, dùng một fill với bốn values theo thứ tự '
                    'người nhận, tiêu đề, mã thư trả lời, nội dung UTF-8. Chụp và đối chiếu rồi mới bấm Gửi hoặc Lưu. '
                    f'Ô mã thư ở x={parent_x}, y={parent_y} và ô nội dung ở x={body_x}, y={body_y}.')
+    elif body := compose_body_point(frame, heading):
+        message = (f'Ô Nội dung đã thấy ở x={body[0]}, y={body[1]}. Có thể dùng fill để thay riêng nội dung, '
+                   'rồi đọc lại đủ bốn trường trước khi gửi.')
     if button := compose_submit(frame):
         x, submit_y = button['center']
         message += f" Nút gửi bản nháp ở x={x}, y={submit_y}, nhãn {button['text']}."
@@ -488,6 +579,63 @@ def compose_submit(frame):
     return buttons[0] if len(buttons) == 1 else None
 
 
+def compose_parent_visible(frame, record):
+    if not (heading := compose_heading(frame)):
+        return False
+    labels = [item for item in frame.get('labels', ()) if item['center'][1] > heading['center'][1]]
+    target = fold(record)
+    original_label = r'\b(?:tra loi thu|ma thu tra loi|reply to message|original message)\b'
+    if any(re.search(rf'{original_label}.{{0,24}}\b{re.escape(target)}\b', fold(item['text'])) for item in labels):
+        return True
+    if not (layout := compose_layout(frame, heading)):
+        return False
+    x, y = layout[2]
+    return any(abs(item['center'][0] - x) <= 32 and abs(item['center'][1] - y) <= 10
+               and fold(item['text']) == target for item in labels)
+
+
+def compose_draft_regions(before, after):
+    first, current = compose_heading(before), compose_heading(after)
+    if not first or not current or before['size'] != after['size'] or not compose_submit(after):
+        return None
+    if any(abs(a - b) > 15 for a, b in zip(first['center'], current['center'], strict=True)):
+        return None
+    layout = compose_layout(before, first)
+    if not layout:
+        return None
+    fields = {tuple(item['center']): item['bounds'] for item in before.get('compose_controls', before.get('controls', ()))
+              if item['kind'] == 'field'}
+    recipient = fields.get(tuple(layout[0]))
+    parent = fields.get(tuple(layout[2]))
+    if not recipient or not parent or not any(
+        item['kind'] == 'field' and all(abs(a - b) <= 3 for a, b in zip(item['bounds'], parent, strict=True))
+        for item in after['compose_controls']
+    ):
+        return None
+    return [[left + 2, top + 2, right - left - 4, bottom - top - 4]
+            for left, top, right, bottom in (recipient, parent)]
+
+
+def compose_draft_readback(reads, draft):
+    recipient, _, parent, _ = draft
+    if len(reads) != 2 or not all(read.get('ok') for read in reads):
+        return None
+    addresses = {address.casefold() for line in reads[0].get('lines', ()) for address in ADDRESS.findall(line)}
+    records = {record for line in reads[1].get('lines', ()) for record in re.findall(rf'(?<![\w-]){RECORD}(?![\w-])', line)}
+    return parent if addresses == {recipient.casefold()} and records == {parent} else None
+
+
+def compose_draft_matches(frame, draft):
+    heading = compose_heading(frame)
+    if not heading:
+        return False
+    recipient, _, parent, _ = draft
+    labels = [item['text'] for item in frame.get('labels', ()) if item['center'][1] > heading['center'][1]]
+    return (frame.get('correspondence_verified_draft') == parent or
+            any(parent in re.findall(RECORD, text) for text in labels)
+            and any(recipient.casefold() in {address.casefold() for address in ADDRESS.findall(text)} for text in labels))
+
+
 def correspondence_next_action(frame, plan, sent, drafted, send_attempts):
     heading = compose_heading(frame)
     if not heading:
@@ -495,13 +643,7 @@ def correspondence_next_action(frame, plan, sent, drafted, send_attempts):
     if drafted:
         if drafted in sent or drafted in send_attempts or not (button := compose_submit(frame)):
             return None
-        recipient, _, record, _ = plan[drafted]
-        top = heading['center'][1]
-        labels = [item['text'] for item in frame.get('labels', ()) if item['center'][1] > top]
-        if not any(record in re.findall(RECORD, text) for text in labels):
-            return None
-        domain = recipient.partition('@')[2].casefold()
-        if not any('@' + domain in text.casefold() for text in labels):
+        if drafted not in plan or not compose_draft_matches(frame, plan[drafted]):
             return None
         x, y = button['center']
         return drafted, {'type': 'click', 'x': x, 'y': y}
@@ -510,7 +652,7 @@ def correspondence_next_action(frame, plan, sent, drafted, send_attempts):
         record = pending[0]
         x, y = layout[0]
         return record, {'type': 'fill', 'x': x, 'y': y, 'values': plan[record]}
-    if pending and heading['center'][1] >= frame['size'][1] // 2:
+    if pending and not compose_submit(frame) and heading['center'][1] >= frame['size'][1] // 2:
         return None, {'type': 'key', 'keys': ['end']}
     return None
 
@@ -539,9 +681,11 @@ def preview_correspondence_draft(arguments, frame):
             if action != actions[index]:
                 return {**options, 'actions': [*actions[:index], action, *actions[index + 1:]]}
             return None
-        if layout and action['type'] == 'fill' and len(action['values']) == 1:
+        if action['type'] == 'fill' and len(action['values']) == 1:
             value, = action['values']
-            field = layout[3] if '\n' in value else layout[2] if re.fullmatch(RECORD, value) else None
+            field = compose_body_point(frame, heading) if '\n' in value else (
+                layout[2] if layout and re.fullmatch(RECORD, value) else None
+            )
             if field and ([action['x'], action['y']] != field
                           or any(item['type'] not in ('capture', 'wait') for item in actions[index + 1:])):
                 x, y = field
@@ -565,7 +709,7 @@ def check_compose_draft(arguments, frame, inbox, evidence, sent):
             continue
         values = action['values']
         if len(values) == 1 and all(label + ':' in values[0] for label in PROFILE_LABELS):
-            if not heading or not compose_layout(frame, heading):
+            if not heading or not compose_body_point(frame, heading):
                 return {'ok': False, 'error': 'compose_body_field_unverified', 'message':
                         'Chưa xác nhận vị trí ô Nội dung trên ảnh hiện tại. '
                         'Xem lại nháp đã nhập, hoặc nhập lại đủ bốn trường từ ô Người nhận rồi chụp ảnh.'}
@@ -605,10 +749,21 @@ def compose_submit_action(arguments, frame):
     if not actions or len(actions) != 1 or not valid_action(actions[0]):
         return None
     action = actions[0]
+    if action['type'] == 'click':
+        x, y = action['x'], action['y']
+        if bounds := submit.get('bounds'):
+            left, top, right, bottom = bounds
+            if left <= x < right and top <= y < bottom:
+                return {**options, 'actions': [action]}
+        elif [x, y] == submit['center']:
+            return {**options, 'actions': [action]}
+        return None
     wanted = fold(action.get('text', ''))
     label = fold(submit['text'])
     if action['type'] in ('click_control', 'click_label') and wanted in {label, re.sub(r' \d{1,4}$', '', label)}:
         x, y = submit['center']
+        if 'x' in action and (abs(x - action['x']) > 45 or abs(y - action['y']) > 12):
+            return None
         if region := action.get('region'):
             left, top, width, height = region
             if not (left <= x < left + width and top <= y < top + height):

@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import errno
 import json
 import re
 import shlex
@@ -16,25 +17,150 @@ from openai import APITimeoutError, RateLimitError
 
 from personal_harness.container_reader import exec_in_container
 from personal_harness.desktop_progress import (
-    decision_panel, invalid_decision_control, rejected_document_marks, required_document_field, uses_decision_panel,
+    decision_panel, invalid_decision_control, observed_x11_option_commit, rejected_document_marks,
+    required_document_field, uses_decision_panel,
 )
 from personal_harness.file_tools import run_file_tool
 from personal_harness.minimal_harness import (MinimalAgent, align_wall_deadline, bounded_messages, compact_prefetched_inbox,
-                                              declared_mail_labels, initial_reads, ledger_reference_rule, named_web_links,
+                                              declared_mail_labels, initial_reads, invalid_receipt_order_code,
+                                              inventory_count_window, ledger_reference_rule,
+                                              named_web_links,
                                               needs_web_plan, observed_post_forms, pending_report_scope,
                                               observed_mail_table, reads_web_attachments, reconciliation_api_reads,
+                                              receipt_api_routes, receipt_api_script, receipt_discrepancy_codes,
+                                              receipt_refusal_codes, receipt_report_script, remember_saved_delivery_receipt,
                                               reconciliation_listing_reads,
                                               remember_web_batch, requested_inbox_day,
-                                              saved_web_sources, solving_messages,
+                                              saved_web_sources, solving_messages, verified_receipt_confirmation,
                                               watch_wall_deadline, web_ocr_visual_source)
 from personal_harness.tool_runtime import (BUILD_JSON, CHECK_OUTPUTS, JSON_OUTPUT_CHECK, RECONCILIATION_FACTS, UPDATE_WEB_STATE,
-                                           document_package_catalog, json_output_requirements,
-                                           json_tool_for, output_directories, output_paths, package_output_path, package_report_code_fields,
-                                           run_shell, run_tool)
+                                           WEB_WRITE_ENTRYPOINT, WRITE_SCOPED_WORKBOOK, document_package_catalog, json_output_requirements,
+                                           json_tool_for, output_directories, output_paths, package_output_path,
+                                           package_report_code_fields, reconciliation_rules_tool,
+                                           run_shell, run_tool, workbook_output_requirements, workbook_python_command)
 from personal_harness.trajectory import record_usage, redact_secrets, write_trajectory
+from personal_harness.web_reader import WEB_READER_PROGRAM
 
 
 class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_receipt_image_coordinates_apply_only_to_requested_full_frames(self):
+        path = '/app/files/slip.png'
+        cases = (
+            ({'path': path}, True, {'path': path, 'coordinates': True}),
+            ({'path': path, 'region': [25, 75, 250, 40]}, True, {'path': path, 'region': [25, 75, 250, 40]}),
+            ({'path': path, 'section': 'upper'}, True, {'path': path, 'section': 'upper'}),
+            ({'path': path, 'coordinates': False}, True, {'path': path, 'coordinates': False}),
+            ({'path': path}, False, {'path': path}),
+        )
+        for arguments, include_rulers, expected in cases:
+            with self.subTest(arguments=arguments, include_rulers=include_rulers):
+                function = SimpleNamespace(name='view_image', arguments=json.dumps(arguments))
+                with patch('personal_harness.tool_runtime.run_file_tool', AsyncMock(return_value='{"ok":true}')) as read:
+                    used, result = await run_tool(None, function, receipt_image_coordinates=include_rulers)
+                read.assert_awaited_once_with(None, 'view_image', expected)
+                self.assertEqual(used, expected)
+                self.assertTrue(result['ok'])
+
+    def test_receipt_confirmation_matches_the_observed_order_whole_preview_and_policy_code(self):
+        action = 'https://inventory.test/receive'
+        source = 'https://inventory.test/order?number=ORD-98'
+        submitted = {'page_url': source, 'form_url': action, 'fields': {'ghi_chu': 'Nhãn  lô'}}
+        form = {'page_url': source, 'form_url': action, 'fields': {'so_phieu_giao': 'SLIP-X', 'kho_nhap': 'ZONE-17',
+                                                                 'nhap_G-7': '14'}}
+        plans = {('ORD-98', 'SLIP-X'): {'form_arguments': form}}
+        rows = [['Số chứng từ', 'ORD-98'], ['Kho nhập', 'ZONE-17'], ['Số phiếu giao hàng', 'SLIP-X'],
+                ['Số lượng nhập G-7', '14'], ['Ghi chú', 'Nhãn lô']]
+        confirmation = {'page_url': action, 'form_url': action, 'captured_page': '/tmp/web-response-abc.json',
+                        'fields': {}, 'preview': [rows]}
+        selected = verified_receipt_confirmation(confirmation, submitted, plans)
+        self.assertEqual(selected, {key: value for key, value in confirmation.items() if key != 'preview'})
+        alternate = {('ORD-98', 'SLIP-X'): {'form_arguments': {**form, 'fields': {
+            'delivery_ref': 'SLIP-X', 'warehouse_id': 'ZONE-17', 'qty_G-7': '14',
+        }}}}
+        self.assertEqual(verified_receipt_confirmation(confirmation, {**submitted, 'fields': {'note': 'Nhãn  lô'}}, alternate),
+                         selected)
+        changed = {**confirmation, 'preview': [[*rows[:3], ['Số lượng nhập G-7', '15'], rows[4]]]}
+        self.assertIsNone(verified_receipt_confirmation(changed, submitted, plans))
+        self.assertIsNone(verified_receipt_confirmation({**confirmation, 'page_url': source}, submitted, plans))
+        self.assertIsNone(verified_receipt_confirmation(confirmation, submitted, {}))
+        source = {'tool': 'read_document', 'result': {'lines': [
+            'Đơn mua ghi trên phiếu không có trên phần mềm, đã hủy hoặc đã đóng: mã',
+            'ORDER_NO_LONGER_VALID.',
+        ]}}
+        self.assertEqual(invalid_receipt_order_code([source]), 'ORDER_NO_LONGER_VALID')
+
+    def test_delivery_report_needs_complete_sources_and_current_saved_rows(self):
+        policy = {'tool': 'read_document', 'result': {'lines': [
+            'DAMAGE: dòng có hàng hỏng; ghi số lượng.', 'OVER: Số đạt lớn hơn còn phải giao.',
+            'SHORT: Số nhập nhỏ hơn', 'Còn phải giao; ghi số lượng.',
+        ]}}
+        codes = receipt_discrepancy_codes([policy])
+        self.assertEqual(codes, {'damaged': 'DAMAGE', 'excess': 'OVER', 'shortage': 'SHORT'})
+        order = 'https://inventory.test/orders/O-42'
+        note = 'https://inventory.test/receipts/R-11'
+        image = '/app/files/recording-16.png'
+        sku = 'SKU-A'
+        key = ('O-42', 'D-32')
+        plans = {key: {'order': key[0], 'delivery': key[1], 'image': image, 'page_url': order,
+                       'lines': {sku: {'to_receive': 4, 'damaged': 2, 'excess': 0, 'shortage': 3, 'value': 80}},
+                       'total_value': 80}}
+        writes = {'total': 1}
+        result = {'ok': True, 'url': note, 'captured_page': '/tmp/capture.json', 'http_write_responses': writes,
+                  'text': 'Loại: Nhập kho · Chứng từ gốc: D-32 Ghi chú: Đơn mua: O-42',
+                  'forms': [{'method': 'POST', 'submit_labels': ['Hủy phiếu nhập']}],
+                  'tables': [{'headers': ['Mã hàng', 'Số lượng'], 'row_count': 1, 'sample_rows': [[sku, '4']]}]}
+        saved = {}
+        remember_saved_delivery_receipt('submit_web_form', result, plans, saved)
+        self.assertEqual(saved, {key: (note, {sku: 4})})
+        closed = {'ok': True, 'url': order, 'text': 'Trạng thái: Đã đóng', 'http_write_responses': writes}
+        remember_saved_delivery_receipt('submit_web_form', closed, plans, saved)
+        self.assertTrue(receipt_report_script({image}, plans, {}, saved, codes, {}))
+        self.assertIsNone(receipt_report_script({image, '/app/files/unread.png'}, plans, {}, saved, codes, {}))
+        truncated = {**result, 'tables': [{**result['tables'][0], 'row_count': 2}]}
+        remember_saved_delivery_receipt('submit_web_form', truncated, plans, saved)
+        self.assertEqual(saved, {})
+        remember_saved_delivery_receipt('submit_web_form', {'http_write_responses': {'total': 2},
+                                        'receipt_confirmation_result': result}, plans, saved)
+        self.assertTrue(saved)
+        remember_saved_delivery_receipt('submit_web_form', {'ok': True, 'url': note, 'text': 'Loại: Hủy nhập',
+                                        'http_write_responses': writes}, plans, saved)
+        self.assertIsNone(receipt_report_script({image}, plans, {}, saved, codes, {}))
+
+    def test_api_receipt_batch_requires_the_observed_ui_action_and_a_reason_for_each_refusal(self):
+        reader = {}
+        exec(WEB_READER_PROGRAM, reader)
+        source = '''function api(path, body) {
+            const options = {};
+            if (body !== undefined) { options.method = "POST"; options.body = JSON.stringify(body); }
+            return fetch(path, options);
+        }
+        dialog("Lập phiếu nhập kho", [{name: "deliveryNote"}, {name: "warehouseId"}, {name: "note"}], "Lập phiếu",
+            v => api(`/ops/orders/${encodeURIComponent(order.id)}/receive`,
+                     {warehouseId: v.warehouseId, deliveryNote: v.deliveryNote, note: v.note, lines}));'''
+        base = 'https://inventory.test'
+        page = {'url': base + '/home', 'script_files': [{'url': base + '/app.js',
+                                                       'actions': reader['javascript_actions'](source)}]}
+        routes = receipt_api_routes([page])
+        self.assertEqual(routes, {(base + '/ops/orders/', '/receive')})
+        policy = {'tool': 'read_document', 'result': {'lines': [
+            'Nhà cung cấp ghi trên phiếu giao khác nhà cung cấp của đơn mua: mã VENDOR_MISMATCH.',
+        ]}}
+        refusals = receipt_refusal_codes([policy])
+        self.assertEqual(refusals['supplier_mismatch'], 'VENDOR_MISMATCH')
+        order, delivery = 'O-8', 'D-42'
+        captured = {'order': order, 'delivery': delivery, 'image': '/app/files/001.png',
+                    'page_url': base + '/ops/orders/O-8', 'api_order': {'warehouse': 'A'}}
+        denied = {'delivery': 'D-60', 'image': '/app/files/002.png', 'reason': 'supplier_mismatch'}
+        sources = {captured['image'], denied['image']}
+        plans = {(order, delivery): captured}
+        rejected = {('O-9', denied['delivery']): denied}
+        codes = {'damaged': 'DAMAGE', 'excess': 'OVER', 'shortage': 'SHORT'}
+        script = receipt_api_script(sources, plans, rejected, codes, refusals, routes, '/app/.session')
+        self.assertIn(base + '/ops/orders/O-8/receive', script)
+        self.assertIn('VENDOR_MISMATCH', script)
+        self.assertIsNone(receipt_api_script(sources, plans, rejected, codes, {}, routes, '/app/.session'))
+        self.assertIsNone(receipt_api_script(sources, plans, rejected, codes, refusals, set(), '/app/.session'))
+
     def test_trajectory_retries_a_transient_windows_sharing_error(self):
         path = MagicMock()
         replace = path.with_suffix.return_value.replace
@@ -84,6 +210,510 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 exec(CHECK_OUTPUTS, {})
             self.assertEqual(json.loads(printed.call_args.args[0])[1]["status"], "possible_repeated_directory")
 
+    def test_workbook_copy_checks_sheet_order_and_protected_cells_from_the_source(self):
+        try:
+            from openpyxl import Workbook, load_workbook
+        except ImportError:
+            self.skipTest("Workbook fixture requires the local evaluator's openpyxl dependency.")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "input" / "monthly.xlsx"
+            output = root / "output" / source.name
+            source.parent.mkdir()
+            output.parent.mkdir()
+            instruction = "Chỉ đổi bảng tổng hợp. Không đổi sheet `Giao dịch` và không thêm sheet."
+            sources = [source.as_posix()]
+            requirements = workbook_output_requirements(instruction, [output.as_posix()], sources)
+            self.assertEqual(len(requirements), 1)
+            self.assertEqual(workbook_output_requirements(instruction, ["/app/output/new.xlsx"], sources), {})
+            args = ["check", json.dumps(requirements), output.as_posix()]
+
+            workbook = Workbook()
+            workbook.active.title = "Tổng hợp"
+            ledger = workbook.create_sheet("Giao dịch")
+            ledger["B3"] = "REQ-828"
+            ledger.merge_cells("C1:D1")
+            workbook.save(source)
+            with patch.object(sys, "argv", args), patch("builtins.print") as printed:
+                workbook.remove(ledger)
+                workbook.save(output)
+                exec(CHECK_OUTPUTS, {})
+                self.assertEqual(json.loads(printed.call_args.args[0])[0]["status"], "workbook_sheet_order_changed")
+
+                copied = load_workbook(source)
+                copied["Tổng hợp"]["D4"] = 81
+                copied.save(output)
+                exec(CHECK_OUTPUTS, {})
+                self.assertEqual(json.loads(printed.call_args.args[0])[0]["status"], "ok")
+
+                copied["Giao dịch"]["B3"] = "REQ-940"
+                copied.save(output)
+                exec(CHECK_OUTPUTS, {})
+                self.assertEqual(json.loads(printed.call_args.args[0])[0]["status"], "workbook_protected_sheets_changed")
+
+                copied = load_workbook(source)
+                edits = [{"sheet": "Tổng hợp", "cells": "D4:E9"}]
+                requirements[output.as_posix()]["workbook_edit_ranges"] = edits
+                args[1] = json.dumps(requirements)
+                summary = copied["Tổng hợp"]
+                summary["E8"] = 217
+                copied.save(output)
+                exec(CHECK_OUTPUTS, {})
+                self.assertEqual(json.loads(printed.call_args.args[0])[0]["edit_ranges_checked"], edits)
+
+                summary["B2"] = "Changed heading"
+                summary["G7"].number_format = "0.00"
+                copied.save(output)
+                exec(CHECK_OUTPUTS, {})
+                check = json.loads(printed.call_args.args[0])[0]
+                self.assertEqual(check["status"], "workbook_cells_outside_edit_ranges")
+                self.assertEqual(check["cells"], [
+                    {"sheet": "Tổng hợp", "cell": "B2"}, {"sheet": "Tổng hợp", "cell": "G7"},
+                ])
+
+    async def test_write_outputs_retains_workbook_scope_for_later_output_checks(self):
+        output = "/app/output/summary.xlsx"
+        requirements = workbook_output_requirements(
+            "Không đổi sheet `Sổ gốc` và không thêm sheet.", [output], ["/app/files/summary.xlsx"],
+        )
+        execution = SimpleNamespace(return_code=0, stdout="written", stderr="")
+        audit = SimpleNamespace(return_code=0, stdout=json.dumps([{"path": output, "status": "ok"}]))
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[execution, audit]))
+        arguments = {"command": "python3 /tmp/save_summary.py",
+                     "workbook_edit_ranges": [{"sheet": "Tổng hợp", "cells": "F3:H12"}]}
+        invalid = {**arguments, "workbook_edit_ranges": [{"sheet": "Sổ gốc", "cells": "A1"}]}
+        with patch("personal_harness.tool_runtime.exec_in_container", environment.exec):
+            bad = SimpleNamespace(name="write_outputs", arguments=json.dumps(invalid))
+            _, result = await run_tool(environment, bad, expected_outputs=[output], json_requirements=requirements)
+            self.assertEqual(result["error"], "invalid_arguments")
+            environment.exec.assert_not_called()
+
+            good = SimpleNamespace(name="write_outputs", arguments=json.dumps(arguments))
+            _, result = await run_tool(environment, good, expected_outputs=[output], json_requirements=requirements)
+        self.assertTrue(result["ok"])
+        stored = requirements[output]["workbook_edit_ranges"]
+        checked = json.loads(shlex.split(environment.exec.await_args.args[1])[-2])
+        self.assertEqual(stored, arguments["workbook_edit_ranges"])
+        self.assertEqual(checked[output]["workbook_edit_ranges"], stored)
+
+    def test_scoped_workbook_writer_keeps_source_sheets_and_rejects_out_of_scope_replacement(self):
+        from openpyxl import Workbook, load_workbook
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "sales.xlsx"
+            output = root / "out" / "sales.xlsx"
+            workbook = Workbook()
+            workbook.active.title = "Report"
+            ledger = workbook.create_sheet("Ledger")
+            ledger["A1"] = "TX-24"
+            ledger.merge_cells("A4:B4")
+            ledger["C1"] = "Đã   hoàn tất"
+            ledger["C2"] = "Chờ chứng từ"
+            workbook.save(source)
+            request = ("Không đổi sheet `Ledger` và không thêm sheet. "
+                       "Cập nhật Report từ dữ liệu gốc.")
+            shapes = workbook_output_requirements(request, [output.as_posix()], [source.as_posix()])
+            shape = shapes[output.as_posix()]
+            shape["workbook_edit_ranges"] = [{"sheet": "Report", "cells": "A1:B4"}]
+            command = ["write", str(output), json.dumps(shape), (
+                "ledger = workbook['Ledger']\n"
+                "notes = classify_workbook_notes(ledger, {'ĐÃ HOÀN TẤT': 27, 'Chờ chứng từ': 0}, "
+                "column=3, first_row=1, last_row=3)\n"
+                "workbook['Report']['B4'] = sum(notes.values())"
+            )]
+            with patch.object(sys, "argv", command), patch("builtins.print") as printed:
+                exec(WRITE_SCOPED_WORKBOOK, {})
+                self.assertEqual(json.loads(printed.call_args.args[0].split("=", 1)[1])["status"], "ok")
+                command[-1] = ("classify_workbook_notes(workbook['Ledger'], {'Đã hoàn tất': 27}, "
+                               "column=3, first_row=1, last_row=3)")
+                with self.assertRaisesRegex(ValueError, r"\(2, 'Chờ chứng từ'\)"):
+                    exec(WRITE_SCOPED_WORKBOOK, {})
+
+                for script, status in (
+                    ("workbook.remove(workbook['Ledger'])", "workbook_sheet_order_changed"),
+                    ("workbook['Ledger']['A1'] = 'Changed'", "workbook_protected_sheets_changed"),
+                    ("workbook['Report']['F4'] = 99", "workbook_cells_outside_edit_ranges"),
+                ):
+                    with self.subTest(script=script):
+                        command[-1] = script
+                        exec(WRITE_SCOPED_WORKBOOK, {})
+                        self.assertEqual(json.loads(printed.call_args.args[0].split("=", 1)[1])["status"], status)
+
+            saved = load_workbook(output)
+            self.assertEqual(saved.sheetnames, ["Report", "Ledger"])
+            self.assertEqual(saved["Report"]["B4"].value, 27)
+            self.assertIsNone(saved["Report"]["F4"].value)
+            self.assertEqual(saved["Ledger"]["A1"].value, "TX-24")
+            self.assertEqual([str(area) for area in saved["Ledger"].merged_cells.ranges], ["A4:B4"])
+            self.assertIsNone(load_workbook(source)["Report"]["B4"].value)
+            self.assertEqual(list(output.parent.iterdir()), [output])
+
+    def test_workbook_writer_distinguishes_raw_openpyxl_code_from_shell(self):
+        script = "from openpyxl import load_workbook\nbook = load_workbook('/tmp/local.xlsx')"
+        self.assertEqual(shlex.split(workbook_python_command(script)),
+                         ["python3", "-X", "utf8", "-c", script])
+        self.assertIsNone(workbook_python_command("python3 /tmp/run_script.py"))
+        self.assertIsNone(workbook_python_command("import -window root snapshot.png"))
+        self.assertIsNone(workbook_python_command("import sys\nprint(sys.version)"))
+        for opener, delimiter in (("python3 <<'BOOK'", "BOOK"), ('python3 << "EOF"', 'EOF'),
+                                  ('python3 <<-BOOK', '\tBOOK')):
+            with self.subTest(opener=opener):
+                self.assertIsNone(workbook_python_command(f'{opener}\n{script}\n{delimiter}\n'))
+
+    def test_numeric_expansion_writes_the_group_on_every_row_and_verifies_the_saved_table(self):
+        from openpyxl import Workbook, load_workbook
+
+        with tempfile.TemporaryDirectory() as directory:
+            source, output = (Path(directory) / name for name in ('source.xlsx', 'output.xlsx'))
+            workbook = Workbook()
+            workbook.active.title = 'Raw'
+            workbook.active.append(['Z-04', 'PO-18; #61 (vẫn giữ); PO18'])
+            workbook.active.append(['Z-12', '#50 (đã rút)'])
+            workbook.active.append(['Z-04', 'PO-99\n#61'])
+            workbook.create_sheet('Items')['D8'] = 'Stale'
+            workbook.save(source)
+            shape = {'workbook_source': str(source), 'same_sheets': True, 'protected_sheets': ['Raw']}
+            plan = {'source_sheet': 'Raw', 'target_sheet': 'Items', 'source_rows': [1, 3], 'group_column': 1,
+                    'item_column': 2, 'headers': ['Group', 'Item'], 'prefixes': ['PO', '#'],
+                    'keep_notes': ['vẫn giữ'], 'exclude_notes': ['đã rút']}
+            argv = ['write', str(output), json.dumps(shape), f'expected_workbook_table = write_numeric_expansion({plan!r})']
+            with patch.object(sys, 'argv', argv), patch('builtins.print') as printer:
+                exec(WRITE_SCOPED_WORKBOOK, {})
+            summary = json.loads(printer.call_args_list[0].args[0])
+            self.assertEqual(summary['note_examples'], ['vẫn giữ', 'đã rút'])
+            check = json.loads(printer.call_args.args[0].split('=', 1)[1])
+            self.assertTrue(check['workbook_values_verified'])
+            saved = load_workbook(output)
+            self.assertEqual(list(saved['Items'].iter_rows(max_row=5, max_col=2, values_only=True)), [
+                ('Group', 'Item'), ('Z-04', 18), ('Z-04', 61), ('Z-04', 99), ('Z-12', None),
+            ])
+            self.assertIsNone(saved['Items']['D8'].value)
+            self.assertEqual(saved['Raw']['B3'].value, 'PO-99\n#61')
+
+    def test_workbook_links_cancelled_notes_by_known_identifier_in_either_order(self):
+        scope = {}
+        helpers = WRITE_SCOPED_WORKBOOK.split("\noutput = Path(sys.argv[1])", 1)[0]
+        exec(helpers, scope)
+        record_key = scope["workbook_record_key"]
+        cancelled_ids = scope["workbook_cancelled_ids"]
+        rows = ["PB12", " pb-124 ", "PB 124", "BX56", "V7"]
+        notes = {42: "Chứng từ PB‑124 bị huỷ vì trùng", 47: "Hủy bx 56"}
+
+        cancelled = cancelled_ids(rows, notes)
+        self.assertEqual([row for row in rows if record_key(row) not in cancelled], ["PB12", "V7"])
+        self.assertEqual(cancelled_ids(rows, {}), set())
+        with self.assertRaisesRegex(ValueError, r"\(53, \[\]\)"):
+            cancelled_ids(rows, {53: "Huỷ PB1249"})
+        with self.assertRaisesRegex(ValueError, r"\(54, \['bx56', 'pb124'\]\)"):
+            cancelled_ids(rows, {54: "Kiểm tra huỷ PB124 hoặc BX56"})
+
+    async def test_reviewed_workbook_updates_choose_latest_approved_after_the_earlier_steps(self):
+        from datetime import datetime
+
+        from openpyxl import Workbook, load_workbook
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source, output = Path(tmp) / 'scores.xlsx', Path(tmp) / 'out' / 'scores.xlsx'
+            workbook = Workbook()
+            scores = workbook.active
+            scores.title = 'Scores'
+            scores.append(['Mã', 'Điểm'])
+            for code in ('SV-82', 'SV-93', 'SV-04'):
+                scores.append([code, 10])
+            scores['C1'] = 'Đợt'
+            scores['C2'] = 'Đợt sáng'
+            scores.merge_cells('C2:C3')
+            scores['C4'] = 'Đợt chiều'
+            appeals = workbook.create_sheet('Appeals')
+            appeals.append(['Trạng thái', 'Mã', 'Ngày', 'Điểm mới'])
+            statuses = ['Giữ quyết định đã duyệt, không hủy phiếu', 'Đồng ý điều chỉnh',
+                        'Bác đề nghị thu hồi, giữ mức điều chỉnh', 'Đã hủy phiếu', 'Chờ ký']
+            rows = [(statuses[0], ' sv-82 ', '17/02/2031', 6), (statuses[1], 'SV-82', '2031-02-01', 4),
+                    (statuses[2], 'sv-93', datetime(2031, 2, 7), 0), (statuses[3], 'SV-82', '2031-02-27', 2),
+                    (statuses[4], 'SV-04', '2031-02-14', 1)]
+            for row in rows:
+                appeals.append(row)
+            workbook.save(source)
+            scope = {'workbook_source': str(source), 'same_sheets': True, 'protected_sheets': []}
+            script = ("from openpyxl import load_workbook\n"
+                      f"wb = load_workbook({str(source)!r})\n"
+                      "assert workbook_merged_column(wb['Scores'], 3) == {2: 'Đợt sáng', 3: 'Đợt sáng'}\n"
+                      "wb['Scores']['B2'] = 9\nwb['Scores']['B4'] = 5\n"
+                      f"wb.save({str(output)!r})\n"
+                      f"assert load_workbook({str(output)!r})['Scores']['B4'].value == 5")
+            args = {'workbook_script': script,
+                    'workbook_edit_ranges': [{'sheet': 'Scores', 'cells': 'B2:B4'}],
+                    'reviewed_updates': {'source_sheet': 'Appeals', 'target_sheet': 'Scores',
+                                         'source_first_row': 2, 'target_first_row': 2, 'status_column': 1,
+                                         'source_id_column': 2, 'source_date_column': 3, 'source_value_column': 4,
+                                         'target_id_column': 1, 'target_value_column': 2, 'date_order': 'ymd',
+                                         'status_groups': {'apply': statuses[:3], 'ignore': statuses[3:4]}}}
+
+            async def run_workbook(_, arguments, **options):
+                argv = shlex.split(arguments['command'])
+                with patch.object(sys, 'argv', argv[4:]), patch('builtins.print') as printer:
+                    try:
+                        exec(argv[4], {})
+                    except ValueError as error:
+                        return {'ok': False, 'stderr': str(error)}
+                return {'ok': True, 'workbook_check': json.loads(printer.call_args.args[0].split('=', 1)[1])}
+
+            call = SimpleNamespace(name='write_outputs', arguments=json.dumps(args))
+            with patch('personal_harness.tool_runtime.run_shell', side_effect=run_workbook):
+                _, missing = await run_tool(None, call, expected_outputs=[str(output)], json_requirements={str(output): scope})
+                self.assertIn(statuses[4], missing['stderr'])
+                self.assertFalse(output.exists())
+                args['reviewed_updates']['status_groups']['ignore'].append(statuses[4])
+                call.arguments = json.dumps(args)
+                _, result = await run_tool(None, call, expected_outputs=[str(output)], json_requirements={str(output): scope})
+                accepted_bytes = output.read_bytes()
+                args['workbook_script'] = script + "\nwb['Appeals']['A1'] = 'changed'" + f"\nwb.save({str(output)!r})"
+                call.arguments = json.dumps(args)
+                _, protected = await run_tool(None, call, expected_outputs=[str(output)], json_requirements={str(output): scope})
+
+            self.assertTrue(result['ok'], result)
+            self.assertEqual(result['output_checks'][0]['reviewed_updates_verified'], 2)
+            self.assertEqual(result['output_checks'][0]['earlier_workbook_changes_verified'], 2)
+            self.assertTrue(result['output_checks'][0]['workbook_values_verified'])
+            self.assertEqual(protected['output_checks'][0]['status'], 'workbook_protected_sheets_changed')
+            self.assertEqual(output.read_bytes(), accepted_bytes)
+            saved = load_workbook(output)
+            self.assertEqual([saved['Scores'][f'B{row}'].value for row in (2, 3, 4)], [6, 0, 5])
+            self.assertEqual(str(saved['Scores'].merged_cells), 'C2:C3')
+            self.assertEqual(list(saved['Appeals'].values)[1:], rows)
+            saved.close()
+
+    async def test_period_ledger_write_checks_all_notes_then_aggregates_in_declared_range(self):
+        from datetime import datetime
+
+        from openpyxl import Workbook, load_workbook
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, output = root / 'ledger.xlsx', root / 'out' / 'ledger.xlsx'
+            workbook = Workbook()
+            sheet = workbook.active
+            sheet.title = 'Chi phí'
+            sheet['B2'], sheet['B3'] = '25/07/2028', datetime(2028, 8, 25)
+            sheet['C2'] = 'Giữ nguyên'
+            workbook.create_sheet('Danh mục')['A1'] = 'Gốc'
+            rows = [
+                ('2028-06-25', 'RY-2', '600', None, None),
+                (datetime(2028, 6, 26), 'ab-7', '1.234 đ', '1,5', 'Không phải chi hộ'),
+                ('26-06-2028', 'AB 7', 1234, 1.5, None),
+                ('25/07/2028', 'AX-8', 321, 9, None),
+                ('27/07/2028', 'CT-4', 500, 4, 'Ứng trước quỹ sự kiện, đang chờ tất toán'),
+                ('2028-07-27', 'ct 4', 500, 4, None),
+                ('26/07/2028', 'R-6', '-', '25', 'Tạm ứng cho sự kiện, đã hoàn ứng'),
+                ('25/08/2028', 'R-7', 30, None, None),
+                ('28/08/2028', None, 321, 9, 'AX 8 đã huỷ sau đối soát'),
+                ('26/07/2028', 'R-8', 450, 2, 'Trả hộ bộ phận bạn'),
+                ('26/07/2028', 'R-9', 20, 4, 'Chi hộ đã quyết toán'),
+            ]
+            for number, row in enumerate(rows, 8):
+                for column, value in enumerate(row, 1):
+                    sheet.cell(number, column).value = value
+            sheet['G19'] = 'Ghi chú sau phạm vi nhật ký'
+            workbook.save(source)
+            shape = workbook_output_requirements(
+                'Có sheet `Chi phí`.\n- **Nhật ký chi** có tiêu đề ở dòng 7: ngày, mã và số tiền (dòng 8 tới 18).\n'
+                'Điền D2:E3.\nChốt sổ ngày 25. '
+                'Kỳ gồm các ngày từ ngày 26 của tháng liền trước tới hết ngày 25 của tháng này.\n'
+                'Chứng từ có ghi chú là khoản chi hộ hoặc tạm ứng chưa quyết toán thì không cộng. '
+                'Ghi chú cho biết không phải chi hộ thì vẫn cộng.\n'
+                'Không đổi ô nào khác và không thêm sheet.',
+                [output.as_posix()], [source.as_posix()],
+            )
+            self.assertEqual(shape[output.as_posix()]['workbook_journal_rows'], [8, 18])
+            self.assertTrue(shape[output.as_posix()]['workbook_excludes_proxy_payments'])
+            self.assertTrue(shape[output.as_posix()]['workbook_excludes_unsettled_advances'])
+            plan = {'journal_rows': [8, 15], 'date_column': 1, 'id_column': 2, 'note_column': 5,
+                    'period_end_column': 2, 'amount_columns': [3, 4], 'first_period_start': '2028-07-26',
+                    'date_order': 'dmy', 'group_separator': '.', 'decimal_separator': ',', 'currency_suffixes': [' ', ' đ '],
+                    'note_groups': {'keep': ['Không phải chi hộ', 'Tạm ứng cho sự kiện, đã hoàn ứng',
+                                             'Trả hộ bộ phận bạn', 'Chi hộ đã quyết toán'],
+                                    'exclude': [], 'cancel': ['AX 8 đã huỷ sau đối soát']}}
+
+            async def run_workbook(_, arguments, **options):
+                argv = shlex.split(arguments['command'])
+                self.assertEqual(argv[4], WRITE_SCOPED_WORKBOOK)
+                with patch.object(sys, 'argv', argv[4:]), patch('builtins.print') as printer:
+                    try:
+                        exec(argv[4], {})
+                    except ValueError as error:
+                        return {'ok': False, 'stderr': str(error)}
+                result = json.loads(printer.call_args.args[0].split('=', 1)[1])
+                return {'ok': True, 'workbook_check': result}
+
+            call = SimpleNamespace(name='write_outputs', arguments=json.dumps({'period_ledger': plan}))
+            with patch('personal_harness.tool_runtime.run_shell', side_effect=run_workbook):
+                _, missing = await run_tool(None, call, expected_outputs=[output.as_posix()], json_requirements=shape)
+                self.assertIn('Ứng trước quỹ sự kiện, đang chờ tất toán', missing['stderr'])
+                self.assertFalse(output.exists())
+                plan['note_groups']['keep'].append('Ứng trước quỹ sự kiện, đang chờ tất toán')
+                call.arguments = json.dumps({'period_ledger': plan})
+                _, result = await run_tool(None, call, expected_outputs=[output.as_posix()], json_requirements=shape)
+
+            self.assertTrue(result['ok'], result)
+            self.assertTrue(result['output_checks'][0]['workbook_values_verified'])
+            saved = load_workbook(output)
+            self.assertEqual([[cell.value for cell in row] for row in saved['Chi phí']['D2:E3']], [[1234, 1.5], [50, 29]])
+            self.assertEqual(saved['Chi phí']['C2'].value, 'Giữ nguyên')
+            self.assertEqual(saved['Chi phí']['G19'].value, 'Ghi chú sau phạm vi nhật ký')
+            self.assertEqual(saved['Danh mục']['A1'].value, 'Gốc')
+            self.assertIsNone(load_workbook(source)['Chi phí']['D2'].value)
+
+    def test_monthly_maxima_apply_adjustments_before_dated_transfers(self):
+        scope = {}
+        helpers = WRITE_SCOPED_WORKBOOK.split("\noutput = Path(sys.argv[1])", 1)[0]
+        exec(helpers, scope)
+        totals = scope["monthly_group_maxima"]
+        dec, jan, feb = (2027, 12), (2028, 1), (2028, 2)
+        rows = [
+            (16, "old", jan, "adjustment", -5),
+            (12, "old", jan, "base", 30),
+            (21, "recipient", jan, "base", 12),
+            (22, "recipient", jan, "adjustment", 3),
+            (9, "recipient", feb, "base", 40),
+            (8, "recipient", feb, "skip", 200),
+            (7, "old", dec, "base", 63),
+        ]
+        self.assertEqual(totals(rows, [("old", "recipient", jan)]),
+                         {"old": {"row": 7, "total": 63}, "recipient": {"row": 9, "total": 40}})
+        self.assertEqual(totals(reversed(rows), [("old", "recipient", jan)]),
+                         {"old": {"row": 7, "total": 63}, "recipient": {"row": 9, "total": 40}})
+        with self.assertRaisesRegex(ValueError, "dòng gốc"):
+            totals(rows[:2], [("old", "recipient", jan)])
+        with self.assertRaisesRegex(ValueError, "vòng lặp"):
+            totals(rows, [("old", "recipient", jan), ("recipient", "old", jan)])
+
+    def test_workbook_monthly_maxima_converts_amounts_and_writes_only_declared_column(self):
+        from datetime import datetime
+
+        from openpyxl import Workbook, load_workbook
+
+        with tempfile.TemporaryDirectory() as directory:
+            source, output = (Path(directory) / name for name in ('revenue.xlsx', 'computed.xlsx'))
+            workbook = Workbook()
+            sheet = workbook.active
+            sheet.title = 'Chi phí'
+            sheet.append(['Nhóm', 'Giá trị', 'Tháng', 'Ghi chú', 'Cực đại'])
+            for record in (
+                ('M1', '30 đ', 'T7/2028', None, None),
+                ('X-2', '3 EUR', '07/2028', 'Đã đối chiếu điều chỉnh', None),
+                ('x 2', '-1 EUR', datetime(2028, 7, 2), 'Giảm hóa đơn', None),
+                ('X2', 50, 'Tháng 6/2028', None, None),
+                ('M1', 51, '06/2028', None, None),
+                ('M1', 90, '2028-08', None, None),
+                ('X2', '9.999 EUR', '08/2028', 'Chưa chốt', 9),
+            ):
+                sheet.append(record)
+            workbook.create_sheet('Chuyển').append(['Từ', 'Đến', 'Kỳ'])
+            workbook['Chuyển'].append(['X-2', 'm 1', '07/2028'])
+            workbook.create_sheet('Tỷ giá').append(['Tháng', 'Tỷ giá'])
+            workbook['Tỷ giá'].append(['07/2028', 30])
+            workbook['Tỷ giá'].append(['06/2028', 25])
+            workbook.save(source)
+            edit = {'sheet': 'Chi phí', 'cells': 'E2:E8'}
+            shape = {'workbook_source': str(source), 'same_sheets': True, 'protected_sheets': [],
+                     'workbook_edit_ranges': [edit]}
+            plan = {'group_column': 1, 'amount_column': 2, 'month_column': 3, 'note_column': 4,
+                    'group_separator': '.', 'decimal_separator': '', 'currency_suffixes': ['đ'],
+                    'note_groups': {'base': ['Đã đối chiếu điều chỉnh'], 'adjustment': ['Giảm hóa đơn'], 'skip': ['Chưa chốt']},
+                    'transfers': {'sheet': 'Chuyển', 'first_row': 2, 'old_column': 1, 'new_column': 2, 'month_column': 3},
+                    'exchange_rates': {'sheet': 'Tỷ giá', 'first_row': 2, 'month_column': 1, 'rate_column': 2,
+                                       'currency_suffix': 'EUR'}}
+
+            with patch('builtins.print') as printer:
+                missing_rate = {**plan, 'exchange_rates': {**plan['exchange_rates'], 'first_row': 3}}
+                argv = ['write', str(output), json.dumps(shape), f'expected_workbook_table = write_monthly_maxima({missing_rate!r}, {edit!r})']
+                with patch.object(sys, 'argv', argv), self.assertRaisesRegex(ValueError, 'Thiếu tỷ giá'):
+                    exec(WRITE_SCOPED_WORKBOOK, {})
+                self.assertFalse(output.exists())
+
+                argv[-1] = f'expected_workbook_table = write_monthly_maxima({plan!r}, {edit!r})'
+                with patch.object(sys, 'argv', argv):
+                    exec(WRITE_SCOPED_WORKBOOK, {})
+                self.assertTrue(json.loads(printer.call_args.args[0].split('=', 1)[1])['workbook_values_verified'])
+
+            saved = load_workbook(output, data_only=True)
+            self.assertEqual([saved['Chi phí'].cell(row, 5).value for row in range(2, 9)],
+                             [90, None, None, 50, None, None, None])
+            self.assertEqual(saved['Chi phí']['D3'].value, 'Đã đối chiếu điều chỉnh')
+            self.assertEqual(saved['Tỷ giá']['B3'].value, 25)
+
+    def test_workbook_expansion_preserves_order_and_requires_every_observed_note(self):
+        scope = {}
+        helpers = WRITE_SCOPED_WORKBOOK.split("\noutput = Path(sys.argv[1])", 1)[0]
+        exec(helpers, scope)
+        expand = scope["expand_workbook_items"]
+
+        def parse(value):
+            return int(value.removeprefix("I-"))
+
+        rows = [
+            ("A", "I-40; I-41 (planned, then cancelled)\nI-40"),
+            ("B", "I-20 (planned, then cancelled)"),
+            ("C", "I-90 (still active; customer confirmed)\nI-3"),
+            ("A", "I-40, I-22"),
+            ("D", None),
+        ]
+        decisions = {"planned, then cancelled": False, "still active; customer confirmed": True}
+        self.assertEqual(expand(rows, parse, decisions),
+                         [("A", 40), ("A", 22), ("B", None), ("C", 90), ("C", 3), ("D", None)])
+        with self.assertRaisesRegex(ValueError, "still active; customer confirmed"):
+            expand(rows, parse, {"planned, then cancelled": False})
+        with self.assertRaisesRegex(ValueError, "Dấu ngoặc không khớp"):
+            expand([("A", "I-12 (pending")], parse, decisions)
+
+    async def test_workbook_declared_cells_cannot_be_widened_by_write_outputs(self):
+        output = "/app/output/summary.xlsx"
+        source = "/app/files/summary.xlsx"
+        rule = "Không đổi ô nào khác và không thêm sheet."
+        for instruction, expected in (
+            ("Có sheet `Chi phí`.\nĐiền G4:I10 theo tháng.\n" + rule,
+             [{"sheet": "Chi phí", "cells": "G4:I10"}]),
+            ("Có một bảng ở sheet `Sản lượng` (tiêu đề ở dòng 3, dữ liệu ở dòng 4 tới 23).\n"
+             "Sheet `Tra cứu` cho mã vùng.\nỞ cột J (`Giá trị`), ghi tổng.\n" + rule,
+             [{"sheet": "Sản lượng", "cells": "J4:J23"}]),
+        ):
+            with self.subTest(instruction=instruction):
+                requirements = workbook_output_requirements(instruction, [output], [source])
+                self.assertEqual(requirements[output]["workbook_edit_ranges"], expected)
+                self.assertTrue(requirements[output]["workbook_edit_ranges_explicit"])
+                responses = [
+                    SimpleNamespace(return_code=0, stdout="saved", stderr=""),
+                    SimpleNamespace(return_code=0, stdout=json.dumps([{"path": output, "status": "ok"}])),
+                ]
+                environment = SimpleNamespace(exec=AsyncMock(side_effect=responses))
+                arguments = {"command": "python3 /tmp/save_summary.py",
+                             "workbook_edit_ranges": [{"sheet": expected[0]["sheet"], "cells": "A1:Z40"}]}
+                call = SimpleNamespace(name="write_outputs", arguments=json.dumps(arguments))
+                with patch("personal_harness.tool_runtime.exec_in_container", environment.exec):
+                    _, result = await run_tool(environment, call, expected_outputs=[output], json_requirements=requirements)
+                self.assertTrue(result["ok"])
+                checked = json.loads(shlex.split(environment.exec.await_args.args[1])[-2])
+                self.assertEqual(checked[output]["workbook_edit_ranges"], expected)
+
+    async def test_web_shell_exposes_the_observed_python_helper_for_read_and_write(self):
+        helper = "/tmp/harness-web-Fk3a15"
+        command = "python3 -c 'from task_web import balances_at_cutoff'"
+        output = "/app/output/stock.json"
+        execution = SimpleNamespace(return_code=0, stdout="done", stderr="")
+        audit = SimpleNamespace(return_code=0, stdout=json.dumps([{"path": output, "status": "ok"}]))
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[execution, execution, audit, execution]))
+        for tool, path in (("run_shell", helper), ("write_outputs", helper), ("run_shell", f"{helper}/../other")):
+            function = SimpleNamespace(name=tool, arguments=json.dumps({"command": command}))
+            _, result = await run_tool(environment, function, expected_outputs=[output], web_helper=path)
+            self.assertTrue(result["ok"])
+        first, writer, _, invalid = [call.args[0] for call in environment.exec.await_args_list]
+        for actual in (first, writer):
+            self.assertIn(f'export PYTHONPATH="{helper}', actual)
+            self.assertIn("from task_web import balances_at_cutoff", actual)
+        self.assertNotIn(helper, invalid)
+
     async def test_web_reconciliation_waits_for_a_checked_report_before_writing(self):
         environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
             return_code=0, stdout='done', stderr='')))
@@ -106,6 +736,49 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(result['ok'])
         self.assertEqual(environment.exec.await_count, 2)
 
+    async def test_reconciliation_builder_accepts_transcription_only_for_requested_pdf_files(self):
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='done', stderr='')))
+        path = '/app/output/report.json'
+        source = {'pdf_index': '/tmp/pdf-index-orders.json', 'visual_order_files': ['scan.pdf'],
+                  'indexed_order_files': ['scan.pdf', 'readable.pdf']}
+        rules = [{'condition': name, 'code': name.upper()} for name in (
+            'seller_mismatch', 'zero_remaining', 'quantity_mismatch', 'amount_mismatch',
+        )]
+        call = SimpleNamespace(name='build_reconciliation_report')
+        for rows in ({}, {'different.pdf': ['MST 0012345678']}, {'scan.pdf': []}):
+            call.arguments = json.dumps({'rules': rules, 'visual_order_rows': rows})
+            _, result = await run_tool(environment, call, web_helper='/tmp/web', json_outputs=(path,),
+                                       reconciliation_sources=source)
+            self.assertEqual(result['error'], 'invalid_arguments')
+        environment.exec.assert_not_awaited()
+        rows = {'scan.pdf': ['MST 0012345678', 'ZX-95 7 2.750 19.250']}
+        call.arguments = json.dumps({'rules': rules, 'visual_order_rows': rows})
+        _, result = await run_tool(environment, call, web_helper='/tmp/web', json_outputs=(path,),
+                                   reconciliation_sources=source)
+        self.assertTrue(result['ok'])
+        command = shlex.split(environment.exec.await_args.args[0])
+        self.assertEqual(json.loads(command[-1]), {**source, 'visual_order_rows': rows})
+        redundant = {**rows, 'readable.pdf': ['MST 0099999911', 'ZX-95 5 1.000 5.000']}
+        call.arguments = json.dumps({'rules': rules, 'visual_order_rows': redundant})
+        _, result = await run_tool(environment, call, web_helper='/tmp/web', json_outputs=(path,),
+                                   reconciliation_sources=source)
+        self.assertTrue(result['ok'])
+        command = shlex.split(environment.exec.await_args.args[0])
+        self.assertEqual(json.loads(command[-1]), {**source, 'visual_order_rows': rows})
+        complete = {'pdf_index': source['pdf_index'], 'indexed_order_files': ['readable.pdf']}
+        call.arguments = json.dumps({'rules': rules, 'visual_order_rows': {'readable.pdf': redundant['readable.pdf']}})
+        _, result = await run_tool(environment, call, web_helper='/tmp/web', json_outputs=(path,),
+                                   reconciliation_sources=complete)
+        self.assertTrue(result['ok'])
+        command = shlex.split(environment.exec.await_args.args[0])
+        self.assertEqual(json.loads(command[-1]), complete)
+        complete_schema = reconciliation_rules_tool([])['function']['parameters']
+        self.assertEqual(set(complete_schema['properties']), {'rules'})
+        visual_schema = reconciliation_rules_tool(['scan.pdf'])['function']['parameters']
+        self.assertIn('visual_order_rows', visual_schema['required'])
+        self.assertEqual(visual_schema['properties']['visual_order_rows']['required'], ['scan.pdf'])
+
     def test_single_saved_invoice_batch_is_available_for_report_building(self):
         path = '/tmp/harness-web/pages-index.json'
         page = {'url': 'https://example.test/inbox/one', 'attachments': [
@@ -127,6 +800,31 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
             command = shlex.split(environment.exec.await_args.args[0])
             self.assertIn(expected, command)
             self.assertEqual(result.get('removed_shell_terminator', False), expected != script)
+
+    def test_build_json_reads_back_new_direct_output_when_result_is_an_intermediate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'report.json'
+            program = BUILD_JSON.replace("Path('/app/output')", f'Path({directory!r})')
+            original = '{"eligible": ["R-12"], "deferred": []}'
+            revised = '{"eligible": ["R-89"], "deferred": ["R-90"]}'
+            output.write_text(original, encoding='utf-8')
+
+            def execute(script):
+                argv = ['build_json', str(output), '', script, '{}', '["eligible", "deferred"]']
+                with patch.object(sys, 'argv', argv):
+                    exec(program, {})
+
+            with self.assertRaisesRegex(ValueError, 'missing_keys'):
+                execute("result = {'row': 'R-89'}")
+            self.assertEqual(output.read_text(encoding='utf-8'), original)
+
+            direct_write = f'from pathlib import Path\nPath({str(output)!r}).write_text({revised!r}, encoding="utf-8")'
+            execute(f"result = {{'row': 'R-89'}}\n{direct_write}")
+            self.assertEqual(output.read_text(encoding='utf-8'), revised)
+
+            invalid = f'from pathlib import Path\nPath({str(output)!r}).write_text(\'{{"row": "R-91"}}\', encoding="utf-8")'
+            with self.assertRaisesRegex(ValueError, 'Tệp vừa ghi sai cấu trúc JSON'):
+                execute(invalid)
 
     def test_x11_document_requirement_parses_amount_and_policy_priority(self):
         codes = {"DA_HUY", "THIEU_BIEN_LAI", "VUOT_SO_DU"}
@@ -185,12 +883,47 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         )))
         for arguments in ({"display": ":99", "option": "RETURN"}, {"display": ":99", "whole_label": True},
                           {"display": ":99", "clicks": [[10, 20], [10, 40]], "capture_each_click": True},
-                          {"display": ":99", "option": "RETURN", "option_region": [50, 75, 100, 125],
-                           "commit_click": [80, 201]}):
+                          {"display": ":99", "option": "RETURN", "commit_click": [80, 201]},
+                          {"display": ":99", "option_region": [50, 75, 100, 125], "commit_click": [80, 201]}):
             result = json.loads(await run_file_tool(environment, "view_screen", arguments))
             self.assertEqual(result["error"], "invalid_arguments")
         environment.exec.assert_not_awaited()
-        arguments = {"display": ":99", "option": "RETURN", "option_region": [50, 75, 100, 125]}
+        arguments = {"display": ":99", "option": "RETURN", "option_region": [50, 75, 100, 125],
+                     "commit_click": [80, 201]}
+        self.assertEqual(await run_file_tool(environment, "view_screen", arguments), '{"ok":true}')
+        self.assertEqual(json.loads(shlex.split(environment.exec.await_args.args[0])[-1]), arguments)
+
+    def test_x11_converts_an_observed_menu_point_to_a_verified_commit(self):
+        arguments = {'display': ':45', 'click': [280, 162], 'commit_click': [418, 119]}
+        frame = {'display': ':45', 'size': [800, 600], 'labels': [
+            {'text': '[NEEDS_REVIEW', 'center': [275, 144]},
+            {'text': '|RETURN_TO_QUEUE', 'center': [280, 162]},
+        ]}
+        codes = {'NEEDS_REVIEW', 'RETURN_TO_QUEUE'}
+        self.assertEqual(observed_x11_option_commit(arguments, frame, codes), {
+            'display': ':45', 'commit_click': [418, 119], 'option': 'RETURN_TO_QUEUE',
+            'option_region': [120, 154, 321, 17],
+        })
+        self.assertIsNone(observed_x11_option_commit({**arguments, 'display': ':46'}, frame, codes))
+        self.assertIsNone(observed_x11_option_commit({**arguments, 'click': [280, 175]}, frame, codes))
+        self.assertIsNone(observed_x11_option_commit(arguments, {**frame, 'labels': frame['labels'][1:]}, codes))
+
+    async def test_x11_form_edits_require_distinct_visible_fields_and_a_separate_save(self):
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='{"ok":true}',
+        )))
+        arguments = {"display": ":99", "region": [60, 100, 400, 150], "fields": [
+            {"point": [185, 131], "value": "Đặng Thúy"},
+            {"point": [212, 197], "value": "74.300"},
+        ]}
+        for invalid in ({**arguments, "click_label": "Lưu đáp án"},
+                        {**arguments, "keys": ["Return"]},
+                        {**arguments, "region": [60, 100, 400, 50]},
+                        {**arguments, "fields": arguments["fields"] * 2},
+                        {"display": ":99", "fill": ["71.000"], "click_label": "Lưu đáp án"}):
+            result = json.loads(await run_file_tool(environment, "view_screen", invalid))
+            self.assertEqual(result["error"], "invalid_arguments")
+        environment.exec.assert_not_awaited()
         self.assertEqual(await run_file_tool(environment, "view_screen", arguments), '{"ok":true}')
         self.assertEqual(json.loads(shlex.split(environment.exec.await_args.args[0])[-1]), arguments)
 
@@ -392,6 +1125,13 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
             {'page_url': f'{root}/ticket/2', 'form_url': action, 'fields': ['status[case-2]']},
             {'page_url': f'{root}/mailbox', 'form_url': action, 'fields': ['mail[recipient]', 'mail[body]']},
         ])
+        distinct_actions = observed_post_forms({
+            f'{root}/order/3': {'forms': [{**ticket('case-3'), 'submit_labels': ['Lưu ghi chú']}]},
+            f'{root}/order/4': {'forms': [{**ticket('case-4'), 'submit_labels': ['Xác nhận giao'],
+                                          'heading': 'Cập nhật giao hàng'}]},
+        })
+        self.assertEqual([hint['submit_labels'] for hint in distinct_actions], [['Xác nhận giao'], ['Lưu ghi chú']])
+        self.assertEqual(distinct_actions[0]['heading'], 'Cập nhật giao hàng')
 
     def test_web_start_indexes_an_explicit_document_folder_and_skips_output_and_forbidden_folders(self):
         instruction = (
@@ -446,6 +1186,19 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(requested_inbox_day('Gửi báo cáo ngày 05/06/2026.'))
         self.assertIsNone(requested_inbox_day('Đọc thư nhận trong ngày 05/06/2026 đến 06/06/2026.'))
         self.assertIsNone(requested_inbox_day('Đọc thư nhận trong ngày 45/06/2026.'))
+
+    def test_inventory_count_window_requires_two_distinct_explicit_dates(self):
+        self.assertEqual(inventory_count_window('Cuối ngày 25.02.2025 đã kiểm đếm. Hôm nay là 2025-03-02.'),
+                         ('2025-02-25', '2025-03-02'))
+        self.assertEqual(inventory_count_window('Ngày chốt kiểm kê là 7/4/2025. Hôm nay là 9/4/2025.'),
+                         ('2025-04-07', '2025-04-09'))
+        for instruction in (
+            'Cuối ngày 10/02/2025 đã kiểm đếm.',
+            'Cuối ngày 10/02/2025 đã kiểm đếm. Hôm nay là 10/02/2025.',
+            'Cuối ngày 30/02/2025 đã kiểm đếm. Hôm nay là 2/3/2025.',
+            'Cuối ngày 10/02/2025 và cuối ngày 12/02/2025. Hôm nay là 13/02/2025.',
+        ):
+            self.assertIsNone(inventory_count_window(instruction))
 
     def test_package_catalog_uses_required_filenames_from_the_original_text_layer(self):
         path = package_output_path('Sao chép vào `/app/output/bundle/<tên tệp nộp bắt buộc>`.')
@@ -747,6 +1500,72 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['error'], 'unobserved_form')
         self.assertEqual(environment.exec.await_count, 1)
 
+    async def test_stock_form_acknowledges_only_a_fresh_matching_save_count(self):
+        root = 'http://inventory.local/counts'
+        scope = {'warehouse': 'DEP-14', 'reference': 'KK-214', 'report_path': '/app/output/count.json'}
+        fields = {'MOI[SO_BB]': 'KK-214', 'DC[DEP-14/Z-1]': '3', 'DC[DEP-14/Z-2]': '-2'}
+        args = {'page_url': root, 'form_url': '/save', 'fields': fields}
+        reader = {}
+        exec(WEB_READER_PROGRAM, reader)
+        reader['submit_form'] = MagicMock(side_effect=[
+            reader['parse_page']('<p>Đã lưu 1 thay đổi.</p>', root),
+            reader['parse_page']('<p>Đã lưu 2 thay đổi.</p>', root),
+        ])
+        with patch('runpy.run_path', return_value=reader), patch.object(
+            sys, 'argv', ['write', '/tmp/web/task_web.py', json.dumps(args)],
+        ), patch.dict('os.environ', {'VNPT_HARNESS_STOCK_SCOPE': json.dumps(scope)}), patch('builtins.print') as printed:
+            exec(WEB_WRITE_ENTRYPOINT, {})
+            exec(WEB_WRITE_ENTRYPOINT, {})
+        partial, complete = [call.args[0] for call in printed.call_args_list]
+        receipts = ['HARNESS_WEB_WRITE=POST /save HTTP 200\n', 'HARNESS_WEB_REPLAY=POST /save\n']
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=body, stderr=receipt)
+            for body, receipt in [(partial, receipts[0]), (complete, receipts[1]), (complete, receipts[0])]
+        ]))
+        call = SimpleNamespace(name='submit_web_form', arguments=json.dumps(args))
+        for _ in range(2):
+            _, result = await run_tool(environment, call, web_helper='/tmp/web',
+                                       web_sources={root: {}}, stock_write_scope=scope)
+            self.assertNotIn('stock_saved_adjustments', result)
+        _, result = await run_tool(environment, call, web_helper='/tmp/web',
+                                   web_sources={root: {}}, stock_write_scope=scope)
+        self.assertEqual(result['stock_saved_adjustments'], [
+            ['DEP-14', 'Z-1', '3', 'KK-214'], ['DEP-14', 'Z-2', '-2', 'KK-214'],
+        ])
+
+    async def test_web_form_exposes_receipt_rows_but_does_not_register_replayed_forms(self):
+        root = 'http://shop.local/order/42'
+        receipt = 'http://shop.local/receipt/17'
+        reader = {}
+        exec(WEB_READER_PROGRAM, reader)
+        page = reader['parse_page'](
+            '<table><tr><th>SKU</th><th>Quantity</th></tr><tr><td>A17</td><td>4</td></tr></table>'
+            '<form action="/receipt/17/reverse" method="post"><input name="reason"></form>',
+            receipt,
+        )
+        reader['submit_form'] = MagicMock(return_value=page)
+        arguments = {'page_url': root, 'form_url': root + '/receive', 'fields': {'quantity_A17': '4'}}
+        with patch('runpy.run_path', return_value=reader), patch.object(
+            sys, 'argv', ['write', '/tmp/web/task_web.py', json.dumps(arguments)]
+        ), patch('builtins.print') as printed:
+            exec(WEB_WRITE_ENTRYPOINT, {})
+
+        response = printed.call_args.args[0]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=response, stderr='HARNESS_WEB_REPLAY=POST /order/42/receive\n'),
+            SimpleNamespace(return_code=0, stdout=response, stderr='HARNESS_WEB_WRITE=POST /order/42/receive HTTP 200\n'),
+        ]))
+        sources = {root: {'cookie_file': '/app/.session'}}
+        call = SimpleNamespace(name='submit_web_form', arguments=json.dumps(arguments))
+        _, replay = await run_tool(environment, call, web_helper='/tmp/web', web_sources=sources)
+        self.assertNotIn('http_write_responses', replay)
+        self.assertEqual(replay['http_write_replays']['total'], 1)
+        self.assertNotIn(receipt, sources)
+        _, fresh = await run_tool(environment, call, web_helper='/tmp/web', web_sources=sources)
+        self.assertEqual(fresh['tables'][0]['sample_rows'], [['A17', '4']])
+        self.assertEqual(fresh['http_write_responses']['total'], 1)
+        self.assertIn(receipt, sources)
+
     async def test_web_form_finds_the_observed_form_when_the_record_page_has_no_form(self):
         inbox = 'http://mail.local:8080/inbox'
         letter = 'http://mail.local:8080/inbox/12'
@@ -835,13 +1654,15 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_script_preserves_prior_web_write_responses(self):
         script_result = SimpleNamespace(return_code=1, stdout='HARNESS_WEB_WRITE=POST /prepare HTTP 200\ncalculated\n',
-                                        stderr='HARNESS_WEB_WRITE=POST /records HTTP 201\nNameError: bad name\n')
+                                        stderr='HARNESS_WEB_REPLAY=POST /prepare\n'
+                                               'HARNESS_WEB_WRITE=POST /records HTTP 201\nNameError: bad name\n')
         environment = SimpleNamespace(exec=AsyncMock(return_value=script_result))
         result = await run_shell(environment, {'command': 'update rows'})
         self.assertFalse(result['ok'])
         self.assertEqual(result['http_write_responses'], {
             'total': 2, 'sample': ['POST /prepare HTTP 200', 'POST /records HTTP 201'],
         })
+        self.assertEqual(result['http_write_replays'], {'total': 1, 'sample': ['POST /prepare']})
         self.assertEqual(result['stdout'], 'calculated\n')
         self.assertEqual(result['stderr'], 'NameError: bad name\n')
 
@@ -891,6 +1712,12 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         ]))
         with self.assertRaises(TimeoutError):
             await exec_in_container(timeout_env, long_cmd, 45)
+
+        calls.clear()
+        staged.clear()
+        too_long = OSError(errno.E2BIG, 'Docker argument exceeds the process limit')
+        self.assertIs(await exec_in_container(chunk_env, long_cmd, 45), ok)
+        self.assertEqual(base64.b64decode(next(iter(staged.values()))).decode('utf-8'), long_cmd)
 
     async def test_large_shell_result_preserves_samples_and_error(self):
         stdout = "head" + "x" * 10_000 + "tail"
@@ -1533,6 +2360,24 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         _, result = await run_tool(None, call, json_outputs=(path,), json_requirements={path: ("total",)})
         self.assertEqual(result, {"ok": True, "rules": rules})
 
+    def test_standard_csv_check_distinguishes_delimiters_from_quoted_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory, 'report.csv')
+            requirements = {str(output): {'standard_csv': True}}
+            cases = [
+                ('store,address,total\n"An Bình", "12 Uyên, Hải Phòng", 888\n',
+                 {'status': 'csv_column_count', 'row': 2, 'expected_columns': 3, 'actual_columns': 4}),
+                ('store,address,total\n"An Bình","12 Uyên, Hải Phòng\ntầng 2",888\n', {'status': 'ok'}),
+                ('store,address,total\n"An Bình","12 Uyên, Hải Phòng', {'status': 'invalid_csv'}),
+            ]
+            for contents, expected in cases:
+                with self.subTest(contents=contents):
+                    output.write_text(contents, encoding='utf-8')
+                    args = ['check', json.dumps(requirements), str(output)]
+                    with patch.object(sys, 'argv', args), patch('builtins.print') as printer:
+                        exec(CHECK_OUTPUTS, {})
+                    self.assertEqual(json.loads(printer.call_args.args[0]), [{'path': str(output), **expected}])
+
     async def test_output_writer_checks_files_even_when_a_script_exits_successfully(self):
         path = "/app/output/report.csv"
         results = [{"path": path, "status": "missing_file"}]
@@ -1669,6 +2514,383 @@ class AgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([step['arguments']['urls'] for step in initial_reads], [[entry], [inbox]])
         self.assertTrue(all(step['arguments']['cookie_file'] == '/app/.session' for step in initial_reads))
         self.assertIn('/tmp/web/page-1.json', requests.await_args_list[0].kwargs['messages'][1]['content'])
+
+    async def test_price_workflow_prefetches_observed_lists_and_preserves_the_dialog_method(self):
+        root = 'http://catalog.local:8080'
+        entry = root + '/admin'
+        report = '/app/output/changes.json'
+        route = '/service/products/${item}/price'
+        asset = {'url': root + '/client.js', 'routes': [
+            {'route': path} for path in ('/service/products', '/service/suppliers', '/service/promotions', route)
+        ], 'actions': [{
+            'label': 'Lưu giá', 'dialog_fields': ['price'], 'conditional_dialog_fields': ['cost'],
+            'json_writes': [{'route': route, 'method': 'POST'}], 'route_values': {'item': 'encodeURIComponent(record.code)'},
+        }]}
+        external = {**asset, 'url': 'https://external.test/client.js', 'actions': [{
+            **asset['actions'][0], 'json_writes': [{'route': route, 'method': 'PUT'}],
+        }]}
+
+        def response(pages):
+            return SimpleNamespace(return_code=0, stdout=json.dumps({
+                'ok': True, 'pages': pages, 'helper_dir': '/tmp/web',
+            }), stderr='')
+
+        urls = [root + '/service/' + name for name in ('products', 'suppliers', 'promotions')]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            response([{'url': entry, 'data_path': '/tmp/start.json', 'script_files': [asset, external]}]),
+            *(response([{'url': url, 'json_path': f'/tmp/page-{i}.json',
+                         'records': {'path': f'/tmp/records-{i}.json', 'count': i + 10}}]) for i, url in enumerate(urls, 1)),
+            SimpleNamespace(return_code=0, stdout=json.dumps([{'path': report, 'status': 'missing_file'}])),
+        ]))
+        requests, trace = await self.run_agent(
+            [self.response()], environment, turns=1,
+            instruction=f'Cập nhật giá nhập và giá bán trên {entry}, dùng cookie `/app/.session`. Ghi `{report}`.',
+        )
+
+        reads = [step['extra']['initial_read'] for step in trace['steps'] if 'initial_read' in step.get('extra', {})]
+        self.assertEqual([read['arguments']['urls'] for read in reads], [[entry], *([url] for url in urls)])
+        self.assertEqual(reads[1]['arguments']['cookie_file'], '/app/.session')
+        self.assertEqual(reads[1]['arguments']['pagination']['next_key'], 'nextOffset')
+        messages = requests.await_args.kwargs['messages']
+        sources = json.loads(messages[1]['content'].rsplit('\n', 1)[1])
+        self.assertEqual(sources['method'], 'POST')
+        self.assertEqual(sources['record_binding'], 'encodeURIComponent(record.code)')
+        self.assertEqual(sources['records']['products']['path'], '/tmp/records-1.json')
+        self.assertIn('Chỉ giải tham số trong route', messages[0]['content'])
+        self.assertIn('giữ cả giá nhập và giá bán và không gửi POST', messages[0]['content'])
+        self.assertIn('để lấy tập mã cần ghi từ unverified', messages[0]['content'])
+
+    async def test_recording_delivery_slips_prefetches_the_observed_order_detail_before_the_next_request(self):
+        url, output = 'http://inventory.local:8080/', '/app/output/receipts.json'
+        image, transcript = '/app/files/delivery.png', '/tmp/image-text-inventory.json'
+        page = {'url': url, 'data_path': '/tmp/web/page-1.json', 'links': [], 'tables': [], 'script_files': [
+            {'url': url + 'app.js', 'routes': [{'route': '/data/purchase-orders/${encodeURIComponent(item.id)}'}]},
+        ]}
+        order = url + 'data/purchase-orders/ORDER-A'
+        order_path = '/tmp/purchase/page-1.json'
+        loaded = {'ok': True, 'pages': [{'url': order, 'json_path': order_path}], 'receipt_plans': [
+            {'order': 'ORDER-A', 'delivery': 'SLIP-A', 'lines': {'SKU-8': {'to_receive': 9}}},
+        ]}
+
+        async def run_tool(environment, function, **options):
+            result = {
+                'read_web': {'ok': True, 'helper_dir': '/tmp/web', 'pages': [page]},
+                'view_image': {'ok': True, 'path': image, 'image_base64': 'mock', 'media_type': 'image/png'},
+                'record_image_text': {'ok': True, 'path': transcript},
+            }[function.name]
+            return json.loads(function.arguments), result
+
+        function = {'name': 'record_image_text', 'arguments': json.dumps({'sources': [{'path': image, 'text': 'slip'}]})}
+        call = MagicMock(id='receipt-image', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
+        collect = AsyncMock(return_value=loaded)
+        audit = AsyncMock(return_value=[{'path': output, 'status': 'ok'}])
+        with (patch('personal_harness.minimal_harness.run_tool', side_effect=run_tool),
+              patch('personal_harness.minimal_harness.collect_web_pages', collect),
+              patch('personal_harness.minimal_harness.check_outputs', audit)):
+            requests, _ = await self.run_agent([self.response(tool_calls=[call]), self.response()], SimpleNamespace(),
+                turns=2, instruction=(f'Đọc phiếu giao `{image}` và lập phiếu nhập kho tại {url}. '
+                                      f'Dùng cookie `/app/.session`. Ghi báo cáo tại `{output}`.'))
+        request = collect.await_args.args[1]
+        self.assertEqual(request['receipt_transcriptions'], [transcript])
+        self.assertEqual(request['receipt_lookup']['detail_template'], url + 'data/purchase-orders/{id}')
+        second = requests.await_args_list[1].kwargs['messages']
+        self.assertIn('to_receive', second[0]['content'])
+        self.assertTrue(any(order_path in str(message.get('content')) for message in second))
+
+    async def test_agent_writes_and_verifies_bound_receipts_after_recording_all_sources(self):
+        root = 'http://inventory.local:8080/'
+        output = '/app/output/report.json'
+        image = '/app/files/delivery.png'
+        policy = '/app/files/procedure.pdf'
+        order = root + 'flows/purchase-orders/ORDER-5'
+        route = '/flows/purchase-orders/${encodeURIComponent(o.id)}/receive'
+        page = {'url': root, 'data_path': '/tmp/web/page-1.json', 'links': [], 'tables': [], 'script_files': [{
+            'url': root + 'app.js', 'routes': [{'route': '/flows/purchase-orders/${encodeURIComponent(o.id)}'}],
+            'actions': [{'label': 'Lập phiếu nhập kho', 'dialog_fields': ['deliveryNote', 'warehouseId', 'note'],
+                         'json_writes': [{'route': route, 'method': 'POST',
+                                          'body_fields': ['deliveryNote', 'warehouseId', 'note', 'lines']}]}],
+        }]}
+        plan = {'order': 'ORDER-5', 'delivery': 'SLIP-3', 'page_url': order, 'image': image}
+        responses = {
+            'read_web': {'ok': True, 'helper_dir': '/tmp/web', 'pages': [page]},
+            'read_document': {'ok': True, 'path': policy, 'lines': [
+                'DAMAGED: dòng có hàng hỏng.', 'OVER: Số đạt lớn hơn Còn phải giao.',
+                'SHORT: Số nhập nhỏ hơn Còn phải giao.', 'Nếu phiếu không ghi gì về phần còn thiếu, thì không đóng đơn.',
+            ]},
+            'view_image': {'ok': True, 'path': image, 'image_base64': 'mock', 'media_type': 'image/png'},
+            'record_image_text': {'ok': True, 'path': '/tmp/image-text-inventory.json'},
+            'build_json': {'ok': True, 'http_write_responses': {'total': 1}},
+        }
+
+        async def execute(environment, function, **options):
+            return json.loads(function.arguments), responses[function.name]
+
+        function = {'name': 'record_image_text', 'arguments': json.dumps({'sources': [{'path': image, 'text': 'slip'}]})}
+        call = MagicMock(id='receipt-image', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
+        for mode, binding in (('api', {'api_order': {'warehouse': 'ATL'}}),
+                              ('html', {'html_order': {'supplier': {'tax': '0181234567', 'name': 'Supplier'}},
+                                        'form_arguments': {'page_url': order, 'form_url': order + '/receive'}})):
+            loaded = {'ok': True, 'pages': [{'url': order, 'json_path': '/tmp/detail/page-1.json'}],
+                      'receipt_plans': [{**plan, **binding}]}
+            with (self.subTest(mode=mode), patch('personal_harness.minimal_harness.run_tool', side_effect=execute) as invoked,
+                  patch('personal_harness.minimal_harness.collect_web_pages', AsyncMock(return_value=loaded)),
+                  patch('personal_harness.minimal_harness.check_outputs', AsyncMock(return_value=[{'path': output, 'status': 'ok'}]))):
+                requests, trace = await self.run_agent([self.response(tool_calls=[call]), self.response()], SimpleNamespace(), turns=2,
+                    instruction=(f'Đọc phiếu giao `{image}` và lập phiếu nhập kho tại {root} theo `{policy}`. '
+                                 f'Dùng cookie `/app/.session`. Ghi `{output}` với cấu trúc '
+                                 '{"chenh_lech": [{"phieu_giao": "", "ma_hang": "", "loai": "", "so_luong": 0}], '
+                                 '"tu_choi": [{"phieu_giao": "", "ma_ly_do": ""}], "tong_gia_tri_nhap": 0}.'))
+                self.assertEqual(trace['extra']['run_metadata']['stop_reason'], f'receipt_{mode}_batch_verified')
+                requests.assert_awaited_once()
+                writer, = [args.args[1] for args in invoked.await_args_list if args.args[1].name == 'build_json']
+                self.assertIn(order + '/receive', json.loads(writer.arguments)['script'])
+                self.assertIn(f'apply_receipt_{mode}_batch', json.loads(writer.arguments)['script'])
+
+    async def test_stock_count_prefetch_uses_routes_from_the_loaded_same_origin_script(self):
+        root = 'http://inventory.local:8080'
+        output = '/app/output/recount.json'
+        page = {'url': root + '/', 'data_path': '/tmp/web/page-1.json', 'links': [], 'tables': [], 'script_files': [
+            {'url': root + '/main.js', 'routes': [{'route': route} for route in (
+                '/data/inventory', '/data/stock-documents', '/data/stock-documents/${encodeURIComponent(row.code)}',
+            )]},
+            {'url': 'https://unrelated.test/external.js', 'routes': [{'route': '/ex/api/inventory'}]},
+        ]}
+        observations = ({'ok': True, 'pages': [page], 'helper_dir': '/tmp/web'}, [{'path': output, 'status': 'ok'}])
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result)) for result in observations
+        ]))
+        loaded = {'ok': True, 'path': '/tmp/web/stock-api-sources.json', 'stock_rows': 39, 'document_rows': 4}
+        instruction = (f'Cuối ngày 2.3.2025, Kho phía Tây (VUNG-TA) đã kiểm kê. Hôm nay là 05/03/2025. '
+                       f'Lập phiếu điều chỉnh kiểm kê trên ứng dụng {root}/. Dùng cookie `/app/.session`. '
+                       f'Ghi báo cáo tại `{output}`.')
+        with patch('personal_harness.minimal_harness.collect_web_pages', AsyncMock(return_value=loaded)) as collect:
+            requests, trace = await self.run_agent([self.response()], environment, turns=1, instruction=instruction)
+        collect.assert_awaited_once_with(environment, {'cookie_file': '/app/.session', 'stock_api': {
+            'inventory_url': root + '/data/inventory', 'listing_url': root + '/data/stock-documents',
+            'detail_template': root + '/data/stock-documents/{id}', 'warehouse': 'VUNG-TA',
+            'cutoff': '2025-03-02', 'snapshot_date': '2025-03-05',
+        }})
+        self.assertIn(loaded['path'], requests.await_args.kwargs['messages'][1]['content'])
+        self.assertTrue(any(step.get('extra', {}).get('initial_read', {}).get('tool') == 'read_stock_api'
+                            for step in trace['steps']))
+
+    async def test_stock_count_prefetch_reaches_observed_movement_history_before_the_first_request(self):
+        root = 'http://inventory.local:8080'
+        entry, stock, history = (root + suffix for suffix in ('/office', '/balances', '/journal'))
+        report = '/app/output/count.json'
+
+        def page_response(url, links, data_path, **metadata):
+            return SimpleNamespace(return_code=0, stdout=json.dumps({
+                'ok': True, 'pages': [{'url': url, 'links': links, 'data_path': data_path, **metadata}],
+                'helper_dir': '/tmp/web',
+            }))
+
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            page_response(entry, [{'text': 'Kho', 'url': stock},
+                                  {'text': 'Lịch sử kho', 'url': 'https://elsewhere.test/history'}], '/tmp/start.json'),
+            page_response(stock, [{'text': 'Tồn kho', 'url': stock}, {'text': 'Danh sách phiếu kho', 'url': history},
+                                  {'text': 'Kho', 'url': entry}], '/tmp/balances.json'),
+            page_response(history, [{'text': '2', 'url': history + '?page_no=2'}], '/tmp/journal.json',
+                          forms=[{'url': history, 'method': 'GET', 'fields': [
+                              {'name': name, 'type': 'input'} for name in ('kho', 'tu', 'den')
+                          ]}], tables=[{'index': 0, 'headers': ['Số chứng từ', 'Kho', 'Loại', 'Ngày'],
+                                        'sample_rows': [['PX-50', 'VUNG-ZX', 'Xuất', '02.03.2025']],
+                                        'first_row_links': [{'url': history + '?id=PX-50', 'text': 'PX-50'}]}]),
+            SimpleNamespace(return_code=0, stdout=json.dumps([{'path': report, 'status': 'ok'}])),
+        ]))
+        instruction = (f'Cuối ngày 2.3.2025, Kho phía Đông (VUNG-ZX) đã kiểm kê. Hôm nay là 05/03/2025. '
+                       f'Lập phiếu điều chỉnh kiểm kê trên ứng dụng {entry}. Dùng cookie `/app/.session`. '
+                       f'Ghi báo cáo tại `{report}`.')
+        loaded = {'ok': True, 'count': 2, 'listing_url': history, 'documents': [],
+                  'batch_index': {'path': '/tmp/history/pages-index.json'}, 'pages': []}
+        with patch('personal_harness.minimal_harness.collect_web_pages', AsyncMock(return_value=loaded)) as collect:
+            requests, trace = await self.run_agent([self.response(), self.response()], environment,
+                                                   turns=8, instruction=instruction)
+        history_request = collect.await_args.args[1]['stock_history']
+        self.assertEqual(history_request['filters'], {'kho': 'VUNG-ZX', 'tu': '03.03.2025', 'den': '05.03.2025'})
+        self.assertEqual(history_request['page_field'], 'page_no')
+
+        reads = [step['extra']['initial_read'] for step in trace['steps']
+                 if step.get('extra', {}).get('initial_read', {}).get('tool') == 'read_web']
+        self.assertEqual([step['arguments']['urls'] for step in reads], [[entry], [stock], [history]])
+        self.assertTrue(all(step['arguments']['cookie_file'] == '/app/.session' for step in reads))
+        first_messages = requests.await_args_list[0].kwargs['messages']
+        self.assertIn('/tmp/journal.json', first_messages[1]['content'])
+        self.assertIn('/tmp/history/pages-index.json', first_messages[1]['content'])
+        self.assertIn('2025-03-02', first_messages[0]['content'])
+
+    async def test_saved_stock_report_uses_the_prefetched_filtered_forms_for_application_writes(self):
+        url, output = 'http://inventory.local:8080/adjustments', '/app/output/check.json'
+        page = {'url': url, 'data_path': '/tmp/start.json', 'links': [], 'tables': [
+            {'headers': ['Kho', 'Mã hàng', 'Tồn'], 'index': 0},
+        ], 'forms': [{'method': 'GET', 'url': url, 'fields': [{'name': 'kho', 'type': 'select'}]}]}
+        read = {'ok': True, 'helper_dir': '/tmp/web', 'pages': [page]}
+        loaded = {'ok': True, 'listing_url': url + '?kho=BIN-WEST', 'pages': [url + '?kho=BIN-WEST'],
+                  'forms_path': '/tmp/stock/stock-snapshot-forms.json',
+                  'records': {'path': '/tmp/stock/stock-snapshot.json', 'count': 24},
+                  'form_sources': [{'url': url + '?kho=BIN-WEST', 'forms': [{'method': 'POST', 'url': url,
+                      'fields': [{'name': 'DC[BIN-WEST/G-42]'}, {'name': 'MOI[SO_BB]'}]}]}]}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(observation))
+            for observation in (read, [{'path': output, 'status': 'ok'}], {'ok': True, 'url': url})
+        ]))
+        instruction = (f'Cuối ngày 02/03/2025, Kho phía tây (BIN-WEST) đã kiểm kê. Hôm nay là 05/03/2025. '
+                       f'Lập phiếu điều chỉnh kiểm kê trên ứng dụng {url}. Dùng cookie `/app/.session`. '
+                       f'Ghi báo cáo tại `{output}`.')
+        function = {'name': 'submit_web_form', 'arguments': json.dumps({
+            'page_url': loaded['listing_url'], 'form_url': url,
+            'fields': {'MOI[SO_BB]': 'COUNT-37', 'DC[BIN-WEST/G-42]': '-8'},
+        })}
+        call = MagicMock(id='stock-form', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
+        with patch('personal_harness.minimal_harness.collect_web_pages', AsyncMock(return_value=loaded)):
+            requests, trace = await self.run_agent([self.response(tool_calls=[call])], environment, turns=1,
+                                                   instruction=instruction)
+        request = requests.await_args.kwargs
+        self.assertEqual(request['tool_choice'], {'type': 'function', 'function': {'name': 'update_web_state'}})
+        self.assertIn(loaded['forms_path'], request['messages'][0]['content'])
+        self.assertIn('plan_stock_snapshot_posts', request['messages'][0]['content'])
+        result = json.loads(trace['steps'][-1]['observation']['results'][0]['content'])
+        self.assertTrue(result['ok'])
+        self.assertEqual(environment.exec.await_count, 3)
+
+    async def test_stock_count_schedules_report_readback_after_the_first_confirmed_write(self):
+        url = 'http://inventory.local:8080/adjustments'
+        output = '/app/output/check.json'
+
+        def call(call_id, name, arguments):
+            function = {'name': name, 'arguments': json.dumps(arguments)}
+            entry = MagicMock(id=call_id, type='function', function=SimpleNamespace(**function))
+            entry.model_dump.return_value = {'id': call_id, 'type': 'function', 'function': function}
+            return entry
+
+        async def run_tool(environment, function, **options):
+            if function.name == 'read_web':
+                return json.loads(function.arguments), {'ok': True, 'helper_dir': '/tmp/web', 'pages': [{'url': url}]}
+            if function.name == 'submit_web_form':
+                return json.loads(function.arguments), {'ok': True}
+            self.assertEqual(function.name, 'build_json')
+            return json.loads(function.arguments), {'ok': True, 'output_path': output}
+
+        audit = AsyncMock(side_effect=[[{'path': output, 'status': 'missing_file'}], [{'path': output, 'status': 'ok'}]])
+        submit = self.response(tool_calls=[call('submit', 'submit_web_form', {'page_url': url, 'fields': {'quantity': '2'}})])
+        save = self.response(tool_calls=[call('save', 'build_json', {'script': 'result = {"checks": []}'})])
+        instruction = (f'Cuối ngày 2.3.2025, kiểm kê theo biên bản. Hôm nay là 05/03/2025. '
+                       f'Lập phiếu điều chỉnh kiểm kê trên ứng dụng {url}. Dùng cookie `/app/.session`. '
+                       f'Ghi báo cáo tại `{output}`.')
+        with patch('personal_harness.minimal_harness.run_tool', side_effect=run_tool), patch(
+            'personal_harness.minimal_harness.check_outputs', audit,
+        ):
+            requests, _ = await self.run_agent([submit, save, self.response(), self.response()], SimpleNamespace(),
+                                                turns=12, instruction=instruction)
+
+        request = requests.await_args_list[1].kwargs
+        self.assertEqual(request['tool_choice'], {'type': 'function', 'function': {'name': 'build_json'}})
+        self.assertIn('GET các phiếu đã lưu cùng kho và số biên bản', request['messages'][0]['content'])
+
+    async def test_stock_report_uses_cutoff_sources_before_writes_and_restores_the_same_plan(self):
+        output = '/app/output/count.json'
+        url = 'http://inventory.local:8080/counts'
+        basis = '/tmp/harness-web-fixture/stock-report-plan.json'
+        sources = {'cutoff_path': '/tmp/harness-web-fixture/balances.json'}
+
+        def call(call_id, name, arguments):
+            function = {'name': name, 'arguments': json.dumps(arguments)}
+            entry = MagicMock(id=call_id, type='function', function=SimpleNamespace(**function))
+            entry.model_dump.return_value = {'id': call_id, 'type': 'function', 'function': function}
+            return entry
+
+        tool = AsyncMock(side_effect=[
+            ({'urls': [url], 'cookie_file': '/app/.session'}, {'ok': True, 'helper_dir': '/tmp/web', 'pages': [{'url': url}]}),
+            ({'rows': []}, {'ok': True, 'stock_basis_path': basis, 'stock_adjustments': {'Z-1': 3, 'Z-2': -2}}),
+            ({}, {'ok': True, 'stock_saved_adjustments': [['DEP-14', 'Z-1', '3', 'KK-214']]}),
+            ({}, {'ok': True, 'stock_saved_adjustments': [['DEP-14', 'Z-2', '-2', 'KK-214']]}),
+            ({}, {'ok': True}),
+        ])
+        collected = AsyncMock(side_effect=[
+            {'ok': True, 'listing_url': url, 'count': 0, 'documents': []},
+            {'ok': True, 'listing_url': url, 'records': {}, 'pages': []},
+            {'ok': True, 'path': sources['cutoff_path']},
+        ])
+        checks = AsyncMock(return_value=[{'path': output, 'status': 'ok'}])
+        instruction = (
+            f'Cuối ngày 02/03/2025, Kho Bắc (DEP-14) kiểm kê theo biên bản số KK-214. Hôm nay là 05/03/2025. '
+            f'Lập phiếu điều chỉnh kiểm kê tại {url} với cookie `/app/.session`. Ghi `{output}`. '
+            'Mẫu báo cáo {"dieu_chinh": [{"ma_hang": "Z-1", "so_luong": 3, "phan_loai": "GOOD"}]}.'
+        )
+        rows = [{'line': 1, 'sku': 'Z-1', 'count': 9, 'held_for_customer': False}]
+        responses = [
+            self.response(tool_calls=[call('report', 'build_json', {'rows': rows})]),
+            self.response(tool_calls=[call('page-1', 'submit_web_form', {'page_url': url})]),
+            self.response(content='Xong báo cáo.'),
+            self.response(tool_calls=[call('page-2', 'submit_web_form', {'page_url': f'{url}?page=2'})]),
+            self.response(),
+        ]
+        with patch('personal_harness.minimal_harness.run_tool', tool), patch(
+            'personal_harness.minimal_harness.collect_web_pages', collected,
+        ), patch('personal_harness.minimal_harness.check_outputs', checks), patch(
+            'personal_harness.minimal_harness.observed_stock_history', return_value={'url': url},
+        ), patch('personal_harness.minimal_harness.observed_stock_snapshot', return_value={'url': url}), patch(
+            'personal_harness.minimal_harness.stock_cutoff_sources', return_value={'warehouse': 'DEP-14'},
+        ), patch('personal_harness.minimal_harness.observed_stock_report_sources', return_value=sources):
+            requests, trace = await self.run_agent(responses, SimpleNamespace(), turns=5, instruction=instruction)
+        first = requests.await_args_list[0].kwargs
+        self.assertEqual(first['tool_choice'], {'type': 'function', 'function': {'name': 'build_json'}})
+        schema = next(t['function']['parameters'] for t in first['tools'] if t['function']['name'] == 'build_json')
+        self.assertEqual(schema['required'], ['rows'])
+        self.assertEqual(tool.await_args_list[1].kwargs['stock_report_sources'], sources)
+        self.assertEqual(tool.await_args_list[2].kwargs['stock_write_scope']['basis_path'], basis)
+        self.assertIn('"Z-2": -2', requests.await_args_list[3].kwargs['messages'][0]['content'])
+        self.assertNotIn('"Z-2": -2', requests.await_args_list[4].kwargs['messages'][0]['content'])
+        self.assertIn(basis, tool.await_args_list[4].args[1].arguments)
+        self.assertTrue(any(s.get('extra', {}).get('stock_report_basis') == basis for s in trace['steps']))
+
+    async def test_stock_agent_applies_saved_report_and_stops_after_readback(self):
+        url = 'http://inventory.local:8080/stock'
+        adjust = url + '/count'
+        output = '/app/output/count.json'
+        basis = '/tmp/harness-web-fixture/stock-report-plan.json'
+        sources = {'cutoff_path': '/tmp/harness-web-fixture/balances.json'}
+        delta = {'Z-1': 3}
+        tool = AsyncMock(side_effect=[
+            ({'urls': [url], 'cookie_file': '/app/.session'}, {'ok': True, 'helper_dir': '/tmp/web', 'pages': [
+                {'url': url, 'links': [{'url': adjust, 'text': 'Lập chứng từ điều chỉnh kiểm kê'}]},
+            ]}),
+            ({}, {'ok': True, 'stock_basis_path': basis, 'stock_adjustments': delta}),
+        ])
+        snapshot = {'url': url, 'warehouse': 'DEP-14', 'columns': ['Kho', 'SKU', 'Tồn']}
+        collected = AsyncMock(side_effect=[
+            {'ok': True, 'listing_url': url, 'count': 0, 'documents': []},
+            {'ok': True, 'listing_url': url, 'records': {'path': '/tmp/stock.json'}, 'pages': []},
+            {'ok': True, 'path': sources['cutoff_path']},
+        ])
+        apply = AsyncMock(return_value={'ok': True, 'read_back': {'verified': True, 'saved': delta},
+                                        'http_write_responses': {'total': 1}})
+        instruction = (f'Cuối ngày 02/03/2025, Kho Bắc (DEP-14) kiểm kê theo biên bản số KK-214. Hôm nay là 05/03/2025. '
+                       f'Lập phiếu điều chỉnh kiểm kê tại {url} với cookie `/app/.session`. Ghi `{output}`. '
+                       'Mẫu báo cáo {"dieu_chinh": [{"ma_hang": "Z-1", "so_luong": 3, "phan_loai": "GOOD"}]}.')
+        function = {'name': 'build_json', 'arguments': json.dumps({
+            'rows': [{'line': 1, 'sku': 'Z-1', 'count': 9, 'held_for_customer': False}],
+        })}
+        call = MagicMock(id='report', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
+        with (patch('personal_harness.minimal_harness.run_tool', tool),
+              patch('personal_harness.minimal_harness.collect_web_pages', collected),
+              patch('personal_harness.minimal_harness.check_outputs', AsyncMock(return_value=[{'path': output, 'status': 'ok'}])),
+              patch('personal_harness.minimal_harness.observed_stock_history', return_value={'url': url}),
+              patch('personal_harness.minimal_harness.observed_stock_snapshot', return_value=snapshot),
+              patch('personal_harness.minimal_harness.stock_cutoff_sources', return_value={'warehouse': 'DEP-14'}),
+              patch('personal_harness.minimal_harness.observed_stock_report_sources', return_value=sources),
+              patch('personal_harness.minimal_harness.apply_saved_stock_count', apply)):
+            requests, trace = await self.run_agent([self.response(tool_calls=[call]), self.response()],
+                                                   SimpleNamespace(), turns=5, instruction=instruction)
+        requests.assert_awaited_once()
+        self.assertEqual(trace['extra']['run_metadata']['stop_reason'], 'stock_count_verified')
+        self.assertEqual(apply.await_args.args[3]['adjust_page'], adjust)
+        self.assertEqual(apply.await_args.args[3]['basis_path'], basis)
+        self.assertEqual(tool.await_count, 2)
 
     async def test_scoped_approval_uses_one_plan_and_records_the_saved_state(self):
         entry = 'http://app.local:8080/reviews'
@@ -2385,6 +3607,112 @@ Ghi báo cáo `{report}`:
         self.assertIn('screen_notice', results[0])
         self.assertEqual(results[1]['error'], 'unchanged_screen')
 
+    async def test_x11_save_waits_for_the_model_to_read_the_edited_form(self):
+        screen = {'ok': True, 'path': 'màn hình :99', 'size': [800, 600],
+                  'image_base64': 'screen', 'media_type': 'image/png'}
+        observations = [screen, {**screen, 'image_base64': 'edited', 'form_readback': 'Verify the values.'},
+                        {**screen, 'image_base64': 'saved'}]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(frame)) for frame in observations
+        ]))
+
+        def view(call_id, **arguments):
+            function = {'name': 'view_screen', 'arguments': json.dumps(arguments)}
+            call = MagicMock(id=call_id, type='function', function=SimpleNamespace(**function))
+            call.model_dump.return_value = {'id': call_id, 'type': 'function', 'function': function}
+            return call
+
+        edit = view('edit', fields=[{'point': [214, 386], 'value': 'Bản sao 42'}], click_label='Lưu đáp án', whole_label=True)
+        premature = view('premature', click=[305, 402])
+        save = view('save', click=[305, 402])
+        requests, trace = await self.run_agent(
+            [self.response(tool_calls=[edit, premature]), self.response(tool_calls=[save]), self.response()],
+            environment, turns=3, instruction='Dùng DISPLAY=:99 để sửa form.',
+        )
+
+        self.assertEqual(environment.exec.await_count, 3)
+        sent_edit = json.loads(shlex.split(environment.exec.await_args_list[1].args[0])[-1])
+        self.assertEqual(sent_edit, {'display': ':99', 'fields': [{'point': [214, 386], 'value': 'Bản sao 42'}]})
+        self.assertTrue(any(step.get('extra', {}).get('x11_save_deferred') == 'Lưu đáp án' for step in trace['steps']))
+        self.assertIn('data:image/png;base64,edited', str(requests.await_args_list[1].kwargs['messages']))
+        results = [json.loads(item['content']) for step in trace['steps']
+                   for item in step.get('observation', {}).get('results', [])]
+        self.assertEqual(results[1]['error'], 'form_readback_required')
+        self.assertNotIn('error', results[2])
+
+    async def test_x11_unchanged_form_requests_new_field_coordinates(self):
+        screen = {'ok': True, 'path': 'màn hình :99', 'size': [800, 600], 'region': None,
+                  'image_base64': 'screen', 'media_type': 'image/png', 'frame_sha256': 'a' * 64}
+        review = {**screen, 'region': [150, 220, 500, 300], 'form_readback': 'Verify the values.'}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(frame)) for frame in
+            (screen, review, {**review, 'frame_sha256': 'b' * 64})
+        ]))
+
+        def edit(call_id, point):
+            function = {'name': 'view_screen', 'arguments': json.dumps({
+                'display': ':99', 'fields': [{'point': point, 'value': 'Đã nhận'}], 'region': review['region'],
+            })}
+            call = MagicMock(id=call_id, type='function', function=SimpleNamespace(**function))
+            call.model_dump.return_value = {'id': call_id, 'type': 'function', 'function': function}
+            return call
+
+        calls = [edit('miss', [220, 380]), edit('repeat', [220, 380]), edit('corrected', [514, 376])]
+        _, trace = await self.run_agent(
+            [self.response(tool_calls=[call]) for call in calls] + [self.response()],
+            environment, turns=4, instruction='Dùng DISPLAY=:99 để sửa form.',
+        )
+        self.assertEqual(environment.exec.await_count, 3)
+        results = [json.loads(item['content']) for step in trace['steps']
+                   for item in step.get('observation', {}).get('results', [])]
+        self.assertIn('Các ô chưa đổi', results[0]['screen_notice'])
+        self.assertEqual(results[1]['error'], 'unchanged_screen')
+        self.assertNotIn('error', results[2])
+
+    async def test_x11_requests_another_save_after_editing_a_saved_form(self):
+        base = {'ok': True, 'path': 'màn hình :99', 'size': [960, 600], 'image_base64': 'screen',
+                'media_type': 'image/png', 'labels': [{'text': 'Lưu phiếu', 'center': [425, 334]}]}
+        saved = {**base, 'clicked_label': base['labels'][0], 'labels': [
+            base['labels'][0], {'text': 'Đã lưu phiếu.', 'center': [425, 365]},
+        ]}
+
+        def call(name, call_id, arguments):
+            function = {'name': name, 'arguments': json.dumps(arguments)}
+            entry = MagicMock(id=call_id, type='function', function=SimpleNamespace(**function))
+            entry.model_dump.return_value = {'id': call_id, 'type': 'function', 'function': function}
+            return self.response(tool_calls=[entry])
+
+        async def handle(environment, function, **options):
+            arguments = json.loads(function.arguments)
+            if function.name == 'run_shell':
+                return arguments, {'ok': True, 'stdout': ''}
+            if arguments.get('fields'):
+                return arguments, {**base, 'action_error': 'field_position_unverified'}
+            return arguments, saved if arguments.get('click_label') else base
+
+        start = call('view_screen', 'save', {'click_label': 'Lưu phiếu'})
+        finish = call('view_screen', 'resave', {'click_label': 'Lưu phiếu'})
+        edits = [
+            (call('run_shell', 'capture', {'command': 'DISPLAY=:99 import -window root /tmp/latest.png'}), False),
+            (call('view_screen', 'unverified', {'fields': [{'point': [700, 420], 'value': '185'}]}), False),
+            (call('run_shell', 'edit', {'command': 'DISPLAY=:99 xdotool key End shift+Home Delete\nxdotool type "185"'}),
+             True),
+        ]
+        for edit, changed in edits:
+            with self.subTest(changed=changed), patch('personal_harness.minimal_harness.run_tool', AsyncMock(side_effect=handle)):
+                requests, trace = await self.run_agent(
+                    [start, edit, self.response('Đã làm xong'), finish, self.response('Đã lưu lại')],
+                    SimpleNamespace(), turns=5, instruction='Dùng DISPLAY=:99 để sửa và lưu form.',
+                )
+                if changed:
+                    self.assertEqual(requests.await_count, 5)
+                    retry = requests.await_args_list[3].kwargs
+                    self.assertEqual(retry.get('tool_choice'), 'required')
+                    self.assertIn('Các ô đã được sửa sau lần xác nhận lưu trước', str(retry['messages']))
+                    self.assertEqual(trace['steps'][-1]['message'], 'Đã lưu lại')
+                else:
+                    self.assertEqual(requests.await_count, 3)
+
     async def test_x11_ui_only_report_uses_gui_and_requests_action_after_missing_output(self):
         path = '/app/output/report.json'
         screenshot = {'ok': True, 'path': 'màn hình :99', 'size': [800, 600],
@@ -2471,6 +3799,78 @@ Ghi báo cáo `{report}`:
         names = {tool['function']['name'] for tool in requests.await_args.kwargs['tools']}
         self.assertIn('view_screen', names)
         self.assertNotIn('apply_screen_decisions', names)
+
+    async def test_x11_irreversible_menu_separates_navigation_from_the_verified_commit(self):
+        output = '/app/output/report.json'
+        frame = {'ok': True, 'path': 'màn hình :99', 'size': [800, 600],
+                 'image_base64': 'screen', 'media_type': 'image/png'}
+        check = [{'path': output, 'status': 'ok'}]
+        verified = {**frame, 'option_read_back': {'text': 'REQUIRES_REVIEW'}, 'commit_click': [420, 205]}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result)) for result in (frame, check, verified)
+        ]))
+
+        def view(call_id, **arguments):
+            function = {'name': 'view_screen', 'arguments': json.dumps({'display': ':99', **arguments})}
+            call = MagicMock(id=call_id, type='function', function=SimpleNamespace(**function))
+            call.model_dump.return_value = {'id': call_id, 'type': 'function', 'function': function}
+            return self.response(tool_calls=[call])
+
+        batch = view('batch', clicks=[[115, 82], [420, 205]], option='REQUIRES_REVIEW')
+        separated = view('verified', click=[350, 205], option='REQUIRES_REVIEW', commit_click=[420, 205])
+        requests, trace = await self.run_agent([batch, separated], environment, turns=2, instruction=(
+            'Dùng DISPLAY=:99. Bản ghi chỉ xem và sửa qua ứng dụng. '
+            'Dùng mã `REQUIRES_REVIEW` hoặc `RETURN_TO_QUEUE`. Quyết định đã lưu không sửa lại được. '
+            f'Ghi `{output}`.'
+        ))
+        self.assertIn('commit_click là điểm nút ghi đã thấy', requests.await_args_list[0].kwargs['messages'][0]['content'])
+        self.assertEqual(environment.exec.await_count, 3)
+        results = [json.loads(item['content']) for step in trace['steps']
+                   for item in step.get('observation', {}).get('results', [])]
+        self.assertEqual(results[0]['error'], 'separate_menu_selection_required')
+        self.assertEqual(results[1]['option_read_back'], {'text': 'REQUIRES_REVIEW'})
+
+    async def test_x11_failed_reason_holds_bare_commits_until_a_new_selection(self):
+        output = '/app/output/report.json'
+        frame = {'ok': True, 'path': 'màn hình :45', 'size': [960, 620], 'image_base64': 'screen',
+                 'media_type': 'image/png'}
+        check = [{'path': output, 'status': 'ok'}]
+        failed = {**frame, 'action_error': 'label_not_found'}
+        verified = {**frame, 'option_read_back': {'text': 'RETURN_TO_QUEUE'}, 'commit_click': [510, 332]}
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result))
+            for result in (frame, check, failed, frame, verified, frame)
+        ]))
+
+        def view(call_id, **arguments):
+            function = {'name': 'view_screen', 'arguments': json.dumps({'display': ':45', **arguments})}
+            call = MagicMock(id=call_id, type='function', function=SimpleNamespace(**function))
+            call.model_dump.return_value = {'id': call_id, 'type': 'function', 'function': function}
+            return call
+
+        attempt = view('attempt', click=[545, 336], option='RETURN_TO_QUEUE', commit_click=[760, 336])
+        navigation = view('navigation', click=[100, 20])
+        bare = view('bare', click=[510, 332])
+        reject = view('reject', click_label='Từ chối')
+        retry = view('verified', click=[382, 332], option='RETURN_TO_QUEUE', commit_click=[510, 332])
+        next_action = view('next-action', click=[510, 332])
+        _, trace = await self.run_agent([
+            self.response(tool_calls=[attempt, navigation, bare, reject]),
+            self.response(tool_calls=[retry]),
+            self.response(tool_calls=[next_action]),
+        ], environment, turns=3, instruction=(
+            'Dùng DISPLAY=:45. Bản ghi chỉ xem và sửa qua ứng dụng. '
+            'Dùng mã `REQUIRES_REVIEW` hoặc `RETURN_TO_QUEUE`. Quyết định đã lưu không sửa lại được. '
+            f'Ghi `{output}`.'
+        ))
+        results = [json.loads(item['content']) for step in trace['steps']
+                   for item in step.get('observation', {}).get('results', [])]
+        self.assertIn('Chưa lưu quyết định', results[0]['reason_commit_notice'])
+        self.assertTrue(results[1]['ok'])
+        self.assertEqual([item['error'] for item in results[2:4]], ['reason_readback_required'] * 2)
+        self.assertEqual(results[4]['option_read_back']['text'], 'RETURN_TO_QUEUE')
+        self.assertTrue(results[5]['ok'])
+        self.assertEqual(environment.exec.await_count, 6)
 
     async def test_x11_decision_preview_requests_a_write_when_only_the_report_exists(self):
         path = '/app/output/report.json'
@@ -2560,12 +3960,129 @@ Ghi báo cáo `{report}`:
         self.assertIn("/app/files/a.pdf", messages[2]["content"][0]["text"])
         self.assertNotIn("QUJD", json.dumps(trace))
 
+    async def test_log_writer_uses_approved_rows_from_observed_contact_sheet_sources(self):
+        source, other = "/app/files/mapping.png", "/app/files/unseen.png"
+        report = "/app/output/summary.json"
+        sheet = {"path": "/tmp/board.png", "top_to_bottom": [[source, 1]]}
+        inventory = {"index": "/tmp/index.json", "sheets": [sheet],
+                     "logs": {"services": {"node-1": 4}, "unparsed": {}}}
+        header = "Tên phụ | Tên chuẩn | Hiệu lực\n"
+        transcripts = {"sources": [
+            {"path": source, "text": header + "node-1 | search | ✗\nnode-1 | mail | ✓"},
+            {"path": other, "text": header + "node-1 | unrelated | ✓"},
+        ]}
+        check = {"path": report, "status": "ok"}
+
+        def call(name, arguments):
+            function = {"name": name, "arguments": json.dumps(arguments, ensure_ascii=False)}
+            call = MagicMock(id=name, type="function", function=SimpleNamespace(**function))
+            call.model_dump.return_value = {"id": name, "type": "function", "function": function}
+            return call
+
+        async def tool(_, request, **options):
+            arguments = json.loads(request.arguments)
+            if request.name == "view_image":
+                return arguments, {"ok": True, "path": sheet["path"], "image_base64": "QUJD", "media_type": "image/png"}
+            if request.name == "record_image_text":
+                return arguments, {"ok": True, "path": "/tmp/transcription.json"}
+            self.assertEqual(request.name, "write_outputs")
+            return arguments, {"ok": True, "output_checks": [check]}
+
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout=json.dumps([{"path": report, "status": "missing_file"}]),
+        )))
+        responses = [
+            self.response(tool_calls=[call("record_image_text", transcripts)]),
+            self.response(tool_calls=[call("summarize_logs", {"aliases": {"node-1": "search"}})]),
+            self.response(),
+        ]
+        with patch("personal_harness.minimal_harness.prepare_tree", return_value=inventory), patch(
+            "personal_harness.minimal_harness.run_tool", side_effect=tool,
+        ), patch("personal_harness.minimal_harness.log_command", return_value="write summary") as writer:
+            _, trace = await self.run_agent(
+                responses, environment, turns=3,
+                instruction=f"Tổng hợp nhật ký từ `/app/logs/` và quy chế trong `/app/files/`. Ghi vào `{report}`.",
+            )
+        self.assertEqual(writer.call_args.args[2]["aliases"], {"node-1": "mail"})
+        self.assertIn("approved_log_aliases", json.dumps(trace))
+
+    async def test_config_writer_revisits_unwritten_assignments_after_the_model_finishes(self):
+        source = "/app/files/approval.png"
+        destination = "/app/output/config/"
+        report = "/app/output/changes.json"
+        sheet = {"path": "/tmp/board.png", "top_to_bottom": [[source, 1]]}
+        inventory = {
+            "index": "/tmp/index.json", "sheets": [sheet], "text_files": ["/app/config/relay.env"],
+            "documents": {"/app/files/rules.pdf": "Đồng bộ relay.env và settings . json (nếu có)."},
+        }
+        transcript = {"sources": [{
+            "path": source, "text": "relay.env | Lê Anh | Đồng bộ RETRIES=8 theo lịch. | ✓",
+        }]}
+        state = {"writes": 0}
+
+        def call(call_id, name, arguments):
+            function = {"name": name, "arguments": json.dumps(arguments, ensure_ascii=False)}
+            call = MagicMock(id=call_id, type="function", function=SimpleNamespace(**function))
+            call.model_dump.return_value = {"id": call_id, "type": "function", "function": function}
+            return call
+
+        async def tool(_, request, **options):
+            arguments = json.loads(request.arguments)
+            if request.name == "view_image":
+                return arguments, {"ok": True, "path": sheet["path"], "image_base64": "QUJD", "media_type": "image/png"}
+            if request.name == "record_image_text":
+                return arguments, {"ok": True, "path": "/tmp/transcript.json"}
+            self.assertEqual(request.name, "write_outputs")
+            state["writes"] += 1
+            return arguments, {"ok": True}
+
+        async def read_outputs(*args):
+            status = "ok" if state["writes"] else "missing_file"
+            return [{"path": path, "status": status} for path in (report, destination)]
+
+        async def read_assignments(_, folder, candidates):
+            self.assertEqual(folder, destination)
+            self.assertEqual([(row["file"], row["key"], row["value"]) for row in candidates], [("relay.env", "RETRIES", "8")])
+            return candidates if state["writes"] == 1 else []
+
+        responses = [
+            self.response(tool_calls=[call("notes", "record_image_text", transcript)]),
+            self.response(tool_calls=[call("first-save", "write_outputs", {"command": "save tree"})]),
+            self.response(),
+            self.response(tool_calls=[call("repair", "write_outputs", {"command": "update relay"})]),
+            self.response(),
+        ]
+        with patch("personal_harness.minimal_harness.prepare_tree", return_value=inventory), patch(
+            "personal_harness.minimal_harness.run_tool", side_effect=tool,
+        ), patch("personal_harness.minimal_harness.check_outputs", side_effect=read_outputs), patch(
+            "personal_harness.minimal_harness.check_config_changes", return_value="",
+        ), patch("personal_harness.minimal_harness.check_config_assignments", side_effect=read_assignments):
+            requests, trace = await self.run_agent(
+                responses, SimpleNamespace(), turns=5,
+                instruction=(f"Cập nhật tệp cấu hình trong `/app/config/` theo phiếu ảnh trong `/app/files/`. "
+                             f"Xuất vào `{destination}` và ghi `{report}`."),
+            )
+        self.assertEqual(requests.await_count, 5)
+        self.assertIn("Cây đích chưa khớp các dòng phụ lục", requests.await_args_list[3].kwargs["messages"][0]["content"])
+        for request in (requests.await_args_list[1], requests.await_args_list[2]):
+            prompt = request.kwargs['messages'][0]['content']
+            self.assertIn('tệp tùy chọn vắng mặt theo quy định: settings.json', prompt)
+            self.assertIn('một tệp bắt buộc có thật bị thiếu quyền', prompt)
+        self.assertTrue(any(step.get('extra', {}).get('absent_optional_config_files') == ['settings.json']
+                            for step in trace['steps']))
+        checks = [step["extra"]["config_assignment_pending"] for step in trace["steps"]
+                  if "config_assignment_pending" in step.get("extra", {})]
+        self.assertEqual([len(rows) for rows in checks], [1, 0])
+
     async def test_workbook_sources_and_saved_writer_are_available_before_first_model_request(self):
         output = '/app/output/result.xlsx'
         workbook = SimpleNamespace(return_code=0, stdout=json.dumps({
             'ok': True, 'sheets': ['Data'], 'overview': [{'columns_total': 44}],
         }))
-        rules = SimpleNamespace(return_code=0, stdout=json.dumps({'ok': True, 'lines': ['Policy last clause']}))
+        rules = SimpleNamespace(return_code=0, stdout=json.dumps({'ok': True, 'lines': [
+            'Điều 3. Phần chịu thuế là đơn giá chuẩn nhân số giờ;',
+            'phần phụ trội được miễn', '', 'thuế.', 'Policy last clause',
+        ]}))
         check = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': output, 'status': 'missing_file'}]))
         environment = SimpleNamespace(exec=AsyncMock(side_effect=[workbook, rules, check]))
         requests, trace = await self.run_agent(
@@ -2575,11 +4092,51 @@ Ghi báo cáo `{report}`:
 
         kwargs = requests.await_args.kwargs
         self.assertIn('Policy last clause', kwargs['messages'][1]['content'])
+        self.assertIn('Trích nguyên văn phần chịu thuế và miễn thuế từ /app/files/policy.pdf',
+                      kwargs['messages'][1]['content'])
+        self.assertIn('đơn giá chuẩn nhân số giờ; phần phụ trội được miễn thuế.', kwargs['messages'][1]['content'])
+        self.assertIn('kiểm hai hệ số khác nhau', kwargs['messages'][0]['content'])
         self.assertIn('"columns_total": 44', kwargs['messages'][1]['content'])
         self.assertEqual([tool['function']['name'] for tool in kwargs['tools']].count('write_outputs'), 1)
         prefetch = [step['extra']['initial_read'] for step in trace['steps'] if 'initial_read' in step.get('extra', {})]
         self.assertEqual(prefetch[0]['arguments'], {'path': '/app/files/source.xlsx', 'overview': True})
         self.assertEqual(prefetch[1]['arguments'], {'path': '/app/files/policy.pdf', 'max_pages': 4})
+
+    async def test_complete_purchase_pdf_filters_each_row_and_round_trips_csv(self):
+        output = '/app/output/purchases.csv'
+        header = 'Mã      Tên hàng             Số lượng     Ngày mua     Thành tiền (đ)'
+        source = {'ok': True, 'path': '/app/files/list.pdf', 'format': 'pdf', 'page': 1, 'end_page': 2,
+                  'page_count': 2, 'start_line': 1, 'start_column': 1, 'lines': [
+                      'HÀNG ĐÃ MUA', header, 'IT-07  Cáp, loại 2    12  13/04/2031   1.780 đ',
+                      'IT-08  Kẹp hồ sơ      2   15/04/2031   900 đ', 'HÀNG ĐÃ MUA', header,
+                      'IT-08  Kẹp hồ sơ      10  15/04/2031   1.900 đ',
+                      'IT-07  Cáp, loại 2    12  13/03/2031   1.780 đ',
+                  ]}
+        instruction = (
+            'Đọc `/app/files/list.pdf`. Lọc các dòng thỏa cả hai điều kiện: ngày mua trong tháng 04/2031 và '
+            'số lượng từ 10 trở lên (cột Số lượng). Mỗi dòng một mặt hàng theo khuôn `ma,ten,gia`:\n'
+            '`ma` là mã hàng, `ten` là tên hàng, `gia` là số nguyên ở cột Thành tiền. '
+            f'Không cần dòng tiêu đề. Ghi `{output}`.'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            actual = Path(tmp) / 'purchases.csv'
+
+            async def run(_, call, **options):
+                arguments = json.loads(call.arguments)
+                if call.name == 'read_document':
+                    return arguments, source
+                self.assertEqual(call.name, 'write_outputs')
+                script = shlex.split(arguments['command'])[-1]
+                exec(script.replace(repr(output), repr(str(actual))), {})
+                return arguments, {'ok': True, 'output_checks': [{'path': output, 'status': 'ok'}]}
+
+            with patch('personal_harness.minimal_harness.run_tool', side_effect=run):
+                requests, trace = await self.run_agent([], SimpleNamespace(exec=AsyncMock()), turns=1,
+                                                       instruction=instruction)
+            requests.assert_not_awaited()
+            self.assertEqual(actual.read_text(encoding='utf-8').splitlines(),
+                             ['IT-07,"Cáp, loại 2",1780', 'IT-08,Kẹp hồ sơ,1900'])
+            self.assertEqual(trace['extra']['run_metadata']['stop_reason'], 'purchase_table_verified')
 
     async def test_saved_workbook_requests_an_executable_audit_before_finishing(self):
         output = '/app/output/result.xlsx'
@@ -2594,6 +4151,166 @@ Ghi báo cáo `{report}`:
         kwargs = requests.await_args.kwargs
         self.assertEqual(kwargs['tool_choice']['function']['name'], 'run_shell')
         self.assertIn('phép tính độc lập', kwargs['messages'][0]['content'])
+
+    async def test_workbook_structured_writers_are_exposed_before_writing(self):
+        output = '/app/output/journal.xlsx'
+        workbook = {'ok': True, 'sheets': ['Chi phí'], 'text_profiles': [{'values': [{'text': 'Đã hoàn ứng'}]}]}
+        missing = [{'path': output, 'status': 'missing_file'}]
+        tasks = (
+            ('period_ledger', 'Sheet `Chi phí`.\nĐiền C2:D6 các kỳ kế toán có ngày chốt. '
+             'Loại chứng từ hủy theo ghi chú. Không đổi ô nào khác và không thêm sheet.'),
+            ('numeric_expansion', 'Ở sheet `Danh sách` ghi mỗi dòng một mục dạng số, đọc ghi chú trong ngoặc. '
+             'Không có gì khác trên sheet đó. Không đổi sheet `Nguồn` và không thêm sheet.'),
+            ('monthly_maxima', 'Có một bảng ở sheet `Chi phí` (tiêu đề ở dòng 1, dữ liệu ở dòng 2 tới 6).\n'
+             'Ở cột E, ghi số cao nhất sau khi cộng điều chỉnh cùng tháng. Không đổi ô nào khác và không thêm sheet.'),
+            ('reviewed_updates', '1. Điền giá trị theo mã.\n'
+             '2. Từ sheet `Phúc khảo`, xem trạng thái và lấy phiếu áp dụng có ngày muộn nhất cho mỗi mã.\n'
+             'Không đổi ô nào khác và không thêm sheet.'),
+        )
+        for plan, instructions in tasks:
+            with self.subTest(plan=plan):
+                environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+                    SimpleNamespace(return_code=0, stdout=json.dumps(value)) for value in (workbook, missing)
+                ]))
+                requests, _ = await self.run_agent(
+                    [self.response()], environment, turns=1,
+                    instruction=f'Đọc `/app/files/journal.xlsx`. {instructions} Lưu vào `{output}`.',
+                )
+                kwargs = requests.await_args.kwargs
+                tools = {tool['function']['name']: tool['function']['parameters'] for tool in kwargs['tools']}
+                self.assertEqual(set(tools), {'read_table', 'write_outputs'})
+                required = [plan, 'workbook_script'] if plan == 'reviewed_updates' else [plan]
+                self.assertEqual(tools['write_outputs']['required'], required)
+                self.assertIn('Đã hoàn ứng', kwargs['messages'][1]['content'])
+
+    async def test_numeric_expansion_reviews_the_notes_without_revealing_previous_classification(self):
+        source, output = '/app/files/source.xlsx', '/app/output/source.xlsx'
+        note, retained = 'đơn vị đề nghị khép hồ sơ', 'đã chuyển hồ sơ'
+        plan = {'source_sheet': 'Nguồn', 'target_sheet': 'Danh sách', 'source_rows': [2, 8], 'group_column': 1,
+                'item_column': 2, 'headers': ['Nhóm', 'Mục'], 'prefixes': [], 'keep_notes': [note, retained], 'exclude_notes': []}
+        instruction = (f'Đọc `{source}`. Ở sheet `Danh sách` ghi mỗi dòng một mục dạng số, đọc ghi chú trong ngoặc. '
+                       'Loại mục đã dừng. Không có gì khác trên sheet đó. Không đổi sheet `Nguồn` và không thêm sheet. '
+                       f'Lưu vào `{output}`.')
+
+        def write_call(call_id, arguments):
+            function = {'name': 'write_outputs', 'arguments': json.dumps(arguments, ensure_ascii=False)}
+            call = MagicMock(id=call_id, type='function', function=SimpleNamespace(**function))
+            call.model_dump.return_value = {'id': call_id, 'type': 'function', 'function': function}
+            return call
+
+        def execution(stdout):
+            return SimpleNamespace(return_code=0, stdout=stdout, stderr='')
+
+        check = {'path': output, 'status': 'ok', 'workbook_values_verified': True}
+        write_result = execution(json.dumps({'note_examples': [note, retained]}) + '\nHARNESS_WORKBOOK_CHECK=' + json.dumps(check))
+        corrected = {'exclude_note_numbers': [1]}
+        for reviews, status in (([corrected], 'verified'), ([{'exclude_note_numbers': [True]}, corrected], 'verified'),
+                                ([{'exclude_note_numbers': [1, 1]}, {'exclude_note_numbers': [3]}], 'incomplete')):
+            with self.subTest(status=status, reviews=reviews):
+                environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+                    execution(json.dumps({'ok': True, 'sheets': ['Nguồn', 'Danh sách']})),
+                    execution(json.dumps([{'path': output, 'status': 'missing_file'}])),
+                    write_result,
+                    *([write_result] if status == 'verified' else []),
+                ]))
+                responses = [self.response(tool_calls=[write_call('draft', {'numeric_expansion': plan})])]
+                responses.extend(self.response(tool_calls=[write_call(f'review-{index}', review)])
+                                 for index, review in enumerate(reviews))
+                requests, trace = await self.run_agent(responses, environment, turns=3, instruction=instruction)
+                self.assertEqual(requests.await_count, 1 + len(reviews))
+                review_request = requests.await_args.kwargs
+                self.assertEqual([tool['function']['name'] for tool in review_request['tools']], ['write_outputs'])
+                review_schema = review_request['tools'][0]['function']['parameters']
+                self.assertEqual(review_schema['required'], ['exclude_note_numbers'])
+                self.assertIn(note, review_request['messages'][1]['content'])
+                self.assertNotIn('keep_notes', review_request['messages'][1]['content'])
+                self.assertEqual(environment.exec.await_count, 4 if status == 'verified' else 3)
+                metadata = trace['extra']['run_metadata']
+                self.assertEqual(metadata['stop_reason'], 'workbook_values_verified')
+                self.assertEqual(metadata['numeric_expansion_review'], status)
+                self.assertEqual(bool(metadata.get('numeric_expansion_review_retry')), len(reviews) == 2)
+                if status == 'verified':
+                    executed = [call['arguments']['numeric_expansion'] for step in trace['steps']
+                                for call in step.get('tool_calls', []) if call['function_name'] == 'write_outputs']
+                    self.assertEqual(executed[-1], {**plan, 'keep_notes': [retained], 'exclude_notes': [note]})
+
+    async def test_complete_monthly_maxima_notes_start_with_the_scoped_writer(self):
+        source, output = '/app/files/monthly.xlsx', '/app/output/monthly.xlsx'
+        instruction = (
+            f'Đọc `{source}`. Có một bảng ở sheet `Sản lượng` (tiêu đề ở dòng 3, dữ liệu ở dòng 4 tới 23).\n'
+            'Ở cột J, ghi số lớn nhất sau khi cộng điều chỉnh cùng tháng. Không đổi ô nào khác và không thêm sheet. '
+            f'Lưu vào `{output}`.'
+        )
+        for values_partial in (False, True):
+            with self.subTest(values_partial=values_partial):
+                source_overview = {
+                    'ok': True, 'path': source, 'sheets': ['Sản lượng'],
+                    'overview': [{'sheet': 'Sản lượng', 'rows_total': 23}],
+                    'text_profiles': [{
+                        'sheet': 'Sản lượng', 'column': 7, 'label': 'Ghi chú', 'sampled_through_row': 23,
+                        'distinct_count': 1, 'values_partial': values_partial,
+                        'values': [{'text': 'Bổ sung biên bản đã duyệt'}],
+                    }],
+                }
+                environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+                    SimpleNamespace(return_code=0, stdout=json.dumps(value)) for value in (
+                        source_overview, [{'path': output, 'status': 'missing_file'}],
+                    )
+                ]))
+                responses = [self.response()] if values_partial else [self.response(finish_reason='length'), self.response()]
+                requests, _ = await self.run_agent(responses, environment, turns=len(responses), instruction=instruction)
+                kwargs = requests.await_args.kwargs
+                tools = {tool['function']['name']: tool['function']['parameters'] for tool in kwargs['tools']}
+                self.assertEqual(tools['write_outputs']['required'], ['monthly_maxima'])
+                if values_partial:
+                    self.assertEqual(set(tools), {'read_table', 'write_outputs'})
+                else:
+                    self.assertEqual(requests.await_count, 2)
+                    self.assertEqual(requests.await_args_list[0].kwargs['tool_choice'], kwargs['tool_choice'])
+                    self.assertEqual(set(tools), {'write_outputs'})
+                    self.assertEqual(kwargs['tool_choice']['function']['name'], 'write_outputs')
+                    self.assertIn('Bổ sung biên bản đã duyệt', kwargs['messages'][1]['content'])
+
+    async def test_saved_reviewed_workbook_still_checks_rules_that_depend_on_merged_groups(self):
+        source, output = '/app/files/scores.xlsx', '/app/output/scores.xlsx'
+        plan = {'source_sheet': 'Xét lại', 'target_sheet': 'Điểm', 'source_first_row': 2, 'target_first_row': 2,
+                'source_id_column': 2, 'source_date_column': 1, 'source_value_column': 4, 'status_column': 3,
+                'target_id_column': 1, 'target_value_column': 2, 'date_order': 'dmy',
+                'status_groups': {'apply': ['Đã duyệt'], 'ignore': ['Đã hủy']}}
+        check = {'path': output, 'status': 'ok', 'workbook_values_verified': True,
+                 'reviewed_updates_verified': 1, 'earlier_workbook_changes_verified': 2}
+        function = {'name': 'write_outputs', 'arguments': json.dumps({
+            'reviewed_updates': plan, 'workbook_script': "workbook['Điểm']['B2'] = 8",
+        }, ensure_ascii=False)}
+        call = MagicMock(id='write-review', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': 'write-review', 'type': 'function', 'function': function}
+
+        for merged_group, first_rule in ((False, 'Điền theo mã.'), (True, 'Điền theo đợt sáng.')):
+            with self.subTest(merged_group=merged_group):
+                instruction = (
+                    f'Đọc `{source}`. Cột `Đợt` được gộp ô theo từng đợt.\n1. {first_rule}\n'
+                    '2. Dùng trạng thái phúc khảo, chọn phiếu được duyệt mới nhất theo mã. '
+                    f'Không đổi ô nào khác và không thêm sheet. Lưu vào `{output}`.'
+                )
+                outcomes = [
+                    {'ok': True, 'sheets': ['Điểm', 'Xét lại']},
+                    [{'path': output, 'status': 'missing_file'}],
+                ]
+                environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+                    *(SimpleNamespace(return_code=0, stdout=json.dumps(value), stderr='') for value in outcomes),
+                    SimpleNamespace(return_code=0, stdout='\nHARNESS_WORKBOOK_CHECK=' + json.dumps(check), stderr=''),
+                ]))
+                requests, trace = await self.run_agent(
+                    [self.response(tool_calls=[call]), self.response()], environment, turns=2, instruction=instruction,
+                )
+                self.assertEqual(requests.await_count, 2 if merged_group else 1)
+                prompt = requests.await_args_list[0].kwargs['messages'][0]['content']
+                self.assertEqual('workbook_merged_column' in prompt, merged_group)
+                metadata = trace['extra']['run_metadata']
+                if merged_group:
+                    self.assertTrue(metadata['output_review_requested'])
+                else:
+                    self.assertEqual(metadata['stop_reason'], 'workbook_values_verified')
 
     async def test_local_image_extraction_lists_the_directory_and_prefetches_a_bounded_batch(self):
         output = '/app/output/rows.csv'
@@ -2641,7 +4358,263 @@ Ghi báo cáo `{report}`:
         self.assertEqual([read['arguments'].get('page') for read in reads], [None, 1, 6])
         self.assertNotIn('pdf-frame', json.dumps(trace))
 
-    async def test_handwritten_sources_are_recorded_one_full_image_at_a_time(self):
+    async def test_scanned_signatory_request_includes_a_separate_signature_crop(self):
+        source, output = '/app/files/notice.pdf', '/app/output/name.txt'
+        observations = [
+            {'ok': True, 'path': source, 'page_count': 2, 'hint': 'Không có lớp chữ.'},
+            *({'ok': True, 'path': source, 'page': page, 'media_type': 'image/png',
+               'image_base64': image} for page, image in [(1, 'first'), (2, 'last'), (2, 'signature')]),
+            [{'path': output, 'status': 'ok'}],
+        ]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result)) for result in observations
+        ]))
+        requests, trace = await self.run_agent(
+            [self.response()], environment, turns=1,
+            instruction=f'Trích họ tên người ký trong `{source}` và lưu vào `{output}`.',
+        )
+
+        reads = [step['extra']['initial_read'] for step in trace['steps'] if 'initial_read' in step.get('extra', {})]
+        self.assertEqual(reads[-1]['arguments'], {'path': source, 'page': 2, 'section': 'content_end'})
+        self.assertIn('data:image/png;base64,signature', str(requests.await_args.kwargs['messages']))
+
+    async def test_signatory_request_crops_a_pdf_with_a_text_layer(self):
+        source, output = '/app/files/letter.pdf', '/app/output/fields.txt'
+        observations = [
+            {'ok': True, 'path': source, 'page_count': 3, 'lines': ['Thông báo tiếp nhận hồ sơ']},
+            {'ok': True, 'path': source, 'page': 3, 'media_type': 'image/png', 'image_base64': 'signature'},
+            [{'path': output, 'status': 'ok'}],
+        ]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(result)) for result in observations
+        ]))
+        requests, trace = await self.run_agent(
+            [self.response()], environment, turns=1,
+            instruction=f'Trích tên người ký trong `{source}` và ghi vào `{output}`.',
+        )
+
+        reads = [step['extra']['initial_read'] for step in trace['steps'] if 'initial_read' in step.get('extra', {})]
+        self.assertEqual([read['tool'] for read in reads], ['read_document', 'view_image'])
+        self.assertEqual(reads[1]['arguments'], {'path': source, 'page': 3, 'section': 'content_end'})
+        self.assertIn('data:image/png;base64,signature', str(requests.await_args.kwargs['messages']))
+
+    async def test_signatory_review_rereads_crop_without_showing_the_first_reading(self):
+        source, output = '/app/files/notice.pdf', '/app/output/name.txt'
+
+        def call(call_id, name, args):
+            function = {'name': name, 'arguments': json.dumps(args)}
+            entry = MagicMock(id=call_id, type='function', function=SimpleNamespace(**function))
+            entry.model_dump.return_value = {'id': call_id, 'type': 'function', 'function': function}
+            return entry
+
+        frames = [{'ok': True, 'path': source, 'page': page, 'media_type': 'image/png', 'image_base64': image}
+                  for page, image in [(1, 'cover'), (2, 'end'), (2, 'signature-crop')]]
+        check = [{'path': output, 'status': 'ok'}]
+        values = [{'ok': True, 'path': source, 'page_count': 2, 'hint': 'Không có lớp chữ.'}, *frames,
+                  {}, check, check, {'path': '/tmp/signature-read.json'}, {}, check, check]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(value), stderr='') for value in values
+        ]))
+        commands = [
+            call('first-write', 'write_outputs', {'command': f'echo FIRST_READING > {output}'}),
+            call('read-crop', 'record_image_text', {'sources': [{'path': source, 'text': 'Tên người ký: Lê Minh An'}]}),
+            call('correct-output', 'write_outputs', {'command': f'echo Lê Minh An > {output}'}),
+        ]
+        requests, trace = await self.run_agent(
+            [*(self.response(tool_calls=[command]) for command in commands), self.response()],
+            environment, turns=8, instruction=f'Trích tên người ký trong `{source}` và ghi `{output}`.',
+        )
+
+        review = requests.await_args_list[1].kwargs
+        self.assertEqual(review['tool_choice']['function']['name'], 'record_image_text')
+        review_context = json.dumps(review['messages'])
+        self.assertIn('data:image/png;base64,signature-crop', review_context)
+        self.assertNotIn('data:image/png;base64,cover', review_context)
+        self.assertNotIn('FIRST_READING', review_context)
+        self.assertIn('/tmp/signature-read.json', json.dumps(requests.await_args_list[2].kwargs['messages']))
+        self.assertTrue(trace['extra']['run_metadata']['image_transcription_saved'])
+
+    async def test_handwritten_review_rereads_distinct_crops_collected_before_writing(self):
+        source, output = '/app/files/note.png', '/app/output/names.csv'
+        name_region = [100, 110, 370, 78]
+        reason_region = [120, 250, 420, 72]
+
+        def response(call_id, name, arguments):
+            function = {'name': name, 'arguments': json.dumps(arguments)}
+            entry = MagicMock(id=call_id, type='function', function=SimpleNamespace(**function))
+            entry.model_dump.return_value = {'id': call_id, 'type': 'function', 'function': function}
+            return self.response(tool_calls=[entry])
+
+        full = {'ok': True, 'path': source, 'media_type': 'image/png', 'region': None, 'image_base64': 'whole-page'}
+        name_crop = {**full, 'region': name_region, 'image_base64': 'name-only'}
+        reason_crop = {**full, 'region': reason_region, 'image_base64': 'reason-only'}
+        check = [{'path': output, 'status': 'ok'}]
+        values = [full, {'path': '/tmp/first-read.json'}, name_crop, reason_crop, {}, check, check,
+                  {'path': '/tmp/crop-read.json'}]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(value), stderr='') for value in values
+        ]))
+
+        requests, _ = await self.run_agent([
+            response('transcribe', 'record_image_text', {'sources': [{'path': source, 'text': 'Tên: FIRST_READING'}]}),
+            response('name-crop', 'view_image', {'path': source, 'region': name_region}),
+            response('reason-crop', 'view_image', {'path': source, 'region': reason_region}),
+            response('write', 'write_outputs', {'command': f'echo FIRST_READING > {output}'}),
+            response('reread', 'record_image_text', {'sources': [{'path': source, 'text': 'Tên: Lê Minh An. Lý do: Chi phí'}]}),
+            self.response(),
+        ], environment, turns=10, instruction=f'Đọc biểu mẫu viết tay trong `{source}`. Ghi tên vào `{output}`.')
+
+        review = requests.await_args_list[4].kwargs
+        self.assertEqual(review['tool_choice']['function']['name'], 'record_image_text')
+        review_context = json.dumps(review['messages'])
+        self.assertIn('data:image/png;base64,name-only', review_context)
+        self.assertIn('data:image/png;base64,reason-only', review_context)
+        self.assertIn(str(name_region), review_context)
+        self.assertIn(str(reason_region), review_context)
+        self.assertNotIn('data:image/png;base64,whole-page', review_context)
+        self.assertNotIn('FIRST_READING', review_context)
+        self.assertIn('/tmp/crop-read.json', json.dumps(requests.await_args_list[5].kwargs['messages']))
+
+    async def test_receipt_name_conflict_combines_full_image_and_crop_before_correcting_csv(self):
+        source = '/app/files/form.png'
+        output = '/app/output/register.csv'
+        region = [10, 7, 440, 70]
+        padded_region = [0, 0, 475, 102]
+        tight_region = [215, 134, 198, 45]
+        checked = [{'path': output, 'status': 'ok'}]
+        full = {'ok': True, 'path': source, 'media_type': 'image/png', 'size': [800, 600],
+                'image_base64': 'whole-receipt'}
+        crop = {**full, 'region': padded_region, 'image_base64': 'payer-row'}
+        tight_crop = {**full, 'region': tight_region, 'image_base64': 'payer-color-detail'}
+
+        def call(identifier, name, arguments):
+            function = {'name': name, 'arguments': json.dumps(arguments)}
+            entry = MagicMock(id=identifier, type='function', function=SimpleNamespace(**function))
+            entry.model_dump.return_value = {'id': identifier, 'type': 'function', 'function': function}
+            return self.response(tool_calls=[entry])
+
+        def read(identifier, text):
+            return call(identifier, 'record_image_text', {'sources': [{'path': source, 'text': text}]})
+
+        tools = AsyncMock(side_effect=[
+            ({'path': source}, full),
+            ({'sources': [{'path': source, 'text': 'Số: 00372\nHọ và tên người nộp tiền: Tô Liên Hà'}]},
+             {'ok': True, 'path': '/tmp/first.json'}),
+            ({}, {'ok': True, 'output_checks': checked}),
+            ({'path': source, 'region': padded_region}, crop),
+            ({'sources': [{'path': source, 'text': 'Họ và tên người nộp tiền: Tô Liên Hạ'}]},
+             {'ok': True, 'path': '/tmp/review.json'}),
+            ({'path': source, 'region': tight_region}, tight_crop),
+            ({'sources': [{'path': source, 'text': 'Họ và tên người nộp tiền: ?'}]},
+             {'ok': True, 'path': '/tmp/unreadable.json'}),
+            ({'sources': [{'path': source, 'text': 'Họ và tên người nộp tiền: Tô Liên Hà'}]},
+             {'ok': True, 'path': '/tmp/confirmed.json'}),
+            ({}, {'ok': True, 'output_checks': checked}),
+        ])
+        with patch('personal_harness.minimal_harness.run_tool', tools), patch(
+            'personal_harness.minimal_harness.check_outputs', AsyncMock(return_value=checked),
+        ):
+            requests, trace = await self.run_agent([
+                read('source', 'Số: 00372\nHọ và tên người nộp tiền: Tô Liên Hà'),
+                call('write', 'write_outputs', {'command': 'write-initial-csv'}),
+                call('crop', 'view_image', {'path': source, 'region': region, 'enhance': True}),
+                read('crop-reading', 'Họ và tên người nộp tiền: Tô Liên Hạ'),
+                call('refine', 'view_image', {'path': source, 'region': tight_region}),
+                read('uncertain', 'Họ và tên người nộp tiền: ?'),
+                read('confirm', 'Họ và tên người nộp tiền: Tô Liên Hà'),
+            ], SimpleNamespace(), turns=9, instruction=(
+                f'Đọc họ và tên trên phiếu viết tay `{source}`. Ghi `{output}` phân cách bằng dấu phẩy '
+                'với các cột so_phieu, nguoi_nop và so_tien.'
+            ))
+        crop_arguments = json.loads(tools.await_args_list[3].args[1].arguments)
+        self.assertEqual(crop_arguments, {'path': source, 'region': padded_region, 'enhance': False, 'adaptive': False})
+        self.assertEqual(json.loads(tools.await_args_list[5].args[1].arguments)['region'], tight_region)
+        arguments = json.loads(tools.await_args.args[1].arguments)
+        self.assertEqual(json.loads(shlex.split(arguments['command'])[-1]), {'00372': 'Tô Liên Hà'})
+        conflict = requests.await_args.kwargs
+        self.assertEqual(conflict['tool_choice']['function']['name'], 'record_image_text')
+        self.assertFalse(conflict['parallel_tool_calls'])
+        content = json.dumps(conflict['messages'], ensure_ascii=False)
+        self.assertIn('base64,whole-receipt', content)
+        self.assertIn('base64,payer-color-detail', content)
+        self.assertNotIn('base64,payer-row', content)
+        self.assertIn('Tô Liên Hạ', content)
+        self.assertEqual(requests.await_args_list[-2].kwargs['tool_choice'], conflict['tool_choice'])
+        refine = requests.await_args_list[-3].kwargs
+        self.assertEqual(refine['tool_choice']['function']['name'], 'view_image')
+        self.assertIn('enhance=false', refine['messages'][0]['content'])
+        self.assertEqual(trace['extra']['run_metadata']['stop_reason'], 'receipt_payer_verified')
+
+    async def test_receipt_reason_review_reads_its_own_crop_and_patches_only_the_reason(self):
+        source, output = '/app/files/slip.png', '/app/output/ledger.csv'
+        full = {'ok': True, 'path': source, 'size': [800, 600], 'media_type': 'image/png', 'image_base64': 'whole'}
+        name_crop, reason_crop = [75, 140, 320, 55], [70, 260, 420, 60]
+        checked = [{'path': output, 'status': 'ok'}]
+        first = 'Số: 00682\nHọ và tên người nộp tiền: Lê An\nLý do nộp: Nhập quỹ quý ba'
+        correct = 'Lý do nộp: Nộp quỹ quý ba'
+
+        def call(identifier, name, arguments):
+            function = {'name': name, 'arguments': json.dumps(arguments)}
+            entry = MagicMock(id=identifier, type='function', function=SimpleNamespace(**function))
+            entry.model_dump.return_value = {'id': identifier, 'type': 'function', 'function': function}
+            return self.response(tool_calls=[entry])
+
+        def read(identifier, text):
+            return call(identifier, 'record_image_text', {'sources': [{'path': source, 'text': text}]})
+
+        async def handle(environment, function, **options):
+            arguments = json.loads(function.arguments)
+            if function.name == 'view_image':
+                region = arguments.get('region')
+                previews = {tuple(name_crop): 'name-only', tuple(reason_crop): 'reason-only'}
+                preview = 'reason-contrast' if arguments.get('enhance') else previews.get(tuple(region or ()), 'whole')
+                return arguments, {**full, 'region': region, 'image_base64': preview}
+            if function.name == 'record_image_text':
+                return arguments, {'ok': True, 'path': '/tmp/read.json'}
+            self.assertEqual(function.name, 'write_outputs')
+            return arguments, {'ok': True, 'output_checks': checked}
+
+        tool = AsyncMock(side_effect=handle)
+        with (patch('personal_harness.minimal_harness.run_tool', tool),
+              patch('personal_harness.minimal_harness.check_outputs', AsyncMock(return_value=checked))):
+            requests, trace = await self.run_agent([
+                read('first', first),
+                call('write', 'write_outputs', {'command': 'write-initial-csv'}),
+                call('name-crop', 'view_image', {'path': source, 'region': name_crop}),
+                read('name', 'Họ và tên người nộp tiền: Lê An'),
+                self.response(),
+                call('reason-crop', 'view_image', {'path': source, 'region': reason_crop}),
+                read('reason', correct), read('confirm-reason', correct), self.response(),
+            ], SimpleNamespace(), turns=10, instruction=(
+                f'Đọc họ và tên và lý do trên phiếu viết tay `{source}`. Ghi `{output}` phân cách bằng dấu phẩy '
+                'với các cột so_phieu, nguoi_nop, ly_do và so_tien.'
+            ))
+        self.assertEqual([request.kwargs['tool_choice']['function']['name'] for request in requests.await_args_list[4:6]],
+                         ['view_image', 'view_image'])
+        review = requests.await_args_list[6].kwargs
+        self.assertEqual(review['tool_choice']['function']['name'], 'record_image_text')
+        review_content = json.dumps(review['messages'], ensure_ascii=False)
+        self.assertIn('base64,reason-only', review_content)
+        self.assertNotIn('base64,name-only', review_content)
+        self.assertNotIn('Nhập quỹ quý ba', review_content)
+        confirmation = requests.await_args_list[7].kwargs
+        confirmation_content = json.dumps(confirmation['messages'], ensure_ascii=False)
+        self.assertIn('base64,reason-only', confirmation_content)
+        self.assertIn('base64,reason-contrast', confirmation_content)
+        self.assertNotIn('base64,whole', confirmation_content)
+        self.assertNotIn('Nhập quỹ quý ba', confirmation_content)
+        self.assertNotIn('Nộp quỹ quý ba', confirmation_content)
+        contrast = [json.loads(call.args[1].arguments) for call in tool.await_args_list
+                    if call.args[1].name == 'view_image' and json.loads(call.args[1].arguments).get('enhance')]
+        self.assertEqual(contrast, [{'path': source, 'region': reason_crop, 'enhance': True}])
+        patches = [json.loads(call.args[1].arguments)['command'] for call in tool.await_args_list
+                   if call.args[1].name == 'write_outputs']
+        self.assertEqual(patches[0], 'write-initial-csv')
+        self.assertEqual(shlex.split(patches[1])[-2], 'ly_do')
+        self.assertEqual(json.loads(shlex.split(patches[1])[-1]), {'00682': 'Nộp quỹ quý ba'})
+        self.assertTrue(any(step.get('extra', {}).get('receipt_reason_readback', {}).get('ok') for step in trace['steps']))
+
+    async def test_handwritten_name_review_uses_new_crops_and_keeps_full_image_fallback(self):
         first, second = '/app/files/form-a.png', '/app/files/form-b.png'
         output = '/app/output/extract.csv'
 
@@ -2649,7 +4622,7 @@ Ghi báo cáo `{report}`:
             return SimpleNamespace(return_code=0, stdout=json.dumps({
                 'ok': True, 'path': source, 'media_type': 'image/png', 'region': None,
                 'size': [800, 600], 'image_base64': content,
-            }))
+            }), stderr='')
 
         def call(call_id, name, arguments):
             entry = MagicMock(id=call_id, type='function')
@@ -2660,16 +4633,42 @@ Ghi báo cáo `{report}`:
             return entry
 
         recorded = SimpleNamespace(return_code=0, stdout='{"path":"/tmp/observations.json"}', stderr='')
-        check = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': output, 'status': 'ok'}]))
+        checked = [{'path': output, 'status': 'ok'}]
+        region = [65, 90, 430, 85]
+        reason_region = [65, 280, 440, 65]
         reads = [call('first', 'record_image_text', {'sources': [{'path': first, 'text': 'Mã: 0004'}]}),
                  call('view', 'view_image', {'path': second}),
-                 call('second', 'record_image_text', {'sources': [{'path': second, 'text': 'Mã: 0005'}]})]
-        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
-            frame(first, 'image-a'), recorded, frame(second, 'image-b'), recorded, check,
-        ]))
+                 call('second', 'record_image_text', {'sources': [{'path': second, 'text': 'Mã: 0005'}]}),
+                 call('reason', 'view_image', {'path': second, 'region': reason_region}),
+                 call('write', 'write_outputs', {'command': f'echo FIRST_READING > {output}'}),
+                 call('crop', 'view_image', {'path': first, 'region': region}),
+                 call('crop-missing', 'view_image', {'path': second, 'region': region, 'enhance': True}),
+                 call('review', 'record_image_text', {'sources': [
+                     {'path': first, 'text': 'Mã: 0004'}, {'path': second, 'text': 'Mã: 0005'},
+                 ]})]
+        missing = [{'path': output, 'status': 'missing_file'}]
+        first_crop = {'ok': True, 'path': first, 'region': region, 'size': [800, 600],
+                      'media_type': 'image/png', 'image_base64': 'cropped-a'}
+        reason_crop = {**first_crop, 'path': second, 'region': reason_region, 'image_base64': 'reason-b'}
+        remaining_results = [reason_crop, {}, first_crop, {'ok': False, 'error': 'read_failed'},
+                             {'path': '/tmp/review.json'}]
+        tool_results = iter([frame(first, 'image-a'), recorded, frame(second, 'image-b'), recorded, *(
+            SimpleNamespace(return_code=0, stdout=json.dumps(result), stderr='') for result in remaining_results
+        )])
+        output_ready = False
+
+        def observe(command, **options):
+            nonlocal output_ready
+            if CHECK_OUTPUTS in shlex.split(command):
+                return SimpleNamespace(return_code=0, stdout=json.dumps(checked if output_ready else missing), stderr='')
+            if 'FIRST_READING' in command:
+                output_ready = True
+            return next(tool_results)
+
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=observe))
         requests, trace = await self.run_agent(
-            [*(self.response(tool_calls=[read]) for read in reads), self.response()], environment, turns=8,
-            instruction=f'Đọc biểu mẫu viết tay trong `{first}` và `{second}`. Ghi `{output}`.',
+            [*(self.response(tool_calls=[read]) for read in reads), self.response()], environment, turns=10,
+            instruction=f'Đọc họ và tên trên biểu mẫu viết tay trong `{first}` và `{second}`. Ghi `{output}`.',
         )
 
         for turn, expected, old in ((0, 'image-a', 'image-b'), (2, 'image-b', 'image-a')):
@@ -2677,6 +4676,27 @@ Ghi báo cáo `{report}`:
             self.assertEqual(request['tool_choice']['function']['name'], 'record_image_text')
             self.assertIn(f'base64,{expected}', json.dumps(request['messages']))
             self.assertNotIn(f'base64,{old}', json.dumps(request['messages']))
+        crop_request = requests.await_args_list[5].kwargs
+        crop_context = json.dumps(crop_request['messages'], ensure_ascii=False)
+        self.assertEqual(crop_request['tool_choice']['function']['name'], 'view_image')
+        self.assertIn('data:image/png;base64,image-a', crop_context)
+        self.assertIn('data:image/png;base64,image-b', crop_context)
+        self.assertIn('800 × 600 pixel', crop_context)
+        self.assertNotIn('FIRST_READING', crop_context)
+        retry = requests.await_args_list[6].kwargs
+        self.assertEqual(retry['tool_choice']['function']['name'], 'view_image')
+        retry_context = json.dumps(retry['messages'])
+        self.assertIn('data:image/png;base64,image-b', retry_context)
+        self.assertNotIn('data:image/png;base64,image-a', retry_context)
+        review = requests.await_args_list[7].kwargs
+        review_context = json.dumps(review['messages'])
+        self.assertEqual(review['tool_choice']['function']['name'], 'record_image_text')
+        self.assertNotIn('data:image/png;base64,image-a', review_context)
+        self.assertIn('data:image/png;base64,cropped-a', review_context)
+        self.assertIn('data:image/png;base64,image-b', review_context)
+        self.assertNotIn('data:image/png;base64,reason-b', review_context)
+        self.assertNotIn('FIRST_READING', review_context)
+        self.assertIn('/tmp/review.json', json.dumps(requests.await_args_list[8].kwargs['messages']))
         self.assertEqual(trace['steps'][1]['extra']['initial_read']['arguments'], {'path': first})
         self.assertTrue(trace['extra']['run_metadata']['image_transcription_saved'])
 
@@ -2763,6 +4783,151 @@ Ghi báo cáo `{report}`:
         self.assertIn('screen_notice', results[0])
         self.assertEqual(results[1]['error'], 'unchanged_screen')
         self.assertNotIn('screen_notice', results[2])
+
+    async def test_remote_completion_rechecks_pending_notes_before_stopping(self):
+        output = '/app/output/review.json'
+        screen = {'ok': True, 'path': '/tmp/remote.png', 'size': [1280, 720],
+                  'image_base64': 'current', 'media_type': 'image/png'}
+        checks = [{'path': output, 'status': 'ok'}]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(response)) for response in [screen, checks]
+        ]))
+        function = {'name': 'record_desktop_progress', 'arguments': json.dumps({'items': [
+            {'item': 'RQ-789', 'observed': 'Hàng thuộc phạm vi', 'to_do': 'Duyệt'},
+            {'item': 'RQ-954', 'observed': 'Hàng thuộc phạm vi', 'read_back': 'Đã duyệt'},
+        ]})}
+        call = MagicMock(id='progress', type='function', function=SimpleNamespace(**function))
+        call.model_dump.return_value = {'id': 'progress', 'type': 'function', 'function': function}
+        requests, trace = await self.run_agent(
+            [self.response(tool_calls=[call]), self.response(content='Đã xong.'), self.response()],
+            environment, turns=4,
+            instruction=f'Duyệt hồ sơ trên desktop ảo (`http://screen.local`, token ở `/app/.screen_token`). Ghi `{output}`.',
+        )
+
+        messages = requests.await_args.kwargs['messages']
+        reminders = [message['content'] for message in messages if isinstance(message['content'], str)
+                     and 'Kiểm lại trạng thái đã lưu của các mục còn ghi việc cần làm' in message['content']]
+        self.assertEqual(len(reminders), 1)
+        self.assertIn('RQ-789', reminders[0])
+        self.assertNotIn('RQ-954', reminders[0])
+        self.assertEqual(trace['extra']['run_metadata']['stop_reason'], 'model_finished')
+
+    async def test_remote_reconfirmation_is_blocked_after_readback_even_after_back_navigation(self):
+        frame = {'ok': True, 'path': '/tmp/preview.png', 'size': [1280, 720],
+                 'image_base64': 'preview', 'media_type': 'image/png'}
+        preview = {**frame, 'frame_sha256': 'preview', 'labels': [
+            {'text': 'Xác nhận thao tác', 'center': [100, 170]},
+            {'text': 'Bạn sắp từ chối hồ sơ', 'center': [100, 205]},
+            {'text': 'RQ-817', 'center': [600, 320]},
+            {'text': 'MISSING_RECEIPT', 'center': [630, 360]},
+        ], 'controls': [{'text': 'Xác nhận', 'kind': 'button', 'bounds': [300, 230, 390, 260], 'center': [345, 245]}]}
+        saved = {**frame, 'path': '/tmp/detail.png', 'frame_sha256': 'saved', 'labels': [
+            {'text': 'Hồ sơ RQ-817', 'center': [100, 150]},
+            {'text': 'Tình trạng: Từ chối', 'center': [101, 250]},
+        ]}
+        output = '/app/output/decision.json'
+        start = 'http://records.local/work/pending'
+        queue = {**frame, 'path': '/tmp/queue.png', 'frame_sha256': 'queue'}
+        reopened = {**preview, 'controls': [{**preview['controls'][0], 'text': 'Xác phận'}]}
+        screenshots = iter([{**preview, 'initial_browser_url': start}, saved, queue, reopened])
+
+        def observe(command, **kwargs):
+            result = [{'path': output, 'status': 'ok'}] if CHECK_OUTPUTS in shlex.split(command) else next(screenshots)
+            return SimpleNamespace(return_code=0, stdout=json.dumps(result))
+
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=observe))
+
+        def view(call_id, action):
+            function = {'name': 'view_remote_screen', 'arguments': json.dumps({'actions': [action, {'type': 'capture'}]})}
+            call = MagicMock(id=call_id, type='function', function=SimpleNamespace(**function))
+            call.model_dump.return_value = {'id': call_id, 'type': 'function', 'function': function}
+            return call
+
+        confirm = {'type': 'click', 'x': 322, 'y': 244}
+        requests, trace = await self.run_agent(
+            [self.response(tool_calls=[view('save', confirm)]),
+             self.response(tool_calls=[view('back', {'type': 'back'})]),
+             self.response(tool_calls=[view('open', {'type': 'click', 'x': 110, 'y': 180})]),
+             self.response(tool_calls=[view('repeat', confirm)]), self.response()],
+            environment, turns=8,
+            instruction=f'Duyệt hồ sơ trên desktop ảo (`http://screen.local`, token ở `/app/.screen_token`). Ghi `{output}`.',
+        )
+
+        results = [json.loads(item['content']) for step in trace['steps']
+                   for item in step.get('observation', {}).get('results', [])]
+        commands = [shlex.split(call.args[0]) for call in environment.exec.await_args_list]
+        self.assertEqual(sum(CHECK_OUTPUTS not in command for command in commands), 4)
+        return_step = next(step for step in trace['steps']
+                           if step.get('extra', {}).get('desktop_queue_return_after'))
+        self.assertEqual(return_step['extra']['desktop_queue_return_after'], 'RQ-817')
+        self.assertEqual(return_step['tool_calls'][0]['arguments']['actions'], [{'type': 'return_to_start'}])
+        self.assertTrue(any(result.get('decision_preview', {}).get('already_saved') for result in results))
+        scheduled_messages = json.dumps(requests.await_args_list[3].kwargs['messages'], ensure_ascii=False)
+        self.assertIn('RQ-817 đã được xác nhận và đọc lại', scheduled_messages)
+        self.assertEqual(results[-1]['error'], 'decision_already_saved')
+        self.assertEqual(results[-1]['record'], 'RQ-817')
+
+    async def test_desktop_approval_writes_report_in_the_confirmation_turn(self):
+        address = {'text': 'screen.local/vouchers/REQ-73', 'center': [280, 64]}
+        initial = {'ok': True, 'path': '/tmp/detail.png', 'size': [1280, 720], 'frame_sha256': 'detail',
+                   'region': None, 'media_type': 'image/png', 'image_base64': 'fixture', 'labels': [
+                       address,
+                       {'text': 'Phiếu chi REQ-73', 'center': [260, 140]},
+                       {'text': 'Phòng Dịch vụ - Người đề nghị', 'center': [390, 205]},
+                       {'text': 'Số tiền: 4.200.000 đ', 'center': [315, 228]},
+                   ]}
+        preview = {**initial, 'path': '/tmp/preview.png', 'frame_sha256': 'preview', 'labels': [
+            address,
+            {'text': 'Xác nhận thao tác', 'center': [120, 155]},
+            {'text': 'Bạn sắp duyệt phiếu chi.', 'center': [255, 204]},
+            {'text': 'REQ-73', 'center': [300, 290]},
+        ], 'controls': [{'text': 'Xác nhận', 'kind': 'button', 'bounds': [300, 220, 390, 250], 'center': [345, 235]}]}
+        saved = {**initial, 'frame_sha256': 'saved', 'labels': [*initial['labels'],
+            {'text': 'Trạng thái: Đã duyệt', 'center': [335, 267]},
+        ]}
+        written = []
+        screens = iter([initial, preview, saved])
+
+        async def execute(environment, function, **options):
+            arguments = json.loads(function.arguments)
+            if function.name == 'build_json':
+                script = arguments['script']
+                written.append(script)
+                stdout = 'HARNESS_APPROVAL_SCOPE_RESTORED' if 'HARNESS_APPROVAL_SCOPE_RESTORED' in script else 'Đã ghi báo cáo.'
+                return arguments, {'ok': True, 'stdout': stdout}
+            self.assertEqual(function.name, 'view_remote_screen')
+            return arguments, next(screens)
+
+        def invocation(identifier, name, arguments):
+            function = {'name': name, 'arguments': json.dumps(arguments)}
+            call = MagicMock(id=identifier, type='function', function=SimpleNamespace(**function))
+            call.model_dump.return_value = {'id': identifier, 'type': 'function', 'function': function}
+            return self.response(tool_calls=[call])
+
+        output = '/app/output/check.json'
+        instruction = ('Duyệt phiếu chi **Phòng Dịch vụ** qua desktop ảo '
+                       '(`http://screen.local`, token ở `/app/.screen_token`). '
+                       f'Ghi `{output}` theo mẫu\n```json\n'
+                       '{"da_duyet": ["REQ-..."], "tu_choi": {"REQ-...": "REASON"}, "tong_tien_duyet": 0}\n```')
+        audit = AsyncMock(return_value=[{'path': output, 'status': 'ok'}])
+        responses = [
+            invocation('open', 'view_remote_screen', {'actions': [{'type': 'click', 'x': 220, 'y': 235}]}),
+            invocation('confirm', 'view_remote_screen', {'actions': [{'type': 'click', 'x': 345, 'y': 235}]}),
+            invocation('rewrite', 'build_json', {
+                'script': "result = {'da_duyet': ['REQ-73', 'REQ-98'], 'tu_choi': {}, 'tong_tien_duyet': 9700000}",
+            }),
+        ]
+        with (patch('personal_harness.minimal_harness.run_tool', side_effect=execute),
+              patch('personal_harness.minimal_harness.check_outputs', audit)):
+            _, trace = await self.run_agent(responses, SimpleNamespace(), turns=3, instruction=instruction)
+        self.assertEqual(len(written), 3)
+        self.assertIn(str({'da_duyet': ['REQ-73'], 'tu_choi': {}, 'tong_tien_duyet': 4200000}), written[0])
+        self.assertIn('REQ-98', written[1])
+        self.assertIn('HARNESS_APPROVAL_SCOPE_RESTORED', written[2])
+        final_call = next(step for step in trace['steps'] if any(
+            tool['tool_call_id'] == 'confirm' for tool in step.get('tool_calls', ())))
+        result = json.loads(final_call['observation']['results'][0]['content'])
+        self.assertEqual(result['approval_report_readback']['da_duyet'], ['REQ-73'])
 
     async def test_remote_checkpoints_reach_the_model_and_trajectory_excludes_the_pixels(self):
         output = '/app/output/report.json'
@@ -3234,6 +5399,49 @@ Ghi báo cáo `{report}`:
         self.assertNotIn('Kiểm tra JSON tạm tại /tmp/source.json', reminder)
         self.assertIn('đối chiếu tập mã', reminder)
 
+    async def test_stock_count_uses_its_saved_draft_before_the_write_reserve(self):
+        url = 'http://warehouse.local/'
+        path = '/app/output/count.json'
+        saved = '/tmp/count-plan.json'
+        page = {'ok': True, 'pages': [{'url': url, 'data_path': '/tmp/stock.json'}], 'helper_dir': '/tmp'}
+        missing = [{'path': path, 'status': 'missing_file'}]
+        shell = MagicMock(id='calculate-stock', type='function')
+        shell.function.name = 'run_shell'
+        shell.function.arguments = json.dumps({'command': 'python3 calculate.py'})
+        shell.model_dump.return_value = {'id': shell.id, 'type': 'function', 'function': {
+            'name': shell.function.name, 'arguments': shell.function.arguments,
+        }}
+        build = MagicMock(id='save-stock-report', type='function')
+        build.function.name = 'build_json'
+        build.function.arguments = json.dumps({'script': f'import json\nresult = json.load(open({saved!r}))'})
+        build.model_dump.return_value = {'id': build.id, 'type': 'function', 'function': {
+            'name': build.function.name, 'arguments': build.function.arguments,
+        }}
+        report_written = False
+
+        async def execute(command, **kwargs):
+            nonlocal report_written
+            if 'python3 calculate.py' in command:
+                output = f'Đã lưu {saved}\n'
+            elif saved in command:
+                report_written = True
+                output = 'Đã ghi báo cáo\n'
+            elif url in command:
+                output = json.dumps(page)
+            else:
+                output = json.dumps([{'path': path, 'status': 'ok'}] if report_written else missing)
+            return SimpleNamespace(return_code=0, stdout=output, stderr='')
+
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=execute))
+        instructions = f'Lập phiếu điều chỉnh kiểm kê trên {url} dùng cookie `/app/.session`. Ghi `{path}`.'
+        requests, _ = await self.run_agent([self.response(tool_calls=[shell]), self.response(tool_calls=[build]),
+                                           self.response(), self.response()], environment, turns=12, instruction=instructions)
+        request = requests.await_args_list[1].kwargs
+        self.assertEqual(request['tool_choice']['function']['name'], 'build_json')
+        self.assertIn(f'Đã có bản tính tại {saved}', request['messages'][0]['content'])
+        self.assertIn('đọc lại số lượng đã lưu', request['messages'][0]['content'])
+        self.assertTrue(report_written)
+
     async def test_agent_gets_one_chance_to_repair_missing_output(self):
         path = "/app/output/report.json"
 
@@ -3423,6 +5631,24 @@ Ghi báo cáo `{report}`:
         self.assertEqual(requests.await_count, 1)
         self.assertEqual(trace['extra']['run_metadata']['stop_reason'], 'gateway_error')
         self.assertEqual(trace['steps'][-1]['extra']['error_type'], 'APITimeoutError')
+
+    async def test_last_x11_turn_uses_the_available_json_builder_for_missing_output(self):
+        output = '/app/output/review.json'
+        screen = {'ok': True, 'path': 'màn hình :99', 'size': [800, 600], 'region': None,
+                  'image_base64': 'screen', 'media_type': 'image/png'}
+        missing = [{'path': output, 'status': 'missing_file'}]
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[
+            SimpleNamespace(return_code=0, stdout=json.dumps(value)) for value in (screen, missing)
+        ]))
+        requests, _ = await self.run_agent([self.response()], environment, turns=1, instruction=(
+            'Dùng DISPLAY=:99. Bản ghi chỉ xem và sửa qua ứng dụng. '
+            f'Quyết định đã lưu không sửa lại được. Ghi `{output}` theo mẫu {{"approved": 0}}.'
+        ))
+        request = requests.await_args.kwargs
+        names = {tool['function']['name'] for tool in request['tools']}
+        self.assertNotIn('run_shell', names)
+        self.assertEqual(request['tool_choice']['function']['name'], 'build_json')
+        self.assertIn('build_json', names)
 
     async def test_repeated_local_probe_moves_to_output_writer(self):
         path = "/app/output/report.csv"

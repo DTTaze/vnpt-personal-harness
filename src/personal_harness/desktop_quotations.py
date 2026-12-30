@@ -3,6 +3,7 @@
 import json
 import re
 from datetime import date
+from decimal import Decimal
 
 from .desktop_correspondence import ADDRESS, RECORD, compose_heading, compose_layout, fold, visible_sent_replies
 
@@ -15,6 +16,147 @@ DATED_TERMS = (
     re.compile(r'\bngày xét báo giá là\s+(\d{2})[/-](\d{2})[/-](\d{4})\b', re.I),
     re.compile(r'\bhiệu lực đến hết ngày\s+(\d{2})[/-](\d{2})[/-](\d{4})\b', re.I),
 )
+EXPIRY_CODE = re.compile(
+    r'(?i:\bb[aá]o\s+gi[aá]\s+h[eế]t\s+h[aạ]n\s+b[iị]\s+lo[aạ]i\s+v[oớ]i\s+m[aã])'
+    r'\s+([A-Z]+(?:_[A-Z]+)+)\b'
+)
+QUOTED_AMOUNT = r'(?:[0-9]{1,3}(?:\.[0-9]{3})+|[0-9]+)'
+PACK_PRICE = re.compile(rf"['‘]?({QUOTED_AMOUNT})\s*[đd]/kiện\.?", re.I)
+WAREHOUSE_FEE = re.compile(rf"['‘]?({QUOTED_AMOUNT})\s*[đd]/kho\.?", re.I)
+FREE_SHIPPING = re.compile(rf'(?:T[ừu]|Tir)\s+({QUOTED_AMOUNT})\s*[đd]/kho\.?', re.I)
+QUOTE_COST_FIELDS = {
+    'units_per_pack': {'type': 'integer', 'minimum': 1, 'description': 'Số chiếc trong một kiện.'},
+    'pack_price': {'type': 'integer', 'minimum': 1, 'description': 'Đơn giá một kiện đã gồm VAT, đồng.'},
+    'discount_from_packs': {'type': 'integer', 'minimum': 1, 'description': 'Số kiện tối thiểu để được giảm.'},
+    'discount_percent': {'type': 'number', 'minimum': 0, 'maximum': 100, 'description': 'Phần trăm giảm ghi trên ảnh.'},
+    'shipping_fee': {'type': 'integer', 'minimum': 0, 'description': 'Phí giao một kho, đồng.'},
+    'free_shipping_from': {'type': 'integer', 'minimum': 0, 'description': 'Ngưỡng miễn phí giao, đồng.'},
+}
+
+
+def quotation_costs(text):
+    matches = {}
+    for cell in text.split('|'):
+        cell = cell.strip()
+        if match := re.fullmatch(r'([1-9][0-9]*)\s*chiếc/kiện\.?', cell, re.I):
+            matches.setdefault('units_per_pack', []).append(int(match[1]))
+        if match := re.fullmatch(r'T[ừu]\s+([1-9][0-9]*)\s+kiện:\s*([0-9]+(?:[,.][0-9]+)?)%\.?', cell, re.I):
+            percent = float(match[2].replace(',', '.'))
+            if percent <= 100:
+                matches.setdefault('discount_from_packs', []).append(int(match[1]))
+                matches.setdefault('discount_percent', []).append(percent)
+        for field, pattern in (('pack_price', PACK_PRICE), ('shipping_fee', WAREHOUSE_FEE),
+                               ('free_shipping_from', FREE_SHIPPING)):
+            if match := pattern.fullmatch(cell):
+                matches.setdefault(field, []).append(int(match[1].replace('.', '')))
+    return {field: values[0] for field, values in matches.items()
+            if len(values) == 1 and values[0] >= QUOTE_COST_FIELDS[field]['minimum']}
+
+
+def quotation_source_facts(evidence):
+    policy = evidence['request']['policy']
+    review_date = observed_date(policy, DATED_TERMS[0])
+    codes = set(EXPIRY_CODE.findall(policy))
+    facts = {}
+    for quote in evidence['quotes']:
+        text = quote.get('text', '')
+        expires = observed_date(text, DATED_TERMS[1])
+        if len(codes) == 1 and review_date and expires and expires < review_date:
+            facts[quote['supplier']] = {'expired_code': next(iter(codes))}
+        elif costs := quotation_costs(text):
+            facts[quote['supplier']] = {'costs': costs}
+    return facts
+
+
+def quotation_report_tool(evidence):
+    policy = fold(evidence['request']['policy'])
+    if not all(phrase in policy for phrase in (
+        'lam tron len cho tung kho', 'tren toan bo tien hang cua kho neu so kien dat nguong',
+        'tien hang sau chiet khau voi nguong mien phi giao', 'bang hoac cao hon thi mien',
+        'tinh phi giao mot lan cho kho', 'gia da gom vat', 'tong tien hang va phi giao cua cac kho thap nhat',
+    )):
+        return None
+    suppliers = [item['supplier'] for item in evidence['quotes']]
+    facts = quotation_source_facts(evidence)
+    required_suppliers = sum('expired_code' not in facts.get(supplier, {}) for supplier in suppliers)
+    return {'type': 'function', 'function': {
+        'name': 'build_json',
+        'description': 'Ghi nhu cầu và quyết định hợp lệ của từng báo giá. Công cụ tự tính tiền từng kho và ghi JSON.',
+        'parameters': {'type': 'object', 'additionalProperties': False,
+                       'required': ['warehouse_quantities', 'quotes'], 'properties': {
+            'warehouse_quantities': {'type': 'array', 'minItems': 1,
+                                     'items': {'type': 'integer', 'minimum': 1},
+                                     'description': 'Nhu cầu tính bằng chiếc, một số cho từng kho trong thư.'},
+            'quotes': {'type': 'array', 'minItems': required_suppliers, 'maxItems': len(suppliers), 'items': {
+                'type': 'object', 'additionalProperties': False, 'required': ['supplier'], 'properties': {
+                    'supplier': {'type': 'string', 'enum': suppliers},
+                    'rejection_code': {'type': 'string', 'description': 'Mã trong quy chế, chỉ dùng nếu báo giá bị loại.'},
+                    **QUOTE_COST_FIELDS,
+                },
+            }},
+        }},
+    }}
+
+
+def quotation_report(inputs, evidence):
+    quantities = inputs.get('warehouse_quantities')
+    quotes = inputs.get('quotes')
+    if (inputs.keys() != {'warehouse_quantities', 'quotes'} or not isinstance(quantities, list)
+            or not quantities or any(type(value) is not int or value < 1 for value in quantities)
+            or not isinstance(quotes, list)):
+        raise ValueError('Cần số chiếc của từng kho và dữ kiện báo giá.')
+    unseen = {item['supplier'] for item in evidence['quotes']}
+    facts = quotation_source_facts(evidence)
+    rejected = {supplier: fact['expired_code'] for supplier, fact in facts.items() if 'expired_code' in fact}
+    totals = {}
+    for quote in quotes:
+        supplier = quote.get('supplier') if isinstance(quote, dict) else None
+        if not isinstance(supplier, str) or supplier not in unseen:
+            raise ValueError('Mỗi mã nhà cung cấp đã đọc phải xuất hiện đúng một lần.')
+        unseen.remove(supplier)
+        if quote.keys() == {'supplier', 'rejection_code'}:
+            rejected[supplier] = quote['rejection_code']
+            continue
+        if not quote.keys() <= {'supplier', *QUOTE_COST_FIELDS}:
+            raise ValueError(f'{supplier} chỉ cần các trường chi phí hoặc một mã lý do loại.')
+        if supplier in rejected:
+            continue
+        quote = {**facts.get(supplier, {}).get('costs', {}), **quote}
+        if missing := QUOTE_COST_FIELDS.keys() - quote.keys():
+            raise ValueError(f'{supplier} cần chép từ ảnh các trường còn thiếu: {", ".join(sorted(missing))}.')
+        for field, schema in QUOTE_COST_FIELDS.items():
+            value = quote[field]
+            if schema['type'] == 'integer':
+                valid = type(value) is int and value >= schema['minimum']
+            else:
+                valid = type(value) in (int, float) and schema['minimum'] <= value <= schema['maximum']
+            if not valid:
+                raise ValueError(f'{supplier} có giá trị không hợp lệ cho {field}.')
+        pack_size = quote['units_per_pack']
+        discount = Decimal(str(quote['discount_percent'])) / 100
+        total = Decimal(0)
+        for quantity in quantities:
+            packs = (quantity + pack_size - 1) // pack_size
+            goods = packs * quote['pack_price']
+            if packs >= quote['discount_from_packs']:
+                goods *= 1 - discount
+            total += goods + (quote['shipping_fee'] if goods < quote['free_shipping_from'] else 0)
+        totals[supplier] = total
+    if unseen - rejected.keys():
+        raise ValueError(f'Cần đủ báo giá đã đọc. Thiếu quyết định cho: {", ".join(sorted(unseen - rejected.keys()))}.')
+    if not totals:
+        raise ValueError('Cần ít nhất một nhà cung cấp hợp lệ. Kiểm lại ngày và vùng xác nhận trên từng ảnh.')
+    winner = min(totals, key=lambda supplier: (totals[supplier], supplier))
+    policy = fold(evidence['request']['policy'])
+    if list(totals.values()).count(totals[winner]) > 1 and 'theo thu tu chu cai' not in policy:
+        raise ValueError('Cần đọc lại quy tắc phân xử khi hai báo giá cùng tổng tiền thấp nhất.')
+    total = totals[winner]
+    if total != int(total):
+        raise ValueError('Cần đọc lại cách làm tròn số tiền trong quy chế.')
+    report = {'de_xuat': winner, 'tong_gia_tri': int(total), 'bi_loai': rejected}
+    if not quotation_report_matches(report, evidence):
+        raise ValueError('Kiểm ngày hiệu lực và đối chiếu các mã lý do loại theo quy chế.')
+    return report
 
 
 def quotation_task(instruction):
@@ -179,25 +321,31 @@ def supplier_reply(path, output, evidence):
         report, _ = json.JSONDecoder().raw_decode(output.split(marker, 1)[1].strip())
     except ValueError:
         return None
+    if not quotation_report_matches(report, evidence):
+        return None
+    values = (report['de_xuat'], f"{report['tong_gia_tri']} đồng", ', '.join(sorted(report['bi_loai'])) or 'Không')
+    body = '\n'.join(f'{label}: {value}' for label, value in zip(REPLY_LABELS, values))
+    return [evidence['request']['sender'], 'Tờ trình xét báo giá nhà cung cấp', evidence['request']['record'], body]
+
+
+def quotation_report_matches(report, evidence):
     suppliers = {item['supplier'] for item in evidence['quotes']}
     if not isinstance(report, dict) or report.keys() != {'de_xuat', 'bi_loai', 'tong_gia_tri'}:
-        return None
+        return False
     selected, rejected, total = report['de_xuat'], report['bi_loai'], report['tong_gia_tri']
     if (not isinstance(selected, str) or selected not in suppliers or not isinstance(rejected, dict)
             or not rejected.keys() <= suppliers - {selected} or type(total) is not int or total < 0):
-        return None
+        return False
     policy_codes = set(re.findall(r'\b[A-Z]+(?:_[A-Z]+)+\b', evidence['request']['policy']))
     if any(not isinstance(code, str) or code not in policy_codes for code in rejected.values()):
-        return None
+        return False
     review_date = observed_date(evidence['request']['policy'], DATED_TERMS[0])
     if review_date:
         for item in evidence['quotes']:
             expires = observed_date(item.get('text', ''), DATED_TERMS[1])
             if expires and expires < review_date and item['supplier'] not in rejected:
-                return None
-    values = (selected, f'{total} đồng', ', '.join(sorted(rejected)) or 'Không')
-    body = '\n'.join(f'{label}: {value}' for label, value in zip(REPLY_LABELS, values))
-    return [evidence['request']['sender'], 'Tờ trình xét báo giá nhà cung cấp', evidence['request']['record'], body]
+                return False
+    return True
 
 
 def observed_date(text, pattern):
@@ -239,8 +387,17 @@ def modal_body_center(frame, parent):
     return [anchors[0]['center'][0], (body[0][1] + 10 + send['y'] - 24) // 2]
 
 
+def observed_quotation_reply(frame, reply):
+    recipient, subject, parent, _ = reply
+    inbox = {'reply': {'record': parent, 'sender': recipient}}
+    row = visible_sent_replies(frame, inbox).get(parent)
+    return row if row and f' {fold(subject)} ' in f" {fold(row['readback'])} " else None
+
+
 async def send_quotation_reply(first, reply, screen, read_draft):
     frame = first
+    if observed_quotation_reply(frame, reply):
+        return frame, False, True
     listing = mailbox_quotations(frame)
     if not listing:
         frame = await screen([{'type': 'return_to_start'}], 'Về hộp thư để soạn tờ trình.')
@@ -277,10 +434,9 @@ async def send_quotation_reply(first, reply, screen, read_draft):
     frame = await screen([submit], 'Gửi đúng một thư và chụp màn hình xác nhận.')
     notices = [fold(item.get('text', '')) for item in (*frame.get('labels', ()), *frame.get('controls', ()))]
     sent = any(text.startswith(('da gui', 'da luu', 'sent successfully')) for text in notices)
-    inbox = {'reply': {'record': reply[2], 'sender': reply[0]}}
     if not sent and frame.get('ok') and not compose_heading(frame):
         sent_links = [item for item in frame.get('link_labels', ()) if fold(item['text']) == 'thu da gui']
         actions = [pointer(sent_links[0]['center'])] if len(sent_links) == 1 else [{'type': 'key', 'keys': ['end']}]
         frame = await screen(actions, 'Đọc lại đúng người nhận và mã thư trong mục đã gửi.')
-        sent = reply[2] in visible_sent_replies(frame, inbox)
+        sent = bool(observed_quotation_reply(frame, reply))
     return frame, True, bool(frame.get('ok') and sent)

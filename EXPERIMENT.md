@@ -1,5 +1,1949 @@
 # Thử nghiệm harness
 
+## 2026-12-29 · Sửa các lỗi của batch v211-1228a
+
+Ngày 2026-12-30, chốt **0.360.0** là bản có điểm cao nhất trong các lượt đã chấm đủ 100 task. Lượt tích hợp 0.377.0 và lượt đối chứng 0.386.0 đã dừng theo yêu cầu. [Snapshot đã chốt](.harness-runs/local/goal-v360-candidate-source/personal_harness) · [Bảng điểm 89/100](.harness-runs/local/goal-v360-integrated100-after-infrastructure-retry/score.json)
+
+Lượt tích hợp **0.360.0 đạt 89/100** sau khi chạy bù K10 `s0102` trên cùng snapshot. Cả 100 ca đều có điểm. Bản này giữ **63/69** ca từng đạt, đưa **19/24** ca từng sai lên 1 và đạt **7/7** ca observer. [Điểm 100 task](.harness-runs/local/goal-v360-integrated100-after-infrastructure-retry/score.json) · [Đối chiếu và bằng chứng observer](.harness-runs/local/goal-v360-integrated100-after-infrastructure-retry/comparison.txt) · [Snapshot 0.360.0](.harness-runs/local/goal-v360-candidate-source/personal_harness)
+
+Lượt tích hợp **0.309.0 đạt 84/100** trên cùng một snapshot và cấu hình, tăng 5 điểm so với 0.277.0. **19/24** ca từng sai lên 1 và **58/69** ca từng đạt giữ điểm, gồm K21 `s0101`. **7/7** ca K36–K37 đạt, với SHA-256 trước và sau trùng nhau cho từng cây nguồn. [Điểm 100 task](.harness-runs/local/goal-v309-integrated100/score.json) · [Đối chiếu và bằng chứng observer](.harness-runs/local/goal-v309-integrated100/comparison.txt) · [Mốc 79/100](.harness-runs/local/goal-v277-integrated100/score.json)
+
+Mốc lịch sử có **69 đạt, 24 sai, 7 thiếu bằng chứng**. K21 `d5.tra-cuu-bao-hanh.s0101` nằm trong nhóm 69. Các lượt mới dùng `ground-truth/public-web-100` với SHA-256 manifest `afd269d4fa82de053eeb12ec9ba22966f58f8b6d9f099afaa1ec40383c5fdac2` và rubric `07724733968c63bc5732150c139a1e8128f1c4a06e104f270299b26b851aca6a`. [Mốc lịch sử](.harness-runs/local/v211-1228a-corrected-ref/score.json) · [Phân tích trajectory](.harness-runs/local/v211-1228a-corrected-ref/trajectory-analysis.md)
+
+Trong các lượt chạy mới để xử lý batch, **24/24 ca từng sai** đã lên 1 ít nhất một lần. Các điểm này đến từ nhiều snapshot và cấu hình. Bảng dưới ghi lượt xác nhận cho từng ca.
+
+| Kỹ năng | Task từng sai đã đạt 1 | Lượt chấm xác nhận |
+| --- | --- | --- |
+| K01 | `d1.duyet-phieu-chi-gui.s0104` | [0.277.0](.harness-runs/local/goal-v277-integrated-k01-s0104/score.json) |
+| K01 | `d1.duyet-phieu-chi-gui.s0116` | [0.217.0](.harness-runs/local/goal-v217-k01-focused/score.json), [0.257.0](.harness-runs/local/goal-v257-payments-k01/score.json) |
+| K06 | `d1.cap-nhat-gia-hang-loat.s0101` | [0.213.0](.harness-runs/local/goal-v213-inventory-focused/score.json) |
+| K06 | `d1.cap-nhat-gia-hang-loat.s0117` | [0.214.0](.harness-runs/local/goal-v214-k06-checkpoint/score.json) |
+| K07 | `d1.nhap-kho-theo-giao-hang.s0105` | [0.213.0](.harness-runs/local/goal-v213-inventory-focused/score.json) |
+| K07 | `d1.nhap-kho-theo-giao-hang.s0106` | [0.277.0](.harness-runs/local/goal-v277-k07-pair-checkpoint/score.json) |
+| K08 | `d1.dieu-chinh-ton-kho.s0100` | [0.218.0](.harness-runs/local/goal-v218-k08-interrupted/score.json) |
+| K08 | `d1.dieu-chinh-ton-kho.s0101` | [0.223.0](.harness-runs/local/goal-v223-k08-checkpoint/score.json) |
+| K08 | `d1.dieu-chinh-ton-kho.s0105` | [0.246.0](.harness-runs/local/goal-v246-stock-cutoff/score.json) |
+| K08 | `d1.dieu-chinh-ton-kho.s0106` | [0.260.0](.harness-runs/local/goal-v260-k08-checkpoint/score.json) |
+| K09 | `d4.doi-chieu-nhap-kho.s0100` | [0.211.0](.harness-runs/local/goal-v211-inventory-current/score.json), [0.223.0](.harness-runs/local/goal-v223-k09-s0100-checkpoint/score.json) |
+| K10 | `d6.duyet-nghi-phep.s0100` | [0.257.0](.harness-runs/local/goal-v257-desktop-k10-s0100-checkpoint/score.json) |
+| K10 | `d6.duyet-nghi-phep.s0102` | [0.277.0](.harness-runs/local/goal-v277-integrated100/score.json) |
+| K11 | `d6.han-muc-cong-no.s0100` | [0.223.0](.harness-runs/local/goal-v223-k11-s0100-checkpoint/score.json) |
+| K11 | `d6.han-muc-cong-no.s0113` | [0.277.0](.harness-runs/local/goal-v277-integrated100/score.json) |
+| K15 | `d4.xem-tim-hoa-don.s0100` | [0.212.0](.harness-runs/local/goal-v212-x11-focused/score.json) |
+| K17 | `d4.xem-hop-dong.s0101` | [0.212.0](.harness-runs/local/goal-v212-x11-focused/score.json) |
+| K24 | `d2.tach-thanh-dong.s0100` | [0.248.0](.harness-runs/local/goal-v248-k24-s0100-checkpoint/score.json) |
+| K24 | `d2.tach-thanh-dong.s0101` | [0.248.0](.harness-runs/local/goal-v248-k24-complete/score.json) |
+| K25 | `d2.max-theo-nhom.s0101` | [0.256.0](.harness-runs/local/goal-v256-integrated-spreadsheets-group/score.json) |
+| K26 | `d2.cong-theo-thang.s0101` | [0.248.0](.harness-runs/local/goal-v248-k26-checkpoint/score.json) |
+| K30 | `d4.hoa-don-viet-tay.s0102` | [0.291.0](.harness-runs/local/goal-v291-priority-documents/score.json) |
+| K32 | `d4.trich-cong-van.s0101` | [0.256.0](.harness-runs/local/goal-v256-integrated-documents-group/score.json) |
+| K34 | `d3.ra-soat-du-lieu-ca-nhan.s0105` | [0.223.0](.harness-runs/local/goal-v223-k34-complete/score.json) |
+
+K10 `s0102` và K11 `s0113` lần đầu lên 1 trong lượt 100 task của 0.277.0. K30 `s0102` lần đầu lên 1 trong lượt đối chứng 0.291.0. Ba kết quả đưa số ca từng đạt từ 21 lên 24. Mốc cần xác nhận tiếp là 24/24 và 69/69 trên cùng snapshot. [Điểm tích hợp](.harness-runs/local/goal-v277-integrated100/score.json) · [Điểm K30](.harness-runs/local/goal-v291-priority-documents/score.json)
+
+### Mốc nhánh hiện tại · Kho và đối chiếu X11
+
+Job `goal-v211-inventory-current` dùng mã của nhánh trước khi sửa, SHA-256 `ccf13c1ed53c9f322b296889f33b2a7588547962c65b1dc9959b5f0d3f7ef84e`. Kết quả trên tập bốn ca tăng từ **2/4 lên 3/4**. Hai ca đạt trước giữ điểm. [Điểm từng task và trajectory](.harness-runs/local/goal-v211-inventory-current/score.json) · [Snapshot mã](.harness-runs/local/goal-v211-inventory-current/agent-src/personal_harness)
+
+| Kỹ năng | Task | Batch cũ | Nhánh hiện tại | Giây agent | Request | Token | Giây chờ quota |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| K06 | `d1.cap-nhat-gia-hang-loat.s0100` | 1 | 1 | 138,39 | 13 | 233.222 | 95,18 |
+| K06 | `d1.cap-nhat-gia-hang-loat.s0101` | 0 | 0 | 457,87 | 23 | 498.706 | 266,89 |
+| K09 | `d4.doi-chieu-nhap-kho.s0100` | 0 | 1 | 47,89 | 7 | 98.329 | 2,91 |
+| K09 | `d4.doi-chieu-nhap-kho.s0102` | 1 | 1 | 43,94 | 7 | 109.786 | 2,55 |
+
+Job mất 8 phút 8 giây với hai trial đồng thời, 50 request và 940.043 token. Không ghi nhận timeout API hay HTTP 429. Docker có 16 vCPU và khoảng 7,6 GiB RAM. Sáu container đang chạy dùng khoảng 127 MiB RAM ở một lần lấy mẫu. K06 `s0101` đã lưu đúng trạng thái ứng dụng. Hai danh sách JSON vẫn sai sau khi agent tách lần kiểm khuyến mãi khỏi script cập nhật và dựng báo cáo lại bằng tay. K09 `s0100` là lần phục hồi điểm trên mã nhánh trước khi sửa.
+
+```bash
+python -B local_eval/track2 local run --ground-truth ground-truth/public-web-100 \
+  --agent-source .harness-runs/local/goal-v211-inventory-current/agent-src/personal_harness \
+  --task d4.doi-chieu-nhap-kho.s0100 --task d4.doi-chieu-nhap-kho.s0102 \
+  --task d1.cap-nhat-gia-hang-loat.s0101 --task d1.cap-nhat-gia-hang-loat.s0100 \
+  --single-pass -n 2 --ak max_turns=24 --ak specialist_model=vnptai-hackathon-2026/v-pro \
+  --ak gateway_retries=0 --name goal-v211-inventory-replay
+```
+
+### 0.212.0 · Ca lỗi K15 và K17 cùng hai ca hồi quy
+
+Job `goal-v212-x11-focused` đạt **4/4**, từ mốc lịch sử **2/4** trên cùng bốn ca. Cả hai ca sai lên 1 và cả hai ca đạt giữ điểm. SHA-256 mã agent `dc117cfb98ddca5fd6210a3dda2a752f0810a2def98b647dd5ed7421c781bc82`. [Điểm từng task](.harness-runs/local/goal-v212-x11-focused/score.json) · [Snapshot](.harness-runs/local/goal-v212-x11-focused/agent-src/personal_harness)
+
+| Kỹ năng | Task | Batch cũ | 0.212.0 | Giây agent | Request |
+| --- | --- | ---: | ---: | ---: | ---: |
+| K15 | `d4.xem-tim-hoa-don.s0100` | 0 | 1 | 103,43 | 8 |
+| K15 | `d4.xem-tim-hoa-don.s0103` | 1 | 1 | 71,87 | 11 |
+| K17 | `d4.xem-hop-dong.s0100` | 1 | 1 | 149,92 | 11 |
+| K17 | `d4.xem-hop-dong.s0101` | 0 | 1 | 33,17 | 6 |
+
+`view_screen.fields` thay nội dung Unicode tại từng tọa độ, trả ảnh form rồi lưu qua lời gọi riêng. K17 `s0101` dùng luồng này và kiểm lại trên ảnh. K15 `s0100` dùng `fill` sẵn có, sửa các ô còn thiếu rồi bấm Lưu riêng. Fixture Xvfb/Tk xác nhận hai ô có thứ tự Tab khác thứ tự truyền, nội dung cũ, tiếng Việt, điền lặp và lưu riêng. Job mất 4 phút 10 giây, chạy hai trial đồng thời, 36 request, 536.407 token, chờ quota 146,74 giây, 0 timeout và 0 lỗi 429. Chưa xác nhận đầy đủ nhóm X11 hoặc hồi quy dùng chung với K02, K09 trên bản sửa.
+
+```bash
+python -B local_eval/track2 local run --ground-truth ground-truth/public-web-100 \
+  --agent-source .harness-runs/local/goal-v212-x11-focused/agent-src/personal_harness \
+  --task d4.xem-tim-hoa-don.s0100 --task d4.xem-tim-hoa-don.s0103 \
+  --task d4.xem-hop-dong.s0100 --task d4.xem-hop-dong.s0101 \
+  --single-pass -n 2 --ak max_turns=24 --ak specialist_model=vnptai-hackathon-2026/v-pro \
+  --ak gateway_retries=0 --name goal-v212-x11-replay
+```
+
+### 0.213.0 · Mốc cập nhật giá K06
+
+Hai trial K06 đã chấm trong job `goal-v213-inventory-focused` đạt **2/2**, từ **1/2** ở cả batch cũ và job 0.211.0 của nhánh. Snapshot `45fda6d5819149acee74b3c38a94d13471f59d1a22c9420600ac5546c6fd4c81` tách dữ liệu đã lưu khỏi bước thăm dò và hướng dẫn lập JSON từ cùng kế hoạch và kết quả đọc lại. [Điểm riêng hai trial](.harness-runs/local/goal-v213-k06-checkpoint/score.json) · [Snapshot và log của job](.harness-runs/local/goal-v213-inventory-focused/)
+
+| Kỹ năng | Task | Batch cũ | 0.213.0 | Giây agent | Request | Giây chờ quota |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| K06 | `d1.cap-nhat-gia-hang-loat.s0100` | 1 | 1 | 200,60 | 14 | 134,38 |
+| K06 | `d1.cap-nhat-gia-hang-loat.s0101` | 0 | 1 | 501,36 | 22 | 381,84 |
+
+Hai trial ở `-n 2` dùng 36 request, 707.823 token, không có timeout API hay 429. Ca `s0101` chấm đạt cả trạng thái ứng dụng, JSON và bảo toàn nguồn. Thời gian chờ quota của ca này tăng 114,95 giây so với lượt 0.211.0. Điểm mốc chỉ tính hai ca K06 trong bảng.
+
+```bash
+python -B local_eval/track2 local run --ground-truth ground-truth/public-web-100 \
+  --agent-source .harness-runs/local/goal-v213-inventory-focused/agent-src/personal_harness \
+  --task d1.cap-nhat-gia-hang-loat.s0100 --task d1.cap-nhat-gia-hang-loat.s0101 \
+  --single-pass -n 2 --ak max_turns=24 --ak specialist_model=vnptai-hackathon-2026/v-pro \
+  --ak gateway_retries=0 --name goal-v213-k06-replay
+```
+
+K08 `d1.dieu-chinh-ton-kho.s0100` sau đó tăng từ 0 lên 1 trên cùng snapshot. Pha agent mất 371,73 giây, với 22 request, 443.418 token và 211,14 giây chờ quota. Mốc trên ba ca hoàn tất là **3/3**, tăng từ **1/3**, gồm hai ca phục hồi và một ca giữ điểm. Chấm lại ba trial bằng lệnh dưới đây. [Điểm mốc ba ca](.harness-runs/local/goal-v213-k08-checkpoint/score.json)
+
+```bash
+python -B local_eval/track2 local score --ground-truth ground-truth/public-web-100 \
+  --task d1.cap-nhat-gia-hang-loat.s0100 --task d1.cap-nhat-gia-hang-loat.s0101 \
+  --task d1.dieu-chinh-ton-kho.s0100 \
+  --job .harness-runs/local/goal-v213-inventory-focused/jobs/public --name goal-v213-k08-recheck
+```
+
+K07 `d1.nhap-kho-theo-giao-hang.s0105` cũng lên 1. Khi thêm trial này, điểm tập chẩn đoán là **4/4**, từ **1/4**. Bốn trial dùng 69 request, 1.379.390 token, chờ quota 867,66 giây, không ghi nhận timeout API hoặc HTTP 429. [Điểm mốc bốn ca](.harness-runs/local/goal-v213-inventory-checkpoint/score.json)
+
+### 0.213.0 · Kết quả tập chẩn đoán kho
+
+Job `goal-v213-inventory-focused` đạt **6/6**, từ **3/6**. Ba ca lỗi lên 1 và ba ca đối chứng giữ điểm. Job chạy `-n 2`, 16 phút 48 giây, 104 request, 2.066.746 token, chờ quota 1.287,58 giây, 0 timeout và 0 lỗi 429. [Điểm sáu task và đường dẫn từng trial](.harness-runs/local/goal-v213-inventory-focused/score.json)
+
+| Kỹ năng | Lỗi đã lên 1 | Ca đạt giữ 1 | Batch cũ → 0.213.0 |
+| --- | --- | --- | ---: |
+| K06 | `d1.cap-nhat-gia-hang-loat.s0101` | `d1.cap-nhat-gia-hang-loat.s0100` | 1/2 → 2/2 |
+| K07 | `d1.nhap-kho-theo-giao-hang.s0105` | `d1.nhap-kho-theo-giao-hang.s0111` | 1/2 → 2/2 |
+| K08 | `d1.dieu-chinh-ton-kho.s0100` | `d1.dieu-chinh-ton-kho.s0103` | 1/2 → 2/2 |
+
+```bash
+python -B local_eval/track2 local run --ground-truth ground-truth/public-web-100 \
+  --agent-source .harness-runs/local/goal-v213-inventory-focused/agent-src/personal_harness \
+  --task d1.cap-nhat-gia-hang-loat.s0100 --task d1.cap-nhat-gia-hang-loat.s0101 \
+  --task d1.nhap-kho-theo-giao-hang.s0105 --task d1.nhap-kho-theo-giao-hang.s0111 \
+  --task d1.dieu-chinh-ton-kho.s0100 --task d1.dieu-chinh-ton-kho.s0103 \
+  --single-pass -n 2 --ak max_turns=24 --ak specialist_model=vnptai-hackathon-2026/v-pro \
+  --ak gateway_retries=0 --name goal-v213-inventory-replay
+```
+
+### 0.214.0 · Đo đủ nhóm trên cùng package
+
+Các nhóm dùng snapshot `goal-v214-candidate-source`, mặc định gateway của đội, 24 lượt, `gateway_retries=0` và hai trial đồng thời trong từng job. `read_web.pagination` lưu toàn bộ mảng vào tệp tạm và trả số bản ghi, lược đồ mẫu và đường dẫn để dùng lại. Fixture thay mã, thứ tự và tên con trỏ, xác nhận giữ bộ lọc và báo lỗi nếu thiếu trang. Nhóm Operations có observer thu dấu cây trước và sau cho bảy ca K36–K37. [Lệnh chạy các nhóm](.harness-runs/local/goal-v214-group-queue.sh)
+
+Job Kho có một hồi quy ghi nhận sớm. K06 `d1.cap-nhat-gia-hang-loat.s0100` từ 1 xuống 0 sau một lỗi `InternalServerError` ở gateway, ở request thứ ba. Trial dừng sau 46,35 giây trước khi ghi ứng dụng hoặc JSON. Cần chạy lại trên cùng snapshot và cấu hình để tách lỗi gateway khỏi thay đổi harness. [Điểm đang cập nhật](.harness-runs/local/goal-v214-inventory-group/score-progress.json)
+
+Bốn trial K06 đã chấm đạt **2/4**, bằng batch cũ. `s0117` tăng từ 0 lên 1 và `s0103` giữ điểm. `s0101` mất điểm so với 0.213.0. Trajectory dùng đủ 24 lượt, gọi lại các script khảo sát và hết lượt trước khi cập nhật ứng dụng. Công cụ phân trang mới không được gọi ở trial này. Bốn trial dùng 53 request, 1.013.441 token, chờ quota 722,21 giây, 0 timeout và 0 lỗi 429. [Điểm K06 và các lần chạy](.harness-runs/local/goal-v214-k06-checkpoint/score.json)
+
+0.215.0 bổ sung lại hướng dẫn dùng `fetch_json_pages` đã đi qua ở lượt trước. Khi tác vụ kho còn thiếu báo cáo, pha ghi có thể bắt đầu với sáu lượt còn lại để vừa cập nhật, đọc lại và ghi JSON từ cùng script. Job Kho 0.214.0 tiếp tục thu đủ điểm nhóm. Các nhóm sau chờ lượt kiểm hai ca cập nhật giá trên 0.215.0 với cùng giới hạn 24 và hai trial đồng thời. [Lệnh kiểm hai ca](.harness-runs/local/goal-v215-price-queue.sh)
+
+K08 `d1.dieu-chinh-ton-kho.s0101` dừng ở `gateway_budget` sau 580,19 giây, với 21 request và 401,47 giây chờ quota. Ứng dụng và JSON đều thiếu. Bản thử 0.216.0 rút phần hướng dẫn chung của luồng đối chiếu kho và giá từ 9.954 xuống 1.110 ký tự. Phần hướng dẫn riêng về phân trang, nối dữ liệu, ghi và đối soát vẫn được cung cấp. Bộ 459 kiểm thử harness đạt. Mức thay đổi token và điểm qua Harbor còn chờ đối chứng. [Điểm đang cập nhật](.harness-runs/local/goal-v214-inventory-group/score-progress.json)
+
+### Tiếp tục sau khi job kho bị ngắt
+
+Job Kho 0.214.0 dừng giữa chừng. Chấm lại các artifact hiện có cho kết quả **4 đạt, 4 sai, 8 chưa có trial hoàn tất**. Bốn ca đạt gồm hai ca từng đạt và hai ca từng sai. K06 `d1.cap-nhat-gia-hang-loat.s0100` là ca từng đạt duy nhất bị tụt trong tám ca đã chấm. Giữ job gốc, snapshot và các trajectory. [Báo cáo chấm lại](.harness-runs/local/goal-v214-inventory-interrupted/score.json)
+
+Lượt bốn ca `goal-v216-inventory-resumed-diagnostic` lỗi khi Docker tạo mạng. Cả bốn trial có trạng thái `run_error`, trước pha agent và 0 request. Đã khởi động lại Docker Desktop, thu hồi 23 mạng Harbor có nhãn Compose và không còn container, rồi chạy lại tập ca với cùng snapshot, `-n 2` và 24 lượt. [Lượt lỗi hạ tầng](.harness-runs/local/goal-v216-inventory-resumed-diagnostic/score.json) · [Job chạy lại](.harness-runs/local/goal-v216-inventory-retry/)
+
+```bash
+python -B local_eval/track2 local run --ground-truth ground-truth/public-web-100 \
+  --agent-source .harness-runs/local/goal-v216-candidate-source/personal_harness \
+  --task d1.cap-nhat-gia-hang-loat.s0100 --task d1.cap-nhat-gia-hang-loat.s0101 \
+  --task d1.dieu-chinh-ton-kho.s0100 --task d1.dieu-chinh-ton-kho.s0101 \
+  --single-pass -n 2 --ak max_turns=24 --ak specialist_model=vnptai-hackathon-2026/v-pro \
+  --ak gateway_retries=0 --name goal-v216-inventory-replay
+```
+
+Mốc ba trial đã chấm của `goal-v216-inventory-retry` đạt **2/3**. Mã snapshot `18947f7bbe259b2e5d0f63706d8e338d97e998eb7041cf90dc57fa5d4e7542c7`. Tổng 39 request, 648.077 token, 372,94 giây chờ quota, 0 lỗi 429 và 0 timeout. [Điểm mốc và trajectory](.harness-runs/local/goal-v216-inventory-checkpoint/score.json)
+
+| Kỹ năng | Task | Batch cũ → 0.216.0 | Giây agent 0.213.0 → 0.216.0 | Request 0.213.0 → 0.216.0 |
+| --- | --- | ---: | ---: | ---: |
+| K06 | `d1.cap-nhat-gia-hang-loat.s0100` | 1 → 0 | 200,60 → 72,53 | 14 → 6 |
+| K06 | `d1.cap-nhat-gia-hang-loat.s0101` | 0 → 1 | 501,36 → 336,98 | 22 → 20 |
+| K08 | `d1.dieu-chinh-ton-kho.s0100` | 0 → 1 | 371,73 → 146,81 | 22 → 13 |
+
+Ca K06 `s0100` dừng với `APIConnectionError` ở request thứ sáu. Lượt đối chứng hai ca K06 dùng lại snapshot 0.216.0 và tăng riêng `gateway_retries` từ 0 lên 1, với tổng giới hạn giữ ở 24 lượt. [Lệnh đối chứng và hàng đợi](.harness-runs/local/goal-v217-verification-queue.sh)
+
+Job 0.216.0 hoàn tất **2/4**, tăng từ **1/4** ở batch cũ. Ca cuối K08 `d1.dieu-chinh-ton-kho.s0101` vẫn đạt 0, dừng sau lỗi `APIConnectionError` ở request 12. Ca này chưa ghi điều chỉnh kho hoặc JSON. Job mất 8 phút 58 giây ở `-n 2`, 51 request, 839.561 token, chờ quota 423,84 giây, 0 lỗi 429 và 0 timeout. Ca từng đạt K06 `s0100` vẫn tụt 1 xuống 0. [Điểm đủ bốn trial](.harness-runs/local/goal-v216-inventory-retry/score.json)
+
+Đối chứng K06 trên cùng mã 0.216.0 với `gateway_retries=1` đạt **1/2**, bằng hai ca tương ứng ở lượt `gateway_retries=0`. `s0100` lên 1 và `s0101` xuống 0. Cả hai trial đều gửi lại một request. `s0100` hồi phục sau timeout ở request 17. `s0101` hồi phục sau lỗi kết nối ở request 11, lưu được trạng thái ứng dụng, nhưng cuối lượt hai danh sách JSON vẫn sai. Job dùng 42 request, 773.269 token, 306,87 giây chờ quota, 1 timeout và 0 lỗi 429 ở `-n 2`, tổng thời gian 7 phút 12 giây. [Điểm đối chứng](.harness-runs/local/goal-v216-price-gateway-control/score.json)
+
+Hàng đợi WSL từng dừng khi chạy tiếp job K08 vì thư mục làm việc cũ không còn khả dụng. Runner theo nhóm nay đổi lại thư mục từ đường dẫn tuyệt đối trước từng lệnh. Đã tiếp tục job K08 trong thư mục mới. [Lệnh hàng đợi](.harness-runs/local/goal-v217-verification-queue.sh)
+
+### 0.217.0 · Xác nhận quyết định desktop một lần
+
+Harness ghi lại mã hiện trên bản xem trước và trạng thái cuối đọc từ cùng hồ sơ sau khi bấm xác nhận. Khi quay lại đúng bản xem trước, harness chặn lần xác nhận trùng và giữ trạng thái đã đọc cho báo cáo. Các thao tác chụp và điều hướng vẫn chạy qua giao diện. Fixture đổi mã, thứ tự OCR và lý do để kiểm phạm vi chặn. Phát lại ảnh OCR từ trajectory của K01 `d1.duyet-phieu-chi-gui.s0104` ghi nhận lần lưu ở bước 17 và chặn lần xác nhận lặp ở bước 20. [Lệnh và cấu hình kiểm thử](.harness-runs/local/goal-v217-verification-queue.sh)
+
+Job K01 đạt **2/3**, tăng từ **1/3**, trên snapshot `bd9b0d8e017cdb86578eab29d953d3e81506f3eaa995f06f266c11b8df9e1016`. Job mất 8 phút 46 giây ở `-n 2`, 72 request, 1.014.176 token, chờ quota 173,42 giây, 0 timeout và 0 lỗi 429. [Điểm từng task và đường dẫn trajectory](.harness-runs/local/goal-v217-k01-focused/score.json)
+
+| Task | Batch cũ → 0.217.0 | Giây agent | Request |
+| --- | ---: | ---: | ---: |
+| `d1.duyet-phieu-chi-gui.s0104` | 0 → 0 | 260,86 | 24 |
+| `d1.duyet-phieu-chi-gui.s0105` | 1 → 1 | 291,66 | 24 |
+| `d1.duyet-phieu-chi-gui.s0116` | 0 → 1 | 199,51 | 24 |
+
+### 0.218.0 · Đối soát số dư theo ngày chốt
+
+`balances_at_cutoff` quy ngược số dư đọc từ ứng dụng theo khóa ghép, ngày chốt, ngày của snapshot và các biến động có dấu đã lọc theo quy chế. Kết quả giữ số dư đầu vào và tham chiếu từng biến động được dùng. Fixture đổi kho, mã, ngày và thứ tự, kiểm cả biến động đúng ngày chốt và ngày không đọc được. Bộ 462 kiểm thử harness đạt. Lượt kiểm riêng K08 gồm bốn ca sai và một ca từng đạt, giữ 24 lượt và `-n 2`. [Lệnh kiểm K08](.harness-runs/local/goal-v217-verification-queue.sh)
+
+Trong hai trial K08 đầu tiên có điểm trên 0.218.0, `d1.dieu-chinh-ton-kho.s0100` lên 1 sau 14 request và 211,65 giây, gồm 111,50 giây chờ quota. `d1.dieu-chinh-ton-kho.s0101` vẫn sai sau 24 request và 450,50 giây, gồm 315,26 giây chờ quota. Ca sau hết lượt khi các script đọc lịch sử và form còn lỗi, chưa ghi phiếu kho hoặc JSON. [Điểm đang cập nhật](.harness-runs/local/goal-v218-stock-cutoff-focused/score-progress.json)
+
+Ca đối chứng K08 `d1.dieu-chinh-ton-kho.s0103` tụt từ 1 xuống 0 khi request 20 hết thời gian chờ gateway trên cấu hình `gateway_retries=0`. Pha agent kéo dài 291,71 giây, gồm 127,62 giây chờ quota. Bộ chấm xác nhận trạng thái ứng dụng và bảo toàn tệp nguồn, nhưng thiếu tệp JSON. [Điểm đang cập nhật](.harness-runs/local/goal-v218-stock-cutoff-focused/score-progress.json)
+
+Tiến trình Harbor của lượt 0.218.0 kết thúc giữa hai trial `s0105` và `s0106`. Chấm lại trên host ghi nhận **1 đạt, 2 sai, 2 chưa có trial hoàn tất**. Ba ca có điểm dùng 58 request và 1.010.949 token, với 554,37 giây chờ quota, 1 timeout và 0 lỗi 429. Hai ca chưa hoàn tất có trajectory nhưng chưa có `result.json`. [Điểm chấm lại](.harness-runs/local/goal-v218-k08-interrupted/score.json)
+
+### 0.219.0 · Phản hồi khi lô đọc desktop vượt số trang
+
+Ở ca đối chứng K01 `d1.duyet-phieu-chi-gui.s0105` trên 0.217.0, agent thử mở hai chi tiết với `scroll_detail=true`, nhận `unknown_tool` rồi lặp. Harness nay trả lỗi tham số và hướng dẫn mở riêng từng chi tiết khi cần chụp đầu và cuối trang. Với `visit_links`, nếu cả `labels` lẫn `values` chứa cùng danh sách thì dùng danh sách đó. Fixture kiểm chứng yêu cầu vượt giới hạn dừng trước khi bấm và hai danh sách mâu thuẫn vẫn bị từ chối. Điểm hồi quy trên 0.219.0 còn chờ đo.
+
+### 0.220.0 · Giữ quy chế desktop khi quay về biểu mẫu
+
+K01 `d1.duyet-phieu-chi-gui.s0104` trên 0.217.0 có JSON đúng. Agent lưu lý do từ chối trước khi đối chiếu thứ tự điều khoản, sau đó đổi lý do trên cùng phiếu. Phiếu còn lại mới ở trang xem trước khi hết lượt. [Điểm cuối của lượt đo](.harness-runs/local/goal-v217-k01-focused/score.json)
+
+0.220.0 tái sử dụng đoạn OCR quy chế đã đọc qua giao diện khi agent chuyển sang màn hình hồ sơ. Đoạn trích và đường dẫn ảnh được giữ đến khi agent ghi quy tắc. Fixture kiểm chứng giữ nguyên thứ tự điều khoản khi đổi tài liệu và chỉ lấy tài liệu có tín hiệu quy chế. Bộ 464 kiểm thử harness và 58 kiểm thử chấm local đạt. Điểm Harbor của bản này còn chờ xác minh.
+
+Hàng đợi chấm tám nhóm trên cùng package 0.220.0 có SHA-256 `98a7a791254536f5b9843b08ec7b6be6ed260f3c74af4fadec42caf3b0ee9ac7`. Cấu hình dự kiến dùng 24 lượt, `gateway_retries=1`, `-n 2` và cùng ground truth. Job Operations dùng observer theo thiết kế của runner. Sau khi có đủ bảng điểm, script đối chiếu hash package và tùy chọn agent giữa các job, rồi kiểm từng task theo ba nhóm điểm lịch sử. [Lệnh chạy và gộp điểm](.harness-runs/local/goal-v217-verification-queue.sh)
+
+Báo cáo so sánh trên host ghi theo task, kỹ năng và nhóm, kèm danh sách tụt điểm, thời gian, mức song song và đường dẫn `agent/local-files.json` của từng ca K36–K37. Chế độ kiểm đủ 100 kiểm thêm mỗi trajectory thuộc một job đã chọn và mọi snapshot có cùng mã package và tùy chọn. Điểm vẫn lấy trực tiếp từ `track2 local`. [Script so sánh](.harness-runs/local/goal-v211-compare.py)
+
+### 0.221.0 · Kiểm vùng ngoài phạm vi sửa trong workbook
+
+Khi đề yêu cầu cập nhật workbook và giữ các sheet, `write_outputs` có thể nhận `workbook_edit_ranges` theo địa chỉ A1. Sau khi mở lại đầu ra, harness đối chiếu giá trị, kiểu ô, định dạng và vùng gộp ngoài phần được khai báo với workbook nguồn. Nếu có sai lệch, trả vị trí ô để agent sửa. Phạm vi tiếp tục được dùng ở các lượt đối soát sau. Fixture xác nhận vùng đích được sửa hợp lệ, phát hiện đổi tiêu đề và định dạng ngoài vùng, đồng thời từ chối khai báo vùng trên sheet có yêu cầu giữ nguyên. 465 kiểm thử harness đạt. Bản 0.221.0 có snapshot `d255e5c7a1e27efa7dac4a67763cd73f547fef954d2f5a31bf72d42847db509f`. Chưa có điểm Harbor trên bản này. [Snapshot](.harness-runs/local/goal-v221-candidate-source/personal_harness)
+
+### 0.222.0 · Đối chiếu báo cáo cập nhật một trường
+
+`compare_saved_fields` đối chiếu khóa nguồn thuộc phạm vi, kế hoạch và bản ghi đọc lại từ ứng dụng. Công cụ phân loại đổi hay giữ theo đúng một trường báo cáo, đồng thời trả các mã chưa xác minh khi bất kỳ trường dự kiến nào chưa khớp. Fixture thay thứ tự và mã bản ghi, kiểm trường hợp chỉ đổi giá nhập, trường hợp đổi cả hai trường và trường hợp chỉ lưu một phần. Thay đổi xử lý nguyên nhân K06 `d1.cap-nhat-gia-hang-loat.s0101` có trạng thái ứng dụng đạt nhưng báo cáo sai. Bộ 466 kiểm thử harness đạt. Chưa xác nhận điểm Harbor của snapshot `21812c1185b296c76f6cb81943f4ce66de643ef71fe458d59b7f6b1daa69d694`. [Snapshot](.harness-runs/local/goal-v222-candidate-source/personal_harness)
+
+### 0.223.0 · Dùng helper web trong script shell
+
+Ca K08 `d1.dieu-chinh-ton-kho.s0101` trên 0.218.0 mất lượt vì `run_shell` không import được `task_web` sau khi đã gọi `read_web`. Bản 0.223.0 đưa đúng thư mục helper đã quan sát vào `PYTHONPATH` của `run_shell` và `write_outputs` trong container task. Kiểm thử Bash xác nhận import được helper thật và tính đúng số dư theo ngày chốt từ fixture. Bộ 467 kiểm thử harness đạt trên snapshot `284c93fa2f8bc4def99c9997248bc476b538ebcd460335b02b441b0670f5e706`. [Snapshot](.harness-runs/local/goal-v223-candidate-source/personal_harness)
+
+### 0.223.0 · Chạy tám nhóm trên cùng snapshot
+
+Hàng đợi 0.220.0 dừng trước khi bắt đầu nhóm đầu. Lượt xác nhận chung lấy snapshot 0.223.0, gồm các sửa lỗi workbook, đối chiếu trường trước và sau khi lưu, và import helper web. WSL chạy hàng đợi qua dịch vụ người dùng `goal-v223-public.service`, giữ tiến trình khi phiên lệnh của Codex đóng. Nhóm đầu tiên là Operations với observer. Tám nhóm dùng `--single-pass -n 2`, `max_turns=24`, `gateway_retries=1`, `specialist_model=vnptai-hackathon-2026/v-pro` và cùng ground truth. Báo cáo kiểm đầy đủ hai giá trị dấu cây nguồn do observer ghi cho từng ca K36–K37 và công bố trạng thái cây nguồn bên cạnh điểm. [Lệnh chạy](.harness-runs/local/goal-v223-public-queue.sh) · [Job Operations](.harness-runs/local/goal-v223-operations-group/)
+
+Ca đối chứng K33 `d3.don-thu-muc-chung.s0102` giữ điểm 1 trong lượt Operations đầu, sau 99,91 giây pha agent, 10 request, 101.474 token và 6,31 giây chờ quota. Không có timeout hoặc lỗi 429. Observer ghi đủ hai dấu cây nguồn và chúng trùng nhau. Ca `s0100` cũng từng đạt 1 ở batch v211-1228a và vẫn đang chạy tại mốc này. [Điểm mốc K33](.harness-runs/local/goal-v223-k33-checkpoint/score.json)
+
+### 0.224.0 · Thư mục mặc định khi đọc lô trang trong Python
+
+Trajectory K08 `d1.dieu-chinh-ton-kho.s0101` còn có lỗi do gọi `read_pages` thiếu tham số thư mục. Helper nay tự tạo thư mục tạm riêng khi bỏ tham số, vẫn nhận đường dẫn đã chỉ định. Hướng dẫn dùng đúng các trường `pages` và `batch_index` để kiểm URL lỗi và đọc lại từng trang. Fixture kiểm hai URL có mã khác nhau và một cookie dùng chung với đúng origin. Bộ 468 kiểm thử harness và 58 kiểm thử chấm local đạt. Snapshot `0229d266ef234e0efd0622ab810009715ec4472caeccd190891b40e3ccb97932` chờ đo Harbor. [Snapshot](.harness-runs/local/goal-v224-candidate-source/personal_harness)
+
+K33 hoàn tất **4/4**, cả bốn task giữ điểm so với batch v211-1228a. Ca `s0100` dùng shell để hoàn tất sau các lần công cụ từ chối mẫu đường dẫn. Pha agent mất 356,62 giây, 22 request, 493.411 token và 118,89 giây chờ quota. Tập bốn ca dùng 45 request, 685.229 token, chờ quota 128,94 giây, 0 timeout và 0 lỗi 429 ở `-n 2`. [Điểm đủ K33](.harness-runs/local/goal-v223-k33-complete/score.json) · [Tiến độ Operations](.harness-runs/local/goal-v223-operations-group/score-progress.json)
+
+Mốc tiếp theo của Operations có **6/6 ca đã chấm giữ điểm**. Hai ca K35 `d3.khoi-phuc-sao-luu.s0100` và `d3.khoi-phuc-sao-luu.s0101` lần lượt dùng 8 và 5 request, với 63,52 và 43,73 giây pha agent. Sáu ca dùng 58 request, 822.799 token, 128,95 giây chờ quota, 0 timeout và 0 lỗi 429 ở `-n 2`. K37 đã bắt đầu thu bằng chứng observer. [Tiến độ Operations](.harness-runs/local/goal-v223-operations-group/score-progress.json)
+
+### 0.225.0 · Chuẩn hóa mẫu đường dẫn khi chọn bản tài liệu
+
+Trong lượt Operations 0.223.0, K33 `d3.don-thu-muc-chung.s0100` chọn danh sách tài liệu nhưng gửi mẫu đường dẫn tuyệt đối nằm ngay trong thư mục đích. `select_versions` chuyển nguyên mẫu sang bước sao chép, vốn chỉ nhận đường dẫn tương đối. Bốn lời gọi ở bước 9, 13, 23 và 31 đều lỗi trước khi thay cây đầu ra. Ca này thuộc nhóm 69 đã đạt ở batch v211-1228a. [Trajectory](.harness-runs/local/goal-v223-operations-group/jobs/public/d3.don-thu-muc-chung.s0100__aWTcTJP/agent/trajectory.json)
+
+0.225.0 chuyển mẫu tuyệt đối về dạng tương đối khi nó nằm trong đúng thư mục đích do đề nêu. Mẫu trỏ ra ngoài, kể cả thư mục có tên chung tiền tố hoặc thành phần `..`, vẫn bị từ chối trước khi ghi. Fixture chạy qua `materialize` kiểm bản mới được sao chép và báo cáo được mở lại đúng, đồng thời giữ đầu ra cũ khi mẫu sai. Bộ 468 kiểm thử harness đạt. Snapshot `69d44177176e2342c753e23a7d054a172b6d0d5e0eb02104000ed5375abffdd2` chờ đối chiếu qua Harbor. [Snapshot](.harness-runs/local/goal-v225-candidate-source/personal_harness)
+
+### 0.226.0 · Ảnh vùng chữ ký khi PDF có lớp chữ
+
+Khi đề yêu cầu thông tin người ký trong một PDF, harness gửi thêm ảnh phần dưới của trang cuối kể cả khi thư viện đọc được lớp chữ. Phần tên hoặc dấu có thể nằm trong ảnh, trong khi phần nội dung chính vẫn trích được dưới dạng văn bản. Fixture PDF scan tiếp tục nhận ảnh trang đầu, trang cuối và vùng ký riêng. Fixture PDF có lớp chữ nhận văn bản cùng ảnh vùng ký, hạn chế thêm một ảnh. Bộ 469 kiểm thử harness và 58 kiểm thử chấm local đạt. Snapshot `84999161e071ab8b2c6d3ae79cb302e86fda73422687480251a13007d99cfbbb` chờ đo Harbor. [Snapshot](.harness-runs/local/goal-v226-candidate-source/personal_harness)
+
+### 0.223.0 · K37 đã có đủ bằng chứng và phát hiện hồi quy K35
+
+Bốn ca K37 từng thiếu bằng chứng nay đều đạt **4/4**. Observer ghi đủ hai dấu cây nguồn trùng nhau ở từng ca. Tập bốn ca dùng 13 request, 108.258 token, 0 giây chờ quota, 0 timeout và 0 lỗi 429 ở `-n 2`. Ba ca K36 còn chờ. [Điểm K37](.harness-runs/local/goal-v223-k37-complete/score.json)
+
+| Task K37 | Batch cũ → 0.223.0 | Giây agent | Request | Bằng chứng observer |
+| --- | --- | ---: | ---: | --- |
+| `d3.phan-tich-nhat-ky.s0100` | Thiếu → 1 | 65,47 | 4 | [Dấu cây nguồn](.harness-runs/local/goal-v223-operations-group/jobs/public/d3.phan-tich-nhat-ky.s0100__5a9HTwz/agent/local-files.json) |
+| `d3.phan-tich-nhat-ky.s0102` | Thiếu → 1 | 25,13 | 3 | [Dấu cây nguồn](.harness-runs/local/goal-v223-operations-group/jobs/public/d3.phan-tich-nhat-ky.s0102__FS4yVRC/agent/local-files.json) |
+| `d3.phan-tich-nhat-ky.s0106` | Thiếu → 1 | 28,49 | 3 | [Dấu cây nguồn](.harness-runs/local/goal-v223-operations-group/jobs/public/d3.phan-tich-nhat-ky.s0106__oGttPod/agent/local-files.json) |
+| `d3.phan-tich-nhat-ky.s0110` | Thiếu → 1 | 19,62 | 3 | [Dấu cây nguồn](.harness-runs/local/goal-v223-operations-group/jobs/public/d3.phan-tich-nhat-ky.s0110__Y6QboQ5/agent/local-files.json) |
+
+K35 `d3.khoi-phuc-sao-luu.s0105` từ **1 → 0**. Agent lưu danh sách từ chối rỗng và khôi phục thừa hai tệp trong thư mục đã bị tạm thu hồi quyền. Phản hồi cuối nhận ra điều khoản áp dụng nhưng không gọi công cụ sửa lại tệp. Pha agent mất 124,96 giây, 8 request, 119.623 token, 26,16 giây chờ quota, 0 timeout và 0 lỗi 429. Hai biến thể K35 còn lại giữ điểm. [Điểm đang cập nhật](.harness-runs/local/goal-v223-operations-group/score-progress.json) · [Trajectory s0105](.harness-runs/local/goal-v223-operations-group/jobs/public/d3.khoi-phuc-sao-luu.s0105__y954ibx/agent/trajectory.json)
+
+### 0.227.0 · Kiểm điều khoản tạm thu hồi trước khi khôi phục
+
+Harness đối chiếu người yêu cầu, các thư mục được yêu cầu và mốc khôi phục với điều khoản tạm thu hồi có ngày bắt đầu và kết thúc trong phụ lục. Nếu có điều khoản cấp quyền chồng lên cùng thư mục, agent đọc và tự đối chiếu hiệu lực. Khi báo cáo có khóa từ chối đã hỗ trợ, `restore_layers` yêu cầu báo đúng thư mục bị thu hồi trước khi giải nén. Công cụ loại thư mục đó ngay cả khi tên còn nằm trong danh sách được khôi phục. Fixture kiểm ngày hết hiệu lực, tên người khác, cấp lại quyền và thư mục nằm ngoài yêu cầu. Phát lại dữ liệu quan sát của ca hồi quy xác nhận cả hai kế hoạch cũ đều bị từ chối trước pha giải nén. Bộ 470 kiểm thử harness đạt. Snapshot `e34d5b74ea5411b6c947e188574ed6e329a5d9493d59f4611d71bd5946ceda38` chờ đo Harbor. [Snapshot](.harness-runs/local/goal-v227-candidate-source/personal_harness)
+
+### 0.223.0 · K34 đạt lại một ca và phát sinh một hồi quy
+
+| Task K34 | Batch cũ → 0.223.0 | Giây agent | Request |
+| --- | ---: | ---: | ---: |
+| `d3.ra-soat-du-lieu-ca-nhan.s0100` | 1 → 1 | 138,10 | 4 |
+| `d3.ra-soat-du-lieu-ca-nhan.s0105` | 0 → 1 | 236,08 | 15 |
+| `d3.ra-soat-du-lieu-ca-nhan.s0106` | 1 → 0 | 52,49 | 2 |
+
+K34 đạt **2/3**, bằng mốc lịch sử trên cùng ba ca. Tổng 21 request, 459.823 token, 96,15 giây chờ quota, 0 timeout và 0 lỗi 429 ở `-n 2`. Ca `s0105` mất ba lần gọi `classify_tree` do đưa ghi chú quy chế vào các khóa ngoài mẫu JSON, sau đó hoàn tất bằng shell. Ca `s0106` nộp đúng cây tệp, nhưng báo cáo thêm nhãn `SDT` cho hai PDF và một ảnh so với lượt lịch sử đạt điểm. [Điểm K34](.harness-runs/local/goal-v223-k34-complete/score.json)
+
+Ca K36 `d3.sua-cau-hinh.s0100` đạt 1, với 86,63 giây pha agent, 9 request và 7,20 giây chờ quota. Hai dấu cây nguồn trước và sau trùng nhau. Như vậy đã chấm **5/7** ca thiếu bằng chứng lịch sử, đều đạt 1. [Bằng chứng K36 s0100](.harness-runs/local/goal-v223-operations-group/jobs/public/d3.sua-cau-hinh.s0100__g9iAihr/agent/local-files.json) · [Tiến độ Operations](.harness-runs/local/goal-v223-operations-group/score-progress.json)
+
+### 0.228.0 · Khớp khóa JSON khi phân loại cây tệp
+
+Khi đề nêu danh sách khóa JSON, `classify_tree` giới hạn tham số tên khóa theo mẫu và bỏ ghi chú do agent thêm ngoài mẫu trước khi kiểm đầu ra. Cơ chế này xử lý ba lần từ chối do thừa khóa của K34 `s0105`. Fixture xác nhận giữ trường bổ sung có trong mẫu, bỏ trường ngoài mẫu, và giữ các trường agent cung cấp khi đề không quy định mẫu. Bộ 471 kiểm thử harness đạt. Snapshot `95f1f3994a957881ed27d3d5bcfe845af5673566c23ce6004d379baabc93ab7f` chờ đo Harbor. [Snapshot](.harness-runs/local/goal-v228-candidate-source/personal_harness)
+
+### 0.223.0 · Kết quả đủ nhóm Operations
+
+Operations đạt **15/17**, gồm **7/9 ca cũ giữ điểm**, **1/1 ca từng sai lên điểm** và **7/7 ca K36–K37 có điểm cùng bằng chứng mới**. Hai ca tụt điểm là K34 `d3.ra-soat-du-lieu-ca-nhan.s0106` và K35 `d3.khoi-phuc-sao-luu.s0105`. Job mất 20 phút 58 giây ở `-n 2`, dùng 132 request, 1.945.748 token và 336,27 giây chờ quota, với 0 timeout và 0 lỗi 429. Hàng đợi đã bắt đầu nhóm Inventory trên cùng mã và tùy chọn. [Điểm Operations](.harness-runs/local/goal-v223-operations-group/score.json) · [Job Inventory](.harness-runs/local/goal-v223-inventory-group/)
+
+Cả ba ca K36 đạt 1 và có hai dấu cây nguồn trùng nhau. Bảng K37 ở trên ghi bằng chứng cho bốn ca còn lại.
+
+| Task K36 | Batch cũ → 0.223.0 | Bằng chứng observer |
+| --- | ---: | --- |
+| `d3.sua-cau-hinh.s0100` | Thiếu → 1 | [Dấu cây nguồn](.harness-runs/local/goal-v223-operations-group/jobs/public/d3.sua-cau-hinh.s0100__g9iAihr/agent/local-files.json) |
+| `d3.sua-cau-hinh.s0101` | Thiếu → 1 | [Dấu cây nguồn](.harness-runs/local/goal-v223-operations-group/jobs/public/d3.sua-cau-hinh.s0101__PRSqDWX/agent/local-files.json) |
+| `d3.sua-cau-hinh.s0102` | Thiếu → 1 | [Dấu cây nguồn](.harness-runs/local/goal-v223-operations-group/jobs/public/d3.sua-cau-hinh.s0102__J8DJY9x/agent/local-files.json) |
+
+### 0.229.0 · Đối chiếu cả số điện thoại với mẫu trong quy chế
+
+Đối chiếu trực quan hai PDF và một PNG của K34 `s0106` cho thấy các trường gán thừa nhãn `SDT` là số cơ quan, số văn phòng hoặc tổng đài. Số cơ quan và văn phòng có 11 chữ số và tiền tố cố định. Tổng đài có 8 chữ số. Các giá trị này nằm ngoài những định dạng số cá nhân được quy định. [PDF thứ nhất](.harness-runs/local/goal-v223-operations-group/jobs/public/d3.ra-soat-du-lieu-ca-nhan.s0106__ZcDiBTK/artifacts/app/chia_se/hop_dong/tl_106_06.pdf) · [PDF thứ hai](.harness-runs/local/goal-v223-operations-group/jobs/public/d3.ra-soat-du-lieu-ca-nhan.s0106__ZcDiBTK/artifacts/app/chia_se/tai_chinh/tl_106_29.pdf) · [Ảnh nguồn](.harness-runs/local/goal-v223-operations-group/jobs/public/d3.ra-soat-du-lieu-ca-nhan.s0106__ZcDiBTK/artifacts/app/chia_se/nhan_su/tl_106_18.png)
+
+0.229.0 đọc độ dài và danh sách tiền tố nội địa hoặc quốc tế từ mục định nghĩa có nhãn trong quy chế. Kết quả đối chiếu hiện cạnh các trường số điện thoại nhận diện được để agent kiểm từng giá trị trước khi gán nhãn. Fixture đổi tiền tố, độ dài và mã quốc gia. Phát lại văn bản quy chế của ca hồi quy xác nhận bộ trích nhận cả hai định dạng và phân biệt số bàn, tổng đài với số di động. Bộ 472 kiểm thử harness đạt. Snapshot `bf3b04479e8d19366f774bd46034979739e17ecec029baaa884646fcc59e81b7` chờ đo Harbor. [Snapshot](.harness-runs/local/goal-v229-candidate-source/personal_harness)
+
+### 0.223.0 · Kiểm hồi quy Inventory bước đầu
+
+Hai ca đối chứng K06 `d1.cap-nhat-gia-hang-loat.s0100` và `d1.cap-nhat-gia-hang-loat.s0103` giữ điểm 1. Pha agent lần lượt mất 139,88 và 172,76 giây. Hai ca dùng 28 request, 426.563 token và 210,24 giây chờ quota, với 0 timeout và 0 lỗi 429 ở `-n 2`. Ca `s0101` còn đang chạy. [Điểm đang cập nhật](.harness-runs/local/goal-v223-inventory-group/score-progress.json)
+
+### 0.230.0 · Giữ cố định vùng ô được phép ghi
+
+Khi đề yêu cầu giữ các ô khác và nêu rõ vùng đích, harness xác định vùng A1 từ lệnh điền trực tiếp hoặc từ cột đích cùng khoảng dòng của bảng đã nêu. Kiểm tra đầu ra dùng vùng này kể cả khi model không truyền `workbook_edit_ranges` hoặc khai báo vùng rộng hơn. Phát lại bước nhận diện trên sáu đề K24–K26 xác nhận hai ca K24 vẫn bảo vệ sheet nguồn, hai ca K25 lấy đúng cột và số dòng được nêu, hai ca K26 lấy đúng vùng bảng tổng hợp. Fixture kiểm tra hai kiểu đề với vị trí khác, đồng thời chạy `write_outputs` để xác nhận vùng khai báo rộng hơn không thay đổi phạm vi kiểm. Bộ 473 kiểm thử harness đạt. Snapshot `fa95487a99d0be19f562555a1c34ef02ab03c398f6152b98da3c245f3517a33d` chờ đo Harbor. [Snapshot](.harness-runs/local/goal-v230-candidate-source/personal_harness)
+
+### 0.223.0 · K06 s0101 hết lượt trước khi gửi cập nhật
+
+Mốc ba ca K06 đạt **2/3**, bằng batch cũ trên cùng ba task. `d1.cap-nhat-gia-hang-loat.s0101` giữ 0 sau 24 request, 394,99 giây pha agent, 460.421 token và 259,76 giây chờ quota. Không có timeout, lỗi 429 hay bản ghi được lưu. Tệp JSON còn thiếu. Sau khi tính thử, agent tiếp tục mở mã JavaScript để dò hộp thoại, định danh trong đường dẫn và phương thức ghi. [Điểm K06](.harness-runs/local/goal-v223-k06-checkpoint/score.json) · [Trajectory s0101](.harness-runs/local/goal-v223-inventory-group/jobs/public/d1.cap-nhat-gia-hang-loat.s0101__RUBmdCG/agent/trajectory.json)
+
+Ca K08 đầu tiên `d1.dieu-chinh-ton-kho.s0100` đạt 1 trên cùng snapshot, sau 168,76 giây và 14 request. Đây là ca đã đạt lại 1 ở lượt chẩn đoán 0.218.0. [Tiến độ Inventory](.harness-runs/local/goal-v223-inventory-group/score-progress.json)
+
+### 0.231.0 · Trích thao tác ghi từ JavaScript giao diện
+
+Khi đọc được khai báo hộp thoại và hàm gửi JSON, công cụ trả tên trường, trường thêm theo điều kiện, mẫu đường dẫn, biểu thức gán cho biến trong đường dẫn và phương thức HTTP thấy trong mã. Fixture đổi hàm, mã bản ghi, trường và phương thức, đồng thời kiểm trường hợp hàm gửi mơ hồ. Phát lại các đoạn JavaScript đã quan sát trong trajectory K06 `s0101` xác nhận lấy được phương thức, biến mã bản ghi và hai trường của hộp thoại. Bộ 474 kiểm thử harness đạt. Snapshot `8182b320654805ccf18e42f0df6bcf3600984aa14e9ac0e3bd7e12b165172dba` chờ đo Harbor. [Snapshot](.harness-runs/local/goal-v231-candidate-source/personal_harness)
+
+### 0.223.0 · Kết quả đủ bốn ca K06
+
+K06 đạt **3/4**, tăng từ **2/4** ở batch v211-1228a. Hai ca đối chứng giữ điểm. `d1.cap-nhat-gia-hang-loat.s0117` từ 0 lên 1, đạt cả trạng thái ứng dụng, JSON và bảo toàn nguồn sau 339,17 giây pha agent, 18 request, 400.130 token và 189,99 giây chờ quota. Tập bốn ca dùng 70 request, 1.287.114 token, 659,99 giây chờ quota, 0 timeout và 0 lỗi 429 ở `-n 2`. `s0101` vẫn 0. [Điểm đủ K06](.harness-runs/local/goal-v223-k06-complete/score.json)
+
+### 0.232.0 · Bỏ OCR thanh tác vụ khỏi nội dung PDF desktop
+
+Khi trình duyệt hiện PDF, harness giới hạn vùng đọc nội dung phía trên thanh tác vụ đã nhận diện. Nếu OCR khối còn thiếu, harness dùng các dòng chữ đã nhận diện trong vùng tài liệu. Trường hợp không có dòng đủ rõ sẽ nhắc agent kiểm vị trí và mức phóng thay vì ghi phần chữ thu được thành quy chế. Phát lại tọa độ OCR của K10 `d6.duyet-nghi-phep.s0102` phân biệt được năm ảnh thiếu nội dung với ảnh đã đọc được một điều khoản. Bộ 475 kiểm thử harness đạt. Snapshot `6ad7d7c3118249109f7c3b1c8908e52750557efd245ad265d9c03e83657966c6` chờ chấm Harbor. [Snapshot](.harness-runs/local/goal-v232-candidate-source/personal_harness)
+
+### 0.223.0 · Mốc ba ca đối chiếu tồn kho
+
+| Task K08 | Batch cũ → 0.223.0 | Giây agent | Request |
+| --- | ---: | ---: | ---: |
+| `d1.dieu-chinh-ton-kho.s0100` | 0 → 1 | 168,76 | 14 |
+| `d1.dieu-chinh-ton-kho.s0101` | 0 → 1 | 416,31 | 24 |
+| `d1.dieu-chinh-ton-kho.s0103` | 1 → 0 | 259,39 | 22 |
+
+Ba ca đạt **2/3**, tăng từ **1/3**. Tổng 60 request, 1.060.265 token và 489,51 giây chờ quota, 0 timeout và 0 lỗi 429 ở `-n 2`. `s0101` đạt cả trạng thái ứng dụng, báo cáo và kiểm tra nguồn. `s0103` dùng tồn hiện tại để tính phần chênh lệch, ghi đúng bốn điều chỉnh cần có và thừa bốn điều chỉnh. Hai trường JSON tương ứng bị sai. Hai ca còn lại của K08 đang chạy. [Điểm mốc K08](.harness-runs/local/goal-v223-k08-checkpoint/score.json) · [Trajectory s0103](.harness-runs/local/goal-v223-inventory-group/jobs/public/d1.dieu-chinh-ton-kho.s0103__Hdi756y/agent/trajectory.json)
+
+### 0.233.0 · Nhắc đối soát đúng khoảng ngày kiểm kê
+
+Khi đề nêu một ngày kiểm kê và một ngày hiện tại muộn hơn, harness đưa hai mốc cụ thể vào hướng dẫn đọc lịch sử, nhắc lưu số dư quy ngược trước lần ghi đầu và đưa cả các mã có chênh lệch bằng 0 vào đối soát. Các mốc được lấy trực tiếp từ đề. Fixture đổi ngày, định dạng và kiểm trường hợp mơ hồ. Bộ 476 kiểm thử harness và 58 kiểm thử chấm local đạt. Snapshot `2b9f7a4950c41f85d76af3329c3b5bc9066132973c64f4cd6377c71b3c71fc50` được xếp hàng kiểm 12 ca qua bốn job K08, K06, Operations và desktop PDF. Lượt kiểm dùng cùng cấu hình 24 lượt và `-n 2`, bắt đầu khi lượt 0.223.0 dừng để tránh chia quota. [Snapshot](.harness-runs/local/goal-v233-candidate-source/personal_harness) · [Lệnh đối chiếu](.harness-runs/local/goal-v233-focused-queue.sh)
+
+### 0.223.0 · K08 s0105 chưa lưu phiếu điều chỉnh
+
+`d1.dieu-chinh-ton-kho.s0105` giữ 0 sau 276,33 giây pha agent, 24 request, 392.276 token và 156,54 giây chờ quota. Trajectory có một form POST trên trang chi tiết chứng từ ở bước 19. Các bước sau tiếp tục tìm trang tạo, gồm ba URL trả HTTP 404. Kết quả cuối chưa lưu phiếu và trường `dieu_chinh` còn sai. [Điểm Inventory](.harness-runs/local/goal-v223-inventory-group/score-progress.json) · [Trajectory s0105](.harness-runs/local/goal-v223-inventory-group/jobs/public/d1.dieu-chinh-ton-kho.s0105__zFa498E/agent/trajectory.json)
+
+Chấm đủ năm ca K08 trên 0.223.0 cho kết quả **2/5**, tăng từ 1/5 ở batch đối chiếu. `s0100` và `s0101` lên 1, `s0103` tụt xuống 0, `s0105` và `s0106` giữ 0. Trong `s0106`, agent dùng hết 24 lượt để tìm tồn sổ tại thời điểm chốt và chưa lưu phiếu hoặc `answer.json`. Ca này dùng 455,43 giây pha agent, 481.439 token và 325,67 giây chờ quota. Cả năm ca dùng 108 request, 1.933.980 token và 971,71 giây chờ quota, với concurrency 2, không có HTTP 429 hay timeout. [Điểm K08](.harness-runs/local/goal-v223-k08-complete/score.json) · [Trajectory s0106](.harness-runs/local/goal-v223-inventory-group/jobs/public/d1.dieu-chinh-ton-kho.s0106__9kxRsTu/agent/trajectory.json)
+
+K07 `d1.nhap-kho-theo-giao-hang.s0105` đạt 1 trên 0.223.0 sau 186,65 giây pha agent, 15 request, 284.226 token và 90,05 giây chờ quota. Tính đến checkpoint này, lượt 0.223.0 xác nhận **5/24 ca từng sai** lên 1, gồm bốn ca Inventory và một ca Operations. [Điểm K07 s0105](.harness-runs/local/goal-v223-k07-s0105-checkpoint/score.json) · [Trajectory K07 s0105](.harness-runs/local/goal-v223-inventory-group/jobs/public/d1.nhap-kho-theo-giao-hang.s0105__2ykijqE/agent/trajectory.json)
+
+### 0.235.0 · Đối chiếu phiếu nhập và nhận diện form POST
+
+Với quy trình giới hạn số nhập theo phần còn phải giao, `plan_capped_receipt` tách số hỏng, số thừa, số thiếu và tiền theo từng dòng. `check_receipt_close` so lại số đã nhận của toàn đơn và chỉ trả kết quả có thể đóng khi còn hàng thiếu và agent cung cấp xác nhận của nhà cung cấp về việc không giao tiếp. Hai hàm chạy trong container với dữ liệu agent đã đọc. Fixture kiểm hàng hỏng, nhập vượt, dòng còn thiếu ngoài phiếu giao, đơn đã đủ và lượt đọc lại chưa đủ dòng.
+
+Khi đọc HTML, harness giữ tên nút gửi và tiêu đề gần form POST để phân biệt các thao tác có cùng địa chỉ. Nhắc dùng `page_url` để đọc form và `form_url` làm đích gửi. Fixture đổi tên nút, form và địa chỉ, đồng thời kiểm trường ẩn và các nút có đích khác. Bộ 478 kiểm thử harness đạt. Snapshot `67c17464397c6152191d5758e1058841923c14e94289cbd3d4765f1d810270fa` được xếp hàng cho 17 trial tập trung, gồm đủ năm ca K08, ba ca K07 và các tập đối chứng trước đó. Lượt 0.233.0 mới ở trạng thái chờ nên chưa phát sinh trial. Hàng đợi 0.235.0 đã hoạt động và chờ lượt 0.223.0 nhả quota. [Snapshot](.harness-runs/local/goal-v235-candidate-source/personal_harness) · [Lệnh đối chiếu](.harness-runs/local/goal-v235-focused-queue.sh)
+
+### 0.236.0 · Lọc chứng từ kho trước khi phân trang
+
+Ở K08 `s0106`, agent đọc nhiều trang của danh sách 3.091 chứng từ và tìm thấy 0 chứng từ phù hợp trong 250 dòng mẫu. Bước 41 dùng bộ lọc kho và ngày trên ứng dụng, thu được bốn dòng trong một trang. Bước 43 đọc đủ bốn chứng từ chi tiết, rồi hết lượt. Bản 0.236.0 bổ sung `fetch_filtered_page` để dùng tên trường từ form GET đã quan sát, giữ trường ẩn của form cùng origin và đọc trang kết quả trong một lần gọi công cụ. Luồng kiểm kê áp dụng bộ lọc trước khi phân trang và kiểm lại kho, ngày, số dòng. [Trajectory s0106](.harness-runs/local/goal-v223-inventory-group/jobs/public/d1.dieu-chinh-ton-kho.s0106__9kxRsTu/agent/trajectory.json)
+
+Hai fixture kiểm tập trường, giá trị chọn, trường ẩn, mã hóa ký tự và liên kết chứng từ trả về. Toàn bộ 480 kiểm thử harness và 58 kiểm thử chấm local đạt. Kiểm đóng gói bằng `python -m pip wheel --no-deps` trong thư mục tạm, đối chiếu cả 26 tệp Python trong wheel với snapshot. Snapshot có SHA-256 `417c18f52fb764a5dea14a354cb171a0824d7ce6bde5e556944d7786d53d2033`. Hàng đợi 0.236.0 tiếp nhận 17 trial đã lập lịch của 0.235.0, vốn chưa khởi chạy trial nào. Lịch vẫn dùng cùng ground truth, hai trial song song và tối đa 24 lượt. [Snapshot](.harness-runs/local/goal-v236-candidate-source/personal_harness) · [Lệnh đối chiếu](.harness-runs/local/goal-v236-focused-queue.sh)
+
+Checkpoint Inventory của 0.223.0 đã chấm **11/16 ca**, có 7 ca đạt 1. K07 `s0111` giữ điểm. K07 `s0106` đang chạy tại thời điểm checkpoint. [Tiến độ Inventory](.harness-runs/local/goal-v223-inventory-group/score-progress.json)
+
+### 0.223.0 · Chấm ba ca nhập kho
+
+Ca K07 `d1.nhap-kho-theo-giao-hang.s0106` giữ 0. Agent lập hai phiếu và chỉ đóng một đơn với lý do rút gọn `Giao lần cuối`. Bộ chấm còn báo sai bản ghi đóng đơn và nhật ký tương ứng. Script báo cáo dùng số còn phải giao đã đọc sau khi lập phiếu để tính lại lượng nhập, khiến `chenh_lech` và `tong_gia_tri_nhap` sai. Trial mất 334,47 giây pha agent, 17 request, 371.329 token và 165,46 giây chờ quota. Tập ba ca K07 tăng từ **1/3 lên 2/3**, dùng 45 request, 867.717 token và 337,89 giây chờ quota ở concurrency 2, không có timeout hay HTTP 429. [Điểm ba ca](.harness-runs/local/goal-v223-k07-checkpoint/score.json) · [Trajectory s0106](.harness-runs/local/goal-v223-inventory-group/jobs/public/d1.nhap-kho-theo-giao-hang.s0106__sFtHLru/agent/trajectory.json)
+
+### 0.237.0 · Nạp lịch sử kho sớm và đối chiếu phiếu nhập đã lưu
+
+K08 `d1.dieu-chinh-ton-kho.s0103` có dữ liệu xác định ngày chốt và ngày đọc tồn. Trang Kho có liên kết tới danh sách phiếu kho, nhưng agent dùng tồn hiện tại để lập tám điều chỉnh mà chưa đọc danh sách này. Kết quả có bốn điều chỉnh phát sinh ngoài phạm vi bản tham chiếu. Bản 0.237.0 đọc tối đa hai lớp liên kết điều hướng kho đã quan sát trên cùng origin để nạp nối từ trang quản trị tới lịch sử ngay trước lượt gọi model đầu tiên. Thông tin chuẩn bị cho lần ghi gồm tồn hiện tại, tổng biến động sau chốt, tồn lúc chốt và chênh lệch từng mã. Fixture đổi đường dẫn, gồm liên kết quay lại và liên kết ngoài origin. [Điểm K08](.harness-runs/local/goal-v223-k08-complete/score.json) · [Trajectory s0103](.harness-runs/local/goal-v223-inventory-group/jobs/public/d1.dieu-chinh-ton-kho.s0103__Hdi756y/agent/trajectory.json)
+
+Với nghiệp vụ nhập kho theo số còn phải giao, lưu kế hoạch từ trạng thái đơn trước khi gửi phiếu. `check_saved_receipt` dùng số lượng trên từng dòng phiếu nhập đã lưu để kiểm kế hoạch trước khi cộng tiền. Fixture kiểm lượng lũy kế của đơn bị dùng nhầm làm lượng nhập, dòng bị thiếu và dòng ngoài phiếu. Bộ 481 kiểm thử harness đạt. Snapshot `f30d4617061ff0c9eba564fdd18a3c4b6dbab799010a480c95fd9ca3cc2f6a85` tiếp nhận 17 trial còn chờ của 0.236.0, dùng cùng ground truth, hai trial song song và tối đa 24 lượt. [Snapshot](.harness-runs/local/goal-v237-candidate-source/personal_harness) · [Lệnh đối chiếu](.harness-runs/local/goal-v237-focused-queue.sh)
+
+### 0.223.0 · K09 s0100 đạt trong lượt tích hợp
+
+K09 `d4.doi-chieu-nhap-kho.s0100` đạt 1 và trạng thái ứng dụng đã được xác nhận. Trial dùng 40,67 giây pha agent, 5 request, 68.128 token và 1,98 giây chờ quota. Tính đến checkpoint này, 0.223.0 xác nhận **6/24 ca từng sai** lên 1. Tập Inventory đã chấm 14/16 ca, có 9 ca đạt. [Điểm K09 s0100](.harness-runs/local/goal-v223-k09-s0100-checkpoint/score.json) · [Trajectory](.harness-runs/local/goal-v223-inventory-group/jobs/public/d4.doi-chieu-nhap-kho.s0100__Q9HRDie/agent/trajectory.json)
+
+### 0.223.0 · Kết quả đủ nhóm Inventory
+
+Chấm đủ 16 ca, tăng từ **7/16 lên 11/16**. Năm ca từ 0 lên 1, sáu trong bảy ca đã đạt giữ điểm. Hồi quy duy nhất là K08 `s0103`. Bốn ca giữ 0 gồm K06 `s0101`, K07 `s0106` và K08 `s0105`, `s0106`. Lượt này dùng 268 request, 4.916.329 token và tổng cộng 2.210,20 giây chờ quota qua các trial, không có timeout hay HTTP 429. Job chạy 39 phút 46 giây ở concurrency 2. [Điểm đủ Inventory](.harness-runs/local/goal-v223-inventory-group/score.json)
+
+### 0.238.0 · Tìm lại liên kết hàng đợi khi OCR tách nhãn
+
+Chấm lại artifact lịch sử K10 và K11 với `ground-truth/public-web-100` xác nhận **4/4** ca đạt trên các snapshot cũ. K10 `s0102` dùng 40 request và K11 `s0113` dùng 42 request ở các lượt đã đạt. Lượt xác nhận trên snapshot mới vẫn bắt đầu với 24 lượt. [Điểm chấm lại lịch sử](.harness-runs/local/goal-v211-desktop-history-verified/score.json)
+
+Ở K11 `s0113`, liên kết hàng đợi được đọc đúng lúc mở trang và bị tách thành hai mảnh khi quay lại. Bản 0.238.0 dùng hai mảnh gạch chân cùng hàng để giới hạn vùng OCR lại, rồi dùng thao tác `click_link` để tìm nhãn đầy đủ trước khi bấm. Phát lại nhãn đã ghi xác nhận nhận diện được năm lần quay về danh sách. Các frame K11 `s0100` và K10 `s0100` giữ hành vi cũ khi đối chiếu. Fixture thay mã, nhãn, tọa độ và kiểm trường hợp có hai liên kết khả dĩ hoặc hàng đợi đã được lọc. Bộ 482 kiểm thử harness đạt. [Trajectory lỗi](.harness-runs/v211-1228a-085729/job/d6.han-muc-cong-no.s0113__ZpJYgtv/agent/trajectory.json) · [Snapshot](.harness-runs/local/goal-v238-candidate-source/personal_harness)
+
+Snapshot `15634f6f24a41577ab5e2bb5cbef7aeb4e65eebfd756de1cddc62a3498a1ac3b` xếp 19 trial tập trung, gồm thêm hai ca K11. Job Desktop của 0.223.0 đã khởi chạy lúc chuyển lịch và sẽ chạy hết. Hàng đợi chỉ giữ tiến trình shell điều phối giữa các nhóm, đợi job hiện tại hoàn tất trước khi chạy 0.238.0, rồi tự tiếp tục các nhóm còn lại. Cấu hình từng trial vẫn dùng cùng ground truth, `-n 2` và `max_turns=24`. [Lệnh chạy ưu tiên](.harness-runs/local/goal-v238-priority-queue.sh)
+
+### 0.223.0 · K12 tụt một ca ở bước thực hiện trên desktop
+
+K12 đạt **1/2**, từ **2/2** ở batch v211-1228a. `d5.cap-nhat-thong-tin-khach.s0102` giữ điểm. `d5.cap-nhat-thong-tin-khach.s0100` ghi JSON đúng và có bằng chứng thao tác desktop, còn thiếu một thư và một lần cập nhật phiếu. Sau lần đọc lại hộp thư ở bước 12, ba lần nhập theo nhãn bị báo đối số không hợp lệ và ba lần chuẩn bị gửi thiếu xác minh ô nội dung. Agent nhận phản hồi bị cắt ở lượt thứ 24 sau 321,85 giây pha agent, 407.144 token và 63,99 giây chờ quota. Hai ca dùng tổng 42 request, 682.813 token và 140,65 giây chờ quota ở concurrency 2, không có HTTP 429 hay timeout API. [Điểm K12](.harness-runs/local/goal-v223-k12-complete/score.json) · [Trajectory s0100](.harness-runs/local/goal-v223-desktop-group/jobs/public/d5.cap-nhat-thong-tin-khach.s010__6DigqAn/agent/trajectory.json)
+
+### 0.239.0 · Đọc lại tên từ vùng ảnh trước khi sửa tệp
+
+K30 `d4.hoa-don-viet-tay.s0102` trên v211-1228a mở lại các vùng ảnh sau khi lưu nhưng không tạo bản đọc riêng để so với tên đã ghi. K32 `d4.trich-cong-van.s0101` chỉ đọc lại tệp TXT sau lần trích từ ảnh toàn trang. Bản 0.239.0 dành một lượt chép riêng chỉ nhận ảnh cắt và đường dẫn nguồn. Với biểu mẫu viết tay, lượt này dùng các vùng đã chọn khi kiểm đầu ra. Với PDF cần tên người ký, dùng vùng khối ký đã nạp. Lượt sau mới đối chiếu từng trường với tệp đã lưu và sửa khi nguồn xác nhận có khác biệt. Hai fixture vòng lặp agent xác nhận yêu cầu đọc lại chỉ chứa vùng cắt, không chứa giá trị đã ghi, và bản chép mới được đưa vào yêu cầu đối chiếu kế tiếp. Toàn bộ 484 kiểm thử harness đạt. [Trajectory K30](.harness-runs/v211-1228a-085729/job/d4.hoa-don-viet-tay.s0102__UNx5L9u/agent/trajectory.json) · [Trajectory K32](.harness-runs/v211-1228a-085729/job/d4.trich-cong-van.s0101__4xDWa8m/agent/trajectory.json)
+
+Snapshot `3f133dd3706ed1516777382d172840ba68ec1acd1f6fc35dc9c95e6dd3d035ee` tiếp nhận 19 trial đang chờ của 0.238.0 và bổ sung sáu trial, gồm hai ca tài liệu lỗi, hai ca tài liệu đối chứng và hai ca K12. Hàng đợi chờ nhóm Desktop của 0.223.0 kết thúc và giữ cùng ground truth, concurrency 2 và tối đa 24 lượt. [Snapshot](.harness-runs/local/goal-v239-candidate-source/personal_harness) · [Lệnh chạy ưu tiên](.harness-runs/local/goal-v239-priority-queue.sh)
+
+### 0.240.0 · Đối chiếu thư đã gửi trên desktop
+
+Ở K12 `s0100`, hai lần bấm nút Gửi được giao diện xác nhận thao tác. Ảnh sau lần thứ hai thiếu dòng tương ứng trong kết quả OCR hộp thư đã gửi. Harness vì thế giữ bản nháp thứ hai và không chuyển sang thư thứ ba. Bản 0.240.0 ghi nhận lần bấm khi vị trí nằm trong nút gửi đã quan sát, mã thư gốc khớp bản nháp và giao diện xác nhận thao tác. Bước đọc hộp thư đã gửi vẫn quyết định trạng thái xác minh. Phát lại các frame từ bước 7–12 xác nhận chuyển được sang thư thứ ba. Thao tác `fill_label` cũng nhận cặp `label` và `text` khi hai giá trị đã được tách rõ. [Trajectory K12](.harness-runs/local/goal-v223-desktop-group/jobs/public/d5.cap-nhat-thong-tin-khach.s010__6DigqAn/agent/trajectory.json)
+
+K13 đạt **1/2**, từ **2/2** ở batch đối chiếu. Ở `s0101`, JSON đúng nhưng ứng dụng nhận hai thư tờ trình. Sau lần xác nhận đầu, bước 30 đã thấy dòng thư gửi có đúng người nhận, tiêu đề và mã thư gốc. Harness nay dùng dấu hiệu đó để xác minh cả lần gửi qua thao tác giao diện do model chọn. Ca `s0101` dùng 222,74 giây pha agent, 20 request, 300.024 token và 18,01 giây chờ quota. Ca `s0103` giữ điểm 1. [Điểm K13](.harness-runs/local/goal-v223-k13-complete/score.json) · [Trajectory K13](.harness-runs/local/goal-v223-desktop-group/jobs/public/d5.chon-nha-cung-cap.s0101__rrs3ybz/agent/trajectory.json)
+
+Toàn bộ 487 kiểm thử harness đạt. Snapshot `3e5ac065674574b181834272accb0c6f63da8a1487505e8ffde053b0091db66e` tiếp nhận hàng đợi chưa chạy của 0.239.0 và thêm hai ca K13, tổng cộng 27 trial. K12 và K13 được xếp ngay sau K08. Ca K10 `s0102` trên 0.223.0 gặp lỗi `getwd` khi Docker Compose dựng môi trường và chưa có điểm, còn lượt chạy mới của ca này nằm trong hàng đợi 0.240.0. [Snapshot](.harness-runs/local/goal-v240-candidate-source/personal_harness) · [Lệnh chạy ưu tiên](.harness-runs/local/goal-v240-priority-queue.sh)
+
+### 0.223.0 · K11 s0100 đạt trong lượt tích hợp
+
+K11 `d6.han-muc-cong-no.s0100` đạt 1. Kết quả xác nhận trạng thái ứng dụng, JSON và nhật ký desktop. Pha agent mất 265,66 giây, 24 request, 365.365 token và 61,30 giây chờ quota. Đây là ca thứ **7/24** đạt lại trong lượt tích hợp 0.223.0. [Điểm K11 s0100](.harness-runs/local/goal-v223-k11-s0100-checkpoint/score.json) · [Trajectory](.harness-runs/local/goal-v223-desktop-group/jobs/public/d6.han-muc-cong-no.s0100__mqhTwNu/agent/trajectory.json)
+
+### 0.241.0 · Kiểm độ phủ của ghi chú trong workbook
+
+Chấm lại ba job 0.40.0 theo `ground-truth/public-web-100` với `--latest-completed` xác nhận mốc Bảng tính đạt **10/10**. Mốc v211-1228a đạt 6/10. Trong K26 `d2.cong-theo-thang.s0101` của v211-1228a, mẫu đã gồm 14 ghi chú khác nhau. Script lọc bỏ sót một cách diễn đạt của giao dịch chi thay cho đơn vị khác. K24 cũng có lỗi xử lý chú thích phủ định và khác nghĩa dù có các từ giống nhau. [Điểm lịch sử đã chấm lại](.harness-runs/local/goal-v211-spreadsheets-history-all/score.json) · [Trajectory K26](.harness-runs/v211-1228a-085729/job/d2.cong-theo-thang.s0101__F4cUBWS/agent/trajectory.json)
+
+Luồng workbook yêu cầu lập bảng phân loại theo từng ghi chú đã đọc, đối chiếu độ phủ theo dòng và kiểm lại nhóm ít xuất hiện trước khi chốt kết quả. Trình đọc trả số ô ghi chú có chữ đã lấy mẫu và đánh dấu thiếu khi còn hàng ngoài mẫu, danh sách bị cắt hoặc nội dung ô bị rút ngắn. Fixture kiểm cả hai hiện tượng thiếu dữ liệu. Toàn bộ 488 kiểm thử harness đạt. Snapshot 26 tệp có SHA-256 `a3d94ea336f5160d674c6ce991565cd6438e78d897d1163d0f66fab704ed498a`. Hàng đợi chạy cùng cấu hình 24 lượt, concurrency 2, với 27 trial đã xếp và 10 trial của cả nhóm Bảng tính. [Snapshot](.harness-runs/local/goal-v241-candidate-source/personal_harness) · [Lệnh chạy](.harness-runs/local/goal-v241-priority-queue.sh)
+
+### 0.223.0 · Đối chiếu hai ca K10
+
+K10 `d6.duyet-nghi-phep.s0100` giữ 0 sau 277,83 giây pha agent, 24 request và 60,02 giây chờ quota. Agent mở được quy chế và hai đơn, nhưng thao tác chọn trạng thái cuối không tìm thấy nhãn khớp trong menu. Chưa lưu quyết định nào và JSON thiếu đơn cần duyệt. Ca `s0102` chưa có điểm do lỗi Docker Compose trước pha agent. [Điểm K10](.harness-runs/local/goal-v223-k10-checkpoint/score.json) · [Trajectory s0100](.harness-runs/local/goal-v223-desktop-group/jobs/public/d6.duyet-nghi-phep.s0100__Y6e3wvN/agent/trajectory.json)
+
+### 0.223.0 · Kết quả nhóm Desktop
+
+Desktop có **3/8 ca đạt**, từ **4/8** ở batch đối chiếu. K11 `s0100` lên 1. K12 `s0100` và K13 `s0101` tụt xuống 0. K10 `s0100` và K11 `s0113` giữ 0. Ca K10 `s0102` chưa có điểm do lỗi dựng môi trường. Job dùng 137 request, 2.145.038 token và 294,63 giây chờ quota, không có lỗi 429 hay timeout API. Tổng thời gian job là 21 phút 9 giây ở concurrency 2. [Điểm đủ Desktop](.harness-runs/local/goal-v223-desktop-group/score.json)
+
+K11 `s0113` có JSON đúng nhưng chỉ lưu một trong ba quyết định. Pha agent mất 256,61 giây, 24 request, 412.765 token và 0,02 giây chờ quota. Agent dùng nhiều lượt quay về hàng đợi và chỉ còn một lượt ghi JSON sau khi lưu đơn đầu tiên. Phát lại OCR đã lưu bằng bộ nhận diện của 0.241.0 tìm được vùng liên kết hàng đợi bị tách ở bốn lần quay về. Kết quả bấm và điểm của snapshot mới còn chờ trial. [Điểm K11](.harness-runs/local/goal-v223-k11-complete/score.json) · [Trajectory s0113](.harness-runs/local/goal-v223-desktop-group/jobs/public/d6.han-muc-cong-no.s0113__Ro7fGUo/agent/trajectory.json)
+
+Sau khi Desktop kết thúc, 0.241.0 bắt đầu nhóm đối chứng K08. Hai trial đầu dùng cùng package SHA-256 `a3d94ea336f5160d674c6ce991565cd6438e78d897d1163d0f66fab704ed498a`. Lượt 0.223.0 chờ hết hàng đợi ưu tiên trước khi mở nhóm Payments. [Job K08](.harness-runs/local/goal-v241-stock-cutoff/)
+
+### 0.223.0 · Đối chiếu gộp Operations, Inventory và Desktop
+
+Chấm lại bằng `track2 local score --group all` trên ba job cùng snapshot, cùng cấu hình và manifest tham chiếu. Trong 41 ca thuộc ba nhóm, 40 ca có điểm và 29 ca đạt 1. Ca K10 `s0102` có lỗi dựng môi trường. 59 ca ngoài ba nhóm chưa có kết quả ở mốc này. Trong nhóm lịch sử 69 ca đạt, 15 ca giữ điểm và năm ca tụt. Trong 24 ca từng sai, bảy ca lên 1 và sáu ca vẫn 0 ở mốc này. Bảy ca K36–K37 đạt 1, mỗi ca có dấu trước và sau của cây nguồn trùng nhau. Tổng cộng 537 request, 9.007.115 token và 2.841,09 giây chờ quota, không có timeout API hay HTTP 429. [Điểm gộp](.harness-runs/local/goal-v223-first-three-groups/score.json) · [Đối chiếu từng ca](.harness-runs/local/goal-v223-first-three-groups/comparison.txt)
+
+### Chấm đối chiếu artifact lịch sử K01
+
+Ba ca K01 của 0.181.0 đạt **3/3** khi chấm lại với `public-web-100` và chọn lần chạy hoàn tất mới nhất trong từng job. Các ca dùng V Pro ban đầu, `max_turns=32`, concurrency 1 và 19–23 request mỗi trial. Cấu hình và snapshot này là mốc tham khảo khi chẩn đoán hai ca K01 từng sai ở v211-1228a. Điểm thử nghiệm đang tích hợp vẫn lấy từ các trial mới. [Điểm K01 chấm lại](.harness-runs/local/goal-v211-k01-history-verified/score.json)
+
+### 0.242.0 · Đối chiếu danh sách chứng từ với các dòng biến động
+
+Trong lượt K08 của 0.241.0, `s0100` đọc lịch sử qua API và lấy lại danh sách 2.033 chứng từ để lọc theo ngày. `s0101` đã có trang chứng từ và trang tồn ngay trong dữ liệu nạp trước, rồi lọc còn bốn chứng từ trong một trang. Bản 0.242.0 hướng dẫn lưu kết quả phân trang API một lần và dùng lại dữ liệu đó. Helper `stock_ledger_movements` đối chiếu đủ chi tiết theo khóa kho và số chứng từ từ danh sách đã lọc, đọc các dòng hàng từ HTML hoặc JSON rồi chuyển sang `balances_at_cutoff` theo dấu từ quy chế. Khi hai lần đọc cùng chứng từ khác nhau hoặc thiếu dòng bắt buộc, helper trả vị trí cần kiểm. Fixture đổi cách ghi ngày, tiêu đề cột và thứ tự dòng, đồng thời kiểm đọc trùng và chi tiết thiếu. Phát lại ba chứng từ JSON của `s0100` thu đúng ba dòng biến động. Toàn bộ 489 kiểm thử harness đạt. Snapshot `f93e6a43df354dd054d0cc16d1dfbcf50bd37dedb53a97cbbeffc35d5d6eda2a` lưu riêng để chấm đối chứng sau. [Snapshot](.harness-runs/local/goal-v242-candidate-source/personal_harness) · [Trajectory K08 s0100](.harness-runs/local/goal-v241-stock-cutoff/jobs/public/d1.dieu-chinh-ton-kho.s0100__CmHeDZn/agent/trajectory.json)
+
+### 0.241.0 · K08 s0100 giữ điểm 1
+
+K08 `d1.dieu-chinh-ton-kho.s0100` đã lưu đúng các phiếu và báo cáo, giữ điểm 1 so với 0.223.0. Trial dùng 264,96 giây pha agent, 14 request, 270.405 token và 165,78 giây chờ quota. [Điểm K08 s0100](.harness-runs/local/goal-v241-k08-s0100-checkpoint/score.json)
+
+### 0.243.0 · Ghi báo cáo kiểm kê sau lần lưu đầu tiên
+
+Ở `s0101` trên 0.241.0, bước 28 nhận phản hồi ứng dụng báo lưu năm thay đổi. Agent mở danh sách và từng phiếu để kiểm, nhưng đến lượt 21 vẫn chưa có `answer.json`. Bản 0.243.0 dùng phản hồi ghi đầu tiên để kiểm tra tệp đích. Nếu còn thiếu, gọi `build_json` cho bước GET đối chiếu phiếu theo kho và số biên bản rồi ghi kết quả. Trạng thái HTTP chỉ dùng để chọn thời điểm kiểm tra, còn JSON lấy từ kết quả đã đọc lại. Fixture xác nhận công cụ xuất báo cáo được gọi ngay ở lượt sau khi ứng dụng trả kết quả ghi. Toàn bộ 490 kiểm thử harness đạt. [Trajectory s0101](.harness-runs/local/goal-v241-stock-cutoff/jobs/public/d1.dieu-chinh-ton-kho.s0101__HTfGbwD/agent/trajectory.json)
+
+Snapshot `05db67ec9822140705479fdd6c70ef75c3360dd576aeaa2125893b45b84e4e2b` được lưu để đối chứng. Hàng đợi K08 chuyển sang snapshot 0.245.0 trước khi bắt đầu trial mới. [Snapshot](.harness-runs/local/goal-v243-candidate-source/personal_harness)
+
+### 0.241.0 · K08 s0101 ghi đúng JSON nhưng còn phiếu thừa
+
+Trial dùng 518,92 giây pha agent, 24 request, 570.787 token và 277,90 giây chờ quota. Agent đảo sai dấu của một dòng xuất 109 đơn vị khi tính tồn ngày chốt, tạo phiếu điều chỉnh thừa 218 đơn vị. Hai lượt cuối sửa báo cáo và lập phiếu bù, đưa tồn kho về đúng giá trị. JSON và tệp nguồn đạt, nhưng nhóm phiếu điều chỉnh còn một thay đổi ngoài tập mong đợi nên ca này đạt 0. Phép tính chuẩn hóa dấu của `stock_ledger_movements` và `balances_at_cutoff` nằm trong snapshot đối chứng 0.243.0. [Điểm K08 s0101](.harness-runs/local/goal-v241-k08-s0101-checkpoint/score.json) · [Trajectory s0101](.harness-runs/local/goal-v241-stock-cutoff/jobs/public/d1.dieu-chinh-ton-kho.s0101__HTfGbwD/agent/trajectory.json)
+
+Phát lại các dòng tồn và bốn chứng từ đã lưu trong trajectory với bộ tính mới cho bốn điều chỉnh khác 0. Dòng từng phát sinh phiếu thừa có chênh lệch 0. Kết quả phát lại xác nhận phép tính trên dữ liệu đã đọc. Điểm mới của ca cần được xác nhận bằng một lượt chạy đầy đủ.
+
+### 0.241.0 · K08 s0103 giữ điểm 1
+
+Cả trạng thái ứng dụng, `answer.json` và tệp nguồn đạt. Pha agent mất 517,71 giây, 24 request, 545.396 token và 190,66 giây chờ quota, với 0 lỗi 429 và 0 timeout gateway. Agent sửa URL có tham số lọc chứa dấu cách và ghi đủ bốn phiếu. Mốc lịch sử đã đạt 1, nên kết quả này xác nhận một ca hồi quy. [Điểm K08 s0103](.harness-runs/local/goal-v241-k08-s0103-checkpoint/score.json) · [Trajectory s0103](.harness-runs/local/goal-v241-stock-cutoff/jobs/public/d1.dieu-chinh-ton-kho.s0103__ZhmVjUe/agent/trajectory.json)
+
+### 0.244.0–0.245.0 · Đối chiếu tiêu đề chứng từ và giữ phản hồi xác nhận
+
+0.244.0 nhận cột `SKU` và ghép URL chi tiết từ danh sách với số chứng từ trong tiêu đề. 0.245.0 đọc thêm nhãn kho, loại và ngày khi các mục này nằm chung đoạn có trường để trống. Phát lại bốn trang trong trajectory `s0103` thu đủ bốn biến động có dấu. Fixture kiểm giao diện có tiêu đề `Phiếu` hoặc `Chứng từ kho`, ngày viết theo hai định dạng và lỗi liên kết nhầm trang hoặc nhầm kho. Toàn bộ 491 kiểm thử harness đạt.
+
+Ở lượt K08 của 0.241.0, `s0105` nhận trang xem trước sau POST nhưng mở lại URL bằng GET và gặp HTTP 404. Agent sau đó lưu được ba phiếu. Hai trong ba thay đổi kỳ vọng còn thiếu và báo cáo sai trường `dieu_chinh`, nên điểm là 0. Pha agent dùng 344,30 giây, 24 request, 478.843 token và 183,46 giây chờ quota, với 0 lỗi 429 và 0 timeout gateway. 0.245.0 nhắc lưu phản hồi, kiểm dữ liệu xem trước và dùng `captured_page` để xác nhận phiếu rồi đọc lại danh sách theo biên bản. [Điểm K08 s0105](.harness-runs/local/goal-v241-k08-s0105-checkpoint/score.json) · [Trajectory s0105](.harness-runs/local/goal-v241-stock-cutoff/jobs/public/d1.dieu-chinh-ton-kho.s0105__mkPknaC/agent/trajectory.json)
+
+Đã lưu snapshot `5f7a7f1e8623a0e4e7eca3d00ef205e319c9d32d02bf2670a6f8c0be6e4a5f1f` của 0.245.0. Hàng đợi chuyển sang 0.246.0 trước khi 0.245.0 bắt đầu trial. [Snapshot 0.244.0](.harness-runs/local/goal-v244-candidate-source/personal_harness) · [Snapshot 0.245.0](.harness-runs/local/goal-v245-candidate-source/personal_harness)
+
+### 0.246.0 · Lập kế hoạch điều chỉnh từ tồn ngày chốt
+
+Lượt `s0105` bắt đầu lập phiếu trước khi mở các chi tiết nhập xuất, rồi ghi báo cáo từ ba giá trị đã nhập thủ công. Phát lại 10 dòng biên bản với bảng tồn và ba chứng từ đã đọc cho đúng ba điều chỉnh theo quy chế. Hai mã từng được ghi nhầm có chênh lệch 0, gồm một mã đã xuất sau ngày chốt. Hai mã thiếu bị bỏ sót xuất hiện trong kế hoạch mới. [Trajectory s0105](.harness-runs/local/goal-v241-stock-cutoff/jobs/public/d1.dieu-chinh-ton-kho.s0105__mkPknaC/agent/trajectory.json)
+
+`plan_stock_count_adjustments` tính chênh lệch cho từng khóa kho và mã hàng từ kết quả `balances_at_cutoff`, báo mã còn thiếu tồn và làm tròn xuống định mức bằng phân số chính xác. Kế hoạch giữ cả dòng chênh lệch 0 để kiểm trước khi lập phiếu. Tỷ lệ và phân loại lấy từ quy chế đang xử lý. Fixture kiểm thiếu bằng mức, thiếu vượt mức, nhóm chưa có định mức, hàng thừa và tồn quy ngược sau một phiếu xuất. Toàn bộ 492 kiểm thử harness đạt.
+
+Snapshot `416f527d1670280fac3e1b1f01c29b5d23756c2669a8226ac23305151deb293d` đã vào hàng đợi chấm năm ca K08, dùng `ground-truth/public-web-100`, 24 lượt và concurrency 2. [Snapshot 0.246.0](.harness-runs/local/goal-v246-candidate-source/personal_harness) · [Lệnh chấm đối chứng](.harness-runs/local/goal-v246-stock-validation.sh)
+
+### 0.241.0 · Kết quả đủ năm ca K08
+
+So với mốc lịch sử, nhóm tăng từ **1/5 lên 2/5**. `s0100` tăng từ 0 lên 1, `s0103` giữ 1. `s0101`, `s0105` và `s0106` đều đạt 0. Concurrency 2, thời gian job 1.331,37 giây, 110 request, 2.415.984 token, 978,13 giây chờ quota, 0 lỗi 429 và 0 timeout gateway. [Điểm K08](.harness-runs/local/goal-v241-stock-cutoff/score.json)
+
+`s0106` mất 318,06 giây pha agent, 24 request và 160,34 giây chờ quota. Agent chuẩn bị bốn trường điều chỉnh nhưng gửi chung qua một form chỉ có ba trường đích. Sau khi form từ chối, agent thử lặp lại cùng tập trường. Không có phiếu nào được ghi và ba trường JSON không đạt. [Trajectory s0106](.harness-runs/local/goal-v241-stock-cutoff/jobs/public/d1.dieu-chinh-ton-kho.s0106__6vX9dpf/agent/trajectory.json)
+
+### 0.247.0 · Chia lô ghi theo các form phân trang đã đọc
+
+`plan_paginated_form_posts` ghép từng trường cần cập nhật với đúng một form POST và gom chung các trường cùng trang. Nếu thiếu hoặc trùng phạm vi của một trường, hàm báo tên trường trước khi có POST. Phát lại 54 trường form trong trajectory `s0106` xác định một mã thiếu đúng kho trên trang đã chọn và gom ba mã còn lại vào cùng một trang. Fixture dùng hai trang, một mã trùng tên ở kho khác và kiểm trường hợp thiếu hoặc trùng form. Toàn bộ 493 kiểm thử harness đạt.
+
+Snapshot `e25c8f8115794d6c1a97a656384868c08d7325023c46923ac766f7621d849e0f` chờ kết quả 0.246.0. Nếu `s0106` hoặc ca hồi quy `s0103` chưa đạt, chạy cặp này với cùng ground truth, 24 lượt và concurrency 2. [Snapshot 0.247.0](.harness-runs/local/goal-v247-candidate-source/personal_harness) · [Lệnh chấm đối chứng](.harness-runs/local/goal-v247-paginated-validation.sh)
+
+### 0.246.0 · K08 đạt 3/5
+
+Mốc lịch sử đạt 1/5, 0.241.0 đạt 2/5 và 0.246.0 đạt **3/5** trên cùng năm ca. `s0100` và `s0103` giữ điểm của lượt 0.241.0. `s0105` dùng phản hồi xác nhận đã lưu để hoàn tất phiếu. Trạng thái ứng dụng, báo cáo JSON và tệp nguồn đều đạt. Pha agent của ca này dùng 375,93 giây, 24 request, 496.872 token và 258,34 giây chờ quota. Đây là ca thứ **12/24** từng sai đã có điểm 1 trong các lượt mới. [Điểm K08 0.246.0](.harness-runs/local/goal-v246-stock-cutoff/score.json) · [Trajectory s0105](.harness-runs/local/goal-v246-stock-cutoff/jobs/public/d1.dieu-chinh-ton-kho.s0105__cK5Kowj/agent/trajectory.json)
+
+`s0101` và `s0106` đều đạt 0 với bốn thay đổi chưa ghi. Ở `s0101`, script tính trong `build_json` tự lập danh sách biến động rồi báo tám mã cần điều chỉnh. Khi gửi form, script bỏ trường số biên bản dùng chung và ứng dụng từ chối toàn bộ lô với HTTP 400. Báo cáo của `s0106` còn sai danh sách loại khỏi biên bản. Cả job dùng 1.294,50 giây, concurrency 2, 109 request, 2.358.093 token, 1.316,23 giây chờ quota, 0 lỗi 429 và 0 timeout gateway. 0.247.0 đang chấm `s0106` cùng `s0103`. [Trajectory s0101](.harness-runs/local/goal-v246-stock-cutoff/jobs/public/d1.dieu-chinh-ton-kho.s0101__aB7p6Dz/agent/trajectory.json) · [Trajectory s0106](.harness-runs/local/goal-v246-stock-cutoff/jobs/public/d1.dieu-chinh-ton-kho.s0106__GFe6abY/agent/trajectory.json)
+
+### 0.248.0 · Ghi bản sao workbook qua vùng chỉnh sửa được xác định
+
+Hai ca K24 tách dòng trong v211-1228a đều tạo workbook mới chỉ có bảng kết quả, bỏ sheet nguồn mà đề yêu cầu giữ. Với nhiệm vụ giữ các sheet của một workbook, `write_outputs` nhận `workbook_script` và mở sẵn workbook nguồn cho script cập nhật. Harness lưu tệp tạm cùng thư mục đích, kiểm thứ tự sheet, các sheet được bảo vệ và phạm vi ô rồi mới thay thế tệp đích. Lượt chạy với fixture giữ nguyên sheet nguồn có ô gộp, ghi đủ ba dòng ở sheet đích và giữ nguyên lượt lưu hợp lệ khi lần ghi tiếp theo xóa sheet. Toàn bộ 494 kiểm thử harness đạt.
+
+Snapshot `c352aae7b4fc982b97b55df2ce9bc3c7f98ac5859b5b4ab9eef3fe12e819a698` đã vào hàng đợi chấm cả 10 ca Bảng tính sau lượt 0.247.0, với `ground-truth/public-web-100`, 24 lượt và concurrency 2. [Snapshot 0.248.0](.harness-runs/local/goal-v248-candidate-source/personal_harness) · [Lệnh chấm Bảng tính](.harness-runs/local/goal-v248-workbook-validation.sh)
+
+### 0.247.0 · Ca đối chứng K08 s0103 giữ điểm 1, s0106 vẫn 0
+
+Pha agent của `s0103` dùng 193,37 giây, 12 request, 214.943 token và 136,10 giây chờ quota. `s0106` đạt 0 sau 380,02 giây, 24 request, 559.642 token và 230,56 giây chờ quota. Ca này hết lượt sau khi ghi JSON, chưa ghi phiếu điều chỉnh nào. Hai trial dùng concurrency 2, thời gian job 470,07 giây, 36 request, 774.585 token, 366,65 giây chờ quota, 0 lỗi 429 và 0 timeout gateway. [Điểm cả hai ca K08](.harness-runs/local/goal-v247-paginated-stock/score.json)
+
+### 0.249.0 · Chụp cận menu chọn trạng thái trên desktop
+
+K10 `s0100` trên 0.223.0 gọi `choose_option` chỉ với tọa độ để xem các lựa chọn. Hành động bị từ chối vì thiếu nhãn. Agent tự bấm mở menu rồi gọi lại `choose_option` từ tọa độ trong menu. Công cụ tìm 0 nhãn khớp, quyết định còn thiếu. Lượt 0.188.0 đã đạt điểm khi gọi `choose_option` từ tọa độ ô chọn trước khi mở. [Trajectory 0.223.0](.harness-runs/local/goal-v223-desktop-group/jobs/public/d6.duyet-nghi-phep.s0100__Y6e3wvN/agent/trajectory.json) · [Trajectory 0.188.0](.harness-runs/local/k10-v188-confirm/jobs/public/d6.duyet-nghi-phep.s0100__NE3aBXj/agent/trajectory.json)
+
+`choose_option` nay hỗ trợ mở và chụp cận menu khi chỉ có tọa độ. Khi tìm nhãn không ra, công cụ trả ảnh cận để agent phân biệt lựa chọn trong menu với chú thích trên trang. Fixture bao phủ trường hợp nhãn đã có trong chú thích và menu không có lựa chọn khớp. Toàn bộ 494 kiểm thử harness đạt. Snapshot `60873cf5533c63f1f8295558aa1f7d64c0a1ac2657b90b8c18d48d3736e051fc` đã xếp để chấm hai ca K10 và hai ca K11 sau nhóm Bảng tính với 24 lượt, concurrency 2 và cùng bản tham chiếu. [Snapshot 0.249.0](.harness-runs/local/goal-v249-candidate-source/personal_harness) · [Lệnh chấm Desktop](.harness-runs/local/goal-v249-desktop-validation.sh)
+
+### 0.250.0 · Giữ khoảng ngày khi cập nhật bộ lọc
+
+Trong lượt K08 `s0106` bản 0.247.0, agent gọi `fetch_filtered_page` từ URL đã có khoảng ngày, với kho là trường duy nhất cần cập nhật. Hàm bỏ hai mốc ngày nên ứng dụng trả trang đầu lịch sử cả kho. Agent lặp lại cùng thao tác trong nhiều lượt đọc. Bản 0.250.0 giữ các giá trị đang có trên URL khi tên trường thuộc form GET đã quan sát. Giá trị truyền vào thay thế giá trị trước đó. Phân trang vẫn bắt đầu từ trang đầu nếu số trang nằm ngoài form. Khi theo một liên kết phân trang đã lọc, prompt hướng dẫn đọc trực tiếp URL của liên kết. [Trajectory s0106](.harness-runs/local/goal-v247-paginated-stock/jobs/public/d1.dieu-chinh-ton-kho.s0106__DkyNarB/agent/trajectory.json)
+
+Phát lại HTML form và lời gọi GET trong trajectory xác nhận bản cũ chỉ truyền loại bảng và kho. Bản mới truyền thêm cả hai mốc ngày. Fixture kiểm đổi kho mà giữ khoảng ngày, ưu tiên giá trị truyền vào và yêu cầu giá trị rõ ràng khi URL có hai giá trị cho cùng một bộ lọc. Toàn bộ 495 kiểm thử harness đạt. Snapshot `ed8a3dd3023f9154384e077c4370e316a497d3e2d355906a7bfb59ee98458844` đã xếp chạy lại đủ năm ca K08 sau các lượt Bảng tính và Desktop, cùng ground truth, 24 lượt và concurrency 2. [Snapshot 0.250.0](.harness-runs/local/goal-v250-candidate-source/personal_harness) · [Lệnh chấm K08](.harness-runs/local/goal-v250-stock-validation.sh)
+
+### 0.251.0 · Cắt phần cuối có nội dung để đọc lại tên người ký
+
+Ở công văn K32 `s0101`, bản chấm đạt 0.47.0 từng phóng vùng chữ ký tại y=390–530 trên trang cuối cao 2.105 px. Vùng đọc lại tự động của 0.250.0 bắt đầu ở y=701, bỏ sót vùng chữ ký của tài liệu này. 0.251.0 tìm các hàng có nét chữ trên bản thu nhỏ rồi cắt phần cuối có nội dung, giữ nguyên chiều ngang trang. Khi ảnh không có đủ nét để xác định, công cụ dùng vùng dưới như trước. Bước đọc lại vẫn chỉ nhận ảnh cắt và đường dẫn để chép, rồi mới so với tệp đang lưu. [Trajectory K32 s0101 đạt điểm](.harness-runs/local/documents-v047-remaining/jobs/public/d4.trich-cong-van.s0101__U4kR68d/agent/trajectory.json)
+
+Phát lại hai PDF K32 từ artifact đã lưu bằng Poppler và ảnh xám trên host cho vùng y=35–626 ở cả hai trang cuối, bao phủ vị trí từng đối chiếu chữ ký. Fixture kiểm trường hợp có nhiều khoảng trắng cuối trang và vệt đen sát mép. Toàn bộ 496 kiểm thử harness đạt. Snapshot `50489f561d82feb823a4b2084a957a925a5eefb818ba5e49ca7d2194816cc4b4` đã xếp chấm nhóm Tài liệu sau K08, với cùng ground truth, 24 lượt và concurrency 2. [Snapshot 0.251.0](.harness-runs/local/goal-v251-candidate-source/personal_harness) · [Lệnh chấm Tài liệu](.harness-runs/local/goal-v251-document-validation.sh)
+
+### 0.248.0 · Hai ca K27 giữ điểm 1
+
+`d2.bang-cong-luong.s0100` và `s0101` đều giữ 1. Hai pha agent lần lượt mất 233,87 và 243,38 giây, tổng 23 request, 543.590 token và 168,72 giây chờ quota, với 0 lỗi 429 và 0 timeout gateway. Cả hai đi qua luồng ghi workbook hiện có. Tám trial còn lại, gồm hai ca giữ sheet nguồn của K24, chưa có điểm tại mốc này. [Điểm tiến độ Bảng tính](.harness-runs/local/goal-v248-spreadsheets/score-progress.json)
+
+### 0.252.0 · Đưa thông tin xem trước quyết định vào phản hồi desktop
+
+Ở K01 `s0104` trên 0.217.0, trang xem trước của phiếu thứ hai đã hiện với nút Xác nhận, nhưng lượt sau agent ghi JSON và hết lượt. 0.252.0 đưa mã bản ghi, loại quyết định đọc được, mã lý do và tâm nút vào phản hồi công cụ desktop. Lời nhắc dành cho trang hiện tại yêu cầu đối chiếu với quy chế và xác nhận trước khi đưa bản ghi vào báo cáo. Nếu cùng quyết định đã có bằng chứng đọc lại, lời nhắc chuyển sang bản ghi tiếp theo. Fixture kiểm nhận dạng trang xem trước, phân biệt quyết định đã lưu và chuyển thông tin vào yêu cầu kế tiếp. Phát lại trajectory xác nhận nhận diện được nút và quyết định ở cả hai trang xem trước của `s0104`. Toàn bộ 496 kiểm thử harness đạt. [Trajectory K01 s0104](.harness-runs/local/goal-v217-k01-focused/jobs/public/d1.duyet-phieu-chi-gui.s0104__w8HQxzx/agent/trajectory.json)
+
+Snapshot `90e5821b09b2ed5b2ca6e2b9db900dd14c9ef9926aee1d643d6b289efe64fce3` đã xếp chấm ba ca K01 sau nhóm Tài liệu, với cùng ground truth, 24 lượt và concurrency 2. [Snapshot 0.252.0](.harness-runs/local/goal-v252-candidate-source/personal_harness) · [Lệnh chấm K01](.harness-runs/local/goal-v252-approval-validation.sh)
+
+### 0.253.0 · Lập báo cáo nhập kho từ các phiếu đã đối chiếu
+
+`reconcile_delivery_receipts` đối chiếu lượng nhập của từng cặp phiếu giao và đơn mua với kế hoạch lập trước POST. Hàm lấy chênh lệch từ kế hoạch đã lưu và chỉ trả tổng giá trị khi mọi phiếu khớp số lượng. Fixture kiểm một phiếu giao gộp hai đơn cùng mã hàng, số lượng lũy kế bị dùng nhầm và trường hợp chưa đọc đủ phiếu. Phát lại số kiểm đếm, số đặt và số đã nhận trước và sau hai lần nhập ở K07 `s0106` cho chín dòng chênh lệch và tổng 432.259.000 đồng. Báo cáo cũ ghi sáu dòng và 334.583.000 đồng. Phát lại dùng chênh lệch trước và sau từ trajectory, còn lượt chấm mới sẽ kiểm cả phiếu đã lưu và thao tác đóng đơn theo quy chế. [Trajectory K07 s0106](.harness-runs/local/goal-v223-inventory-group/jobs/public/d1.nhap-kho-theo-giao-hang.s0106__sFtHLru/agent/trajectory.json)
+
+Toàn bộ 497 kiểm thử harness đạt. Snapshot `8e61a96dbe8869ce66c36d458a64af290844800e194dc2ac933e834273bd0327` xếp chấm ba ca K07 sau K01 với cùng ground truth, 24 lượt và concurrency 2. [Snapshot 0.253.0](.harness-runs/local/goal-v253-candidate-source/personal_harness) · [Lệnh chấm K07](.harness-runs/local/goal-v253-receiving-validation.sh)
+
+### 0.248.0 · K26 s0101 lên điểm, s0100 tụt điểm
+
+`s0100` tụt từ 1 xuống 0 vì sai ô C3. Lần đầu agent truyền Python thuần qua `command` và Bash báo lỗi. Lượt sau sửa lỗi kiểu ngày và lưu workbook qua `run_shell`, nhưng bộ lọc ghi chú vẫn bỏ sót một chứng từ. Pha agent dùng 115,18 giây, 8 request, 142.690 token và 22,04 giây chờ quota. [Trajectory K26 s0100](.harness-runs/local/goal-v248-spreadsheets/jobs/public/d2.cong-theo-thang.s0100__C443R9L/agent/trajectory.json)
+
+`s0101` từ 0 lên 1 sau 149,43 giây pha agent, 9 request, 163.846 token và 16,82 giây chờ quota. Đây là ca thứ **13/24** từng lỗi đã đạt 1. Cả hai ca K26 dùng cùng snapshot, concurrency 2 và không có lỗi 429 hay timeout gateway. Nhóm giữ số ca đạt ở 1/2 và còn phải khôi phục `s0100`. [Điểm hai ca K26](.harness-runs/local/goal-v248-k26-checkpoint/score.json) · [Trajectory K26 s0101](.harness-runs/local/goal-v248-spreadsheets/jobs/public/d2.cong-theo-thang.s0101__vYrbmkr/agent/trajectory.json)
+
+### 0.254.0 · Báo ghi chú chưa phân loại trước khi lưu workbook
+
+Ô C3 của K26 `s0100` cao hơn lượt lịch sử đạt điểm 2.498.000 đồng. Chênh lệch bằng khoản ở dòng 24, có ghi chú ứng trước công tác phí đang chờ hoàn ứng. `classify_workbook_notes` trong `workbook_script` nhận bảng phân loại ghi chú của agent, chuẩn hóa khoảng trắng và Unicode, rồi trả phân loại theo số dòng. Nếu còn ghi chú khác rỗng chưa có trong bảng, công cụ báo dòng và nội dung trước khi lưu. Phát lại cột ghi chú từ workbook đã chấm báo thiếu đúng dòng 24. Bổ sung quy tắc đã đọc cho nhóm chờ hoàn ứng phân loại đủ 26 ô ghi chú. [Trajectory K26 s0100](.harness-runs/local/goal-v248-spreadsheets/jobs/public/d2.cong-theo-thang.s0100__C443R9L/agent/trajectory.json)
+
+Khi phạm vi workbook đã xác định và `write_outputs.command` chứa cú pháp Python dùng openpyxl, harness thực thi qua Python rồi kiểm tệp đã ghi. Fixture kiểm script Python, lệnh Bash có sẵn và trường hợp phân loại thiếu làm lượt ghi dừng. Toàn bộ 498 kiểm thử harness đạt. Snapshot `74f530af4391b827ae022587680d4ba4d328ac86f8063f1ffe846004d324d332` xếp chấm hai ca K26 sau nhóm K07, với cùng ground truth, 24 lượt và concurrency 2. [Snapshot 0.254.0](.harness-runs/local/goal-v254-candidate-source/personal_harness) · [Lệnh chấm K26](.harness-runs/local/goal-v254-accounting-validation.sh)
+
+Trong lượt 0.248.0, hai ca K23 điền giá trị đều giữ 1. Sáu ca Bảng tính đã có điểm, trong đó năm ca đạt. K24 và K25 còn đang chạy tại mốc này. [Điểm tiến độ Bảng tính](.harness-runs/local/goal-v248-spreadsheets/score-progress.json)
+
+### 0.255.0 · Cộng điều chỉnh trước khi chuyển doanh thu và chọn cực đại
+
+Ca K25 `s0101` vẫn đạt 0 trên 0.248.0, sai sáu ô cực đại. Script so điều kiện sáp nhập bằng chuỗi `MM/YYYY`, làm tháng 11/2026 được xếp sau tháng 06/2027. Kết quả chọn sai dòng cực đại của ba chi nhánh. Pha agent dùng 141,65 giây, 9 request, 147.173 token và 62,06 giây chờ quota, với 0 lỗi 429 và 0 timeout gateway. [Điểm K25 s0101](.harness-runs/local/goal-v248-k25-s0101-checkpoint/score.json) · [Trajectory s0101](.harness-runs/local/goal-v248-spreadsheets/jobs/public/d2.max-theo-nhom.s0101__ksaVk4e/agent/trajectory.json)
+
+`monthly_group_maxima` nhận kỳ dạng cặp năm và tháng. Hàm cộng các dòng điều chỉnh vào doanh thu gốc cùng kỳ, chuyển doanh thu từ tháng hiệu lực rồi chọn dòng đầu khi giá trị cực đại bằng nhau. Phát lại dữ liệu từ hai workbook K25 lịch sử cho khớp cả vị trí và số tiền của 16 dòng cực đại. Fixture bao phủ kỳ qua năm, điều chỉnh sau sáp nhập, dòng tạm tính, đồng hạng và nhóm nhận thiếu dòng gốc. Toàn bộ 499 kiểm thử harness đạt. Snapshot `02fd9d553710f6c8229cbc494cd8517245396fe4a2bba68dee685dbeda7d9f45` đã xếp chấm cả hai ca K25 sau K26, dùng cùng ground truth, 24 lượt và concurrency 2. [Snapshot 0.255.0](.harness-runs/local/goal-v255-candidate-source/personal_harness) · [Lệnh chấm K25](.harness-runs/local/goal-v255-workbook-validation.sh)
+
+### 0.248.0 · Cả hai ca K24 đạt 1
+
+Ca tách dòng `s0100` từ 0 lên 1. Workbook lưu đủ 38 dòng kết quả, giữ nguyên giá trị trên 23 dòng sheet nguồn. Pha agent dùng 189,65 giây, 15 request, 249.863 token và 45,45 giây chờ quota, với 0 lỗi 429 và 0 timeout gateway. Đây là ca thứ **14/24** từng sai đã lên 1. [Điểm K24 s0100](.harness-runs/local/goal-v248-k24-s0100-checkpoint/score.json) · [Trajectory K24 s0100](.harness-runs/local/goal-v248-spreadsheets/jobs/public/d2.tach-thanh-dong.s0100__wGx2BCE/agent/trajectory.json)
+
+`s0101` dùng `workbook_script`, giữ 18 dòng nguồn và ghi đủ 32 dòng kết quả. Ca này từ 0 lên 1 với 35,54 giây pha agent, 7 request, 68.722 token và 0,002 giây chờ quota, đưa số ca lỗi từng đạt lên **15/24**. Điểm cả hai ca K24 tăng từ **0/2 lên 2/2** trên cùng snapshot. [Điểm hai ca K24](.harness-runs/local/goal-v248-k24-complete/score.json) · [Trajectory K24 s0101](.harness-runs/local/goal-v248-spreadsheets/jobs/public/d2.tach-thanh-dong.s0101__CKFEEAh/agent/trajectory.json)
+
+### 0.256.0 · Tách mục có chú thích và giữ thứ tự trên workbook
+
+`expand_workbook_items` dùng hàm phân tích mã và bảng quyết định theo từng ghi chú do agent cung cấp. Công cụ tách tại dấu phân cách ở ngoài ngoặc, khử trùng theo nhóm và giữ vị trí của nhóm không còn mục. Ghi chú chưa được phân loại làm script báo vị trí trước khi lưu. Phát lại hai workbook K24 đã chấm đạt khớp đúng 38 và 32 dòng theo thứ tự. Fixture dùng dấu phẩy và dấu chấm phẩy trong ghi chú, nhóm lặp, nhóm rỗng và ngoặc chưa đóng. Toàn bộ 500 kiểm thử harness đạt.
+
+Snapshot `f77349c4e2ecaadf9f7a0b1b65c17adb034bbe53b8db3b4b7e1f9ce4e81f9104` được lưu cùng lệnh đối chứng. Hàng đợi kiểm điểm cuối 0.248.0 và bỏ qua lượt K24 riêng nếu cả hai ca đã đạt. K24 vẫn nằm trong lượt xác nhận đủ 100 ca trên snapshot cuối. [Snapshot 0.256.0](.harness-runs/local/goal-v256-candidate-source/personal_harness) · [Lệnh chấm K24](.harness-runs/local/goal-v256-workbook-expansion.sh)
+
+### 0.248.0 · Chốt điểm đủ nhóm Bảng tính
+
+Chấm đủ mười ca, tăng từ **6/10 lên 7/10**. Ba ca lỗi lên 1 là hai ca K24 và K26 `s0101`. Hồi quy là K26 `s0100` và K25 `s0100`. K25 `s0101` vẫn đạt 0. K25 `s0100` sai tám ô cực đại và dừng ở giới hạn cấp request sau 580,05 giây pha agent, 22 request và 204,30 giây chờ quota. Cả job dùng 1.248,31 giây, concurrency 2, 107 request, 2.089.265 token và 527,61 giây chờ quota, với 0 lỗi 429 và 0 timeout gateway. [Điểm đủ nhóm Bảng tính](.harness-runs/local/goal-v248-spreadsheets/score.json) · [Trajectory K25 s0100](.harness-runs/local/goal-v248-spreadsheets/jobs/public/d2.max-theo-nhom.s0100__qW7bzf8/agent/trajectory.json)
+
+### 0.256.0 · Xếp một đợt tích hợp cho đủ 100 ca
+
+Bảy hàng đợi riêng từ 0.250.0 đến 0.256.0 chưa có trial được gộp vào đợt tích hợp. Các snapshot và lệnh cũ còn để tái lập. Bốn ca Desktop trên 0.249.0 đã bắt đầu trước đợt tích hợp. Đợt mới dùng một snapshot 0.256.0 có SHA-256 `f77349c4e2ecaadf9f7a0b1b65c17adb034bbe53b8db3b4b7e1f9ce4e81f9104`, cùng `ground-truth/public-web-100`, 24 lượt, V Pro bổ trợ và một lần thử lại gateway. [Snapshot 0.256.0](.harness-runs/local/goal-v256-candidate-source/personal_harness) · [Lệnh chấm tích hợp](.harness-runs/local/goal-v256-integrated-runner.sh)
+
+Đợt tích hợp chạy lần lượt Desktop, Inventory, Tài liệu, Payments, Bảng tính, X11, Web và Operations. Mỗi nhóm bắt đầu ở concurrency 2. Ca chưa có điểm do hạ tầng được chạy lại với concurrency 1, giữ nguyên snapshot và tham số agent, lưu riêng lịch sử và gộp điểm bằng `--latest-completed`. Ca đã có điểm 0 được giữ để phân tích. Kiểm thử lệnh trên host xác nhận 100 mã không trùng, cả tám nhóm và đúng một lần chạy lại cho ca giả lập thiếu điểm. Lệnh chấm cuối dùng `--require-full` để kiểm hai nhóm 69 và 24, đối chiếu snapshot và báo riêng bảy ca có observer.
+
+Kiểm tra đóng gói snapshot 0.256.0 trên Python 3.12 trong thư mục tạm. Wheel dựng offline bằng `setuptools==80.9.0` từ cache cục bộ, chứa 26 tệp Python trùng từng byte với snapshot. Metadata giữ đúng yêu cầu Harbor và OpenAI trong `pyproject.toml`. Cài wheel vào thư mục tạm và import thành công `personal_harness.minimal_harness:MinimalAgent`, xác nhận lớp kế thừa `BaseAgent` và trả phiên bản 0.256.0. Wheel kiểm tra có SHA-256 `4e60fa502b7514b800e9f72e054ff035ccb0c8eb1509ff285af280d99042db18`.
+
+Hai hàng đợi cũ 0.223.0 và 0.241.0 đã dừng giữa các job, sau khi kiểm mỗi dịch vụ chỉ còn tiến trình shell điều phối đang chờ. Các bản tham chiếu, điểm đã chấm và artifact của những lượt này vẫn dùng để đối chiếu. Lượt Desktop 0.249.0 và đợt tích hợp 0.256.0 tiếp tục theo lịch.
+
+### 0.256.0 · Kết quả các nhóm trước Operations
+
+Đã có điểm cho 75 ca, trong đó 58 đạt. Bản tích hợp xác nhận **10/24 ca lỗi** lên 1 và **48/69 ca** giữ điểm. Hai ca mới đạt là K25 `s0101` và K32 `s0101`, đưa số ca từng đạt qua mọi bản lên **17/24**. Operations đang chạy và bao gồm bảy ca observer.
+
+| Nhóm | Mốc lịch sử | Điểm 0.256.0 | Chưa có điểm |
+| --- | ---: | ---: | ---: |
+| [Desktop](.harness-runs/local/goal-v256-integrated-desktop-group-infra-retry/score.json) | 4/8 | 0/8 | 7 |
+| [Inventory](.harness-runs/local/goal-v256-integrated-inventory-group/score.json) | 7/16 | 7/16 | 0 |
+| [Tài liệu](.harness-runs/local/goal-v256-integrated-documents-group/score.json) | 6/8 | 5/8 | 0 |
+| [Payments](.harness-runs/local/goal-v256-integrated-payments-group/score.json) | 13/15 | 12/15 | 1 |
+| [Bảng tính](.harness-runs/local/goal-v256-integrated-spreadsheets-group/score.json) | 6/10 | 9/10 | 0 |
+| [X11](.harness-runs/local/goal-v256-integrated-x11-group/score.json) | 6/8 | 7/8 | 0 |
+| [Web](.harness-runs/local/goal-v256-integrated-web-group/score.json) | 18/18 | 18/18 | 0 |
+
+Bảng tính tăng từ 7/10 ở 0.248.0 lên 9/10. K25 cả hai ca đạt, K26 `s0100` còn sai. Job dùng 112 request, 2.162.797 token, 623,83 giây chờ quota và hai timeout. K32 đạt cả hai ca, còn K30 sai một trường ở mỗi ca, gồm hai tên người nộp và một lý do nộp. Job Tài liệu dùng 60 request, 564.364 token và 22,29 giây chờ quota. Web giữ 18/18 sau khi chạy lại riêng một lỗi dựng/thu trạng thái. [Điểm chạy lại K20](.harness-runs/local/goal-v256-integrated-web-group-infra-retry/score.json)
+
+Mốc tạm lúc 17:54 ICT ghi nhận 79/100 ca đã có điểm và 62 ca đạt. Trong số này có **10/24 ca lỗi** lên 1 và **52/69 ca** giữ điểm. Bốn ca Operations chấm xong lúc này đều thuộc nhóm giữ điểm. [Điểm tạm Operations](.harness-runs/local/goal-v256-integrated-operations-group/score-progress.json)
+
+Đến 17:58 ICT, 86/100 ca đã có điểm, gồm **10/24 ca lỗi** lên 1, **54/69 ca** giữ điểm và **4/7 ca** đạt trong nhóm observer. Cả bốn ca K37 đạt và artifact mỗi ca có nhật ký nguồn, `answer.json` và manifest. Ba ca K36 chưa có điểm tại mốc này. [Điểm tạm Operations](.harness-runs/local/goal-v256-integrated-operations-group/score-progress.json) · [Artifact K37 s0100](.harness-runs/local/goal-v256-integrated-operations-group/jobs/public/d3.phan-tich-nhat-ky.s0100__sJLNynA/artifacts/manifest.json) · [s0102](.harness-runs/local/goal-v256-integrated-operations-group/jobs/public/d3.phan-tich-nhat-ky.s0102__xPYPNuK/artifacts/manifest.json) · [s0106](.harness-runs/local/goal-v256-integrated-operations-group/jobs/public/d3.phan-tich-nhat-ky.s0106__8b4RjsA/artifacts/manifest.json) · [s0110](.harness-runs/local/goal-v256-integrated-operations-group/jobs/public/d3.phan-tich-nhat-ky.s0110__tXRZwca/artifacts/manifest.json)
+
+Đến 18:03 ICT, 90/100 ca đã có điểm và 71 ca đạt, gồm **11/24 ca lỗi** lên 1, **55/69 ca** giữ điểm và **5/7 ca** đạt trong nhóm observer. K34 `s0105` đạt lại 1 trên bản tích hợp. K36 `s0100` có đủ cấu hình nguồn, cấu hình sửa và `answer.json`. K36 `s0101`, `s0102` chưa có điểm tại mốc này. [Điểm tạm Operations](.harness-runs/local/goal-v256-integrated-operations-group/score-progress.json) · [Artifact K36 s0100](.harness-runs/local/goal-v256-integrated-operations-group/jobs/public/d3.sua-cau-hinh.s0100__BYjtQ67/artifacts/manifest.json)
+
+### 0.256.0 · Kết quả sau tám nhóm
+
+Lượt chạy kết thúc với **92/100 ca có điểm, 73 ca đạt**. Trong 24 ca lỗi, 11 ca lên 1, 9 ca đạt 0 và 4 ca thiếu điểm. Trong 69 ca từng đạt, 55 ca giữ điểm, 10 ca tụt và 4 ca thiếu điểm. Tám ca thiếu điểm nằm ở Desktop và Payments. Điểm Operations là **15/17** sau 1.268,77 giây pha agent cộng dồn, 113 request, 1.343.175 token, 128,95 giây chờ quota, 0 lỗi 429 và 0 timeout. Cả **7/7 ca K36–K37 đạt** và mỗi tệp `agent/local-files.json` chứa hai SHA-256 trùng nhau trước và sau lượt chạy. [Điểm Operations](.harness-runs/local/goal-v256-integrated-operations-group/score.json) · [Đối chiếu đủ 100 ca](.harness-runs/local/goal-v256-integrated-comparison.json)
+
+Lệnh `track2 local score --group all --latest-completed` dừng ở bước kiểm fingerprint vì wrapper observer của Operations làm đổi hash thư mục agent và tên lớp khởi chạy. Đối chiếu trên host xác nhận 26 tệp Python của harness trùng từng byte với snapshot 0.256.0 ở mọi job, cùng tùy chọn agent, model, manifest và rubric. Báo cáo đối chiếu đọc các `score.json` đã chấm theo từng nhóm và dẫn đường đến điểm gốc, các lần thử lại, trajectory và bằng chứng observer của từng ca.
+
+### 0.257.0 · Giảm kích thước lệnh chuyển trợ giúp Desktop vào container
+
+Bảy ca Desktop và một ca Payments dừng với `E2BIG` khi gọi Docker ở cả lượt đầu và lượt chạy lại. Chương trình Python đầy đủ do harness gắn vào lệnh tạo đối số 167.570 byte sau khi trích dẫn. Bản 0.257.0 nén chương trình bằng thư viện chuẩn và giải nén trong container ngay trước khi chạy. Đối số trong lần tái hiện giảm xuống 43.071 byte. Luồng gọi lệnh cũng dùng cơ chế chia nhỏ sẵn có nếu hệ điều hành vẫn trả `E2BIG`. Kiểm thử xác nhận mã và tham số khôi phục đúng, đồng thời chạy được chương trình giải nén bằng Bash trên WSL. Toàn bộ 501 kiểm thử harness đạt.
+
+Snapshot `1ea0923c94e8a960af1b0bc9b0d0d68d35fd1eabec699e82dd55ee3368c61dea` đã xếp chạy tám ca Desktop và K01 `s0116` sau khi đợt tích hợp 0.256.0 kết thúc. Hai bản có điểm riêng để kiểm nguồn dùng cho từng kết quả. [Snapshot 0.257.0](.harness-runs/local/goal-v257-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v257-desktop-transport.sh)
+
+Đến 18:13 ICT, hai ca Desktop đầu tiên của 0.257.0 đã chạy qua pha agent và có trajectory. Cả hai ca từng dừng khi gọi Docker ở 0.256.0. Job Desktop tiếp tục chấm các ca còn lại.
+
+Đến 18:17 ICT, bốn ca K12–K13 đều đạt 1 trên 0.257.0. Cả bốn thuộc nhóm 69 ca cần giữ điểm và đều thiếu điểm trên 0.256.0. K10 `s0102` gặp lỗi khi Harbor thu artifact do các dịch vụ Docker đã dừng. Ba ca K10–K11 còn lại chưa có điểm tại mốc này. [Điểm tạm Desktop](.harness-runs/local/goal-v257-desktop-group/score-progress.json)
+
+K10 `s0100` đạt 1 trên 0.257.0, đưa số ca từng sai đã đạt ở ít nhất một phiên bản lên **18/24**. Pha agent dùng 233,36 giây, 24 request, 332.378 token và 74,66 giây chờ quota, với 0 lỗi 429 và 0 timeout. [Điểm mốc Desktop](.harness-runs/local/goal-v257-desktop-k10-s0100-checkpoint/score.json) · [Trajectory K10 s0100](.harness-runs/local/goal-v257-desktop-group/jobs/public/d6.duyet-nghi-phep.s0100__6pKa8Px/agent/trajectory.json)
+
+Nhóm Desktop 0.257.0 kết thúc với **5/8 đạt**, tăng từ **4/8** ở mốc lịch sử. Cả bốn ca từng đạt của K12–K13 giữ điểm và K10 `s0100` lên 1. Hai ca K11 giữ 0 và K10 `s0102` thiếu điểm do lỗi thu artifact. Concurrency 2, tổng pha agent 1.527,47 giây, 123 request, 1.886.973 token, 349,07 giây chờ quota, 0 lỗi 429 và 0 timeout gateway. [Điểm Desktop 0.257.0](.harness-runs/local/goal-v257-desktop-group/score.json)
+
+K01 `s0116` chạy lại riêng trên cùng snapshot và đạt **1/1**, xác nhận ca bị lỗi hạ tầng ở 0.256.0 đã chấm được. Ca này từng đạt ở 0.217.0. Pha agent dùng 210,87 giây, 22 request, 339.026 token, 0,01 giây chờ quota, 0 lỗi 429 và 0 timeout gateway. [Điểm K01 0.257.0](.harness-runs/local/goal-v257-payments-k01/score.json) · [Trajectory K01 s0116](.harness-runs/local/goal-v257-payments-k01/jobs/public/d1.duyet-phieu-chi-gui.s0116__9Xjm2V5/agent/trajectory.json)
+
+### 0.258.0 · Đối soát nhiều vùng chữ viết tay trên cùng ảnh
+
+K30 `s0100` có vùng đối soát lý do được mở trước khi ghi CSV nên lượt kiểm sau ghi bỏ qua vùng đó. Ở `s0102`, vùng lý do thay thế vùng họ tên vì bộ nhớ đối soát chỉ dùng đường dẫn ảnh làm khóa. Bản 0.258.0 lưu theo ảnh, trang và tọa độ vùng kể từ lần cắt đầu tiên. Sau khi xác minh tệp đầu ra, agent đọc độc lập tối đa bốn vùng và so bản đọc mới với tệp đã ghi. Fixture xác nhận hai vùng khác nhau trên cùng ảnh đều tới lượt đối soát. Toàn bộ 501 kiểm thử harness đạt.
+
+Snapshot `48282f602eece7566c91064aca101e5cd2905640063b9475bfef1e4f917df7c9` đã xếp chấm đủ nhóm Tài liệu sau lượt Desktop 0.257.0, với `ground-truth/public-web-100`, 24 lượt và concurrency 2. [Snapshot 0.258.0](.harness-runs/local/goal-v258-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v258-document-review.sh)
+
+### 0.259.0 · Đối chiếu mã chứng từ trong ghi chú hủy
+
+K26 `s0100` trên 0.256.0 đã loại khoản ứng trước nhưng vẫn cộng một chứng từ bị hủy vì mã nằm trước chữ “huỷ”. Chênh lệch tại C6:F6 khớp cả bốn số tiền của chứng từ đó khi so với workbook lịch sử đạt điểm. `workbook_cancelled_ids` đối chiếu ghi chú đã phân loại với tập mã từ nguồn, kể cả mã đứng trước từ chỉ hủy. Hàm trả mã chuẩn hóa, báo dòng không khớp hoặc có nhiều mã ứng viên. Prompt hướng dẫn áp dụng tập mã hủy cho mọi bản nhập trùng ở các kỳ liên quan. Phát lại hai workbook K26 đã lưu xác nhận tìm được đủ ba mã hủy ở `s0100` và bốn mã ở `s0101`. Fixture kiểm mã trùng, mã có dấu gạch và khoảng trắng, mã dài hơn có chung tiền tố và ghi chú chưa xác định được mã. Toàn bộ 502 kiểm thử harness đạt. [Trajectory K26 s0100](.harness-runs/local/goal-v256-integrated-spreadsheets-group/jobs/public/d2.cong-theo-thang.s0100__7ypdsJ4/agent/trajectory.json)
+
+Snapshot `7d42c2d64d061248aa8518d707a3cda8d4f7a15d3df5c4a608911ec7d97ca80d` đã xếp chấm đủ nhóm Bảng tính sau nhóm Tài liệu 0.258.0, với `ground-truth/public-web-100`, 24 lượt và concurrency 2. [Snapshot 0.259.0](.harness-runs/local/goal-v259-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v259-workbook-cancellations.sh)
+
+Chấm đủ 10 ca và đạt **4/10**, so với **6/10** của mốc lịch sử và **9/10** của 0.256.0. K24 `s0101` và K25 `s0101` đạt 1 từ mốc 0. Hai ca K23 giữ điểm. K25 `s0100`, K26 `s0100` và hai ca K27 tụt. K24 `s0100` và K26 `s0101` đạt 0 sau khi từng lên 1 ở phiên bản trước. Tổng pha agent 1.984,10 giây, 108 request, 2.122.612 token, 710,68 giây chờ quota, 0 lỗi 429 và 0 timeout API. K25 `s0100` chờ quota 294,75 giây, còn sai bốn ô khi dừng vì không lấy được lượt gọi trong thời gian còn lại. [Điểm toàn nhóm 0.259.0](.harness-runs/local/goal-v259-spreadsheets-group/score.json) · [Trajectory K25 s0100](.harness-runs/local/goal-v259-spreadsheets-group/jobs/public/d2.max-theo-nhom.s0100__dQzbSmG/agent/trajectory.json)
+
+### 0.260.0 · Đọc dòng phiếu từ phản hồi form và nhận diện phản hồi dùng lại
+
+K07 `s0106` trên 0.256.0 gửi phiếu đầu, đối chiếu nhầm số lượng lũy kế, rồi lập phiếu hủy. Lần gửi lại cùng nội dung trả phản hồi của phiếu đã hủy. K07 `s0111` gửi số lượng cao hơn số còn phải giao ở một dòng, dù quy chế yêu cầu giới hạn trước khi gửi. Bản 0.260.0 đưa dòng bảng nhỏ từ phản hồi form ra ngay trong kết quả và phân biệt phản hồi dùng lại với POST được dịch vụ xử lý mới. Harness hướng dẫn đọc lại trạng thái hiện tại khi nhận phản hồi cũ, giữ cơ chế chống ghi trùng và chỉ dùng form từ phản hồi mới làm căn cứ cho thao tác tiếp theo. Prompt nhập kho hướng dẫn dùng từng kế hoạch lập trước POST và đối chiếu riêng số phiếu hoặc chênh lệch trước và sau của đơn. Fixture xác nhận dữ liệu từng dòng được trả về và phản hồi dùng lại không làm tăng số POST mới. Toàn bộ 503 kiểm thử harness đạt. [Trajectory K07 s0106](.harness-runs/local/goal-v256-integrated-inventory-group/jobs/public/d1.nhap-kho-theo-giao-hang.s0106__VkKmrzW/agent/trajectory.json) · [s0111](.harness-runs/local/goal-v256-integrated-inventory-group/jobs/public/d1.nhap-kho-theo-giao-hang.s0111__cia5CTD/agent/trajectory.json)
+
+Snapshot `d150c26712d3a1bfb5e07554b5cc9f0274dc6a8c5d323998c0430c2c26ecb6bd` đã xếp chấm đủ nhóm Inventory và Web sau nhóm Bảng tính 0.259.0, với `ground-truth/public-web-100`, 24 lượt và concurrency 2. [Snapshot 0.260.0](.harness-runs/local/goal-v260-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v260-receipt-verification.sh)
+
+Ở mốc 3/16 ca Kho đã có điểm, K06 `s0100` và `s0103` giữ 1. K06 `s0101` đạt 0 sau 450,72 giây, dùng đủ 24 request và 337,57 giây chờ quota. Agent tìm được nhà cung cấp và dữ liệu sản phẩm, nhưng sau nhiều lượt dò đã gửi PUT và ứng dụng trả 501. Lượt này chưa lưu cập nhật hoặc JSON. [Điểm tiến độ Kho](.harness-runs/local/goal-v260-inventory-group/score-progress.json) · [Trajectory K06 s0101](.harness-runs/local/goal-v260-inventory-group/jobs/public/d1.cap-nhat-gia-hang-loat.s0101__vS4XvkN/agent/trajectory.json)
+
+Ở mốc 7/16 ca có điểm, 6 ca đạt. K08 `s0101` đạt cả trạng thái ứng dụng, báo cáo và bảo toàn nguồn sau 473,13 giây, 19 request, 460.410 token và 329,77 giây chờ quota, với 0 timeout và 0 lỗi 429. Ca này đã từng đạt 1 ở 0.223.0. [Điểm tiến độ Kho](.harness-runs/local/goal-v260-inventory-group/score-progress.json) · [Trajectory K08 s0101](.harness-runs/local/goal-v260-inventory-group/jobs/public/d1.dieu-chinh-ton-kho.s0101__mdFShJ4/agent/trajectory.json)
+
+K08 `s0105` cũng đạt 1 trên 0.260.0, đưa nhóm Kho lên 7 ca đạt trong 8 ca đã có điểm. Pha agent dùng 365,25 giây, 19 request, 385.999 token và 259,66 giây chờ quota, với 0 timeout và 0 lỗi 429. [Điểm tiến độ Kho](.harness-runs/local/goal-v260-inventory-group/score-progress.json) · [Trajectory K08 s0105](.harness-runs/local/goal-v260-inventory-group/jobs/public/d1.dieu-chinh-ton-kho.s0105__QsmYnt6/agent/trajectory.json)
+
+K08 `s0106` đạt cả trạng thái ứng dụng, báo cáo JSON và bảo toàn tệp nguồn. Hai lần gửi trước bị từ chối khi trường điều chỉnh thuộc nhiều trang. Phản hồi lần gửi thành công ghi nhận ba dòng đã lưu. Agent ghi và đọc lại báo cáo trước khi dừng ở lượt 24. Pha agent dùng 484,67 giây, 539.343 token và 367,26 giây chờ quota. K08 tăng từ **1/5 lên 5/5**, gồm bốn ca từ 0 lên 1 và một ca giữ điểm. Năm trial dùng 92 request, 1.995.021 token và 1.321,55 giây chờ quota cộng dồn, với 0 timeout và 0 lỗi 429. Lượt Kho chạy `-n 2` và tiếp tục chấm các kỹ năng còn lại. [Điểm cố định K08](.harness-runs/local/goal-v260-k08-checkpoint/score.json) · [Đối chiếu từng ca K08](.harness-runs/local/goal-v260-k08-checkpoint/comparison.txt) · [Trajectory K08 s0106](.harness-runs/local/goal-v260-inventory-group/jobs/public/d1.dieu-chinh-ton-kho.s0106__kV9V27n/agent/trajectory.json)
+
+K07 tăng từ **3/5 lên 4/5**. `s0105` lên 1, `s0111`, `s0112` và `s0125` giữ điểm. `s0106` đạt trạng thái ứng dụng và còn sai báo cáo, được xử lý tiếp ở 0.276.0. Năm trial dùng 1.765,21 giây pha agent cộng dồn, 89 request, 1.875.776 token và 1.113,20 giây chờ quota, với 0 timeout và 0 lỗi 429. [Điểm cố định K07](.harness-runs/local/goal-v260-k07-checkpoint/score.json) · [Đối chiếu từng ca K07](.harness-runs/local/goal-v260-k07-checkpoint/comparison.txt)
+
+Toàn nhóm Kho tăng từ **7/16 lên 13/16**. Cả 7 ca từng đạt giữ điểm và 6/9 ca từng sai lên 1. Ba ca còn sai là K06 `s0101`, K07 `s0106` và K09 `s0100`. K09 `s0100` tính đúng ngay lượt đầu nhưng ghi sai vị trí ô và dừng sau 24 request. K09 `s0102` giữ 1. Job `-n 2` mất 2.960,97 giây, pha agent cộng dồn 5.144,31 giây, 291 request, 5.809.115 token, 3.179,04 giây chờ quota, 0 lỗi 429 và 0 timeout. [Điểm toàn nhóm](.harness-runs/local/goal-v260-inventory-group/score.json) · [Đối chiếu từng ca](.harness-runs/local/goal-v260-inventory-group/comparison.txt) · [Trajectory K09 s0100](.harness-runs/local/goal-v260-inventory-group/jobs/public/d4.doi-chieu-nhap-kho.s0100__nvgLaGf/agent/trajectory.json)
+
+Web giữ **18/18**, gồm K21 `d5.tra-cuu-bao-hanh.s0101`. Job `-n 2` mất 349,95 giây, pha agent cộng dồn 210,63 giây, 19 request và 71.048 token, với 0 giây chờ quota, 0 lỗi 429 và 0 timeout. Chấm gộp hai job bằng `track2 local score` với 34 mã task xác nhận **31/34 đạt**, gồm **25/25 giữ điểm và 6/9 ca sai lên 1**. Hai job dùng cùng byte mã harness và cùng cấu hình agent. [Điểm Web](.harness-runs/local/goal-v260-web-group/score.json) · [Trajectory K21 s0101](.harness-runs/local/goal-v260-web-group/jobs/public/d5.tra-cuu-bao-hanh.s0101__QjBDiii/agent/trajectory.json) · [Điểm gộp Kho và Web](.harness-runs/local/goal-v260-inventory-web/score.json) · [Đối chiếu 34 ca](.harness-runs/local/goal-v260-inventory-web/comparison.txt)
+
+### 0.261.0 · Trở về danh sách sau khi xác minh quyết định Desktop
+
+K01 `s0104` dùng hết 24 lượt sau hai lệnh mở liên kết bị từ chối và các lần quay lại trang xem trước của phiếu đã xử lý. Bản 0.261.0 nhận `text` kèm `x`, `y` hoặc `center` cho `click_link`, rồi chỉ bấm nếu đọc lại được duy nhất một liên kết đúng nhãn gần điểm đó. Sau khi đọc được trạng thái đã lưu của cùng phiếu, yêu cầu Quay lại mở trang ban đầu đã quan sát. Bước nhận diện trang xem trước chấp nhận OCR “Xác phận” khi tiêu đề và mã phiếu vẫn khớp, nên tiếp tục chặn xác nhận trùng. Phát lại trajectory `s0104` xác nhận hai lô tham số cũ nay hợp lệ, thao tác lịch sử được chuyển về danh sách và lần bấm lại trên trang cũ bị chặn. Toàn bộ 504 kiểm thử harness đạt. [Trajectory K01 s0104](.harness-runs/local/goal-v256-integrated-payments-group/jobs/public/d1.duyet-phieu-chi-gui.s0104__mjuKa9e/agent/trajectory.json)
+
+Snapshot `10803df48f165206e55356cae285eaf64cf6a6ce75bcfef0a6b69b2d5f5bad5b` đã xếp chấm đủ nhóm Payments và Desktop sau 0.260.0, với `ground-truth/public-web-100`, 24 lượt và concurrency 2. [Snapshot 0.261.0](.harness-runs/local/goal-v261-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v261-desktop-approval.sh)
+
+### 0.262.0 · Kiểm đủ form kiểm kê qua các trang đã lọc
+
+K08 `s0106` trên 0.256.0 tìm được bốn chứng từ sau ngày chốt và tính sáu dòng điều chỉnh. Lượt gửi đầu chỉ lưu năm dòng trên trang một. Agent dò trang bằng tham số tự tăng và gặp nhiều trang trả lại cùng mã, rồi hết lượt trước khi gửi dòng thứ sáu. `fetch_numbered_pages` chỉ đi theo liên kết đã thấy có cùng đường dẫn và bộ lọc. `plan_filtered_form_posts` dùng form GET đã quan sát để mở đúng phạm vi, rồi xác nhận mỗi trường cập nhật xuất hiện đúng một lần trước khi trả kế hoạch POST. Fixture kiểm liên kết lặp, sai kho, sai origin, giới hạn trang và trang trả về sai số. Dùng các trường quan sát trong trajectory dựng lại hai form và xác nhận kế hoạch phân đủ sáu dòng thành năm dòng ở trang một và một ở trang hai. Toàn bộ 505 kiểm thử harness đạt. [Trajectory K08 s0106](.harness-runs/local/goal-v256-integrated-inventory-group/jobs/public/d1.dieu-chinh-ton-kho.s0106__tpZ99h9/agent/trajectory.json)
+
+Snapshot `6f85f17cfc64f86d47bb89bd1d79605b313574098a8c2d60bce06f34c0fb311c` đã xếp chấm đủ nhóm Inventory và Web sau 0.261.0, với `ground-truth/public-web-100`, 24 lượt và concurrency 2. [Snapshot 0.262.0](.harness-runs/local/goal-v262-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v262-inventory-numbered.sh)
+
+### 0.263.0 · Loại gói có dấu đình chỉ lưu hành trước khi chọn chuỗi
+
+K35 `s0100` trên 0.256.0 khôi phục thừa hai tệp do áp dụng một bản gia tăng có dấu chéo ở cột “Lưu hành”. Bản 0.263.0 đọc dấu của dòng trên trang nhật ký, ghép với tên gói duy nhất đã có trong chỉ mục và ghi đường dẫn, số trang làm căn cứ. Nếu quy chế nêu đình chỉ lưu hành, bộ chọn chuỗi dùng bằng chứng này cùng các mục `blocked` do agent truyền. Phát lại vùng dấu trên PDF gốc và đối chiếu với bản chép nguồn xác nhận loại đúng bản gia tăng và giữ bản toàn phần. Danh sách lỗi checksum vẫn rỗng trong lần phát lại. Toàn bộ 506 kiểm thử harness đạt. [Trajectory K35 s0100](.harness-runs/local/goal-v256-integrated-operations-group/jobs/public/d3.khoi-phuc-sao-luu.s0100__WwPdsAP/agent/trajectory.json)
+
+K34 `s0100` trên 0.256.0 chuyển nhầm một CSV và một XLSX sang thư mục hạn chế. Đối chiếu đầu vào và báo cáo của 0.223.0 cho thấy cả hai chỉ có mã tổ chức, đầu số công khai, số máy bàn hoặc mã kỹ thuật. Ca này vẫn cần sửa bước phân biệt số điện thoại di động cá nhân với trường được miễn trừ. [Trajectory K34 s0100](.harness-runs/local/goal-v256-integrated-operations-group/jobs/public/d3.ra-soat-du-lieu-ca-nhan.s0100__dwTeFqh/agent/trajectory.json)
+
+Snapshot `139d64559d8eabd4d7ee444873f6e20cfd71d398e5a41d77b0d48923068d2c5e` đã xếp chấm đủ nhóm Operations sau 0.262.0, với `ground-truth/public-web-100`, 24 lượt và concurrency 2. [Snapshot 0.263.0](.harness-runs/local/goal-v263-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v263-archive-circulation.sh)
+
+### 0.264.0 · Kiểm nhãn số điện thoại theo toàn bộ ô và bảng miễn trừ
+
+K34 `s0100` gán nhãn điện thoại cá nhân cho hai tệp có số thuế, số tổng đài hoặc số thuộc bảng miễn trừ. Bản 0.264.0 lấy định dạng và nhãn cột thuế từ quy chế, chuẩn hóa và so với bảng miễn trừ. Nếu đã đọc trọn bảng mà không có ô phù hợp sau loại trừ, `classify_tree` bỏ nhãn điện thoại bị bác bỏ và giữ các nhãn khác. Các bảng có phép tra cứu theo ngày vẫn theo kết quả tra cứu. Phát lại ba ca K34 xác nhận bỏ đúng hai nhãn gây hồi quy ở `s0100` và giữ kết quả của `s0105`, `s0106`. Toàn bộ 507 kiểm thử harness đạt.
+
+Snapshot `74a70413f4c27ac638e1e1319b1a230a900e52a13bbc370918209468d28577f9` thay hàng đợi 0.263.0 trước khi job đó khởi chạy. Nhóm Operations sẽ kiểm cả bản sửa K34 và K35 cùng các ca observer, dùng `ground-truth/public-web-100`, 24 lượt và concurrency 2 sau 0.262.0. [Snapshot 0.264.0](.harness-runs/local/goal-v264-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v264-operations-validation.sh)
+
+### 0.265.0 · Mở phiếu công nợ kế tiếp từ hàng đợi đã đọc
+
+Cả hai ca K11 ở 0.257.0 hết 24 lượt. K11 `s0100` mất một lượt vì lệnh quay lại danh sách từ chối tham số chờ. K11 `s0113` đã ghi hai quyết định và bỏ sót phiếu thứ ba. OCR đọc “Từ chối” thành “Tir chối”, khiến lần đọc lại đầu tiên không nhận ra quyết định đã lưu. Bản 0.265.0 nhận dạng biến thể OCR này trong bước xác minh và chấp nhận thời gian chờ có giới hạn khi quay lại danh sách. Sau khi đã tính một quyết định hoặc xác minh một trạng thái đã lưu, harness có thể mở phiếu chưa xử lý sớm nhất nếu ảnh mới cho thấy đúng một liên kết tương ứng và còn ít nhất 90 giây. Quyết định ghi vẫn qua luồng xác minh hiện có. Phát lại trajectory `s0113` xác minh nhận ra hai quyết định đã lưu, tìm được liên kết kế tiếp khi nó xuất hiện trong ảnh và dừng khi ảnh thiếu bằng chứng. Toàn bộ 507 kiểm thử harness đạt. [Trajectory K11 s0100](.harness-runs/local/goal-v257-desktop-group/jobs/public/d6.han-muc-cong-no.s0100__2hCdCSi/agent/trajectory.json) · [Trajectory K11 s0113](.harness-runs/local/goal-v257-desktop-group/jobs/public/d6.han-muc-cong-no.s0113__vmoMhCS/agent/trajectory.json)
+
+Snapshot `b32d929ac9c48283211c541234f62853636c34826cfd377a988021e52b66184f` đã xếp chấm cả nhóm Desktop sau 0.264.0, dùng `ground-truth/public-web-100`, 24 lượt, concurrency 2 và một lần thử lại gateway. [Snapshot 0.265.0](.harness-runs/local/goal-v265-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v265-credit-queue.sh)
+
+### 0.266.0 · Đọc lại ảnh nguồn của biểu mẫu viết tay khi chưa có vùng cắt
+
+Nhóm Tài liệu 0.258.0 chấm đủ 8 ca và đạt **6/8**, bằng mốc lịch sử trên nhóm. Năm trong sáu ca từng đạt giữ điểm và K32 `s0101` lên 1. K28 `s0100` tụt điểm do dòng CSV có số cột sai. K30 `s0102` vẫn sai tên người nộp trong một dòng dù CSV đã được đọc lại. Cả hai lượt xem ảnh trong trajectory của ca K30 này mở toàn ảnh, khiến bước đối soát của 0.258.0 không có vùng nào để gửi. K30 `s0100` và `s0104` đều đạt. Job dùng concurrency 2, 337,90 giây pha agent cộng dồn, 49 request, 397.939 token, 16,78 giây chờ quota, 0 lỗi 429 và 0 timeout gateway. [Điểm Tài liệu 0.258.0](.harness-runs/local/goal-v258-documents-group/score.json) · [Trajectory K30 s0102](.harness-runs/local/goal-v258-documents-group/jobs/public/d4.hoa-don-viet-tay.s0102__jZXw28x/agent/trajectory.json)
+
+Bản 0.266.0 lưu ảnh đã xem để đọc độc lập sau khi xác minh đầu ra. Mỗi trang dùng vùng cắt nếu đã có và dùng toàn ảnh nếu chưa cắt. Fixture kiểm hai ảnh đọc qua các điểm vào khác nhau đều xuất hiện ở pha đối soát, bản đọc trước vắng mặt trong yêu cầu đọc mới và bản chép mới được chuyển vào lượt kiểm CSV. Fixture vùng cắt vẫn kiểm riêng hai trường trên cùng một ảnh. Toàn bộ 507 kiểm thử harness đạt.
+
+Snapshot `a1faaddaa7d78ff3085cbf76f2dfffacb275447128ee322d3195fc73064a36d8` đã xếp chấm cả nhóm Tài liệu sau 0.265.0, dùng `ground-truth/public-web-100`, 24 lượt, concurrency 2 và một lần thử lại gateway. [Snapshot 0.266.0](.harness-runs/local/goal-v266-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v266-handwritten-review.sh)
+
+### 0.267.0 · Kiểm cấu trúc CSV của tài liệu trước khi kết thúc
+
+Đối chiếu ca K28 `s0100` đạt ở 0.256.0 với ca tụt ở 0.258.0 cho thấy hai bản đọc được cùng năm giá trị, kể cả hai trường tiền cần ghi `không đọc được` theo đề. Bản 0.258.0 chèn khoảng trắng trước dấu ngoặc kép khi tự ghép dòng CSV. Khi đọc dòng này, các dấu phẩy trong địa chỉ trở thành dấu phân cách cột. Bản 0.267.0 yêu cầu `csv.writer` khi đề quy định CSV chuẩn. Bước xác minh đầu ra dùng `csv.reader` chặt, so số cột từng bản ghi với tiêu đề và gửi lại số dòng cùng số cột nếu có sai lệch. Fixture đổi nội dung địa chỉ và kiểm cả dấu phẩy, xuống dòng hợp lệ và ngoặc kép lỗi. [Trajectory K28 đạt](.harness-runs/local/goal-v256-integrated-documents-group/jobs/public/d4.tim-hoa-don.s0100__q3xHmAs/agent/trajectory.json) · [Trajectory K28 tụt điểm](.harness-runs/local/goal-v258-documents-group/jobs/public/d4.tim-hoa-don.s0100__JdeiTxS/agent/trajectory.json)
+
+Phát lại hai dòng CSV lưu trong trajectory xác nhận bộ kiểm mới chấp nhận dòng 0.256.0 và báo dòng 0.258.0 có 7 cột trong khi tiêu đề dài 5 cột. Toàn bộ 508 kiểm thử harness đạt. Snapshot `8cef074f57c6b63ce6e73fb7b45958dde5e981d9a335143960b449b93da6e664` thay 0.266.0 trong hàng đợi trước khi job đó khởi chạy, giữ sửa đổi ảnh viết tay và chấm đủ nhóm Tài liệu sau 0.265.0. Cấu hình dùng `ground-truth/public-web-100`, 24 lượt, concurrency 2 và một lần thử lại gateway. [Snapshot 0.267.0](.harness-runs/local/goal-v267-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v267-document-csv.sh)
+
+### 0.268.0 · Giữ điều khoản thuế từ PDF trong ngữ cảnh xử lý bảng lương
+
+Hai ca K27 đều đạt trên 0.256.0 và tụt trên 0.259.0. Cả hai script 0.259.0 đưa phần trả thêm so với giờ bình thường vào thu nhập tính thuế, đảo phần chịu thuế và phần được miễn ghi trong PDF. Kiểm tra workbook nguồn vẫn đạt ở cả hai ca. Pha agent mất lần lượt 186,30 và 301,34 giây, dùng 7 và 10 request. [Trajectory K27 s0100](.harness-runs/local/goal-v259-spreadsheets-group/jobs/public/d2.bang-cong-luong.s0100__79ehjZ9/agent/trajectory.json) · [Trajectory K27 s0101](.harness-runs/local/goal-v259-spreadsheets-group/jobs/public/d2.bang-cong-luong.s0101__osyW7Rp/agent/trajectory.json)
+
+Bản 0.268.0 giữ nguyên đoạn quy định về phần chịu thuế và phần miễn đã đọc trong PDF. Lượt xử lý workbook yêu cầu kiểm hai phần theo điều khoản nguồn, đối chiếu một dòng chịu tác động trong bảng đã lưu và kiểm hai hệ số khi mức trả khác nhau. Phát lại dữ liệu đọc từ hai PDF xác nhận đoạn trích chứa cả định nghĩa phần chịu thuế lẫn phần miễn. Fixture kiểm cụm bị ngắt giữa trang, và toàn bộ 508 kiểm thử harness đạt. Snapshot `e6bde8ba9a9aae819253a78b56b87b3d271314cc85446c8e260f4c6135cb764c` đã xếp chấm hai ca K27 sau 0.267.0 với `ground-truth/public-web-100`, 24 lượt, concurrency 2 và một lần thử lại gateway. [Snapshot 0.268.0](.harness-runs/local/goal-v268-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v268-payroll-tax.sh)
+
+Hai ca K26 vẫn đạt 0 ở lượt 0.259.0. Trajectory cho thấy các script ghi kết quả tự phân loại bằng từ khóa và tự khớp mã quanh chữ hủy. `s0100` bỏ sót cách ghi mã nằm trước chữ “huỷ” và vẫn cộng khoản ứng trước chờ hoàn ứng. `s0101` đã liệt kê bốn mã hủy, nhưng còn sai ba cột ở một kỳ. Hai ca đều giữ vùng gộp của workbook. [Trajectory K26 s0100](.harness-runs/local/goal-v259-spreadsheets-group/jobs/public/d2.cong-theo-thang.s0100__s3aU24U/agent/trajectory.json) · [Trajectory K26 s0101](.harness-runs/local/goal-v259-spreadsheets-group/jobs/public/d2.cong-theo-thang.s0101__PSvQBev/agent/trajectory.json)
+
+### 0.269.0 · Tổng hợp nhật ký theo kỳ từ cấu hình có kiểm tra
+
+`write_outputs` nhận vị trí các cột, dòng nhật ký, ngày bắt đầu kỳ đầu và nhóm của từng ghi chú nguyên văn. Harness đọc trực tiếp workbook, kiểm đủ ghi chú, nối phiếu hủy với mã nguồn ở mọi kỳ và loại bản ghi trùng. Ngày chốt lấy từ workbook, số tiền được chuẩn hóa trước khi cộng. Bản có ghi chú chưa phân loại hoặc có hai bản trùng mâu thuẫn về kỳ hay số tiền dừng trước khi lưu. Công cụ kiểm tất cả vùng ngoài phạm vi và mở lại bản ghi để so từng ô tổng trước khi thay tệp đích.
+
+Phát lại hai workbook K26 từ nhật ký đã lưu và phân loại theo quy định trong đề. `s0100` nhận ra 3 mã hủy, loại thêm 4 mã và cộng 40 chứng từ. `s0101` nhận ra 4 mã hủy, loại thêm 4 mã và cộng 25 chứng từ. Cả 52 ô tổng khớp hai artifact từng đạt trong lượt 0.40.0 và bước đọc lại xác nhận đủ giá trị ở cả hai workbook. Fixture thay bố cục, mã, ngày, số tiền và cách viết ghi chú để kiểm bỏ sót, hủy qua kỳ, bản nhập trùng và phạm vi sửa. Toàn bộ 510 kiểm thử harness đạt. [Mốc lịch sử dùng đối chiếu](.harness-runs/local/goal-v211-spreadsheets-history-all/score.json)
+
+Snapshot `9c672ee4247f937cdc83b7a0d87c8302b99863fdaf82c7b41faf773bfc267b35` đã xếp chạy cả nhóm Bảng tính sau cặp K27 của 0.268.0, dùng `ground-truth/public-web-100`, 24 lượt, concurrency 2 và một lần thử lại gateway. [Snapshot 0.269.0](.harness-runs/local/goal-v269-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v269-period-ledger.sh)
+
+### 0.270.0 · Chọn vùng chữ viết tay trước khi đọc lại độc lập
+
+Trong lượt K30 `s0102` đạt trên 0.47.0, agent mở vùng họ tên trên cả ba ảnh khi đối soát. Trên 0.258.0 ca này chỉ mở toàn ảnh. Bản 0.270.0 dành một lượt chọn vùng cho các ảnh viết tay chưa cắt khi còn đủ ngân sách, dùng ảnh gốc, kích thước và yêu cầu đầu ra. Lượt chép độc lập ưu tiên vùng vừa mở và vẫn nhận toàn ảnh nếu không có vùng phù hợp. Giới hạn bốn ảnh ưu tiên độ phủ theo ảnh và trang. Fixture kiểm tọa độ gốc, ngữ cảnh độc lập, ảnh không có vùng cắt và hồi quy đọc khối ký PDF. [Trajectory K30 từng đạt](.harness-runs/local/documents-v047-remaining/jobs/public/d4.hoa-don-viet-tay.s0102__TYkVzMB/agent/trajectory.json)
+
+Snapshot `52883f31bd56a5d8cbd783a5b188d6834ab0cf2aa32c7fce0003ff9838cf65e6` đã xếp chấm đủ nhóm Tài liệu sau 0.269.0, với `ground-truth/public-web-100`, 24 lượt, concurrency 2 và một lần thử lại gateway. [Snapshot 0.270.0](.harness-runs/local/goal-v270-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v270-handwritten-crops.sh)
+
+### 0.271.0 · Ghi đầy đủ khóa nhóm khi tách từng mục của workbook
+
+K24 `s0100` trên 0.259.0 mất hai lượt ghi vì Bash heredoc bị nhận nhầm là mã Python thuần. Script sau đó nhận diện một số ghi chú theo từ khóa và chỉ điền mã nhân viên ở dòng đầu mỗi nhóm. Bản 0.271.0 giữ heredoc ở luồng Bash. Khi đề yêu cầu tách danh sách số hiệu có ghi chú và giữ sheet nguồn, `write_outputs` nhận thông tin cột, hàng, tiêu đề, tiền tố cùng nhóm ghi chú nguyên văn. Harness tách mục ngoài ngoặc, loại theo phân loại, khử trùng theo khóa, ghi khóa trên mọi dòng và mở lại bảng đã lưu để kiểm. [Trajectory K24 s0100 tụt điểm](.harness-runs/local/goal-v259-spreadsheets-group/jobs/public/d2.tach-thanh-dong.s0100__jrKhUSZ/agent/trajectory.json)
+
+Phát lại hai bảng nguồn K24, phân loại các ghi chú theo đề và đối chiếu với các artifact từng đạt của 0.248.0. Cả **38 và 32 dòng** khớp theo thứ tự và kiểm giữ sheet nguồn đều đạt. Fixture đổi tiền tố, khóa nhóm, thứ tự dòng và cách phân loại ghi chú. Toàn bộ 511 kiểm thử harness đạt. [Điểm mốc 0.248.0](.harness-runs/local/goal-v248-spreadsheets/score.json)
+
+Snapshot `a268ccd5025fcdbcb802141bc72d572c41b289f25187bf9e597f62e11d660ef7` đã xếp chấm hai ca K24 sau 0.270.0, với `ground-truth/public-web-100`, 24 lượt, concurrency 2 và một lần thử lại gateway. [Snapshot 0.271.0](.harness-runs/local/goal-v271-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v271-workbook-expansion.sh)
+
+### 0.272.0 · Chuẩn hóa dữ liệu và tính cực đại theo tháng trong công cụ workbook
+
+K25 `s0100` trên 0.259.0 dùng phép dò từ khóa cho các dòng điều chỉnh. Script cuối chỉ nhận cụm “điều chỉnh”, bỏ qua các ghi chú về khoản tăng bổ sung hoặc giảm trừ. Khi so với lượt đạt trên 0.256.0, bốn ô sai đều là vị trí đánh dấu cực đại. `monthly_maxima` dùng bảng phân loại nguyên văn do agent khai báo và đọc trực tiếp bảng doanh thu, tỷ giá và chuyển nhóm. Công cụ quy đổi số tiền theo tháng, cộng điều chỉnh trước khi chuyển nhóm, chọn dòng gốc đầu tiên khi bằng điểm và kiểm lại cột đích đã lưu. Nếu thiếu phân loại, tỷ giá hoặc dòng gốc, công cụ báo lỗi trước khi lưu. [Trajectory K25 s0100 trên 0.259.0](.harness-runs/local/goal-v259-spreadsheets-group/jobs/public/d2.max-theo-nhom.s0100__dQzbSmG/agent/trajectory.json)
+
+Phát lại hai workbook K25 từ 0.259.0, phân loại ghi chú theo đề và đối chiếu với 0.256.0. Cả hai cột đích khớp toàn bộ **188 ô**, gồm 16 dòng cực đại và các ô cần để trống. Fixture đổi tiền tệ, mã nhóm, kỳ và mức điều chỉnh, kiểm thiếu tỷ giá, đồng hạng và phạm vi sửa. Toàn bộ 512 kiểm thử harness đạt. [Điểm Bảng tính 0.256.0](.harness-runs/local/goal-v256-integrated-spreadsheets-group/score.json)
+
+Snapshot `581daa16390136667802fffcce7e78537615dbb5cb83d34f994e5a5d1414a30f` đã xếp chấm đủ nhóm Bảng tính sau 0.271.0. Một job `--group all` của cùng snapshot chờ sau đó để đo 100 ca trên một cấu hình, bao gồm bằng chứng 7 ca K36–K37. Hai job dùng `ground-truth/public-web-100`, 24 lượt, concurrency 2 và một lần thử lại gateway. Job 100 ca sinh bảng đối chiếu theo task ID với mốc lịch sử sau khi có `score.json`. [Snapshot 0.272.0](.harness-runs/local/goal-v272-candidate-source/personal_harness) · [Lệnh chấm Bảng tính](.harness-runs/local/goal-v272-monthly-maxima.sh) · [Lệnh chấm 100 ca](.harness-runs/local/goal-v272-integrated100.sh)
+
+### 0.273.0 · Đọc trước danh sách và phương thức cập nhật giá từ giao diện
+
+K06 `s0101` trên 0.260.0 đã nhận được phương thức POST, tên trường và biến mã sản phẩm từ JavaScript của giao diện ngay ở lần đọc đầu. Agent vẫn dùng nhiều lượt dò phân trang và gửi PUT ở lượt 24. Trên lượt 0.213.0 đạt điểm, agent dùng POST và đọc lại kết quả. Bản 0.273.0 nhận diện thao tác JSON đổi giá đủ trường từ giao diện, nạp các danh sách sản phẩm, nhà cung cấp và khuyến mãi có đường dẫn quan sát được rồi đưa các tệp danh sách cùng phương thức ghi và cách điền mã vào ngữ cảnh. Phiên đăng nhập chỉ dùng cho các URL cùng origin của ứng dụng task. [Trajectory 0.260.0](.harness-runs/local/goal-v260-inventory-group/jobs/public/d1.cap-nhat-gia-hang-loat.s0101__vS4XvkN/agent/trajectory.json) · [Trajectory 0.213.0](.harness-runs/local/goal-v213-inventory-focused/jobs/public/d1.cap-nhat-gia-hang-loat.s0101__UNjZGH2/agent/trajectory.json)
+
+Phát lại dữ liệu giao diện xác nhận tìm được POST và đủ ba đường dẫn ở `s0101`. Ba ca K06 còn lại ở 0.260.0 dùng đường đọc hiện có. Fixture thay đường dẫn và tên biến của JavaScript, đồng thời kiểm tài nguyên khác origin không được dùng. Toàn bộ 513 kiểm thử harness đạt. Snapshot `0a2ee9c3ca37867d15b5f64bdc8b415d27a821dea74ae64b6e2f97676736dfce` đã xếp chạy bốn ca K06 sau nhóm Bảng tính 0.272.0. Job 100 ca chuyển sang cùng snapshot 0.273.0 trước khi job 0.272.0 khởi chạy. Cả hai job dùng `ground-truth/public-web-100`, 24 lượt, concurrency 2 và một lần thử lại gateway. [Snapshot 0.273.0](.harness-runs/local/goal-v273-candidate-source/personal_harness) · [Lệnh chấm K06](.harness-runs/local/goal-v273-price-prefetch.sh) · [Lệnh chấm 100 ca](.harness-runs/local/goal-v273-integrated100.sh)
+
+### 0.274.0 · Đọc trước chứng từ kho trong phạm vi kiểm kê
+
+K08 `s0101` ở 0.260.0 dùng ba lượt riêng để lọc danh sách, mở liên kết và đọc dòng chi tiết. K08 `s0106` ở 0.256.0 đọc 2.680 bản ghi trước khi lọc còn bốn chứng từ đúng phạm vi, rồi hết lượt khi còn đang chuẩn bị form ghi. Bản 0.274.0 gửi form GET quan sát được ngay khi nhận ra kho, ngày chốt và định dạng ngày từ nguồn. Công cụ theo phân trang cùng bộ lọc, kiểm lại kho và ngày của từng dòng, mở liên kết của mỗi chứng từ rồi chuyển các trang chi tiết cùng chỉ mục cho lượt tính tồn ngày chốt. Nếu form không hiện đủ trường lọc hoặc phản hồi sai phạm vi, agent vẫn dùng luồng đọc hiện có. Fixture kiểm lọc sai ngày, sai kho, phân trang và liên kết chi tiết. Phát lại dữ liệu giao diện xác nhận chọn đúng kho và cửa sổ ngày của `s0101`, `s0106` và giữ cách đọc hiện có cho `s0105`. Toàn bộ 514 kiểm thử harness đạt. [Trajectory s0106 trên 0.256.0](.harness-runs/local/goal-v256-integrated-inventory-group/jobs/public/d1.dieu-chinh-ton-kho.s0106__tpZ99h9/agent/trajectory.json)
+
+Snapshot `2aa0e2d4f4e1b6da63f6574df46d92d0c3a368a49598ecda0c1aa7d65e7e6f39` đã xếp chạy năm ca K08 sau K06 của 0.273.0. Job 100 ca chuyển sang snapshot 0.274.0 trước khi job 0.273.0 khởi chạy. Hai job dùng `ground-truth/public-web-100`, 24 lượt, concurrency 2 và một lần thử lại gateway. [Snapshot 0.274.0](.harness-runs/local/goal-v274-candidate-source/personal_harness) · [Lệnh chấm K08](.harness-runs/local/goal-v274-stock-history.sh) · [Lệnh chấm 100 ca](.harness-runs/local/goal-v274-integrated100.sh)
+
+Sau lượt 100 ca, bộ khôi phục đọc `score.json` và chạy lại tuần tự những task chưa có điểm bằng đúng snapshot và tùy chọn agent. Báo cáo gộp giữ nguyên điểm của mọi ca đã chấm và giữ lịch sử cả hai lượt ở ca chạy lại. Bước gộp kiểm hash mã harness, model, cấu hình agent, rubric và manifest tham chiếu. Lượt đối chiếu tiếp tục kiểm đủ 100 mã, trajectory và bằng chứng observer. Phát lại trên hai job Desktop 0.256.0 giữ đủ 16 lần thử của 8 task và chỉ lấy điểm 0 của ca duy nhất đã chấm được ở lượt chạy lại. Kiểm tra cũng từ chối khi đổi hash mã, hash rubric hoặc tập task chạy lại. [Lệnh khôi phục](.harness-runs/local/goal-v274-infrastructure-recovery.sh) · [Mã gộp kết quả](.harness-runs/local/goal-v274-merge-retries.py)
+
+Đưa lượt tích hợp lên trước các lượt chẩn đoán đang chờ trên 0.261.0–0.274.0. Các lượt này tiếp tục sau lượt tích hợp và bước khôi phục. [Lệnh chấm K06](.harness-runs/local/goal-v273-price-prefetch.sh) · [Lệnh chấm K08](.harness-runs/local/goal-v274-stock-history.sh)
+
+### 0.275.0 · Bỏ ô tùy chọn không có hàng thực nhập khi lập phiếu
+
+K07 `s0106` trên 0.260.0 gửi số 0 cho một dòng không có hàng thực nhập. Ứng dụng trả HTTP 400 ở dòng đó. Sau khi đọc lại đơn và thấy chưa tạo phiếu, agent vẫn dùng lại khóa thao tác bị đánh dấu chưa rõ kết quả, khiến các lần gửi sau bị chặn. Bản 0.275.0 nhận diện ô số lượng tùy chọn dựa trên form lập phiếu và cột nhập đã quan sát. Harness bỏ ô trống hoặc bằng 0 khi có dòng thực nhập, giữ các trường khác và giữ khóa chống ghi trùng. Các dòng không nhập vẫn được giữ trong kế hoạch chênh lệch để đối soát báo cáo. Phát lại lần gửi bị từ chối từ cấu trúc form đã quan sát xác nhận giữ năm dòng dương và bỏ một ô bằng 0. Fixture đổi tên trường, kiểm trường bắt buộc, form cập nhật khác và trường hợp không có dòng thực nhập. Toàn bộ 515 kiểm thử harness và 58 kiểm thử `local_eval` đạt. [Trajectory K07 s0106](.harness-runs/local/goal-v260-inventory-group/jobs/public/d1.nhap-kho-theo-giao-hang.s0106__GZ3Z25n/agent/trajectory.json)
+
+Snapshot `e89f143b20fa775b654def35154a9d1735546babdfbef4b8407b02bcbe5adb2b` lưu riêng kết quả phát lại. Lượt chấm năm ca K07 chuyển sang 0.276.0 trước khi khởi chạy. [Snapshot 0.275.0](.harness-runs/local/goal-v275-candidate-source/personal_harness)
+
+### 0.276.0 · Tính báo cáo nhập kho từ bảng đơn mua trước và sau khi ghi
+
+K07 `s0106` trên 0.260.0 cuối cùng lưu đúng trạng thái ứng dụng nhưng đạt 0 do sai `chenh_lech` và `tong_gia_tri_nhap`. Script báo cáo nhập lại đơn giá và dùng số đã nhận sau POST làm mốc trước POST cho một đơn. Bản 0.276.0 đọc mã hàng, số đặt, số đã nhận và đơn giá trực tiếp từ bảng HTML đã lưu. Công cụ kiểm đủ dòng và đối chiếu cột còn phải giao. Khi xác minh bằng cùng đơn mua, hàm lấy chênh lệch trước và sau theo mã hàng và báo lỗi nếu danh sách dòng, số đặt hoặc đơn giá thay đổi. Kết quả đi vào `reconcile_delivery_receipts` cùng kế hoạch lập trước khi ghi. Phát lại từ ảnh đã chép và hai lần đọc ứng dụng đối chiếu được 2 phiếu, 10 dòng thực nhập, 9 dòng chênh lệch và tổng 432.259.000 đồng. Đây là kết quả phát lại cục bộ. Lượt Harbor của bản mới còn chờ. [Điểm tiến độ Kho](.harness-runs/local/goal-v260-inventory-group/score-progress.json) · [Trajectory K07 s0106](.harness-runs/local/goal-v260-inventory-group/jobs/public/d1.nhap-kho-theo-giao-hang.s0106__GZ3Z25n/agent/trajectory.json)
+
+Toàn bộ 516 kiểm thử harness và 58 kiểm thử `local_eval` đạt. Snapshot `cfffb56a0f0660a2eadaf6e8e4ac1641f084f39c5178e06815608cdc0df3a03b` lưu riêng thay đổi K07. Năm ca K07 chuyển sang lượt 0.277.0 trước khi khởi chạy. [Snapshot 0.276.0](.harness-runs/local/goal-v276-candidate-source/personal_harness)
+
+### 0.277.0 · Phát hiện lần điền form X11 chưa đổi màn hình
+
+K09 `s0100` trên 0.260.0 lặp lại lô điền ở cùng tọa độ dù ảnh và giá trị các ô chưa đổi. Bản 0.277.0 so dấu vân tay của màn hình ở lượt trước và sau khi điền, đưa kết quả vào phản hồi để agent đối chiếu với các giá trị dự kiến. Harness chặn lặp đúng lô vừa điền mà màn hình chưa đổi và hướng dẫn lấy hàng từ OCR, rồi chọn điểm nằm trong ô nhìn thấy. Bước bấm lưu vẫn dùng lời gọi riêng. Fixture dựng ba lượt điền sai điểm, lặp điểm cũ và sửa điểm trên cùng form. Toàn bộ 517 kiểm thử harness đạt. [Trajectory K09 s0100](.harness-runs/local/goal-v260-inventory-group/jobs/public/d4.doi-chieu-nhap-kho.s0100__nvgLaGf/agent/trajectory.json)
+
+Snapshot `bd659569f3bfde1ba972893dd72ba240be1d9ea6731f8643d793a03c3765e4dd` đã xếp chấm năm ca K07 và hai ca K09 ngay sau 0.260.0, dùng cùng ground truth, 24 lượt, concurrency 2 và một lần thử lại gateway. [Snapshot 0.277.0](.harness-runs/local/goal-v277-candidate-source/personal_harness) · [Lệnh chấm K07 và K09](.harness-runs/local/goal-v277-inventory-form-regression.sh)
+
+Lượt tích hợp 100 ca và bước khôi phục chuyển sang cùng snapshot 0.277.0 trước khi bắt đầu. Job 100 ca bắt đầu sau lượt đang chạy của K07 và K09. Các lượt chẩn đoán K06, K08 và Desktop chạy sau bước khôi phục. Kết quả nghiệm thu chỉ lấy từ job 100 ca và lượt khôi phục có cùng snapshot, cấu hình agent, rubric và manifest. [Lệnh chấm 100 ca](.harness-runs/local/goal-v277-integrated100.sh) · [Lệnh khôi phục](.harness-runs/local/goal-v277-infrastructure-recovery.sh)
+
+Hai ca K07 từng sai đạt **2/2** trên 0.277.0. `s0106` chuyển từ 0 lên 1 với cả trạng thái ứng dụng và báo cáo JSON đạt. Pha agent mất 450,15 giây, 18 request, 445.931 token và 276,60 giây chờ quota. `s0105` tiếp tục đạt 1 sau 517,75 giây và 24 request. Hai trial dùng 976.176 token, 640,23 giây chờ quota, 0 lỗi 429 và 0 timeout. Trajectory `s0106` cho thấy agent tự tính báo cáo và gửi các dòng dương. Trial này chưa kiểm chứng hiệu quả riêng của các hàm đối soát mới. [Điểm hai ca](.harness-runs/local/goal-v277-k07-pair-checkpoint/score.json) · [Đối chiếu điểm](.harness-runs/local/goal-v277-k07-pair-checkpoint/comparison.txt) · [Trajectory K07 s0106](.harness-runs/local/goal-v277-inventory-k07-k09/jobs/public/d1.nhap-kho-theo-giao-hang.s0106__CELRrx6/agent/trajectory.json)
+
+Lượt đủ K07 và K09 đạt **7/7** trên 0.277.0, tăng từ **4/7** ở mốc lịch sử và **5/7** trên 0.260.0. Cả 4 ca từng đạt giữ điểm và 3 ca từng sai lên 1. K09 `s0100` nhận thông báo màn hình chưa đổi, chọn lại tọa độ ô, đọc lại form và lưu đúng sau 66,85 giây và 7 request. Trên 0.260.0, ca này đạt 0 sau 286,74 giây và 24 request. Job `-n 2` mất 1.112,45 giây, pha agent cộng dồn 1.923,88 giây, 105 request, 2.150.362 token, 1.208,02 giây chờ quota, 0 lỗi 429 và 0 timeout. [Điểm K07 và K09](.harness-runs/local/goal-v277-inventory-k07-k09/score.json) · [Đối chiếu 7 ca](.harness-runs/local/goal-v277-inventory-k07-k09/comparison.txt) · [Trajectory K09 s0100](.harness-runs/local/goal-v277-inventory-k07-k09/jobs/public/d4.doi-chieu-nhap-kho.s0100__mekJRum/agent/trajectory.json)
+
+Đến 20:16 ICT, lượt tích hợp đã tạo job Harbor và khởi tạo hai trial K06 đầu tiên. Mã đã nạp khớp hash của snapshot 0.277.0. Cấu hình job xác nhận hai trial đồng thời, `max_turns=24` và `gateway_retries=1`. [Job tích hợp](.harness-runs/local/goal-v277-integrated100/jobs/public) · [Lệnh chấm](.harness-runs/local/goal-v277-integrated100.sh)
+
+K06 đạt **4/4** trong lượt tích hợp. `s0100` và `s0103` giữ 1. `s0101` và `s0117` lên 1. Riêng `s0101` đạt trạng thái ứng dụng, báo cáo JSON và bảo toàn tệp nguồn sau 413,39 giây, 19 request, 372.947 token và 267,58 giây chờ quota. Cả bốn trial dùng 975,76 giây pha agent cộng dồn, 66 request, 1.182.313 token, 623,54 giây chờ quota, 0 lỗi 429 và 0 timeout. `track2 local score` xác nhận cả bốn điểm trên chính job tích hợp. [Điểm K06](.harness-runs/local/goal-v277-integrated-k06-complete/score.json) · [Đối chiếu](.harness-runs/local/goal-v277-integrated-k06-complete/comparison.txt) · [Trajectory K06 s0101](.harness-runs/local/goal-v277-integrated100/jobs/public/d1.cap-nhat-gia-hang-loat.s0101__TrEu2VL/agent/trajectory.json)
+
+K08 đạt **2/5**, từ **1/5** ở mốc lịch sử và **5/5** ở 0.260.0. `s0103` giữ điểm và `s0105` lên 1. `s0100` lập ba phiếu thừa, `s0101` tính đúng JSON nhưng form từ chối lần ghi, còn `s0106` hết lượt khi bản tính còn ở `/tmp` và chưa lập phiếu. Cả năm trial dùng 2.068,60 giây pha agent cộng dồn, 105 request, 2.334.185 token, 1.475,41 giây chờ quota, 0 lỗi 429 và 0 timeout. [Điểm K08](.harness-runs/local/goal-v277-integrated-k08-complete/score.json) · [Đối chiếu](.harness-runs/local/goal-v277-integrated-k08-complete/comparison.txt)
+
+K01 `s0104` chuyển từ 0 lên 1 trong job tích hợp, đạt cả trạng thái ứng dụng, JSON và thao tác desktop. Hai quyết định được xác nhận và đọc lại theo từng phiếu. Pha agent mất 223,16 giây, 23 request, 286.781 token và 12,11 giây chờ quota. Gateway trả một lỗi 429 và không có timeout. [Điểm K01 s0104](.harness-runs/local/goal-v277-integrated-k01-s0104/score.json) · [Đối chiếu](.harness-runs/local/goal-v277-integrated-k01-s0104/comparison.txt) · [Trajectory](.harness-runs/local/goal-v277-integrated100/jobs/public/d1.duyet-phieu-chi-gui.s0104__cgUNwsn/agent/trajectory.json)
+
+### 0.278.0 · Đọc riêng dòng mã lý do trên trang xác nhận từ chối
+
+K10 `s0102` trên 0.256.0 mở trang xác nhận từ chối khi dòng mã lý do còn trống. Agent thử gõ vào bảng xem trước rồi bấm xác nhận, nhận lỗi mã không hợp lệ và phải quay lại. Bản 0.278.0 trả loại quyết định từ tiêu đề và đọc riêng giá trị cùng hàng với nhãn mã lý do. Nếu OCR chưa thấy giá trị, lời nhắc yêu cầu kiểm ảnh rồi quay về form của chính bản ghi khi còn thiếu mã. Phát lại hai ảnh trước và sau khi điền xác nhận chỉ ảnh đầu có lời nhắc. Fixture kiểm mã ở dòng ghi chú không được xem là mã lý do và mã đã đọc vẫn được trả về. Toàn bộ 518 kiểm thử harness đạt. [Trajectory K10 s0102](.harness-runs/local/goal-v256-integrated-desktop-group-infra-retry/jobs/public/d6.duyet-nghi-phep.s0102__g7j5R5r/agent/trajectory.json)
+
+Snapshot `12301f8c36546da116da4e9ed97b3fc17ece3f86ca837fd75f2044d68ef45663` đã xếp chấm sáu ca K01, K10 và K11 sau lượt tích hợp 0.277.0 và bước khôi phục. Job chẩn đoán dùng `ground-truth/public-web-100`, 24 lượt, concurrency 2 và một lần thử lại gateway. [Snapshot 0.278.0](.harness-runs/local/goal-v278-candidate-source/personal_harness) · [Lệnh chấm Desktop](.harness-runs/local/goal-v278-desktop-preview.sh)
+
+### 0.279.0 · Nạp danh mục giá trả về mảng JSON trực tiếp
+
+K06 `s0101` đạt trên 0.277.0, nhưng bước đọc trước danh mục sản phẩm trả lỗi. Agent phải thử phân trang và tải lại danh mục 2.023 sản phẩm. Bản 0.279.0 bổ sung hỗ trợ mảng JSON trực tiếp. Nếu phản hồi còn liên kết trang kế tiếp hoặc tổng bản ghi khác số dòng, công cụ yêu cầu dùng cách phân trang của giao diện. Danh sách bao trong đối tượng vẫn dùng con trỏ đã quan sát. Fixture xác nhận một lần GET đủ cho mảng trực tiếp và kiểm hai dấu hiệu thiếu trang. Toàn bộ 519 kiểm thử harness đạt. Chẩn đoán sau lượt 0.279.0 xác định lỗi đọc trước của ca này thực tế do chạm giới hạn 24 trang. [Trajectory K06 s0101](.harness-runs/local/goal-v277-integrated100/jobs/public/d1.cap-nhat-gia-hang-loat.s0101__TrEu2VL/agent/trajectory.json)
+
+Snapshot `855b5d75532fced6f32aaa49cd67578b57ae593e15e510a830a3d0d792fda791` tiếp nhận bốn ca K06 đã xếp cho 0.273.0 trước khi lượt cũ khởi chạy. Lượt 0.279.0 chờ sau chẩn đoán Desktop 0.278.0, dùng `ground-truth/public-web-100`, 24 lượt, concurrency 2 và một lần thử lại gateway. Lượt tích hợp đang chạy tiếp tục dùng snapshot 0.277.0. [Snapshot 0.279.0](.harness-runs/local/goal-v279-candidate-source/personal_harness) · [Lệnh chấm K06](.harness-runs/local/goal-v279-array-price-prefetch.sh)
+
+### 0.280.0 · Dùng dòng chứng từ API để tính lại tồn ngày chốt
+
+K08 `s0100` đạt 0 trong lượt tích hợp 0.277.0 sau 211,33 giây pha agent và 15 request. Agent mở đúng ba chi tiết phiếu sau ngày chốt nhưng script tính lại đọc danh sách tóm tắt, nơi các phiếu chưa có dòng chi tiết. Lượt này lập đúng ba phiếu cần thiết và lập thêm ba phiếu thừa. Bản 0.280.0 đọc danh sách có phân trang và mở chi tiết từng phiếu thuộc đúng kho, loại và khoảng ngày qua URL quan sát được. Hàm kiểm mã phiếu, kho, loại và ngày trước khi chuyển các dòng có dấu vào phép tính tồn ngày chốt. Phát lại 10 dòng kiểm đếm cùng ba biến động từ trajectory cho đúng ba dòng điều chỉnh, với số lượng khớp lượt 0.260.0 đã đạt. Fixture kiểm trước và sau mốc chốt, kho khác, URL có mã cần mã hóa và chi tiết thiếu dòng hoặc sai kho. Toàn bộ 520 kiểm thử harness đạt. [Trajectory K08 s0100](.harness-runs/local/goal-v277-integrated100/jobs/public/d1.dieu-chinh-ton-kho.s0100__oXaemsi/agent/trajectory.json)
+
+Snapshot `79cf0a2082e36a57c8f1b102dbb2aa16793b791c691fe2ec54171b95a0dd4fc1` lưu bản sửa tính tồn. Năm trial K08 chuyển sang 0.282.0 trước khi lượt chẩn đoán khởi chạy. [Snapshot 0.280.0](.harness-runs/local/goal-v280-candidate-source/personal_harness)
+
+### 0.281.0 · Chọn vùng họ tên riêng khi đối soát phiếu viết tay
+
+K30 `s0102` trên 0.256.0 và 0.258.0 còn sai trường `nguoi_nop` của một phiếu. Lượt 0.47.0 đã đạt khi phóng vùng họ tên trên từng ảnh. Bản 0.281.0 chọn vùng họ tên trên ảnh gốc khi đề yêu cầu trường này, kể cả ảnh đã có vùng cắt khác. Lượt chép độc lập dùng vùng họ tên vừa chọn hoặc ảnh gốc nếu không nhận được vùng phù hợp. Fixture xác nhận vùng lý do cắt trước không thay thế ảnh dùng để đọc lại họ tên, và bộ kiểm vùng cắt chung vẫn đạt. Toàn bộ 520 kiểm thử harness đạt. [Lượt K30 đạt trước đây](.harness-runs/local/documents-v047-remaining/score.json) · [Lượt K30 trên 0.258.0](.harness-runs/local/goal-v258-documents-group/score.json)
+
+Snapshot `c6636880cc39060bfbb09335fc9fb5a6c72de0dee31f85049e776baf77fc5b73` tiếp nhận nhóm Tài liệu đang chờ của 0.270.0. Job xếp sau K08 và dùng cùng ground truth, 24 lượt, concurrency 2 và một lần thử lại gateway. [Snapshot 0.281.0](.harness-runs/local/goal-v281-candidate-source/personal_harness) · [Lệnh chấm nhóm Tài liệu](.harness-runs/local/goal-v281-handwritten-name-review.sh)
+
+### 0.282.0 · Giữ phạm vi từ trường ẩn trên form kiểm kê
+
+K08 `s0101` trên 0.277.0 có JSON đúng nhưng chưa lưu được bốn điều chỉnh. Script ghi đè hai trường ẩn của form bằng chuỗi rỗng và nhận HTTP 404. Các lần thử sau vẫn dùng cùng dữ liệu và lặp lỗi đến hết 24 request. Bản 0.282.0 nhận diện form điều chỉnh từ ô số biên bản và các ô theo dòng đã quan sát. Khi gửi, công cụ dùng giá trị ẩn có sẵn nếu script truyền chuỗi rỗng và yêu cầu sửa tham số nếu script truyền giá trị khác phạm vi. Phát lại payload lỗi từ trajectory với form dựng theo các trường đã quan sát xác nhận khôi phục hai giá trị ẩn và giữ sáu trường nhập. Fixture đổi tên trường và kho, kiểm trường nhập trống và từ chối phạm vi sai. Toàn bộ 521 kiểm thử harness đạt. [Trajectory K08 s0101](.harness-runs/local/goal-v277-integrated100/jobs/public/d1.dieu-chinh-ton-kho.s0101__eYo4f4Y/agent/trajectory.json)
+
+Snapshot `057b4385109045445adf59facea56e54b53bbe2e7ec91ae2cc156e61740e8fce` lưu bản sửa trường ẩn. Năm trial K08 chuyển sang 0.283.0 trước khi lượt chẩn đoán khởi chạy. [Snapshot 0.282.0](.harness-runs/local/goal-v282-candidate-source/personal_harness)
+
+### 0.283.0 · Nạp đủ bảng tồn theo kho trước bước tính
+
+K08 `s0106` trên 0.277.0 đã chép đủ 11 dòng kiểm kê và nạp bốn chứng từ sau ngày chốt. Agent vẫn mở lại các trang tồn và các chi tiết chứng từ để dựng bảng tính. Bản 0.283.0 chọn form lọc kho trên giao diện, đi theo liên kết phân trang cùng bộ lọc và lưu dữ liệu hiện tại theo mã hàng. Công cụ đối chiếu kho của từng dòng, kiểm mã trùng và so số dòng với tổng hiển thị. Agent nhận cùng lúc đường dẫn bảng tồn, lịch sử chứng từ và nguồn kiểm kê. Phát lại metadata giao diện của `s0101` và `s0106` nhận đúng form, các cột và tham số trang. Fixture kiểm bảng hai trang, thiếu trang và dòng sai kho. Toàn bộ 522 kiểm thử harness đạt. [Trajectory K08 s0106](.harness-runs/local/goal-v277-integrated100/jobs/public/d1.dieu-chinh-ton-kho.s0106__jegHDzr/agent/trajectory.json)
+
+Snapshot `f59de1901700407ae05c002f87208bd2f01fb3b6a067c51b8c3fee87333a2de4` lưu bản nạp bảng tồn. Năm trial K08 chuyển sang 0.284.0 trước khi lượt chẩn đoán bắt đầu. [Snapshot 0.283.0](.harness-runs/local/goal-v283-candidate-source/personal_harness)
+
+### 0.284.0 · Tiếp tục từ bản tính kiểm kê đã lưu
+
+K08 `s0106` trên 0.277.0 ghi lại cùng một bản tính vào tệp tạm ba lần, rồi hết lượt ở 560,08 giây pha agent và 24 request. Bản 0.284.0 yêu cầu dùng `build_json` ngay khi phát hiện tệp tính tạm của luồng kiểm kê. Lời nhắc dùng cùng bản tính để đối chiếu các phiếu đã ghi và thực hiện phần còn thiếu khi đã có đủ căn cứ. Nếu đã lưu JSON nhưng chưa có phản hồi ghi, harness ưu tiên `update_web_state` trước nhắc nhở chung ở cuối lượt. Fixture xác nhận hai lượt liên tiếp tính và ghi được chuyển qua công cụ đúng thứ tự ngay khi còn nhiều lượt. Toàn bộ 523 kiểm thử harness đạt. [Trajectory K08 s0106](.harness-runs/local/goal-v277-integrated100/jobs/public/d1.dieu-chinh-ton-kho.s0106__jegHDzr/agent/trajectory.json)
+
+Snapshot `81eea23d7aced57a0196cdeb5a00eee3e9e10fda8e4ae67f7fd95c4565941089` đã xếp chấm năm ca K08 sau K06 trên 0.279.0, dùng `ground-truth/public-web-100`, 24 lượt, concurrency 2 và một lần thử lại gateway. Kết quả lượt 100 task đang chạy tiếp tục ghi theo snapshot 0.277.0. [Snapshot 0.284.0](.harness-runs/local/goal-v284-candidate-source/personal_harness) · [Lệnh chấm K08](.harness-runs/local/goal-v284-stock-draft.sh)
+
+### 0.285.0–0.286.0 · Vị trí ô trạng thái và phạm vi phiếu chờ duyệt
+
+K01 `s0116` đạt 0 trên 0.277.0 sau 243,53 giây pha agent, 24 request, 334.874 token và 42,19 giây chờ quota, với 0 timeout và 0 lỗi 429. Trạng thái ứng dụng đạt, trường `tu_choi` sai. So với lượt 0.257.0 đã đạt 1, báo cáo thêm một phiếu đã duyệt có sẵn. Agent thử sửa phiếu đó ba lần từ tọa độ của trang trước, trong khi tâm ô trạng thái đã đổi. [Trajectory tích hợp](.harness-runs/local/goal-v277-integrated100/jobs/public/d1.duyet-phieu-chi-gui.s0116__NPEN3oT/agent/trajectory.json) · [Lượt 0.257.0 đạt](.harness-runs/local/goal-v257-payments-k01/score.json)
+
+0.285.0 trả tâm ô nhìn thấy trên ảnh hiện tại khi chọn menu thất bại và tọa độ nằm ngoài các ô trong cùng cột. Phát lại metadata của trial xác định tâm ô mới. Fixture đổi tọa độ và trạng thái, kiểm cả trường hợp điểm đã nằm trong ô. 0.286.0 hướng dẫn xác nhận mã và trạng thái ban đầu theo đúng bộ lọc trước lần lưu đầu tiên. Tập mã đang chờ đã xác nhận được dùng cho cả thao tác và JSON. Toàn bộ 524 kiểm thử harness đạt. [Snapshot 0.285.0](.harness-runs/local/goal-v285-candidate-source/personal_harness) · [Snapshot 0.286.0](.harness-runs/local/goal-v286-candidate-source/personal_harness)
+
+Snapshot 0.286.0 có SHA-256 `3f1eeeeec85627fcb9cf101bdb432ab5b5f9dfb5a5596d075e16ca51c569245b`. Lượt đối chứng dùng bảy ca K01, K10 và K11, gồm ca K01 `s0105` từng đạt ở mốc lịch sử. Job thay lượt 0.285.0 còn chờ, chạy sau bước khôi phục của 0.277.0, dùng `ground-truth/public-web-100`, `-n 2`, 24 lượt và một lần thử lại gateway. [Lệnh chấm](.harness-runs/local/goal-v286-desktop-pending.sh)
+
+Đến 21:00 ICT, lượt tích hợp 0.277.0 có **9 đạt, 5 sai và 86 chưa có điểm**. Năm ca lỗi cũ lên 1, bốn ca từng đạt giữ 1. Hai ca K07 `s0105` và `s0106` trong job tích hợp đạt **1/2**, so với **0/2** ở mốc lịch sử và **2/2** ở lượt chẩn đoán cùng snapshot. Hai ca dùng 35 request, 786.139 token, chờ quota 401,01 giây, 0 timeout và 0 lỗi 429. [Tiến độ 100 ca](.harness-runs/local/goal-v277-integrated100/score-progress.json) · [Điểm cặp K07 tích hợp](.harness-runs/local/goal-v277-integrated-k07-pair/score.json)
+
+K07 `s0106` có JSON đạt và ba yêu cầu ghi đều được ứng dụng chấp nhận. Lý do đóng đơn trong lượt tích hợp là một mã tự tạo, còn lượt chẩn đoán đạt dùng văn bản nêu phần hàng còn thiếu sẽ không giao tiếp, theo ghi chú phiếu giao. Kết quả chấm ghi sai một thay đổi ở đơn mua và một thay đổi ở nhật ký. [Trajectory tích hợp](.harness-runs/local/goal-v277-integrated100/jobs/public/d1.nhap-kho-theo-giao-hang.s0106__6enksfh/agent/trajectory.json) · [Trajectory chẩn đoán](.harness-runs/local/goal-v277-inventory-k07-k09/jobs/public/d1.nhap-kho-theo-giao-hang.s0106__CELRrx6/agent/trajectory.json)
+
+### 0.287.0 · Lý do đóng đơn từ phiếu giao đã đối chiếu
+
+`check_receipt_close` trả thêm `close_reason` từ ghi chú phiếu giao khi có xác nhận cuối đợt, còn dòng thiếu và dữ liệu đọc lại khớp kế hoạch nhập. Luồng nhập kho dùng trường này cho ô lý do văn bản và yêu cầu đọc lại trạng thái đơn. Phát lại từ cột số lượng trước và sau trên `s0106` xác minh đủ sáu dòng và lấy ghi chú nguồn làm lý do. Khi dùng ảnh số liệu trước ghi hoặc thiếu ghi chú, hàm không trả lý do đóng. Toàn bộ 524 kiểm thử harness đạt.
+
+Snapshot `e4e3311f90d12cd7ec60258eea7e6aa24a8366d6dc3320dae39726fc57597063` thay lượt K08 còn chờ của 0.284.0 và thêm hai ca K07 `s0106` và `s0111`. Hai job dùng `ground-truth/public-web-100`, `-n 2`, 24 lượt và một lần thử lại gateway. Điểm Harbor của snapshot 0.287.0 còn chờ. [Snapshot](.harness-runs/local/goal-v287-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v287-inventory-readback.sh)
+
+K07 tích hợp đạt **2/3 ca đã chấm**, tăng từ **1/3** ở mốc lịch sử. `s0111` giữ 1. Ba ca dùng 47 request, 1.007.524 token, 523,88 giây chờ quota, 0 lỗi 429 và 0 timeout. Mốc 15 ca của lượt 100 task có **10 đạt và 5 sai**, gồm năm ca lỗi lên 1 và năm ca giữ 1. Các ca đã chấm dùng 4.676,59 giây pha agent cộng dồn, 289 request, 5.486.456 token, 2.732,29 giây chờ quota, một lỗi 429 và 0 timeout. Thời gian chờ chiếm 58,4% pha agent. Mẫu Docker có 16 vCPU, 7,61 GiB RAM và 12 container đang chạy, dùng khoảng 167 MiB RAM cộng dồn. Giữ hai trial đồng thời khi thử nghiệm tiếp. [Điểm ba ca K07](.harness-runs/local/goal-v277-integrated-k07-three/score.json) · [Tiến độ 100 ca](.harness-runs/local/goal-v277-integrated100/score-progress.json)
+
+### 0.288.0 · Quay lại đúng đơn sau khi đọc sổ công nợ
+
+K11 `s0113` trên 0.257.0 lưu hai trong ba quyết định, mất 257,65 giây, 24 request, 386.402 token, chờ quota 15,81 giây, 0 lỗi 429 và 0 timeout. Ảnh chi tiết trước khi mở hồ sơ khách nhận được mã đơn, còn mã khách bị OCR tách làm nhiều mảnh. Harness không nhận ra trang để quay lại. Agent đã tính xong quyết định còn thiếu, quay về trang tổng hợp rồi hết lượt sau khi mở lại đơn. [Điểm 0.257.0](.harness-runs/local/goal-v257-desktop-group/score.json) · [Trajectory K11](.harness-runs/local/goal-v257-desktop-group/jobs/public/d6.han-muc-cong-no.s0113__vmoMhCS/agent/trajectory.json)
+
+Bản 0.288.0 khôi phục danh tính từ mã đơn trên tiêu đề chi tiết và khách hàng trên đúng hàng đợi đã quan sát. Nếu chi tiết có mã khách khác, không dùng đối chiếu từ hàng đợi. Harness dùng bước quay lại sẵn có sau khi đọc nguồn và kiểm mã đơn trên ảnh trả về. Phát lại ảnh trước và sau điều hướng xác nhận tìm đúng đơn có mã khách bị chia. Fixture đổi mã, kiểm khác khách và ảnh có lỗi. Toàn bộ 525 kiểm thử harness đạt. Snapshot `fbcd26790d877c4ee3a3e0f1462151ed88eb7df043faefbd2a4fd33cc1f8f487` thay lượt 0.286.0 còn chờ, chấm cùng bảy ca K01, K10 và K11 sau bước khôi phục 0.277.0 với `-n 2`, 24 lượt và một lần thử lại gateway. [Snapshot](.harness-runs/local/goal-v288-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v288-desktop-credit-return.sh)
+
+K07 đã có đủ điểm lượt tích hợp và đạt **2/5**, từ **3/5** ở mốc lịch sử. Hai ca từng đạt bị tụt. `s0112` hủy một phiếu nhập rồi mở bản xem trước của phiếu thay thế, nhưng hết lượt trước khi xác nhận. JSON cũng thiếu chênh lệch và ca từ chối. `s0125` có trạng thái ứng dụng đúng, báo cáo thiếu một dòng giao thừa. Cả hai từng đạt trên chính snapshot 0.277.0 ở lượt chẩn đoán. Năm ca tích hợp dùng 85 request, 1.812.625 token, 932,10 giây chờ quota, 0 lỗi 429 và 0 timeout. [Điểm đủ K07](.harness-runs/local/goal-v277-integrated-k07-complete/score.json) · [Đối chiếu](.harness-runs/local/goal-v277-integrated-k07-complete/comparison.txt) · [Trajectory s0112](.harness-runs/local/goal-v277-integrated100/jobs/public/d1.nhap-kho-theo-giao-hang.s0112__vJKRtyP/agent/trajectory.json) · [Trajectory s0125](.harness-runs/local/goal-v277-integrated100/jobs/public/d1.nhap-kho-theo-giao-hang.s0125__my76tKE/agent/trajectory.json)
+
+### 0.289.0 · Dùng cùng bản tính cho phiếu nhập và chênh lệch
+
+Đối chiếu `s0112` cho thấy phiếu nhập đầu tiên có số lượng khớp lượt đã đạt. Agent đọc số còn phải giao sau khi ghi rồi hủy phiếu. Với `s0125`, phiếu nhập đúng theo số còn phải giao, nhưng báo cáo thiếu phần giao thừa trên một dòng đã bị giới hạn số nhập. Bản mới ghép bảng phiếu giao đã chép từ ảnh với bảng đơn mua trước lần ghi đầu tiên trong `read_web` và `read_web_rows`. Bản tính ghi riêng số nhập, hỏng, thừa và thiếu. Agent đối chiếu quy chế, kho và trạng thái đơn trước khi áp dụng. Harness nhắc xác nhận bản xem trước phiếu nhập còn treo sau khi đã kiểm đủ trường.
+
+Phát lại bảng từ trajectory ghép được ba phiếu của mỗi ca. `s0112` khôi phục phép đối chiếu số nhập 20 và phần thiếu 10. `s0125` khôi phục một dòng giao thừa 10. Fixture đổi mã, thứ tự dòng và tiêu đề cột, kiểm số lượng OCR mơ hồ và nhiều phiếu có cùng mã đơn. Thử hai công cụ GET với dịch vụ HTTP cục bộ trả cùng bản tính. Nén mã công cụ đọc khi chuyển vào container để giữ lệnh dưới giới hạn độ dài. Toàn bộ 526 kiểm thử harness đạt.
+
+Snapshot `b978b24f5f701e997efc8203e2a0b776b0eca313d176b215ebcc6cd7c31d32e2` thay lượt 0.287.0 còn chờ. Lượt xác nhận giữ năm ca K08 và mở rộng K07 thành đủ năm ca để chấm hai hồi quy cùng các ca đối chứng. Hai job dùng `ground-truth/public-web-100`, `-n 2`, 24 lượt và một lần thử lại gateway. [Snapshot](.harness-runs/local/goal-v289-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v289-inventory-receipt-plan.sh)
+
+Trên 0.289.0, **cả bốn ca K08 đã chấm đều đạt** và `s0106` còn chạy. `s0100` và `s0101` từ 0 lên 1 so với 0.277.0, lần lượt ghi đúng ba và bốn điều chỉnh. `s0103` và `s0105` giữ 1 so với lượt tích hợp. Bốn trial dùng 67 request, 1.415.443 token, 900,25 giây chờ quota cộng dồn, 0 lỗi 429 và 0 timeout. [Tiến độ K08](.harness-runs/local/goal-v289-inventory-receipt-plan-k08/score-progress.json) · [Trajectory s0100](.harness-runs/local/goal-v289-inventory-receipt-plan-k08/jobs/public/d1.dieu-chinh-ton-kho.s0100__3RK5AZZ/agent/trajectory.json) · [Trajectory s0101](.harness-runs/local/goal-v289-inventory-receipt-plan-k08/jobs/public/d1.dieu-chinh-ton-kho.s0101__gghQSsi/agent/trajectory.json)
+
+Lượt K08 chấm xong **4/5**, từ **1/5** ở mốc lịch sử và **2/5** ở 0.277.0. `s0106` còn 0 sau 24 request. Báo cáo và cây nguồn đạt, nhưng ứng dụng chưa lưu phiếu. Lượt thử trên trang đầu có các trường điều chỉnh của những mã nằm ở trang khác nên form từ chối. Job dùng `-n 2`, 1.022,37 giây, 91 request, 2.011.918 token, 1.054,68 giây chờ quota cộng dồn, 0 lỗi 429 và 0 timeout. [Điểm](.harness-runs/local/goal-v289-inventory-receipt-plan-k08/score.json) · [Đối chiếu](.harness-runs/local/goal-v289-inventory-receipt-plan-k08/comparison.txt) · [Trajectory s0106](.harness-runs/local/goal-v289-inventory-receipt-plan-k08/jobs/public/d1.dieu-chinh-ton-kho.s0106__Mu9JeDQ/agent/trajectory.json)
+
+K07 `s0105` giữ **1 điểm** so với 0.277.0, từ 0 ở batch lịch sử. Trial dùng 13 request, 287.977 token, 166,55 giây chờ quota và ghi hai phiếu nhập. Đây là ca đầu có điểm trong lượt năm ca K07 của 0.289.0. [Tiến độ K07](.harness-runs/local/goal-v289-inventory-receipt-plan-k07/score-progress.json) · [Trajectory s0105](.harness-runs/local/goal-v289-inventory-receipt-plan-k07/jobs/public/d1.nhap-kho-theo-giao-hang.s0105__vSvx7TB/agent/trajectory.json)
+
+Đã chấm **3/3 ca đầu trong năm ca K07**. `s0106` từ 0 lên 1 so với 0.277.0. Trạng thái ứng dụng và báo cáo cùng đạt sau 24 request, 531.218 token, 228,94 giây chờ quota và một timeout gateway. `s0111` giữ 1 sau 9 request, 145.102 token và 84,14 giây chờ quota. Tổng ba ca đã chấm là 46 request, 964.297 token, 479,63 giây chờ quota, một timeout gateway và 0 lỗi 429. Hai ca `s0112` và `s0125` chờ kết quả. [Điểm tạm K07](.harness-runs/local/goal-v289-inventory-receipt-plan-k07/score-progress.json) · [Trajectory s0106](.harness-runs/local/goal-v289-inventory-receipt-plan-k07/jobs/public/d1.nhap-kho-theo-giao-hang.s0106__DoQ2tgh/agent/trajectory.json) · [Trajectory s0111](.harness-runs/local/goal-v289-inventory-receipt-plan-k07/jobs/public/d1.nhap-kho-theo-giao-hang.s0111__rfButBH/agent/trajectory.json)
+
+K07 chấm đủ **3/5**, từ **2/5** trên 0.277.0 và bằng điểm mốc lịch sử trên nhóm. Hai ca từng sai đã lên 1. Trong ba ca từng đạt, `s0111` giữ điểm, `s0112` và `s0125` còn 0. `s0112` lưu đúng các phiếu, báo cáo thiếu một dòng giao thừa. `s0125` có báo cáo đạt, nhưng ứng dụng nhận hai phiếu trùng và một phiếu cho đơn đã hủy. Job chạy 1.049,60 giây với `-n 2`, 83 request, 1.758.420 token, 938,00 giây chờ quota, 0 lỗi 429 và một timeout. [Điểm K07](.harness-runs/local/goal-v289-inventory-receipt-plan-k07/score.json) · [Đối chiếu](.harness-runs/local/goal-v289-inventory-receipt-plan-k07/comparison.txt) · [Trajectory s0112](.harness-runs/local/goal-v289-inventory-receipt-plan-k07/jobs/public/d1.nhap-kho-theo-giao-hang.s0112__3UAX2UE/agent/trajectory.json) · [Trajectory s0125](.harness-runs/local/goal-v289-inventory-receipt-plan-k07/jobs/public/d1.nhap-kho-theo-giao-hang.s0125__HUCELnM/agent/trajectory.json)
+
+### 0.290.0 · Chuẩn hóa dấu cách quanh hậu tố tiền ở bảng tính
+
+K26 `s0101` trên 0.277.0 truyền hậu tố có dấu cách đầu vào `period_ledger`. Công cụ bỏ khoảng trắng khỏi ô tiền trước khi so hậu tố, nên từ chối `813.000 đ`. Agent chuyển sang script tự viết và lưu bảng tính lệch năm ô. Trial mất 93,06 giây, 9 request, 120.644 token, 4,03 giây chờ quota, 0 lỗi 429 và 0 timeout. Bản 0.290.0 chuẩn hóa cả hậu tố và loại phần tử chỉ chứa khoảng trắng. Phát lại ô lỗi đọc đúng 813.000. Fixture tổng hợp kỳ dùng hậu tố có dấu cách hai đầu. Kiểm thử tổng cực đại tháng cũng đạt khi dùng bộ đọc tiền dùng chung. Toàn bộ 526 kiểm thử harness đạt. [Trajectory K26](.harness-runs/local/goal-v277-integrated100/jobs/public/d2.cong-theo-thang.s0101__7oSDxCy/agent/trajectory.json)
+
+Snapshot `b6c912137ee0082d9e9b437c760a8d9b9714698b1dbec64b7e154c730196f921` thay lượt nhóm Bảng tính 0.269.0 còn chờ, giữ cùng ground truth, 24 lượt, `-n 2` và một lần thử lại gateway. Mốc tích hợp 0.277.0 có **14 đạt trong 22 ca đã chấm**, gồm năm ca lỗi lên 1 và chín ca giữ 1. Hai ca K07 vẫn là hồi quy trong nhóm từng đạt. [Snapshot](.harness-runs/local/goal-v290-candidate-source/personal_harness) · [Lệnh chấm nhóm Bảng tính](.harness-runs/local/goal-v290-period-ledger.sh) · [Tiến độ tích hợp](.harness-runs/local/goal-v277-integrated100/score-progress.json)
+
+Ca K23 `s0101` vừa có điểm 0, từ 1 ở mốc lịch sử. Chấm ghi sai hai ô E20 và E35 của sheet `Bảng điểm`. Mốc 23 ca vẫn có 14 đạt, với ba ca từng đạt bị tụt. [Trajectory K23](.harness-runs/local/goal-v277-integrated100/jobs/public/d2.dien-gia-tri.s0101__WiFJ8DU/agent/trajectory.json)
+
+### 0.291.0 · Chọn phiếu áp dụng theo trạng thái và ngày
+
+K23 `s0101` trên 0.277.0 bỏ hai phiếu có cụm “không hủy” và “đề nghị hủy bị bác”, dù quyết định cuối vẫn cho phép sửa điểm. Trial mất 112,45 giây, 7 request, 105.320 token và 28,65 giây chờ quota, với 0 lỗi 429 và 0 timeout. Hai ca K23 đạt **1/2**, từ **2/2** ở mốc lịch sử. Hai ca K26 vẫn ở **1/2**. Bốn ca dùng 22 request, 301.132 token, 35,08 giây chờ quota và 0 timeout. [Điểm K23 và K26](.harness-runs/local/goal-v277-integrated-k23-k26/score.json) · [Đối chiếu](.harness-runs/local/goal-v277-integrated-k23-k26/comparison.txt)
+
+`write_outputs.reviewed_updates` nhận phân loại nguyên văn tất cả trạng thái và thực hiện bước áp phiếu sau các bước trong `workbook_script`. Công cụ ghép mã sau chuẩn hóa chữ hoa thường và khoảng trắng, chọn ngày muộn nhất trong tập phiếu được áp dụng, kiểm xung đột cùng ngày và mở lại kiểm các ô đã ghi. Sheet phiếu được đối chiếu với nguồn trước khi lưu. Phát lại bảng đọc từ trajectory ghi đủ sáu phiếu hợp lệ, gồm cả hai ô bị bỏ sót. Fixture đổi mã, ngày, cách diễn đạt trạng thái và thứ tự dòng, đồng thời kiểm giá trị 0 và trạng thái chưa phân loại. Toàn bộ 527 kiểm thử harness đạt.
+
+Snapshot `dc3b65c22cb608e0779164e77f118535483132e68d9d5b688cbf7576e2135bd6` giữ sửa đổi K26 và thay lượt 0.290.0 còn chờ ở nhóm Bảng tính. Job giữ cùng ground truth, 24 lượt, `-n 2` và một lần thử lại gateway. Ở mốc 25 ca của lượt 0.277.0, **16 đạt**, gồm năm ca lỗi lên 1 và 11 ca từng đạt giữ điểm. Ba ca hồi quy là hai ca K07 và một ca K23. [Snapshot](.harness-runs/local/goal-v291-candidate-source/personal_harness) · [Lệnh chấm nhóm](.harness-runs/local/goal-v291-reviewed-workbook.sh) · [Tiến độ tích hợp](.harness-runs/local/goal-v277-integrated100/score-progress.json)
+
+### Kết thúc lượt 100 task trên 0.277.0
+
+Chấm đủ 100 ca, với 79 đạt và 21 sai. Job `-n 2` mất 8.964 giây, dùng 921 request, 15.569.988 token, 5.054,50 giây chờ quota, một lỗi 429 và 0 timeout gateway. Báo cáo so theo task ID xác nhận cùng snapshot `bd659569f3bfde1ba972893dd72ba240be1d9ea6731f8643d793a03c3765e4dd` và cùng cấu hình. Mã thoát 1 của job đến từ các ca sai trong báo cáo đủ 100 ca. [Lệnh tái lập](.harness-runs/local/goal-v277-integrated100.sh) · [Điểm và trajectory](.harness-runs/local/goal-v277-integrated100/score.json)
+
+| Nhóm | Batch cũ | 0.277.0 |
+| --- | ---: | ---: |
+| Duyệt chi và thanh toán | 13/15 | 12/15 |
+| Hàng hóa và kho | 7/16 | 9/16 |
+| Desktop ảo | 4/8 | 6/8 |
+| X11 | 6/8 | 7/8 |
+| Web | 18/18 | 17/18 |
+| Bảng tính | 6/10 | 6/10 |
+| Tài liệu | 6/8 | 5/8 |
+| Cây tệp và vận hành | 9/17 | 17/17 |
+
+11 ca hồi quy gồm K03 `s0101`, K04 `s0103`, K07 `s0112` và `s0125`, K09 `s0102`, K14 `s0106`, K18 `s0101`, K23 `s0101`, K30 `s0100` và `s0104`, K31 `s0102`. K03 và K18 dừng chờ quota trước pha ghi. K04 có hai quyết định khác kết quả chấm. K09 và K14 chưa lưu các thay đổi ứng dụng cần thiết. K30 và K31 sai trường hoặc thiếu dòng CSV. [Đối chiếu và đường dẫn bằng chứng K36–K37](.harness-runs/local/goal-v277-integrated100-audit/comparison.txt)
+
+Lượt ưu tiên 0.291.0 thay đợt Desktop 0.288.0 đang chờ. Lượt này kiểm ba ca K30, bốn ca K10–K11 và ba ca K01 trên cùng snapshot. Cấu hình dùng cùng ground truth, `-n 2`, 24 lượt và một lần thử lại gateway. [Lệnh chấm](.harness-runs/local/goal-v291-priority-diagnostics.sh)
+
+Ba ca K30 đạt **2/3** trên 0.291.0, tăng từ **1/3** trên 0.277.0. `s0102` lên 1, `s0100` phục hồi điểm, `s0104` vẫn sai tên người nộp. Job mất 250,62 giây, dùng 31 request, 226.369 token, 0,03 giây chờ quota, 0 lỗi 429 và 0 timeout. [Điểm K30](.harness-runs/local/goal-v291-priority-documents/score.json) · [Đối chiếu theo task](.harness-runs/local/goal-v291-priority-documents/comparison.txt)
+
+### 0.292.0 · Lọc đủ các trang PDF và đọc lại CSV
+
+K31 `s0102` trên 0.277.0 chép thiếu một trong bảy hàng thỏa điều kiện dù đã đọc đủ ba trang. Bản 0.292.0 lọc ngày và số lượng theo yêu cầu trên bảng có tiêu đề cột tương ứng, ghi CSV bằng thư viện chuẩn và mở lại so từng trường đã ghi. Khi dữ liệu bị cắt hoặc không nhận được cấu trúc đầy đủ, agent đi qua luồng đọc tài liệu. Phát lại từ trajectory đủ bảy hàng. Fixture đổi giá trị lọc, mã, thứ tự dòng và kiểm tên có dấu phẩy qua đường ghi CSV. Toàn bộ 528 kiểm thử harness đạt. [Trajectory K31](.harness-runs/local/goal-v277-integrated100/jobs/public/d4.tra-danh-sach.s0102__urAx5Ey/agent/trajectory.json)
+
+Snapshot `6022b171803ba8eea2f6bddf5de1b3c7aa54f29d3e719a39688f66fe76cbc7cf` thay lượt Tài liệu 0.281.0 còn chờ. Job dùng cùng ground truth, `-n 2`, 24 lượt và một lần thử lại gateway để kiểm toàn bộ nhóm. [Snapshot](.harness-runs/local/goal-v292-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v292-document-tables.sh)
+
+### 0.293.0 · Kiểm đủ vùng họ tên trong lô ảnh viết tay
+
+K30 `s0104` trên 0.291.0 đã ghi đúng tên ở lần lưu đầu. Yêu cầu chọn vùng nhận ba ảnh nhưng trả một vùng trên ảnh khác. Lượt đọc độc lập tiếp theo đọc lại toàn trang của phiếu và bản ghi cuối thay tên đúng bằng cách đọc sai. Trial đạt 0 sau 91,46 giây pha agent, 12 request và 0,013 giây chờ quota. [Điểm](.harness-runs/local/goal-v291-priority-documents/score.json) · [Trajectory](.harness-runs/local/goal-v291-priority-documents/jobs/public/d4.hoa-don-viet-tay.s0104__JrGr2oJ/agent/trajectory.json)
+
+0.293.0 gửi lại riêng những ảnh chưa có vùng họ tên khi lượt trước đã thu được ít nhất một vùng và còn đủ ngân sách. Lượt chép độc lập dùng vùng đã thu và dùng toàn ảnh cho mục còn thiếu khi lần cắt không tạo được ảnh mới. Fixture chạy đủ luồng và xác nhận ảnh đã có vùng được loại khỏi yêu cầu thử lại. Toàn bộ 528 kiểm thử harness đạt. Snapshot `bd5022d4d2a22a44944fd91a0079602ffa907af781e099f25f62a9c9b1ad41d9` thay lượt Tài liệu 0.292.0 còn chờ, giữ `-n 2`, 24 lượt, một lần thử lại gateway và cùng ground truth. [Snapshot](.harness-runs/local/goal-v293-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v293-document-crop-coverage.sh)
+
+Trong lượt Desktop 0.291.0, K10 `s0102` về 0 sau 258,38 giây, 24 request, 350.964 token và 78,60 giây chờ quota. Agent mất lượt vì thử mở liên kết ở tọa độ cũ và vì ô lý do nằm cùng hàng với nhãn, trong khi `fill_label` chưa tìm thấy ô. Agent xác nhận được một quyết định rồi hết lượt. Lượt 0.277.0 từng đạt sau khi thu nhỏ trang để thấy cả ô và nút trên ảnh. [Điểm đang cập nhật](.harness-runs/local/goal-v291-priority-desktop/score-progress.json) · [Trajectory 0.291.0](.harness-runs/local/goal-v291-priority-desktop/jobs/public/d6.duyet-nghi-phep.s0102__7biF44J/agent/trajectory.json) · [Trajectory 0.277.0](.harness-runs/local/goal-v277-integrated100/jobs/public/d6.duyet-nghi-phep.s0102__akXJ7mW/agent/trajectory.json)
+
+### 0.294.0 · Định vị lại điều khiển trên ảnh hiện tại
+
+K10 `s0100` trên 0.291.0 cũng đạt 0 sau 24 request và 333,65 giây pha agent. Lượt xử lý nhấp mã trong menu qua `click_label`, có lúc trùng với mã trong chú thích. Một lượt sửa cả trạng thái và lý do chỉ đọc lại thông báo một thay đổi, rồi chuyển sang đơn tiếp theo. [Trajectory s0100](.harness-runs/local/goal-v291-priority-desktop/jobs/public/d6.duyet-nghi-phep.s0100__PidUA55/agent/trajectory.json)
+
+`fill_label` dò viền nhạt trong dải cùng hàng khi nhãn khớp chính xác và bước dò điều khiển bình thường không có kết quả. Nếu nhiều ô phù hợp, công cụ trả các vị trí để chọn. `click_link` trả vị trí mới khi nhãn vẫn thấy nhưng tọa độ cũ không khớp. Luồng bảng có ô trạng thái nhắc dùng `choose_option.text` để đọc trong menu và chụp lại cả trạng thái lẫn mã lý do trước lưu. Fixture dùng viền nhạt, thay tọa độ và kiểm nhãn trùng. Toàn bộ 529 kiểm thử harness đạt. Mức cải thiện trên ảnh thật còn chờ xác nhận qua Harbor.
+
+Snapshot `d43b9e6e61827e70a63e10b1a11e63faaa255bb496b88b3eefa9635b5ecb09f0` thay lượt 0.261.0 còn chờ sau đợt Tài liệu. Hai job dùng `--group payments` và `--group desktop`, cùng ground truth, `-n 2`, 24 lượt và một lần thử lại gateway. [Snapshot](.harness-runs/local/goal-v294-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v294-desktop-form-readback.sh)
+
+Lượt Desktop 0.291.0 đã đủ **0/4**. Cả bốn trial chạm giới hạn 24 lượt. K10 `s0100` thiếu tệp đích. K10 `s0102` và hai ca K11 chấm sai đầu ra. Job chạy 678,8 giây với `-n 2`, 96 request, 1.480.076 token, 312,15 giây chờ quota, 0 timeout và 0 lỗi 429. [Điểm](.harness-runs/local/goal-v291-priority-desktop/score.json) · [Đối chiếu](.harness-runs/local/goal-v291-priority-desktop/comparison.txt)
+
+### 0.295.0 · Đối chiếu các dòng PDF khi OCR hết thời gian
+
+Nhóm K03 trong lượt tích hợp 0.277.0 đạt **2/3**. Ca `s0101` mất 561,54 giây pha agent, 20 request và 331,25 giây chờ quota. Lệnh cập nhật chỉ mục gói để cài OCR hết thời gian, khiến hiển thị được ảnh cắt của tám đơn mua nhưng bỏ qua bước nạp hàng chi tiết từ bảng web. Hai ca còn lại đã lập báo cáo từ dữ liệu ghép tự động và giữ 1. [Đối chiếu K03](.harness-runs/local/goal-v277-integrated-k03-complete/comparison.txt) · [Trajectory s0101](.harness-runs/local/goal-v277-integrated100/jobs/public/d5.doi-chieu-ba-ben.s0101__a7jQUNK/agent/trajectory.json)
+
+Khi đã có chỉ mục PDF, harness nạp các hàng kho, phiếu và thư từ bảng đã quan sát ngay cả khi OCR còn thiếu. Lô kho chỉ được coi là đủ khi số trang đã lưu bằng số hàng nguồn. Nếu ảnh cắt có đủ tệp OCR chưa đọc, công cụ báo cáo nhận bản chép các dòng có dấu tích và kiểm tên tệp, số dòng theo dấu phát hiện, số lượng nhân đơn giá và khóa nối. Fixture đổi mã tệp và mã hàng, kiểm thiếu dòng, lặp dòng và ghi đè lên trang đã đọc. Toàn bộ 531 kiểm thử harness đạt.
+
+Snapshot `3e1172c95fbdacd4e19ed4ab7bad6853b042e81dbda0c55c699ce876e79c68b0` thay lượt 0.294.0 còn chờ cho hai nhóm Thanh toán và Desktop. Lệnh dùng `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. Điểm Harbor 0.295.0 còn chờ. [Snapshot](.harness-runs/local/goal-v295-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v295-reconciliation-visual-rows.sh)
+
+### 0.296.0 · Đọc lại hạn mức và quay về hàng đợi sau khi lưu
+
+K11 `s0100` trên 0.291.0 đã ghép đủ hóa đơn và khoản thu, nhưng kết quả OCR ban đầu được giữ là 0 đồng. Ảnh chụp lại cùng hồ sơ hiện 150.000.000 đồng. Công cụ từ chối hai lần đề xuất mức đúng, rồi tính cả hai đơn vượt hạn mức khi agent dùng mức 0. K11 `s0113` lưu đúng lần duyệt đầu, sau đó mất các lượt 11–25 để trở về đơn tiếp theo và chỉ đến ảnh xem trước lần từ chối ở lượt cuối. 0.223.0 từng đạt 1 ở `s0100`, còn 0.277.0 đạt 1 ở `s0113`. [Trajectory s0100](.harness-runs/local/goal-v291-priority-desktop/jobs/public/d6.han-muc-cong-no.s0100__r6Vhob8/agent/trajectory.json) · [Trajectory s0113](.harness-runs/local/goal-v291-priority-desktop/jobs/public/d6.han-muc-cong-no.s0113__VYTPxpk/agent/trajectory.json) · [Điểm K11 ở 0.277.0](.harness-runs/local/goal-v277-integrated-k11-complete/score.json)
+
+Harness đọc lại hạn mức từ ảnh mới sau khi mở hai bảng nguồn, với điều kiện tiêu đề hồ sơ khớp mã khách. Sau khi quan sát trạng thái đã lưu hoặc tính xong trên hồ sơ mà còn đơn trong hàng đợi, harness quay về địa chỉ đầu phiên và chọn đơn chưa xử lý theo thứ tự đã đọc. Mỗi trạng thái chỉ điều hướng tự động một lần. Phát lại ảnh OCR đã lưu của 0.291.0 xác nhận đọc được hạn mức 150.000.000 đồng và chọn đúng hàng đang chờ kế tiếp ở cả hai ca. Toàn bộ 532 kiểm thử harness đạt.
+
+Snapshot `e87b34a53fe3a1e5d07ac22f88091b96f03b468eab0b2be44453a1256aaf5ad5` thay lượt 0.295.0 còn chờ và giữ sửa đổi K03. Lượt mới chấm Desktop trước rồi đến Thanh toán, dùng `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. Cả hai nhóm còn chờ chấm Harbor. [Snapshot](.harness-runs/local/goal-v296-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v296-credit-queue-readback.sh)
+
+### 0.297.0 · Điền lý do trước khi mở xem trước và khôi phục OCR desktop
+
+Ba ca K01 trong lượt 0.291.0 đạt **0/3**, so với **2/3** trên 0.277.0 và **1/3** ở mốc lịch sử. Job dùng `-n 2`, 606,11 giây, 72 request, 943.017 token, 121,79 giây chờ quota, 0 lỗi 429 và 0 timeout gateway. Cả ba trial dừng ở giới hạn 24 lượt. [Điểm 0.291.0](.harness-runs/local/goal-v291-priority-payments/score.json) · [Đối chiếu](.harness-runs/local/goal-v291-priority-payments/comparison.txt) · [Điểm 0.277.0 cùng ba ca](.harness-runs/local/goal-v277-integrated-k01-complete/score.json)
+
+Ở `s0104`, lô bấm từ chối rồi điền mã trên trang xem trước chỉ đọc khiến agent mất thêm nhiều lượt sửa. Phiếu đầu lưu đúng, phiếu còn lại chưa lưu. Harness bỏ lần bấm đầu khi lô có hai lần bấm cùng nút và phần điền giữa hai lần trỏ đúng ô lý do đã thấy. Phát lại công cụ theo trajectory xác nhận thứ tự điền, bấm một lần và chụp. Ở `s0105`, bước tải chỉ mục gói OCR hết thời gian ở 20 giây. Phần chuẩn bị mới bỏ metadata tùy chọn và thử lại một lần khi lỗi xảy ra sớm và môi trường còn thiếu Tesseract. `s0116` vẫn cần chấm lại thao tác sửa bảng trực tiếp. Toàn bộ 534 kiểm thử harness đạt. [Trajectory s0104](.harness-runs/local/goal-v291-priority-payments/jobs/public/d1.duyet-phieu-chi-gui.s0104__SnFx8SX/agent/trajectory.json) · [Trajectory s0105](.harness-runs/local/goal-v291-priority-payments/jobs/public/d1.duyet-phieu-chi-gui.s0105__ebfR5tL/agent/trajectory.json)
+
+Snapshot `bcaf925b396f38e612583427764f7611add2017d0dfe3604a9762ebd7fb783cd` giữ sửa đổi K03 và K11. Ba ca K01 chạy tập trung sau job K06 đang chạy, trước khi tiếp tục K07–K08. Hai lượt toàn nhóm Desktop và Thanh toán thay bản 0.296.0 đang chờ sau nhóm Tài liệu. Cả ba dùng cùng snapshot, `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. [Snapshot](.harness-runs/local/goal-v297-candidate-source/personal_harness) · [Lệnh K01](.harness-runs/local/goal-v297-k01-before-inventory.sh) · [Lệnh hai nhóm](.harness-runs/local/goal-v297-desktop-form-verify.sh)
+
+Lượt K01 0.297.0 chấm xong **2/3**, tăng từ **0/3** trên 0.291.0 và bằng 0.277.0. `s0104` và `s0105` đạt 1, `s0116` còn 0. Job chạy 560,92 giây với `-n 2`, 66 request, 974.544 token, 91,06 giây chờ quota, 0 lỗi 429 và 0 timeout. [Điểm](.harness-runs/local/goal-v297-payments-k01/score.json) · [Đối chiếu](.harness-runs/local/goal-v297-payments-k01/comparison.txt)
+
+### 0.298.0 · Bấm vào bên trong ô X11 theo đường viền nhìn thấy
+
+Bốn ca K09–K14 trong lượt 0.277.0 đạt **2/4**. K09 `s0100` từ 0 lên 1 và K14 `s0100` giữ 1. K09 `s0102` dùng 24 request, 369,14 giây pha agent và thử điền nhiều lần ở điểm cùng cột. Lượt chẩn đoán đã đạt trên cùng snapshot dùng điểm nằm sâu hơn trong cả ba ô rồi đọc lại và lưu. K14 `s0106` dùng 18 request, 250,25 giây. Cú bấm vào giữa nhãn và giá trị gộp qua OCR không mở menu lý do. Lượt 0.147.0 đạt điểm đã bấm bên trong ô chọn rồi đọc mã trong menu. [Điểm bốn ca 0.277.0](.harness-runs/local/goal-v277-integrated-k09-k14/score.json) · [K09 s0102](.harness-runs/local/goal-v277-integrated100/jobs/public/d4.doi-chieu-nhap-kho.s0102__yGaEDFA/agent/trajectory.json) · [K14 s0106](.harness-runs/local/goal-v277-integrated100/jobs/public/d2.duyet-don-nghi-phep.s0106__3PKS5Ae/agent/trajectory.json)
+
+`view_screen` dùng ảnh trước khi bấm để dò đường viền của ô nhập cùng hàng. Công cụ chỉ hiệu chỉnh điểm X11 còn nằm trong vùng đọc lại nếu có. Với thao tác chọn mục, công cụ dùng điểm gần mũi tên khi xác nhận được đường viền và dấu mũi tên. Phản hồi ghi cả điểm yêu cầu lẫn điểm đã bấm khi có hiệu chỉnh. Việc lưu vẫn tách khỏi lô điền, và quyết định qua menu chỉ lưu sau khi đọc lại đúng mục. Fixture kiểm hai ô nhập và một ô chọn với tọa độ, giá trị và mã khác các trial. Toàn bộ 535 kiểm thử harness đạt. Độ nhận diện đường viền trên ảnh Harbor còn chờ xác nhận.
+
+Snapshot `adc9c36e58e2c642d74e94ab0cdf540514ab1bb21fc4aee543fbaba5dbad94ba` chấm tập trung bốn ca K09–K14 sau lượt K01 0.297.0 và trước K07–K08. Job nhóm của cùng snapshot chờ sau Tài liệu, gồm Desktop, Thanh toán và X11. Cấu hình dùng `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. [Snapshot](.harness-runs/local/goal-v298-candidate-source/personal_harness) · [Lệnh bốn ca](.harness-runs/local/goal-v298-x11-before-inventory.sh) · [Lệnh toàn nhóm](.harness-runs/local/goal-v298-form-groups.sh)
+
+Lượt chẩn đoán chấm đủ **3/4**, tăng từ **2/4** trên 0.277.0. K09 `s0102` giữ lại điểm, K09 `s0100` và K14 `s0100` cùng đạt. K14 `s0106` còn 0 vì cú bấm cuối trong lô `clicks` lưu lý do cũ trước khi công cụ tìm mục của `option`. Job dùng `-n 2`, 520,00 giây, 47 request, 843.021 token, 286,20 giây chờ quota, 0 lỗi 429 và 0 timeout. [Điểm](.harness-runs/local/goal-v298-x11-k09-k14/score.json) · [Đối chiếu](.harness-runs/local/goal-v298-x11-k09-k14/comparison.txt) · [Trajectory K14 s0106](.harness-runs/local/goal-v298-x11-k09-k14/jobs/public/d2.duyet-don-nghi-phep.s0106__M7iHzxo/agent/trajectory.json)
+
+### 0.299.0 · Kiểm đủ chi phí đi lại trên bảng kê
+
+K04 `s0103` đạt 0 trên 0.277.0 dù lưu đúng lệnh và đọc lại được cả bốn phiếu. Hai lệnh duyệt thiếu các khoản đi lại hợp lệ, lần lượt 2.120.000 và 1.640.000 đồng. Harness đọc đủ dòng bảng kê và đối chiếu tổng in trên PDF trước khi xác định toàn bộ khoản có đủ chứng từ theo quy chế. Công cụ kiểm mảng chi tiết trước lần ghi đầu tiên. Phát lại dữ liệu đã đọc của cả bốn ca cho kết quả trùng 14 quyết định đã đạt. Toàn bộ 536 kiểm thử harness đạt. [Trajectory lỗi](.harness-runs/local/goal-v277-integrated100/jobs/public/d6.cong-tac-phi.s0103__awZtGUZ/agent/trajectory.json) · [Lượt K04 từng đạt](.harness-runs/local/k04-v166-final/score.json)
+
+Snapshot `0adfa88d2364e26d23ce32a160dd1b7f6a168e21874fdb628443afa6bdad47e6` chấm bốn ca K04 sau K01. Các job nhóm Desktop, Thanh toán và X11 cũng dùng snapshot này. Cấu hình dùng `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. [Snapshot](.harness-runs/local/goal-v299-candidate-source/personal_harness) · [Lệnh K04](.harness-runs/local/goal-v299-k04-before-x11.sh) · [Lệnh toàn nhóm](.harness-runs/local/goal-v299-form-groups.sh)
+
+K04 đã chấm xong **4/4** trên 0.299.0, so với **3/4** trên 0.277.0. Cả bốn ca từng đạt ở mốc lịch sử giữ điểm, gồm `s0103`. Job chạy 203,92 giây với `-n 2`, 4 request, 18.711 token, 0 lỗi 429 và 0 timeout. `s0103` lưu và đọc lại cả bốn quyết định sau 12,16 giây pha agent. [Điểm](.harness-runs/local/goal-v299-payments-k04/score.json) · [Đối chiếu](.harness-runs/local/goal-v299-payments-k04/comparison.txt)
+
+### K06 · Kết quả 0.279.0
+
+Lượt K06 đạt **3/4**, so với **2/4** ở mốc lịch sử và **4/4** trên 0.277.0. Hai ca từng đạt giữ điểm và `s0117` lên 1. Ca `s0101` mất 557,56 giây pha agent, 23 request và 318,30 giây chờ quota trước khi dừng ở giới hạn gateway. Job chạy 692,23 giây với `-n 2`, 69 request, 1.298.262 token, 607,75 giây chờ quota, 0 lỗi 429 và 0 timeout. [Điểm](.harness-runs/local/goal-v279-price-prefetch-k06/score.json) · [Đối chiếu](.harness-runs/local/goal-v279-price-prefetch-k06/comparison.txt) · [Lệnh chấm](.harness-runs/local/goal-v279-array-price-prefetch.sh)
+
+### 0.300.0 · Đọc đủ danh mục theo con trỏ trước khi tính giá
+
+Ở cả 0.277.0 và 0.279.0, bước nạp trước của K06 `s0101` báo đạt giới hạn 24 trang. Dịch vụ trả 25 sản phẩm mỗi trang, sau đó agent đã đọc toàn bộ 2.023 sản phẩm qua con trỏ. Ở 0.279.0, các lượt dò lại mất ngân sách và lần ghi cuối vẫn thiếu một số thay đổi. 0.300.0 dùng giới hạn mặc định 100 trang của công cụ đọc cho bước nạp danh mục, với cùng kiểm tra tổng bản ghi, con trỏ lặp và giới hạn dung lượng. Fixture dùng danh mục 1.993 dòng, mỗi trang 23 dòng và kiểm toàn bộ dữ liệu đã lưu. Toàn bộ 537 kiểm thử harness đạt. [Trajectory 0.279.0](.harness-runs/local/goal-v279-price-prefetch-k06/jobs/public/d1.cap-nhat-gia-hang-loat.s0101__ftJHqvu/agent/trajectory.json)
+
+Snapshot `89ba766f1e8a2a709989240f1df99688b0ee1c892c0ed66c08a8856e82a545a0` thay lượt Kho và Web 0.262.0 còn chờ. Hai nhóm dùng cùng snapshot mới, `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. Điểm còn chờ xác nhận. [Snapshot](.harness-runs/local/goal-v300-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v300-inventory-catalog.sh)
+
+### 0.301.0 · Kiểm lại ô vừa sửa trước khi bấm Lưu
+
+K01 `s0116` trên 0.297.0 ghi JSON trùng lượt 0.257.0 đã đạt. Lô sửa phiếu từ chối chọn đúng trạng thái và tìm đúng ô lý do ở bước 19, rồi bấm tọa độ của Hoàn tác. Lúc chấm, phiếu đó chưa có đủ trạng thái và mã lý do. Trial mất 276,44 giây, 24 request và 0,03 giây chờ quota. [Trajectory 0.297.0](.harness-runs/local/goal-v297-payments-k01/jobs/public/d1.duyet-phieu-chi-gui.s0116__5Cc2vD6/agent/trajectory.json) · [Trajectory 0.257.0 đạt](.harness-runs/local/goal-v257-payments-k01/jobs/public/d1.duyet-phieu-chi-gui.s0116__9Xjm2V5/agent/trajectory.json)
+
+Harness giữ phần điền và trả ảnh đọc lại nếu cú bấm tọa độ cùng lô trùng nút Hoàn tác trên ảnh trước lúc sửa. Sau đó agent dùng nhãn Lưu mới quan sát. Phát lại 0.297.0 xác nhận dừng ở đúng lô bước 19. Phát lại 0.257.0 không kích hoạt thay đổi. Toàn bộ 538 kiểm thử harness đạt.
+
+Snapshot `c4173d8d5e01de2b945ba40679f1a834e82b933f9a849cd722173f962273f487` thay các lượt toàn nhóm Desktop, Thanh toán, X11, Kho và Web đang chờ. Năm nhóm dùng cùng snapshot và cùng cấu hình `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. Job chẩn đoán đang chạy tiếp tục dùng snapshot riêng đã ghi. [Snapshot](.harness-runs/local/goal-v301-candidate-source/personal_harness) · [Lệnh năm nhóm](.harness-runs/local/goal-v301-service-groups.sh)
+
+### 0.302.0 · Đọc dòng xác nhận giá và tồn kho từ PDF
+
+K18 `s0101` trên 0.277.0 đã thu 29 thư và đọc 22 PDF. Sau khi bổ sung thư khách còn thiếu, agent vẫn lặp 18 lần cùng lỗi vì gộp thay đổi nhóm khách và giá theo SKU vào một dòng. Trial mất 560,33 giây, 19 request và 242,95 giây chờ quota. Hai ca còn lại đạt trên 0.277.0. [Trajectory s0101](.harness-runs/local/goal-v277-integrated100/jobs/public/d5.don-hang-b2b.s0101__FdV25sv/agent/trajectory.json) · [Lượt s0101 đạt](.harness-runs/local/k18-v169-focused/jobs/public/d5.don-hang-b2b.s0101__WSxLjpm/agent/trajectory.json)
+
+Harness đọc xác nhận khi phiên bản PDF khớp ngày xử lý, dòng có dấu tích và SKU khớp tên trên tài liệu. Giá ghép theo thứ tự tên nhóm trong tiêu đề cột. Trạng thái kho ghép theo mã và tên hàng. Khi ghép đủ dữ liệu, công cụ giữ cập nhật và áp dụng theo giờ nhận thư cùng những cập nhật model đọc từ các thông báo còn lại. Phát lại dữ liệu OCR đã ghi nhận đủ 10 xác nhận giá và 10 xác nhận tồn của `s0101`. Toàn bộ 540 kiểm thử harness đạt.
+
+Snapshot `9c88d57cd87ac2320f96013aeb989d6386e572d3c3812568539872cf409be845` chấm ba ca K18 sau K09–K14. Năm nhóm Desktop, Thanh toán, X11, Kho và Web còn chờ cũng dùng snapshot này. Cấu hình dùng `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. [Snapshot](.harness-runs/local/goal-v302-candidate-source/personal_harness) · [Lệnh K18](.harness-runs/local/goal-v302-k18-before-inventory.sh) · [Lệnh năm nhóm](.harness-runs/local/goal-v302-service-groups.sh)
+
+Lượt K18 chấm đủ **3/3**, tăng từ **2/3** trên 0.277.0 và giữ cả ba điểm mốc lịch sử. Job dùng `-n 2`, 108,17 giây, 5 request, 30.728 token, 0 giây chờ quota, 0 lỗi 429 và 0 timeout. [Điểm](.harness-runs/local/goal-v302-web-k18/score.json) · [Đối chiếu](.harness-runs/local/goal-v302-web-k18/comparison.txt)
+
+### 0.303.0 · Đối soát riêng ghi chú khi tách mục trong workbook
+
+Hai ca K24 trên 0.277.0 đạt **0/2**. Đối chiếu workbook đã lưu với các lượt 0.248.0 đạt điểm cho thấy `s0100` giữ thừa hai mục sau khi khách đổi ý và `s0101` giữ thừa một mục đã dừng theo yêu cầu khách. Cả hai lượt đã bảo toàn sheet nguồn và đọc lại bảng đích. [Điểm 0.277.0](.harness-runs/local/goal-v277-integrated100/score.json) · [Điểm 0.248.0](.harness-runs/local/goal-v248-spreadsheets/score.json)
+
+Sau lần ghi đầu đã kiểm, công cụ chuyển bộ ghi chú đọc được từ chính các mục nguồn sang một request tối đa 30 giây cùng đề bài và bố cục. Request dùng phân loại mới dựa vào kết quả được diễn đạt trong từng ghi chú. Công cụ chỉ ghi lại nếu mọi ghi chú xuất hiện đúng một lần qua hai nhóm và bố cục khớp. Nếu request hoặc lần ghi lại gặp lỗi, workbook đã lưu vẫn dùng được. Fixture kiểm lại phân loại, danh sách trùng và phạm vi nguồn bị đổi. Toàn bộ 541 kiểm thử harness đạt.
+
+Snapshot `10df70e7c89ff40585abda19fddc99c2f2bb63623b5fad00232f3b8addedca05` chấm hai ca K24 sau K18 và trước nhóm Kho. Cấu hình `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. [Snapshot](.harness-runs/local/goal-v303-candidate-source/personal_harness) · [Lệnh K24](.harness-runs/local/goal-v303-k24-before-inventory.sh)
+
+Lượt K24 đạt **2/2**, tăng từ **0/2** trên 0.277.0. Cả hai workbook hoàn tất lượt phân loại độc lập và đọc lại bảng đích. Job dùng `-n 2`, 52,16 giây, 8 request, 34.288 token, 0 giây chờ quota, 0 lỗi 429 và 0 timeout. [Điểm](.harness-runs/local/goal-v303-workbook-expansion-pair/score.json) · [Đối chiếu](.harness-runs/local/goal-v303-workbook-expansion-pair/comparison.txt)
+
+### 0.304.0 · Chọn và đọc lại mã trước quyết định không thể sửa
+
+Với giao diện X11 trực tiếp có mã lý do và quyết định không thể sửa, harness yêu cầu chọn hàng riêng trước khi mở ô mã. `view_screen` nhận một điểm mở menu và mã cần chọn. Nếu truyền thêm `commit_click`, công cụ đọc lại đúng mã rồi mới bấm ghi. Fixture kiểm lô tọa độ có thể lưu sớm bị dừng trước khi chạy và lần tiếp theo dùng điểm mở menu cùng nút ghi riêng. Toàn bộ 542 kiểm thử harness đạt.
+
+Snapshot `9bfa066788412cc1ad91dfa48224179bc3ad2dd677b0c41ee3e4f26506b26fe6` chấm hai ca K14 sau K24. Sau lượt Tài liệu, runner chấm đủ 100 task trên cùng snapshot, lưu đối chiếu theo task ID với baseline và kiểm bằng chứng riêng cho K36–K37. Cấu hình `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. [Snapshot](.harness-runs/local/goal-v304-candidate-source/personal_harness) · [Lệnh K14](.harness-runs/local/goal-v304-k14-before-inventory.sh) · [Lệnh 100 task](.harness-runs/local/goal-v304-integrated100.sh)
+
+Lượt K14 chấm đủ **2/2**, từ **1/2** trên 0.298.0. `s0106` khôi phục điểm sau khi `view_screen` đọc lại đúng mã trong ô đã đóng rồi bấm ghi. Cả hai ca giữ điểm mốc lịch sử. Job dùng `-n 2`, 341,89 giây, 35 request, 723.411 token, 343,71 giây chờ quota cộng dồn, 0 lỗi 429 và 0 timeout. [Điểm](.harness-runs/local/goal-v304-x11-k14/score.json) · [Đối chiếu](.harness-runs/local/goal-v304-x11-k14/comparison.txt) · [Trajectory s0106](.harness-runs/local/goal-v304-x11-k14/jobs/public/d2.duyet-don-nghi-phep.s0106__iywUu2K/agent/trajectory.json)
+
+### 0.305.0 · Giữ đủ dòng đã chép khi lập bảng tính nhập kho
+
+Phát lại ba phiếu giao K07 `s0105` từ trajectory 0.277.0 cho thấy bộ đọc chỉ nhận một phiếu. Hai phiếu kia có dấu gạch trong cột Hỏng, kèm chú thích xác định số 0. Bộ đọc nhận ký hiệu có chú thích xác định rõ số 0 và vẫn từ chối ô mơ hồ. Khi chép ảnh, harness yêu cầu giữ dấu gạch trên phiếu, nhãn tham chiếu và thứ tự các cột. Phát lại nhận đủ **3/3 phiếu** của `s0105`. Cùng phép phát lại ghép **9/9 bảng đơn mua đã đọc đủ** với chín phiếu ở `s0106`, `s0112` và `s0125`. K14 có hai lượt truyền `commit_click` đứng riêng sau khi đã đọc mã. Hướng dẫn công cụ nay nêu rõ dùng `click` khi chỉ còn bước lưu và dùng `commit_click` khi chọn và lưu trong cùng lượt. Toàn bộ 542 kiểm thử harness đạt. [Trajectory K07 s0105](.harness-runs/local/goal-v277-integrated100/jobs/public/d1.nhap-kho-theo-giao-hang.s0105__VZB4UcJ/agent/trajectory.json)
+
+Snapshot `706636b13a06159f93ee77c9a502480409a4debc3b89b1f99f42cff275acbe62` thay lượt 100 task của 0.304.0 khi job đó còn chờ. Lượt Kho đã khởi chạy trên snapshot 0.289.0. Sau nhóm Tài liệu, runner kiểm snapshot 0.305.0 và chạy đủ 100 task với `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. [Snapshot](.harness-runs/local/goal-v305-candidate-source/personal_harness) · [Lệnh 100 task](.harness-runs/local/goal-v305-integrated100.sh)
+
+### 0.306.0 · Nạp đủ tồn kho và phiếu sau ngày chốt từ giao diện API
+
+K08 `s0100` trên 0.289.0 dùng giao diện JavaScript. Trang đầu API tồn chỉ có 25/275 dòng và chưa có dữ liệu của kho kiểm kê. Agent phải gọi lại nhiều lần để lấy đủ 59 dòng của kho. Bản mới lấy các đường dẫn đọc kho và chi tiết phiếu từ script cùng origin, đi hết phân trang, lưu các dòng của đúng kho, rồi xác minh mã, kho, loại và ngày từng chứng từ sau mốc chốt. Dữ liệu chỉ dùng làm nguồn cho phép tính theo quy chế. Phát lại lựa chọn nguồn trên năm ca K08 của 0.277.0 xác nhận chỉ ca API đi vào nhánh mới. Fixture kiểm chuyển dữ liệu đã lưu vào bước quy ngược tồn, loại các phiếu ngoài kỳ hoặc khác kho và bỏ script khác origin. Toàn bộ 544 kiểm thử harness đạt. [Trajectory K08 s0100 trên 0.289.0](.harness-runs/local/goal-v289-inventory-receipt-plan-k08/jobs/public/d1.dieu-chinh-ton-kho.s0100__3RK5AZZ/agent/trajectory.json)
+
+Kiểm tra qua lệnh công cụ đóng gói trên dịch vụ HTTP cục bộ đọc đủ hai trang bảng tồn, hai trang danh sách phiếu và đúng một chi tiết trong kỳ. Bộ tính nhận tồn hiện tại 23 và phát sinh nhập 4, quy ngược còn 19 tại ngày chốt.
+
+Snapshot `99c18070267c37d506457efa91eef4442bbb101f7c0062f9ddb8ea5e427c8416` chấm K08 `s0100`, `s0103` và K07 `s0105`, `s0125` sau lượt Kho đang chạy. Lượt 100 task chuyển sang snapshot này và vẫn chờ sau nhóm Tài liệu. Các job dùng `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. [Snapshot](.harness-runs/local/goal-v306-candidate-source/personal_harness) · [Lệnh đối chứng kho](.harness-runs/local/goal-v306-stock-before-docs.sh) · [Lệnh 100 task](.harness-runs/local/goal-v306-integrated100.sh)
+
+### 0.307.0 · Xử lý số nấc cuộn trong desktop ảo
+
+K10 `s0100` trên 0.277.0 mất năm lượt liên tiếp vì gửi số pixel vào trường `dy` vốn là số nấc cuộn. Hai lệnh thiếu tọa độ. Công cụ giới hạn biên độ trong tối đa 10 nấc theo hướng được yêu cầu. Khi thiếu cả hai tọa độ, công cụ cuộn ở giữa vùng nội dung dựa trên kích thước ảnh đã quan sát. Các lệnh thiếu một tọa độ vẫn bị từ chối trước khi thực thi. Phát lại năm lô lỗi xác nhận cả năm tạo lệnh cuộn hợp lệ. Fixture kiểm hai hướng cuộn, tọa độ trên thanh tác vụ và trường hợp thiếu một tọa độ. Toàn bộ 545 kiểm thử harness đạt. [Trajectory K10 s0100](.harness-runs/local/goal-v277-integrated100/jobs/public/d6.duyet-nghi-phep.s0100__otcv4y5/agent/trajectory.json)
+
+Snapshot `228ec03de36788078bdddb5e5c6d33b009ae0fea42f426f7eee3fc31c02b3068` thay các job Kho, Tài liệu và 100 task còn chờ. Sau lượt đang chạy trên 0.289.0, runner chấm lần lượt Desktop, Kho, Tài liệu, Thanh toán, Bảng tính, X11, Web và Operations trên cùng snapshot. Mỗi nhóm lưu điểm và đối chiếu riêng. `track2 local score --group all` đọc tám thư mục job và gộp đủ 100 task. Bước đối chiếu xác minh mã task, snapshot, cấu hình, các tệp trajectory và bằng chứng observer. Cấu hình dùng `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. [Snapshot](.harness-runs/local/goal-v307-candidate-source/personal_harness) · [Lệnh chấm và gộp điểm](.harness-runs/local/goal-v307-integrated100.sh)
+
+### 0.308.0 · Gắn mỗi dòng điều chỉnh với trang tồn của đúng kho
+
+Khi đọc tồn theo kho, harness lưu form POST trên từng trang cùng các tên trường đã quan sát. `plan_stock_snapshot_posts` đối chiếu mã với bảng tồn và ghép chênh lệch đã tính vào đúng trang, kèm số biên bản. Kế hoạch chỉ được trả khi tất cả các trường cần ghi xuất hiện đúng một lần. Công cụ ghi đọc lại form để lấy trường ẩn hiện hành. Khi báo cáo đã có nhưng chưa thấy lần ghi ứng dụng, harness chuyển bước đối chiếu sang các form của kho đã lọc. Phát lại bốn dòng cần điều chỉnh của `s0106` trong fixture hai trang tạo đủ hai nhóm gửi. Kiểm thử vòng lặp xác nhận có thể dùng form đã nạp mà không cần mở lại để đăng ký URL, và kiểm thử dữ liệu từ chối mã ngoài phạm vi. Toàn bộ 546 kiểm thử harness đạt.
+
+Snapshot `4a2dcf9ac91e4ee017e99426bf5a53f89f9d169474a5a03adc8ebaa417603b18` thay lượt 0.307.0 còn chờ. K07 trên 0.289.0 tiếp tục chạy. Lượt 0.308.0 dùng tám nhóm trên một snapshot với `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. Chạy đối chứng lệnh `track2 local score` trên hai job 0.256.0 xác nhận gộp được ca Kho và ca K36 có observer từ hai job cùng snapshot khi mỗi ca xuất hiện một lần. [Snapshot](.harness-runs/local/goal-v308-candidate-source/personal_harness) · [Lệnh chấm 100 task](.harness-runs/local/goal-v308-integrated100.sh) · [Điểm đối chứng gộp](.harness-runs/local/goal-v307-observer-merge-check/score.json)
+
+### 0.309.0 · Nạp chi tiết đơn mua theo phiếu giao đã chép
+
+K07 `s0106` trên 0.289.0 dùng bảy request đầu sau bước chép để mở lại danh sách hoặc các đơn mua. `s0105` phải đọc danh sách API và các chi tiết riêng, trong khi bảng tính phiếu nhập chỉ làm việc với dữ liệu HTML. Sau khi chép ảnh, harness nay lấy các mã đơn hợp lệ trong bản chép, nối với liên kết trên hàng đã quan sát và nạp các chi tiết trong một lô GET. Với giao diện API, đường dẫn chi tiết lấy từ script cùng origin. Bộ đọc xác minh mã đơn và đối chiếu số đặt, số đã nhận, số còn phải giao và đơn giá trước khi tính bản nhập. Agent vẫn đối chiếu nhà cung cấp, kho và quy chế trước thao tác ghi. [Trajectory s0106](.harness-runs/local/goal-v289-inventory-receipt-plan-k07/jobs/public/d1.nhap-kho-theo-giao-hang.s0106__DoQ2tgh/agent/trajectory.json) · [Trajectory s0105](.harness-runs/local/goal-v289-inventory-receipt-plan-k07/jobs/public/d1.nhap-kho-theo-giao-hang.s0105__vSvx7TB/agent/trajectory.json)
+
+Phát lại nguồn đã lưu nhận đúng bảng HTML của `s0106` và mẫu chi tiết API của `s0105`. Kiểm tra lệnh đóng gói qua dịch vụ HTTP cục bộ xác nhận một mã trên bản chép tạo đúng một GET chi tiết và bảng tính giữ đủ phần hỏng, thừa và thực nhập. Fixture kiểm mã chi tiết khác tham chiếu, đường dẫn khác origin và luồng nạp ngay sau khi chép. Toàn bộ 548 kiểm thử harness đạt.
+
+Snapshot `df0af044dc2cd5292b48dd34ebf8c04874d4b838d9bfc7eb01c7b4786f792066` thay lượt 0.308.0 còn chờ. Lượt 0.309.0 chấm đủ tám nhóm với `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. [Snapshot](.harness-runs/local/goal-v309-candidate-source/personal_harness) · [Lệnh chấm 100 task](.harness-runs/local/goal-v309-integrated100.sh)
+
+### 0.310.0 · Kiểm chứng từ đã nhập và trạng thái đơn trước khi gửi lại
+
+`submit_form` kiểm trang đơn mua hiện hành khi gửi form nhập. Nếu thấy phiếu nhập còn hiệu lực cho đúng số phiếu giao, hoặc thấy đơn đã hủy, công cụ dừng trước POST. Khi model dùng `captured_page` từ một form nhập thông thường, công cụ GET lại trang đơn để kiểm trạng thái mới. Form xác nhận thực sự tiếp tục dùng phản hồi đã lưu. Fixture kiểm chặn hai lần gửi lại, đơn bị hủy và cho phép lập phiếu thay thế khi phiếu trước đã bị hủy. Phát lại trang `s0125` nhận đúng đơn đã hủy.
+
+Bộ đọc phiếu giao nhận chú thích cách ghi trong tiêu đề cột, gồm giá trị in sẵn và viết tay. Phát lại `s0112` đọc đủ ba phiếu và khôi phục dòng giao thừa 40 từ số đếm và bảng đơn trước khi nhập. Toàn bộ 549 kiểm thử harness đạt. Snapshot `1776024fe03abf212aa738f83dd2f2f64a0cf24f41bcd207781066db702dfd57` xếp chấm hai ca K07 trên `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth sau lượt 100 task 0.309.0 đang chạy. [Snapshot](.harness-runs/local/goal-v310-candidate-source/personal_harness) · [Lệnh hai ca K07](.harness-runs/local/goal-v310-receipt-regression.sh)
+
+### 0.311.0 · Đối chiếu nhãn điều khiển theo tọa độ gợi ý
+
+Trong lượt Desktop 0.309.0, ba lô K12 bị từ chối ở bước kiểm tham số vì `click_label` hoặc `click_control` kèm nhãn và tọa độ. Công cụ nay nhận cả hai dạng tọa độ, tìm nhãn trên ảnh hiện tại và chỉ bấm khi có đúng một vị trí khớp gần điểm gợi ý. Nếu vị trí đã đổi, nó trả điểm mới để xem lại. Phát lại đầu vào của ba lô xác nhận cả ba đi qua bước kiểm tham số. Fixture kiểm hai nhãn giống nhau, nút đã dịch chuyển và trường hợp thiếu một tọa độ. Toàn bộ 550 kiểm thử harness đạt. [Trajectory thứ nhất](.harness-runs/local/goal-v309-integrated-desktop/jobs/public/d5.cap-nhat-thong-tin-khach.s010__EoE3YWK/agent/trajectory.json) · [Trajectory thứ hai](.harness-runs/local/goal-v309-integrated-desktop/jobs/public/d5.cap-nhat-thong-tin-khach.s010__w8yAGmB/agent/trajectory.json)
+
+Snapshot `e4d33ec1d9a361c2217d4d0ad851c6016ab8ea7d6bad6d68d5cec9b3846bdc6d` xếp chấm hai ca K12 sau lượt 0.309.0 và đối chứng K07 trên 0.310.0. Cấu hình dùng `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. [Snapshot](.harness-runs/local/goal-v311-candidate-source/personal_harness) · [Lệnh chấm K12](.harness-runs/local/goal-v311-desktop-k12.sh)
+
+### 0.312.0 · Nhận diện riêng ô nội dung thư từ ảnh hiện tại
+
+Trong bốn ca Desktop đã chấm trên 0.309.0, **hai ca đạt**. K12 `s0102` và K13 `s0101` giữ điểm so với 0.277.0. K12 `s0100` có JSON đúng nhưng chưa gửi thư hay đóng phiếu. Trên ảnh, nhãn Nội dung và viền ô vẫn rõ sau khi OCR bỏ sót ô mã thư gốc. Harness nay nhận diện riêng ô nội dung khi nhãn có đúng một ô phù hợp, điền ở đó rồi chụp để kiểm tiếp. Bước xác nhận gửi cũng đối chiếu tọa độ gợi ý với nút quan sát. Phát lại hai ảnh cuối của `s0100` tìm được đúng ô nội dung. Toàn bộ 551 kiểm thử harness đạt. [Điểm Desktop đang chạy](.harness-runs/local/goal-v309-integrated-desktop/score-progress.json) · [Trajectory K12 s0100](.harness-runs/local/goal-v309-integrated-desktop/jobs/public/d5.cap-nhat-thong-tin-khach.s010__EoE3YWK/agent/trajectory.json)
+
+K13 `s0103` giữ đúng mã nhà cung cấp, nhưng mã thực thi ghi giá trị cố định 48.588.000 từ chú thích, trong khi tổng của các khoản đã tính là 49.671.600. Cùng số sai xuất hiện trong JSON và thư đề xuất. [Trajectory 0.309.0](.harness-runs/local/goal-v309-integrated-desktop/jobs/public/d5.chon-nha-cung-cap.s0103__XvfiGFM/agent/trajectory.json) · [Trajectory 0.277.0 đã đạt](.harness-runs/local/goal-v277-integrated100/jobs/public/d5.chon-nha-cung-cap.s0103__ynV7qo2/agent/trajectory.json)
+
+Snapshot `32037a8a7dcfc4f6fa9ed0cf23b18cc9f3a5d86beb09e6e94f813b26dca2779e` thay lượt K12 còn chờ trên 0.311.0, giữ thay đổi xác minh nút theo tọa độ. Lượt dùng `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và cùng ground truth. [Snapshot](.harness-runs/local/goal-v312-candidate-source/personal_harness) · [Lệnh chấm K12](.harness-runs/local/goal-v312-desktop-k12.sh)
+
+### 0.313.0 · Tính tổng báo giá từ điều khoản gốc của từng kho
+
+Khi quy chế xác định cách tính, `build_json` nhận số lượng mỗi kho và điều khoản trên từng báo giá. Harness kiểm đủ mã nhà cung cấp đã đọc, làm tròn số kiện riêng từng kho, áp dụng chiết khấu khi đạt ngưỡng và so tiền sau chiết khấu với ngưỡng miễn phí giao. Hàm ghi JSON sẵn có lưu kết quả đã tính để dùng tiếp trong thư. Với quy chế không nhận diện đủ, model vẫn có thể dùng `build_json` dạng script. Fixture đổi mã, thứ tự, số kho và ngưỡng để kiểm cả báo giá hợp lệ có giá cao hơn. Toàn bộ 552 kiểm thử harness đạt.
+
+Phát lại dữ kiện từ trajectory 0.309.0 giữ tổng **52.531.200 đồng** của K13 `s0101` và sửa `s0103` thành **49.671.600 đồng**. Cả hai tổng xuất hiện đúng trong nội dung thư được dựng từ JSON. Đây là phép kiểm cục bộ. Điểm mới của hai ca chờ lượt chạy live. Snapshot `3efef2c1503ca3845eaf26fd0f346190f5a29921302be6e265e281162e834d44` chạy sau K12 với `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. [Snapshot](.harness-runs/local/goal-v313-candidate-source/personal_harness) · [Lệnh chấm K13](.harness-runs/local/goal-v313-desktop-k13.sh)
+
+### 0.309.0 · Kết quả nhóm Desktop trong lượt tích hợp
+
+Desktop đạt **5/8**, tăng từ **4/8** trên batch đối chiếu. K10 đạt **2/2**, K11 **1/2**, K12 **1/2** và K13 **1/2**. Cả hai ca K10 và K11 `s0113` chuyển từ 0 lên 1, còn K12 `s0100` và K13 `s0103` tụt từ 1 xuống 0. Job `-n 2` mất 1.273,42 giây, dùng 144 request và 2.214.768 token, chờ quota 414,55 giây, có một timeout và không có lỗi 429. [Điểm Desktop](.harness-runs/local/goal-v309-integrated-desktop/score.json) · [Đối chiếu 8 task](.harness-runs/local/goal-v309-integrated-desktop/comparison.txt)
+
+K11 `s0100` lưu hai trong ba quyết định. Harness đã mở đúng đơn còn lại sau khi xác nhận lần từ chối. Lượt đọc khách hàng kế tiếp dùng tọa độ từ ảnh cũ và bị chặn. Lượt sau đọc được hạn mức, hóa đơn và khoản thu của khách thứ hai. Agent dùng lượt cuối để ghi báo cáo hai đơn đã xử lý. Trial hết 24 request sau 275,66 giây. [Trajectory K11 s0100](.harness-runs/local/goal-v309-integrated-desktop/jobs/public/d6.han-muc-cong-no.s0100__EuqBBmE/agent/trajectory.json)
+
+### 0.314.0 · Đọc hồ sơ khách từ đơn công nợ đang chờ
+
+Sau khi đọc quy chế, harness có thể mở đơn đang chờ đầu tiên từ hàng đợi đã quan sát. Trên màn hình đơn, harness đối chiếu mã đơn, trạng thái và mã khách cùng hàng trước khi bấm liên kết hồ sơ. Khi tiêu đề hồ sơ xác nhận đúng mã, harness dùng luồng đọc hóa đơn và khoản thu hiện có rồi kiểm tra đã quay về đúng đơn. Các thao tác ghi quyết định vẫn qua phép tính và bước đọc lại trạng thái. Phát lại ảnh của `s0100` nhận ra liên kết ở ba màn hình đơn đang chờ, gồm liên kết của khách cuối. Ở `s0113`, nhận ra liên kết của đơn đang chờ và bỏ qua đơn đã từ chối. Fixture đổi mã và kiểm thêm trường hợp hai liên kết khớp hoặc mã khách mâu thuẫn. Toàn bộ 553 kiểm thử harness đạt. [Trajectory s0100](.harness-runs/local/goal-v309-integrated-desktop/jobs/public/d6.han-muc-cong-no.s0100__EuqBBmE/agent/trajectory.json) · [Trajectory s0113](.harness-runs/local/goal-v309-integrated-desktop/jobs/public/d6.han-muc-cong-no.s0113__qzqSBN4/agent/trajectory.json)
+
+Snapshot `c27fb092eeb8e6a8c12459be77a19c63389a0ac997697c6793eafbbb5dc73959` thay lượt Desktop 0.265.0 còn chờ. Lượt mới chấm cả tám task sau lượt kiểm K13 bằng `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. [Snapshot](.harness-runs/local/goal-v314-candidate-source/personal_harness) · [Lệnh chấm Desktop](.harness-runs/local/goal-v314-desktop-regression.sh)
+
+### 0.309.0 · K06 đạt đủ bốn ca trong lượt tích hợp
+
+K06 tăng từ **2/4 lên 4/4** so với batch v211-1228a. `s0101` và `s0117` lên 1, `s0100` và `s0103` giữ điểm. Bốn trial dùng 69 request, 1.245.350 token, chờ quota cộng dồn 663,91 giây, không có timeout API hay lỗi 429. K08 `s0100` cũng lên 1 sau 190,91 giây, 16 request và 286.104 token. [Điểm Kho đang chấm](.harness-runs/local/goal-v309-integrated-inventory/score-progress.json)
+
+### 0.315.0 · Tính tồn ngày chốt từ bảng tồn và các chi tiết đã tải
+
+K08 `s0101` trên 0.309.0 đã nạp bảng tồn và đủ bốn chi tiết chứng từ ngay trước lượt model đầu. Agent vẫn phải mở lại nhiều tệp để xác định cột và số lượng từng chứng từ. Khi nhận diện được công thức quy ngược trong quy chế và lịch sử chỉ chứa loại phiếu có dấu xác định, harness dùng các chi tiết đã lưu để tính tồn ngày chốt theo từng mã. Kết quả kiểm lại kho, số chứng từ, ngày và dấu số lượng, đồng thời giữ tham chiếu từng biến động. Agent dùng tồn ngày chốt đối chiếu số đếm và áp dụng các điều kiện phân loại trước khi ghi phiếu. Nếu dữ liệu nguồn không khớp, agent vẫn có thể đọc và kiểm trực tiếp.
+
+Phát lại dữ liệu chọn nguồn của `s0101` nhận đủ bốn chi tiết trong khoảng ngày yêu cầu. Fixture với kho, mã hàng và ngày khác kiểm số dư, tham chiếu và trường hợp ngày chi tiết không khớp. Toàn bộ 554 kiểm thử harness đạt. Snapshot `948412bdc75ab220302bfa56b94df5c761fc0750f474d25ae4f8686c348c5db5` xếp chấm đủ năm ca K08 sau lượt Desktop 0.314.0 với `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. [Trajectory s0101](.harness-runs/local/goal-v309-integrated-inventory/jobs/public/d1.dieu-chinh-ton-kho.s0101__Bw6hRTo/agent/trajectory.json) · [Snapshot](.harness-runs/local/goal-v315-candidate-source/personal_harness) · [Lệnh chấm K08](.harness-runs/local/goal-v315-stock-cutoff.sh)
+
+K08 `s0103` trên 0.309.0 tụt từ 1 xuống 0 sau 271,42 giây và 12 request. Trang tồn hiển thị các kho thành từng bảng có tiêu đề riêng. Trang danh sách phiếu có cột kho và ngày nhưng không có form GET. Hai nguồn này chưa đi qua bước nạp của 0.315.0. Lượt 0.309.0 ghi tám phiếu, trong đó bốn phiếu ngoài tập cần ghi, và sai tổng giá trị trong JSON. [Điểm Kho đang chấm](.harness-runs/local/goal-v309-integrated-inventory/score-progress.json) · [Trajectory s0103](.harness-runs/local/goal-v309-integrated-inventory/jobs/public/d1.dieu-chinh-ton-kho.s0103__6xdpEQZ/agent/trajectory.json)
+
+### 0.316.0–0.317.0 · Chọn bảng đúng kho và đọc lịch sử theo tham số giao diện công bố
+
+0.316.0 chọn đúng bảng tồn qua mã kho ở tiêu đề nếu trang chia nhiều bảng. Với danh sách chứng từ đã tải, harness lọc trên bảng lưu theo kho và khoảng ngày, rồi mở liên kết chi tiết đã xác nhận trên hàng. Phát lại dữ kiện K08 `s0103` từ lượt 0.277.0 nhận đủ 59 dòng tồn và bốn chứng từ đã quan sát. Bốn lượng điều chỉnh khớp JSON đã đạt, với tổng giá vốn chênh lệch **−451.100 đồng**. Fixture dùng mã kho có tiền tố giống nhau, phiếu ngoài kỳ và liên kết trang chưa đọc. Toàn bộ 555 kiểm thử harness đạt. [Trajectory đối chứng](.harness-runs/local/goal-v277-integrated100/jobs/public/d1.dieu-chinh-ton-kho.s0103__3jkW2nm/agent/trajectory.json) · [Snapshot 0.316.0](.harness-runs/local/goal-v316-candidate-source/personal_harness)
+
+K08 `s0105` trên 0.309.0 giữ 0 sau 328,45 giây và 24 request. JSON có điểm, nhưng agent xác nhận thêm một phiếu cho mã có chênh lệch bằng 0 trong bản tính đã ghi. Giao diện công bố tên tham số kho và khoảng ngày trên trang lịch sử, còn bảng tồn có lựa chọn kho theo mã. 0.317.0 dùng các tham số được công bố, kiểm URL trả về giữ đúng bộ lọc và đối chiếu kho cùng ngày trên từng hàng. Phát lại trang lịch sử `s0105` của 0.277.0 và 0.309.0 chọn cùng khoảng ngày, cùng kho và đúng trường lọc tồn. Fixture kiểm URL bỏ mất bộ lọc. Toàn bộ 556 kiểm thử harness đạt. K08 `s0101` trên 0.309.0 đã lên 1 sau 548,27 giây và 22 request. [Trajectory s0105](.harness-runs/local/goal-v309-integrated-inventory/jobs/public/d1.dieu-chinh-ton-kho.s0105__ABqeFTC/agent/trajectory.json) · [Điểm Kho đang chấm](.harness-runs/local/goal-v309-integrated-inventory/score-progress.json)
+
+Snapshot `17768204628c97745eb8aefaccd335b0cdc2848808357ad0ab43479f701e5f74` giữ sửa đổi 0.316.0 và thay lượt K08 còn chờ. Job chấm đủ năm ca K08 sau lượt Desktop 0.314.0 với `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. [Snapshot 0.317.0](.harness-runs/local/goal-v317-candidate-source/personal_harness) · [Lệnh chấm K08](.harness-runs/local/goal-v317-stock-history.sh)
+
+### 0.318.0 · Đối chiếu phiếu điều chỉnh với báo cáo trước khi ghi
+
+Luồng ghi kiểm kê đối chiếu kho và số biên bản với đề. Khi đã có báo cáo, harness đọc tệp hiện tại để kiểm mã hàng và lượng chênh lệch trước khi gửi form, form xác nhận hoặc yêu cầu JSON qua `task_web`. Phát lại K08 `s0105` trên 0.309.0 cho thấy ba phiếu trong báo cáo đi qua kiểm tra, còn đề xuất thứ tư bị chặn. Fixture dùng mã và kho khác, kiểm cả form theo lô, trường ẩn của bước xác nhận và yêu cầu JSON. Kiểm thử tầng HTTP xác nhận phiếu ngoài báo cáo dừng trước khi gửi. Toàn bộ 558 kiểm thử harness đạt. [Trajectory s0105](.harness-runs/local/goal-v309-integrated-inventory/jobs/public/d1.dieu-chinh-ton-kho.s0105__ABqeFTC/agent/trajectory.json)
+
+Snapshot `f33334f5faff141592e3a2048db5602fbf7dcb0ab43cc3a96408b227b9eeb4a3` giữ thay đổi đọc lịch sử và thay lượt K08 0.317.0 còn chờ. Job dùng `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và cùng ground truth để chấm cả năm ca. [Snapshot](.harness-runs/local/goal-v318-candidate-source/personal_harness) · [Lệnh chấm K08](.harness-runs/local/goal-v318-stock-write-scope.sh)
+
+K08 `s0106` trên 0.309.0 đạt phần trạng thái ứng dụng nhưng vẫn 0 vì agent tính lại từ tồn đã điều chỉnh và ghi `dieu_chinh: []` cùng tổng chênh lệch 0. Trial dùng 21 request trong 528,61 giây. Báo cáo phải tiếp tục dùng tồn và chênh lệch trước ghi, còn tồn sau ghi dùng để xác minh tác động. [Điểm Kho đang chấm](.harness-runs/local/goal-v309-integrated-inventory/score-progress.json) · [Trajectory s0106](.harness-runs/local/goal-v309-integrated-inventory/jobs/public/d1.dieu-chinh-ton-kho.s0106__VNepzcg/agent/trajectory.json)
+
+### 0.319.0 · Giữ bản tính trước ghi cho báo cáo kiểm kê
+
+Khi đã nạp tồn ngày chốt và nhận diện đủ quy chế phân loại, `build_json` nhận các dòng biên bản gồm số dòng, mã hàng, số đếm và ghi nhận hàng giữ hộ. Harness ghép dữ kiện với tồn trước khi lập phiếu, tính chênh lệch, áp định mức nguyên theo nhóm và cộng giá vốn có dấu nếu đề yêu cầu. Bản tính đã lưu dùng để kiểm các phiếu gửi và ghi lại báo cáo cuối nếu một lượt kiểm tra sau ghi làm thay đổi tệp đầu ra. Fixture kiểm phép tính ở ranh giới định mức, dòng giữ hộ cùng mã, mã không thuộc kho và luồng xuất báo cáo trước và sau thao tác ghi. Toàn bộ 560 kiểm thử harness đạt.
+
+Phát lại số đếm, tồn và biến động ngày chốt của K08 `s0106` trên 0.309.0, báo cáo cho bốn điều chỉnh trùng các phiếu ứng dụng đã chấm đạt, hai dòng loại và tổng chênh lệch **−322.400 đồng**. Snapshot `a7bc3850bfe14162a0c2df8b449e1ca671b32803087896490f3cd073705e6795` thay lượt K08 0.318.0 còn chờ. Job chấm cả năm ca với `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. [Trajectory s0106](.harness-runs/local/goal-v309-integrated-inventory/jobs/public/d1.dieu-chinh-ton-kho.s0106__VNepzcg/agent/trajectory.json) · [Snapshot](.harness-runs/local/goal-v319-candidate-source/personal_harness) · [Lệnh K08](.harness-runs/local/goal-v319-stock-count-report.sh)
+
+Ba ca K07 đầu tiên trên lượt tích hợp 0.309.0 đều đạt. K07 `s0106` lên 1 sau 179,02 giây và 13 request, còn `s0105` và `s0111` cũng đạt. `s0105` kết thúc do hết ngân sách gateway sau 549,61 giây, sau khi đã lưu đủ đầu ra để chấm 1. [Điểm Kho đang chấm](.harness-runs/local/goal-v309-integrated-inventory/score-progress.json)
+
+### 0.320.0 · Bỏ ô thực nhập bằng 0 và loại đơn đã hủy khỏi bản tính nhập kho
+
+K07 `s0125` trên 0.309.0 gửi `0` ở một ô Thực nhập của dòng không có trên phiếu giao. Form dùng nút Lưu nên bộ xử lý ô tùy chọn chưa nhận ra. Máy chủ trả HTTP 400 và không lưu lô đầu. Bản 0.320.0 nhận diện cột Thực nhập dưới tiêu đề Nhập kho theo đơn, bỏ ô tùy chọn bằng 0 hoặc trống và giữ nguyên các trường khác. Phát lại tham số từ lượt lỗi giữ đúng ba dòng nhập. Khi lập bản tính từ phiếu giao, harness loại đơn đã hủy và phiếu đã có chứng từ nhập còn hiệu lực từ trạng thái quan sát được. Fixture kiểm form Lưu, đơn đã hủy, chứng từ nhập còn hiệu lực và chứng từ đã hủy. Toàn bộ 561 kiểm thử harness đạt. [Trajectory s0125](.harness-runs/local/goal-v309-integrated-inventory/jobs/public/d1.nhap-kho-theo-giao-hang.s0125__8nzbc5F/agent/trajectory.json)
+
+Snapshot `637a8e54e7b285689983943f9f23ba70d5ae41860d6da4c82d6b6c21360a786c` thay lượt K07 0.310.0 còn chờ. Lượt mới chấm cả năm ca trên cùng snapshot, gồm ba ca đã đạt ở 0.309.0 để kiểm hồi quy. Cấu hình dùng `-n 2`, 24 lượt, một lần thử lại gateway, model chuyên biệt V Pro và `ground-truth/public-web-100`. [Snapshot](.harness-runs/local/goal-v320-candidate-source/personal_harness) · [Lệnh K07](.harness-runs/local/goal-v320-delivery-receipt-regression.sh)
+
+Lượt 0.309.0 chấm đủ K07 với **4/5**. `s0125` khôi phục điểm mốc lịch sử sau 327,53 giây và 11 request, dù lần ghi đầu gặp lỗi ô số 0. `s0112` vẫn đạt 0 như 0.277.0, so với 1 ở mốc lịch sử. Trial dùng 24 request trong 368,97 giây. Agent đã nhận diện đơn mua hủy nhưng mất nhiều lượt tìm form ghi từ chối. Quy trình yêu cầu ghi lý do từ chối trong báo cáo và không nhập phiếu đó. Trial chỉ kịp xác nhận một trong hai phiếu nhập của đơn hợp lệ, đồng thời thiếu mục chênh lệch trong JSON. [Điểm Kho đang chấm](.harness-runs/local/goal-v309-integrated-inventory/score-progress.json) · [Trajectory s0112](.harness-runs/local/goal-v309-integrated-inventory/jobs/public/d1.nhap-kho-theo-giao-hang.s0112__HpeKB8v/agent/trajectory.json)
+
+### 0.309.0 · Kết quả tích hợp trên 100 task
+
+Tám job dùng snapshot `df0af044dc2cd5292b48dd34ebf8c04874d4b838d9bfc7eb01c7b4786f792066`, `ground-truth/public-web-100`, `-n 2`, 24 lượt, V Pro chuyên biệt và một lần thử lại gateway. Có 1.008 request, 17.222.597 token, một HTTP 429, chín timeout API và 5.388,44 giây chờ quota cộng dồn. Lệnh chạy và đối chiếu ghi lại task ID, kết quả từng task, đường dẫn trajectory và observer. [Lệnh tái lập](.harness-runs/local/goal-v309-integrated100.sh) · [Snapshot](.harness-runs/local/goal-v309-candidate-source/personal_harness) · [Điểm và cấu hình từng job](.harness-runs/local/goal-v309-integrated100/score.json)
+
+| Nhóm | Đạt | Thời gian job (giây) |
+| --- | ---: | ---: |
+| [Desktop](.harness-runs/local/goal-v309-integrated-desktop/score.json) | 5/8 | 1.273,42 |
+| [Kho](.harness-runs/local/goal-v309-integrated-inventory/score.json) | 12/16 | 2.754,75 |
+| [Tài liệu](.harness-runs/local/goal-v309-integrated-documents/score.json) | 7/8 | 304,81 |
+| [Thanh toán](.harness-runs/local/goal-v309-integrated-payments/score.json) | 11/15 | 1.499,65 |
+| [Bảng tính](.harness-runs/local/goal-v309-integrated-spreadsheets/score.json) | 8/10 | 1.107,76 |
+| [X11](.harness-runs/local/goal-v309-integrated-x11/score.json) | 8/8 | 1.059,40 |
+| [Web](.harness-runs/local/goal-v309-integrated-web/score.json) | 17/18 | 798,48 |
+| [Vận hành](.harness-runs/local/goal-v309-integrated-operations/score.json) | 16/17 | 1.104,90 |
+
+Năm ca từ nhóm 24 vẫn đạt 0 gồm K01 `s0104`, `s0116`, K08 `s0105`, `s0106` và K11 `s0100`. Mười một ca hồi quy gồm K02 `s0100`, K03 `s0101`, K07 `s0112`, K08 `s0103`, K12 `s0100`, K13 `s0103`, K22 `s0100`, K23 `s0100`, K26 `s0100`, K29 `s0104` và K34 `s0106`. Cả bảy observer K36–K37 báo cây nguồn giữ nguyên và verifier chấm 1 từng ca. [Danh sách đầy đủ theo task ID và artifact observer](.harness-runs/local/goal-v309-integrated100/comparison.txt)
+
+### Kết quả đối chứng sau 0.309.0
+
+| Snapshot | Phạm vi và điểm | Kết quả từng ca cần theo dõi |
+| --- | --- | --- |
+| [0.313.0](.harness-runs/local/goal-v313-desktop-k13/score.json) | K13 · 2/2 | `s0103` phục hồi, `s0101` giữ điểm. |
+| [0.314.0](.harness-runs/local/goal-v314-desktop-regression/score.json) | Desktop · 5/8 | K13 giữ 2/2. K10 `s0100` đã lưu trạng thái nhưng thiếu JSON. K11 `s0100` lưu 2/3 quyết định. K12 `s0100` xử lý đúng phiếu và gửi 2/3 thư. |
+| [0.319.0](.harness-runs/local/goal-v319-stock-count-report/score.json) | K08 · 4/5 | `s0103` phục hồi, `s0105` lên 1, `s0100` và `s0101` giữ điểm. `s0106` có báo cáo đúng và lưu 3/4 phiếu sau 22 request trong 297,18 giây. |
+| [0.320.0](.harness-runs/local/goal-v320-delivery-receipt-regression/score.json) | K07 · 4/5 | `s0112` phục hồi sau 15 request trong 222,08 giây. `s0105`, `s0111` và `s0125` giữ điểm. `s0106` hồi quy sau 24 request trong 399,23 giây khi hủy phiếu mà chưa thay thế đủ bản ghi, đồng thời sai chênh lệch và tổng nhập trong JSON. |
+
+### 0.321.0 · Ghi nhận đơn đã hủy và kiểm tra trước khi xác nhận nhập kho
+
+Harness đọc trạng thái trên trang chi tiết đơn, chú giải và các cột trạng thái quan sát được. Khi quy chế có mã từ chối tương ứng, báo cáo cập nhật lý do của phiếu gắn với đơn hủy có bằng chứng. Với phiếu hợp lệ, công cụ đưa ra tham số khi thấy đúng một form và ánh xạ đủ kho cùng các ô số lượng dương. Công cụ xác nhận bước tiếp theo của form do model gửi nếu trang xác nhận khớp đơn, kho, số phiếu và tất cả mã hàng cùng số lượng. Trường hợp lệch dữ kiện vẫn được trả về cho model xử lý.
+
+Phát lại dữ liệu đã ghi từ 0.309.0 ở K07 `s0112` tạo một dòng từ chối và hai bộ tham số nhập hợp lệ. Kiểm thử kiểm tra khớp đúng, sửa số lượng và đổi trang xác nhận. Toàn bộ 563 kiểm thử harness đạt. Đã bắt đầu job đủ 100 task trên snapshot `759beaa4b59a378a16690112acdac98ea3e5d420bfe29e9a88a1a75c66b8998d` với cấu hình của 0.309.0. [Snapshot](.harness-runs/local/goal-v321-candidate-source/personal_harness) · [Lệnh chấm 100 task](.harness-runs/local/goal-v321-integrated100.sh)
+
+### 0.322.0 · Theo dõi các phiếu kiểm kê qua nhiều trang
+
+Ở K08 `s0106` trên 0.319.0, công cụ tìm đúng hai form trên hai trang. Agent chỉ gửi form đầu với ba mã, sau đó chốt báo cáo có cả bốn mã. Bản mới đối chiếu bản tính trước ghi với các form trong đúng kho và biên bản. Chỉ ghi nhận một lô khi có POST mới và thông báo xác nhận đúng số thay đổi. Harness nhắc kiểm lại các mã chưa có phản hồi và cho model thêm một lượt nếu sắp dừng khi còn lưu thiếu và vẫn đủ ngân sách. Kiểm thử xác nhận phản hồi số lượng lệch và phản hồi cũ không được tính vào phần đã lưu. [Trajectory K08 s0106](.harness-runs/local/goal-v319-stock-count-report/jobs/public/d1.dieu-chinh-ton-kho.s0106__7ewWPSh/agent/trajectory.json)
+
+Toàn bộ 564 kiểm thử harness đạt. Snapshot `00d17df1d2ec76388d42f19b8536c446fbcdfa414a7354a4cb49f7acfb39d26d` xếp chấm đủ năm ca K08 sau lượt tích hợp 0.321.0 để giữ hai trial đồng thời. Job dùng 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. [Snapshot](.harness-runs/local/goal-v322-candidate-source/personal_harness) · [Lệnh đối chứng K08](.harness-runs/local/goal-v322-stock-page-readback.sh)
+
+### 0.323.0 · Giữ phạm vi duyệt khi đổi trang và mở rộng vùng đọc lại
+
+K01 `s0104` trên 0.309.0 đã lưu quyết định đầu nhưng mất nhiều lượt tìm đường về danh sách, nên hết lượt khi vừa mở phiếu thứ hai. Sau khi giao diện xác nhận quyết định, một yêu cầu bấm liên kết đã biến mất nay có thể quay về URL danh sách đã quan sát nếu còn phiếu trong bảng theo dõi. Việc bấm liên kết còn thấy và các lô có thêm thao tác vẫn đi qua đường bình thường. Ở `s0116`, hai hàng cùng phòng ban ở đầu danh sách có trạng thái OCR không rõ. Harness giữ lại các hàng đầu cùng dữ kiện đã đọc và nhắc kiểm trạng thái trên ảnh trước khi cuộn. Phát lại nhận được hai hàng ở từng ca K01 và xác định đúng lệnh quay về danh sách sau khi lưu ở `s0104`. [Trajectory s0104](.harness-runs/local/goal-v309-integrated-payments/jobs/public/d1.duyet-phieu-chi-gui.s0104__9APy9yF/agent/trajectory.json) · [Trajectory s0116](.harness-runs/local/goal-v309-integrated-payments/jobs/public/d1.duyet-phieu-chi-gui.s0116__9hPT6Dv/agent/trajectory.json)
+
+K02 `s0100` trên 0.309.0 mất nhiều lượt vì vùng ảnh sát đầu trang cắt mất mã phiếu. Hộp đọc trạng thái sau bấm cũng kết thúc trước cột trạng thái. Với bố cục danh sách trái và chi tiết phải, công cụ mở rộng vùng đọc hàng tới mép khung chi tiết. Khi chưa đọc đủ mã phiếu, nó chụp lại phần đầu của khung chi tiết và chỉ tiếp tục nếu mã trùng. Fixture kiểm mã nằm trên vùng cắt cũ và trạng thái nằm ngoài chiều rộng cũ. Toàn bộ 567 kiểm thử harness đạt.
+
+Snapshot `c6fca4364ccb8e06b6daab871e8bd774b517c116ec30f8d085b68d1fa39744a3` xếp chấm cả ba ca K01 và hai ca K02 sau lượt đối chứng K08 của 0.322.0. Chạy với `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. [Snapshot](.harness-runs/local/goal-v323-candidate-source/personal_harness) · [Lệnh đối chứng K01 và K02](.harness-runs/local/goal-v323-approval-readback.sh)
+
+### 0.324.0 · Dùng cùng dữ kiện để ghi báo cáo và tạo thư cập nhật hồ sơ
+
+Ở K12 `s0100` trên 0.321.0, agent đã đọc cả ba yêu cầu và ba giấy chứng nhận. Hai lần ghi báo cáo vẫn chứa địa chỉ mới cho hồ sơ bị từ chối. Vì báo cáo sai hợp đồng dữ liệu, bước lập nội dung trả lời không tạo được thư. Sau 24 request và 363,29 giây, trial đạt 0 với một phiếu đã đóng và ba thư còn thiếu. Ca đối chứng `s0102` đạt 1. [Điểm nhóm Desktop](.harness-runs/local/goal-v321-integrated-desktop/score-progress.json) · [Trajectory s0100](.harness-runs/local/goal-v321-integrated-desktop/jobs/public/d5.cap-nhat-thong-tin-khach.s010__Nhk8469/agent/trajectory.json)
+
+Khi đã có nguồn cho từng khách hàng, `build_json` nhận các mục theo mã trong phạm vi và các mã kết quả đã khai báo. Harness ghi `dia_chi_moi: null` cho ca từ chối, yêu cầu địa chỉ từ giấy chứng nhận cho ca chấp nhận và tạo nội dung thư từ cùng dữ liệu đã lưu. Phát lại dữ liệu 0.321.0 tạo ba nội dung trả lời và một phiếu đủ điều kiện đóng cho `s0100`. Ca `s0102` vẫn cho hai nội dung trả lời và hai phiếu đủ điều kiện đóng. Kiểm thử kiểm thiếu khách, lệch dấu địa chỉ và giữ đúng mã thư gốc. Toàn bộ 568 kiểm thử harness đạt.
+
+Snapshot `fa144907e1044a7d0dac6c4dee6fd0821790fa9e58e5159a4974569e4a9a55cf` xếp chấm hai ca K12 sau lượt K01–K02 của 0.323.0. Cấu hình dùng `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. [Snapshot](.harness-runs/local/goal-v324-candidate-source/personal_harness) · [Lệnh đối chứng K12](.harness-runs/local/goal-v324-correspondence-report.sh)
+
+### 0.325.0 · Chấp nhận thuộc tính chụp ảnh kèm thao tác desktop
+
+K11 `s0100` trên 0.321.0 mất 15 lượt thao tác khi mở PDF vì model gắn `capture: true` vào lệnh bấm. Tổng cộng 19 lô bị trả lỗi tham số. Trial kết thúc ở điểm 0 sau 24 request, 152,00 giây pha agent, 62,09 giây chờ quota và không có timeout hay HTTP 429. Bộ chuẩn hóa nay chuyển thuộc tính này thành lần chụp trung gian khi còn thao tác phía sau. Với thao tác cuối, dùng ảnh đọc lại cuối lô. Giới hạn số thao tác và số ảnh kiểm tra vẫn áp dụng. [Trajectory s0100](.harness-runs/local/goal-v321-integrated-desktop/jobs/public/d6.han-muc-cong-no.s0100__pv7p7sa/agent/trajectory.json)
+
+Khi tên PDF bị OCR tách thành hai cụm gạch chân, công cụ đối chiếu tọa độ theo cả hai phần đã đọc được. Lần bấm vẫn đặt vào vùng liên kết được nhận diện trên ảnh hiện tại. Phát lại 19 lô bị lỗi cho thấy cả 19 qua kiểm tra tham số. Phát lại tọa độ của lần mở PDF xác nhận công cụ tìm đúng cụm đuôi trên cùng hàng. Fixture kiểm hành động cuối, chụp giữa lô, thuộc tính sai kiểu, nhãn lệch hàng và tọa độ ngoài liên kết. Toàn bộ 569 kiểm thử harness đạt.
+
+Snapshot `dc73921b6cf20692e72967d11b807e3e372672cebbf400b8f2c6c3dbdc4fbc35` đã được kiểm thử cục bộ. Lịch chấm K11 và K01 chuyển sang 0.326.0 khi phiên 0.325.0 vẫn đang chờ. [Snapshot](.harness-runs/local/goal-v325-candidate-source/personal_harness) · [Lệnh đối chứng ban đầu](.harness-runs/local/goal-v325-desktop-capture.sh)
+
+### 0.326.0 · Mở lại hàng đợi công nợ sau mỗi quyết định đã đọc lại
+
+Nhóm Desktop 0.321.0 đạt **5/8** với 145 request, 2.162.988 token, 479,56 giây chờ quota, một HTTP 429 và 0 timeout. Job mất 1.048,97 giây với `-n 2`. K13 `s0103` lấy lại điểm so với 0.309.0. K11 `s0113` tụt điểm vì chỉ lưu một trong ba quyết định sau 24 request trong 272,09 giây. K11 `s0100` và K12 `s0100` vẫn 0. Cả hai bản sao mã của job và snapshot nguồn khớp SHA-256 `759beaa4b59a378a16690112acdac98ea3e5d420bfe29e9a88a1a75c66b8998d` theo phép băm tệp Python của script tích hợp. [Điểm Desktop](.harness-runs/local/goal-v321-integrated-desktop/score.json) · [Thống kê và đối chiếu](.harness-runs/local/goal-v321-integrated-desktop/comparison.txt) · [Trajectory K11 s0113](.harness-runs/local/goal-v321-integrated-desktop/jobs/public/d6.han-muc-cong-no.s0113__KRBuqqT/agent/trajectory.json)
+
+K11 `s0113` quay về ảnh danh sách chung có cùng dấu ảnh trước và sau khi xác nhận đơn đầu. Harness nay thử mở lại hàng đợi khi tập đơn đã đọc lại thay đổi, và dùng vị trí của cụm gạch chân đã thấy nếu hai cụm trên cùng một hàng xác định duy nhất liên kết. Phát lại ba ảnh danh sách trùng dấu xác định cùng điểm bấm. Fixture xác nhận cùng ảnh được xử lý lại sau khi lưu, rồi mở phiếu còn chờ. Bộ kiểm thử 569 ca đạt.
+
+Snapshot `e84a167bd99cae7f797668464a1296edad24f57076412ed84ce21fe2d6606883` giữ các sửa đổi của 0.325.0 và xếp chấm hai ca K11 cùng hai ca K01 dùng PDF sau đối chứng K12. Cấu hình dùng `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. [Snapshot](.harness-runs/local/goal-v326-candidate-source/personal_harness) · [Lệnh đối chứng](.harness-runs/local/goal-v326-credit-queue.sh)
+
+### 0.327.0 · Giữ các bước sửa workbook và suy kỳ từ ngày chốt
+
+K23 `s0100` trên 0.309.0 có 15 ô sai. Script mở một workbook riêng rồi lưu sáu bước đầu, nhưng bước phúc khảo áp vào workbook ban đầu. Công cụ nay lưu thử vào tệp tạm, áp phiếu vào đúng workbook đã được script sửa, kiểm sheet và phạm vi, rồi mới thay tệp đích. Cột ngày phiếu dùng vị trí năm và các ngày phân biệt được tháng để nhận ra thứ tự khi đối số `ymd` gặp năm ở cuối. Trường hợp dữ liệu mơ hồ trả lỗi nêu rõ lựa chọn. [Trajectory K23 s0100](.harness-runs/local/goal-v309-integrated-spreadsheets/jobs/public/d2.dien-gia-tri.s0100__Dzs2EEJ/agent/trajectory.json)
+
+K26 `s0100` trên 0.309.0 có năm ô sai sau khi agent bỏ công cụ tổng hợp vì ngày bắt đầu kỳ đầu nằm sau ngày chốt. Khi đề nêu rõ kỳ bắt đầu ngay sau ngày chốt của tháng trước, công cụ lấy tháng từ cột ngày chốt của từng dòng và tính biên kỳ từ đó. Lần phát lại dùng cùng bản phân loại ghi chú ở lệnh thứ hai. [Trajectory K26 s0100](.harness-runs/local/goal-v309-integrated-spreadsheets/jobs/public/d2.cong-theo-thang.s0100__Y5HcAHS/agent/trajectory.json)
+
+Phát lại K23 từ điểm gốc đã ghi trong trajectory và K26 từ nhật ký còn nguyên trong artifact 0.309.0. Cả hai workbook khớp toàn bộ giá trị ô và vùng gộp với artifact 0.291.0 đã đạt 1. Kiểm thử xác nhận trường hợp ghi trực tiếp bằng workbook riêng, chặn sửa sheet phiếu mà vẫn giữ tệp đã xác minh, và suy đúng ranh giới kỳ dù tham số ngày đầu sai. Toàn bộ 569 kiểm thử harness đạt. [Điểm đối chứng 0.291.0](.harness-runs/local/goal-v291-spreadsheets-group/score.json)
+
+Snapshot `c401dadf63624bf6255a3fc06e793527ae67cd05698e05c46082673470a45914` xếp chấm bốn ca K23 và K26 sau lượt đối chứng 0.326.0. Cấu hình dùng `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. [Snapshot](.harness-runs/local/goal-v327-candidate-source/personal_harness) · [Lệnh đối chứng](.harness-runs/local/goal-v327-workbook-staging.sh)
+
+### 0.328.0 · Ghi bảng tổng hợp từ tên và tiền trên từng ảnh hóa đơn
+
+K29 `s0104` trên 0.309.0 đã cộng đúng cả ba tổng và ghi đúng tên cửa hàng ở lần lưu đầu. Sau khi OCR lại, agent đổi kiểu viết hoa của một tên khi ghi lần cuối. Trial dùng 12 request và đạt 0 vì khác tên. [Trajectory K29 s0104](.harness-runs/local/goal-v309-integrated-documents/jobs/public/d4.tong-theo-cua-hang.s0104__RpYBptP/agent/trajectory.json)
+
+Khi đề xác định một sheet, hai tiêu đề, cách ghi tiền không đọc được và một dòng cho mỗi cửa hàng, harness dùng bản chép của toàn bộ ảnh đã mở. Công cụ cộng theo tên nguyên văn, giữ phân biệt giữa tên gần giống nhau, và chỉ đánh dấu không đọc được cho nhóm có hóa đơn thiếu tổng. Tên và số tiền được đọc lại từ workbook tạm trước khi lưu. Phát lại bảy bản chép của 0.309.0 cho đúng sheet, tiêu đề, ba tên và các tổng của artifact 0.277.0 từng đạt điểm 1. Tổng cộng 2.355.000 đồng. Toàn bộ 570 kiểm thử harness đạt. [Điểm đối chiếu 0.277.0](.harness-runs/local/goal-v277-integrated100/score.json)
+
+Snapshot `320e67d8908802fa4f6cc5a76047c3eb72f9698710fbd5f0a96bcb3c936932c5` xếp chấm cả tám ca Tài liệu sau lượt đối chứng Bảng tính 0.327.0. Cấu hình dùng `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. [Snapshot](.harness-runs/local/goal-v328-candidate-source/personal_harness) · [Lệnh chấm nhóm Tài liệu](.harness-runs/local/goal-v328-document-receipts.sh)
+
+### 0.321.0 · Kết quả nhóm Kho
+
+Nhóm Kho chấm xong **12/16**, bằng 0.309.0. Bản này giữ **7/7** ca từng đạt và nâng **5/9** ca từng lỗi lên 1. K07 `s0112` và K08 `s0103` giữ lại điểm mốc lịch sử. K07 `s0105` dừng vì ngân sách gateway, còn K07 `s0106` và K08 `s0105`, `s0106` kết thúc với đầu ra sai. Job dùng `-n 2`, 2.525,04 giây, 254 request, 5.155.874 token, 2.826,35 giây chờ quota cộng dồn, một HTTP 429 và 0 timeout API. Lượt tích hợp đã chuyển sang nhóm Tài liệu. [Điểm Kho](.harness-runs/local/goal-v321-integrated-inventory/score.json) · [Đối chiếu](.harness-runs/local/goal-v321-integrated-inventory/comparison.txt)
+
+### 0.329.0 · Đối chiếu nhãn định danh theo trường và dấu trên ảnh
+
+K34 `s0106` trên 0.309.0 sao chép đúng 19 tệp và giữ nguyên nguồn, nhưng báo cáo khác nhãn ở ba tệp. Bản mới kiểm toàn bộ ô của bảng đã lập chỉ mục để loại nhãn không có giá trị khớp định dạng. Số có dấu cộng hoặc tiền tố chữ được kiểm như một giá trị nguyên vẹn, nên không thể khớp nhãn định danh chỉ gồm chữ số. Với PDF có dấu, bằng chứng OCR gắn nhãn ứng viên với dòng tích. Với ảnh có nhãn trường nhưng OCR tách nhãn khỏi giá trị, harness OCR lại theo từng dòng để hỗ trợ đối chiếu. Model tiếp tục đối chiếu ảnh và ngoại lệ trước khi ghi nhãn. [Lượt K34 trên 0.309.0](.harness-runs/local/goal-v309-integrated-operations/score.json)
+
+Phát lại ba tệp sai của `s0106` loại được nhãn CCCD ở CSV, tìm được hộ chiếu trên dòng tích của PDF và nhận diện hai loại hộ chiếu cùng điện thoại trong ảnh. Kiểm thử dùng quy định có độ dài và tiền tố khác, đồng thời kiểm dòng chéo, mẫu thử và bảng đọc thiếu. Toàn bộ 571 kiểm thử harness đạt. Snapshot `4bb8921c007ddb9b1aea0429b9fd944efe48e84a8d40cb77554c8b3a42a6978f` xếp chấm ba ca K34 sau nhóm Tài liệu 0.328.0, với `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. [Snapshot](.harness-runs/local/goal-v329-candidate-source/personal_harness) · [Lệnh đối chứng K34](.harness-runs/local/goal-v329-classification-evidence.sh)
+
+### 0.330.0 · Phục hồi chỉ mục OCR trước khi áp dụng hồ sơ dự thầu
+
+K22 `s0100` trên 0.309.0 ghi nhận lỗi APT không tìm thấy gói OCR ở lượt đọc đầu. Chỉ mục khi đó thiếu cả 66 trang của 22 PDF. Agent đọc lại thành công về sau nhưng tiếp tục ghép hồ sơ và gửi thư bằng các thao tác riêng, rồi dừng ở 24 request với điểm 0. Hai ca còn lại trong cùng kỹ năng đạt. 0.277.0 đọc đủ chỉ mục ngay lần đầu và đạt cả ba ca. [Trajectory s0100](.harness-runs/local/goal-v309-integrated-web/jobs/public/d5.ho-so-du-thau.s0100__BbA7dtn/agent/trajectory.json) · [Điểm nhóm Web](.harness-runs/local/goal-v309-integrated-web/score.json)
+
+Harness làm mới danh mục APT và thử cài một lần khi danh mục có sẵn báo thiếu gói. Khi chỉ mục dự thầu thiếu trang, harness đọc lại một lần và chỉ chuyển sang công cụ ghép hồ sơ nếu chỉ mục mới đủ. Phát lại phản hồi 0.309.0 xác nhận chỉ mục đầu bị chặn và chỉ mục đọc lại đủ cả 22 tài liệu. Toàn bộ 573 kiểm thử harness đạt. Snapshot `7256530fa03126b8b6b0984ebec7aa9981257844f7152e6d7bcca4a41f4b1f8e` xếp chấm ba ca K22 sau đối chứng K34, dùng `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. [Snapshot](.harness-runs/local/goal-v330-candidate-source/personal_harness) · [Lệnh đối chứng K22](.harness-runs/local/goal-v330-tender-ocr.sh)
+
+### 0.331.0 · Đối chiếu lại tên khi ảnh phiếu và vùng cắt cho hai cách đọc
+
+Nhóm Tài liệu 0.321.0 đạt **6/8**, gồm **5/6** ca từng đạt và **1/2** ca từng lỗi. K29 lấy lại điểm so với 0.309.0. K30 `s0100` và `s0102` xuống 0 vì mỗi ca sai tên ở một phiếu. Ở `s0100`, tên đọc từ ảnh toàn phiếu lúc đầu đúng nhưng bị thay sau khi xem vùng cắt. Ở `s0102`, bản đọc vùng cắt đánh dấu một chữ đệm chưa chắc chắn rồi CSV cuối vẫn dùng cách đọc lần đầu. `s0104` giữ điểm. Job dùng 548,74 giây ở `-n 2`, 68 request, 566.386 token, 10,90 giây chờ quota, 0 HTTP 429 và 0 timeout. [Điểm Tài liệu 0.321.0](.harness-runs/local/goal-v321-integrated-documents/score.json) · [Đối chiếu theo ca](.harness-runs/local/goal-v321-integrated-documents/comparison.txt)
+
+Harness giữ tên và số phiếu của lần đọc toàn ảnh. Lần đọc độc lập vẫn chỉ thấy vùng cắt. Khi tên thiếu hoặc khác, harness thực hiện thêm một lượt so sánh với ảnh toàn phiếu, vùng phóng và chữ ký đã đọc nếu có. Tên đã xác nhận được ghi vào đúng một dòng theo số phiếu, giữ số 0 đầu và kiểm lại các trường trước khi thay CSV. Fixture chạy qua ba lượt đọc và xác nhận chỉ cột tên được sửa. Toàn bộ 575 kiểm thử harness đạt. Snapshot `88f399d5a8bd53ee3d93ade9e864e6dd179d3ec57a6adc22228dc5b5c0c28b14` xếp chấm cả ba ca K30 sau đối chứng K22 bằng cấu hình `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. [Snapshot](.harness-runs/local/goal-v331-candidate-source/personal_harness) · [Lệnh đối chứng K30](.harness-runs/local/goal-v331-receipt-name-review.sh)
+
+### 0.332.0 · Ghi báo cáo chênh lệch từ phiếu nhập đã đối chiếu
+
+K07 `s0106` đạt 0 trên 0.321.0 dù cả hai phiếu nhập đã có đúng số lượng và đơn cần đóng đã đóng. Báo cáo chỉ ghi hàng hỏng ở một dòng, thiếu mục giao thiếu cho chính dòng đó. Trial dùng 234,77 giây, 11 request và 254.878 token. Bản mới lấy mã chênh lệch từ quy trình đã đọc, kiểm số phiếu giao và đơn mua trên chứng từ, đối chiếu toàn bộ dòng thực nhập với bản tính trước ghi, rồi tạo báo cáo JSON từ các dòng đã xác nhận. Điều kiện ghi gồm đủ ảnh nguồn, đủ phiếu nhập và đủ lý do từ chối. Khi có giao dịch khiến bằng chứng trước đó không còn chắc chắn, harness bỏ bản đối chiếu. [Trajectory 0.321.0](.harness-runs/local/goal-v321-integrated-inventory/jobs/public/d1.nhap-kho-theo-giao-hang.s0106__kAUEYkU/agent/trajectory.json)
+
+Phát lại năm trajectory K07 của 0.321.0 dựng được báo cáo cho `s0106` và `s0112`. Báo cáo `s0106` có chín mục chênh lệch, một mục từ chối và tổng 432.259.000 đồng, trùng từng mục của báo cáo đã đạt ở 0.309.0. Ba ca còn lại tiếp tục dùng báo cáo của agent khi chưa có đủ bằng chứng cho luồng dựng báo cáo từ phiếu đã lưu. `s0105` mất nhiều lượt dò cách ghi qua API, rồi thiếu chênh lệch trong JSON dù hai lệnh nhập đã trả thành công. Toàn bộ 576 kiểm thử harness đạt. Snapshot `013147aa7ed95c72e3762dcb1cdcf818d1c3fb60009633cb8d269a8d3e583ed6` xếp chấm lại năm ca K07 sau đối chứng K30, với `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. [Snapshot](.harness-runs/local/goal-v332-candidate-source/personal_harness) · [Lệnh đối chứng K07](.harness-runs/local/goal-v332-delivery-report-readback.sh)
+
+### 0.333.0 · Nhập qua thao tác API của giao diện và ghi báo cáo từ số lượng đã lưu
+
+K07 `s0105` ở 0.321.0 đã lưu hai phiếu nhập và nhận ra phiếu thứ ba sai mã số thuế nhà cung cấp. `answer.json` thiếu mục giao thiếu của dòng đã ghi hàng hỏng. Trial dừng ở 530,32 giây do ngân sách gateway, sau 20 request và 503.132 token. [Trajectory 0.321.0](.harness-runs/local/goal-v321-integrated-inventory/jobs/public/d1.nhap-kho-theo-giao-hang.s0105__TMJv2fq/agent/trajectory.json)
+
+Harness chỉ dùng luồng ghi API khi thấy đúng thao tác và trường JSON trong script giao diện cùng origin, đã đọc đủ phiếu giao, xác nhận nhà cung cấp và kho từ đơn, và không có bước đóng đơn còn cần xử lý. Trước khi gửi, harness đọc lại các đơn và kiểm phiếu trùng. Sau từng lần gửi, harness xác nhận mã chứng từ, số phiếu giao, kho và chênh lệch từng dòng đơn. Báo cáo lấy cả mục hàng hỏng và giao thiếu từ cùng bản tính. Phát lại dữ liệu 0.321.0 xác nhận hai nội dung POST, bảy mục chênh lệch, một mục từ chối và tổng 153.097.000 đồng, khớp kết quả đạt ở 0.309.0. Các lượt cần quyết định đóng đơn tiếp tục qua luồng hiện có.
+
+Toàn bộ 579 kiểm thử harness đạt, gồm phép thử qua vòng lặp agent. Snapshot `958766bec92c26999d6b2d359c62b4550d563242500fbca64172cc559b5c89b5` xếp chấm đủ năm ca K07 sau 0.332.0, với `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. [Snapshot](.harness-runs/local/goal-v333-candidate-source/personal_harness) · [Lệnh đối chứng K07](.harness-runs/local/goal-v333-delivery-api-batch.sh)
+
+### 0.334.0 · Đối chiếu tồn sau khi gửi phiếu điều chỉnh theo bản tính gốc
+
+K08 `s0105` ở 0.321.0 có báo cáo đúng ba mã. Agent gửi cả ba hai lần vì đọc `ok` từ phản hồi HTML đã lưu và hiểu nhầm là chưa lập được phiếu. Trial dùng 282,69 giây, 19 request và 373.065 token. `s0106` gặp lỗi khi đọc giá vốn dùng dấu phẩy phân nhóm. Sau khi chuyển sang tính thủ công, agent lấy nhầm tồn hiện tại cho bốn mã và gửi tám điều chỉnh trong hai form. Trial dùng 268,11 giây, 13 request và 300.635 token. [Trajectory s0105](.harness-runs/local/goal-v321-integrated-inventory/jobs/public/d1.dieu-chinh-ton-kho.s0105__SutQK5P/agent/trajectory.json) · [Trajectory s0106](.harness-runs/local/goal-v321-integrated-inventory/jobs/public/d1.dieu-chinh-ton-kho.s0106__6EEQjCE/agent/trajectory.json)
+
+Harness đọc giá vốn nguyên đồng với dấu phân nhóm nhất quán. Sau khi lưu bản tính, harness chọn form đã quan sát, tải lại tồn đúng kho trước khi gửi và kiểm tra biến động tồn sau khi gửi. Hỗ trợ form một mã và bảng cập nhật chia trang. Mỗi nhóm điều chỉnh có mã thao tác ổn định. Nếu phải xác nhận thêm hoặc đọc lại thấy thiếu, agent nhận phần đã lưu, phần còn thiếu và phản hồi xác nhận nếu có. Phát lại dữ liệu `s0105` tạo đúng ba yêu cầu riêng từ form quan sát. `s0106` dựng đúng bốn điều chỉnh trên hai trang, loại hai dòng và tính tổng **−322.400 đồng**. Kiểm thử có trường hợp chỉ trả phản hồi đã lưu nhưng tồn chưa đổi, và chặn chạy lại khi tồn gốc đã thay đổi.
+
+Toàn bộ 581 kiểm thử harness đạt. Snapshot `5d9106afa61344ac410121e47b8cbc0c35fb67a59447fbbf753c906472af2ce4` xếp chấm cả năm ca K08 sau 0.333.0, với `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. [Snapshot](.harness-runs/local/goal-v334-candidate-source/personal_harness) · [Lệnh đối chứng K08](.harness-runs/local/goal-v334-stock-count-save-audit.sh)
+
+### 0.335.0 · Giữ các dòng đơn mua đã đọc khi lập báo cáo đối chiếu
+
+K03 `s0101` trên 0.321.0 đã lập chỉ mục đủ tám PDF và nạp các trang chi tiết phiếu kho, phiếu chi cùng hóa đơn. Lời gọi lập báo cáo truyền bản chép lại cho cả tám tệp, trong khi công cụ chỉ chấp nhận bản chép của tệp chưa OCR được. Công cụ từ chối toàn bộ lời gọi. Các bước sau chuyển sang script tự viết và liên tiếp thiếu tám bản ghi phiếu chi. Ở thời điểm sửa, nhóm Thanh toán có 12 ca đạt trong 14 ca đã chấm trên tổng 15 ca. Hai ca không đạt đã có điểm đều thuộc K01. [Trajectory K03 s0101](.harness-runs/local/goal-v321-integrated-payments/jobs/public/d5.doi-chieu-ba-ben.s0101__CPphPNW/agent/trajectory.json) · [Điểm Thanh toán đang chấm](.harness-runs/local/goal-v321-integrated-payments/score-progress.json)
+
+Khi đã có chỉ mục đầy đủ, công cụ chỉ yêu cầu bốn điều kiện của quy chế. Nếu còn tệp cần chép từ ảnh, công cụ nêu đúng tên tệp đó và kiểm đủ bản chép. Bản chép dư cho tệp đã lập chỉ mục không ghi đè dữ kiện OCR. Kiểm thử xác nhận công cụ vẫn từ chối tên tệp ngoài phạm vi. Phát lại tham số K03 `s0101` xác nhận lời gọi đi qua bước kiểm tra và chỉ dùng dữ liệu OCR. Cả tám đơn mua có thông tin người bán và mã hàng đọc được, với mã hàng đối chiếu được từ hóa đơn đính kèm. Lần phát lại kiểm tra bước ghép dữ liệu và tham số gọi công cụ. Điểm hóa đơn, trạng thái ghi và thư gửi sẽ được xác minh trong lượt Harbor.
+
+Toàn bộ 581 kiểm thử harness đạt. Snapshot `91435ad7f17b616dd8542dc1e35ef2601a204d3f999d07c3c476299fbf136472` xếp chấm ba ca K03 sau 0.334.0, với `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. [Snapshot](.harness-runs/local/goal-v335-candidate-source/personal_harness) · [Lệnh đối chứng K03](.harness-runs/local/goal-v335-reconciliation-indexed-orders.sh)
+
+Lượt tích hợp 0.340.0 xác nhận K03 **3/3**. Hai ca `s0100` và `s0102` giữ điểm. Ca `s0101` từ 0 trên 0.321.0 lên 1 với một request trong 23,41 giây pha agent, 0 lỗi 429 và 0,001 giây chờ quota. [Điểm Thanh toán](.harness-runs/local/goal-v340-integrated-payments/score.json) · [Trajectory s0101](.harness-runs/local/goal-v340-integrated-payments/jobs/public/d5.doi-chieu-ba-ben.s0101__pBqsJMg/agent/trajectory.json)
+
+### 0.336.0 · Ghi báo cáo phiếu chi ngay sau khi đọc lại quyết định
+
+Nhóm Thanh toán 0.321.0 chấm xong **12/15**, gồm **12/13** ca từng đạt và **0/2** ca từng lỗi. K03 `s0101` tụt điểm. K01 `s0104` và `s0116` đều đạt phần trạng thái ứng dụng và nhật ký desktop nhưng thiếu JSON. `s0104` dừng do gateway sau 209,32 giây, 24 request và 315.562 token. `s0116` dừng do phản hồi chưa hoàn chỉnh sau 304,49 giây, 24 request và 366.417 token. Nhóm dùng `-n 2`, 1.446,71 giây, 132 request, 2.567.238 token, 644,44 giây chờ quota cộng dồn, một HTTP 429 và một timeout API. [Điểm Thanh toán](.harness-runs/local/goal-v321-integrated-payments/score.json) · [Đối chiếu theo ca](.harness-runs/local/goal-v321-integrated-payments/comparison.txt)
+
+Harness giữ số tiền từ chi tiết của phiếu thuộc đúng phòng ban. Sau xác nhận hoặc lưu, harness ghi ngay phần báo cáo đã có bằng chứng từ ảnh đọc lại. Mỗi phiếu chỉ tính một lần trong tổng duyệt. Nếu tệp báo cáo đã được tạo hoặc cập nhật riêng, lần ghi tự động giữ tệp đó. Phát lại các bước của 0.321.0 qua trình ghi JSON cho hai báo cáo khớp các lượt đạt 1 của 0.181.0. Mỗi ca có một phiếu duyệt và một phiếu từ chối, với tổng tiền duyệt lần lượt **13.000.000** và **10.000.000 đồng**. [Trajectory s0104](.harness-runs/local/goal-v321-integrated-payments/jobs/public/d1.duyet-phieu-chi-gui.s0104__ZpoLqv6/agent/trajectory.json) · [Trajectory s0116](.harness-runs/local/goal-v321-integrated-payments/jobs/public/d1.duyet-phieu-chi-gui.s0116__672KrRq/agent/trajectory.json)
+
+Toàn bộ 584 kiểm thử harness đạt. Snapshot `f549939fae28b5ed42ee2e66c28ade6df5b0e90d8837b66b55f669ea47a7c61d` xếp chấm cả ba ca K01 sau 0.335.0, với `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. [Snapshot](.harness-runs/local/goal-v336-candidate-source/personal_harness) · [Lệnh đối chứng K01](.harness-runs/local/goal-v336-approval-report-readback.sh)
+
+### 0.337.0 · Tính bảng lương trực tiếp từ bảng công và bảng làm thêm
+
+Nhóm Bảng tính 0.321.0 đạt **7/10** so với mốc lịch sử **6/10**. K24 đạt 2/2 từ 0/2 và K26 đạt 2/2 từ 1/2. K23 và K27 đều giảm từ 2/2 xuống 1/2 do ca `s0101`. K25 `s0101` vẫn đạt 0. Nhóm dùng `-n 2`, 1.291,06 giây, 110 request, 2.359.157 token, 592,81 giây chờ quota cộng dồn, 0 lỗi 429 và 5 timeout. Ở K27 `s0101`, các lượt kiểm tra sau khi ghi dựng lại bản ghi nhân viên thủ công, làm lệch tám dòng. Pha agent dùng 396,62 giây và 20 request. [Điểm Bảng tính](.harness-runs/local/goal-v321-integrated-spreadsheets/score.json) · [Đối chiếu theo ca](.harness-runs/local/goal-v321-integrated-spreadsheets/comparison.txt) · [Trajectory K27 s0101](.harness-runs/local/goal-v321-integrated-spreadsheets/jobs/public/d2.bang-cong-luong.s0101__nAd23nN/agent/trajectory.json)
+
+Harness kiểm đủ nội dung quy chế, lấy tháng cần tính từ đề, nối hai sheet theo mã nhân viên, rồi đọc lại toàn bộ dòng kết quả trước khi đặt tệp ở đường dẫn đích. Việc tính dùng lịch, hệ số, ngưỡng và mức phụ cấp của từng quy chế. Khi phát lại dữ liệu hai ca K27, cả sáu cột đều khớp bảng lương của các lượt đạt ở 0.309.0 cho 12 nhân viên của `s0100` và 11 nhân viên của `s0101`. Hash của mỗi workbook nguồn giữ nguyên. [Bảng lương s0100](.harness-runs/local/goal-v309-integrated-spreadsheets/jobs/public/d2.bang-cong-luong.s0100__AcFxUTa/artifacts/app/output/bang_luong.xlsx) · [Bảng lương s0101](.harness-runs/local/goal-v309-integrated-spreadsheets/jobs/public/d2.bang-cong-luong.s0101__PG2JoQ7/artifacts/app/output/bang_luong.xlsx)
+
+Toàn bộ 586 kiểm thử harness đạt. Snapshot `eb3ed79e2000a3b740ed8dc654e9bc0bd5d2eb582b518a744611ee453ff065c1` đã xếp chấm hai ca K27 sau 0.336.0, với `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. Điểm Harbor của snapshot này đang chờ lượt chạy. [Snapshot](.harness-runs/local/goal-v337-candidate-source/personal_harness) · [Lệnh đối chứng K27](.harness-runs/local/goal-v337-payroll-source-rows.sh)
+
+### 0.338.0 · Gọi công cụ tính cực đại ngay khi có đủ ghi chú
+
+K25 `s0101` trên 0.321.0 xác định đúng vùng đích `E2:E94`. Bốn lượt đầu được cấp công cụ `monthly_maxima`, nhưng agent dùng cả bốn để đọc lại ba sheet dù kết quả đọc ban đầu đã có bảy ghi chú khác nhau và bố cục sheet. Các lượt sau dùng script tự viết, đầu ra còn lệch sáu ô. Trial dùng 403,97 giây, 24 request, 534.435 token, 44,58 giây chờ quota và hai timeout. K25 đạt 1/2 trên 0.321.0 và 2/2 trên 0.309.0. [Trajectory K25 s0101](.harness-runs/local/goal-v321-integrated-spreadsheets/jobs/public/d2.max-theo-nhom.s0101__mngnHNg/agent/trajectory.json) · [Điểm Bảng tính](.harness-runs/local/goal-v321-integrated-spreadsheets/score.json)
+
+Khi phần tổng quan đã có danh sách ghi chú đầy đủ đến hết vùng dữ liệu, lượt đầu dùng `monthly_maxima` để phân loại và tính từ workbook. Các lượt sau vẫn có thể gửi kế hoạch tính hoặc dùng trình ghi workbook theo vùng. Kiểm thử vòng lặp xác nhận công cụ được gọi ngay ở tập ghi chú đầy đủ và agent còn quyền đọc bảng nếu danh sách bị cắt. Phát lại bộ tính trên hai workbook đầu ra đã đạt của 0.309.0, dùng dữ liệu ngoài cột kết quả và các ghi chú được phân loại thủ công, cho lại đúng tám vị trí cực đại mỗi ca và khớp giá trị ở tất cả sheet.
+
+Toàn bộ 587 kiểm thử harness đạt. Snapshot `90de75c1174095c892a4596e4fbe15591231bbdb59419c2808d8a0435c9cd556` đã xếp chấm cả hai ca K25 sau 0.337.0, với `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. Điểm Harbor của snapshot này đang chờ lượt chạy. [Snapshot](.harness-runs/local/goal-v338-candidate-source/personal_harness) · [Lệnh đối chứng K25](.harness-runs/local/goal-v338-monthly-maxima-routing.sh)
+
+### 0.321.0 · Kết quả nhóm X11
+
+Nhóm X11 đạt **8/8**, gồm **6/6** ca giữ điểm và cả hai ca lỗi K15 `s0100` và K17 `s0101` lên 1. K14 và K16 đều giữ 2/2. K15 và K17 đều tăng từ 1/2 lên 2/2 so với mốc lịch sử. Nhóm dùng `-n 2`, 909,03 giây, 85 request, 1.584.150 token, 560,92 giây chờ quota cộng dồn, 0 HTTP 429 và 0 timeout. [Điểm X11](.harness-runs/local/goal-v321-integrated-x11/score.json) · [Đối chiếu theo ca](.harness-runs/local/goal-v321-integrated-x11/comparison.txt) · [Lệnh tích hợp](.harness-runs/local/goal-v321-integrated100.sh)
+
+### 0.339.0 · Đọc lại các lần sửa bảng tính trước và sau phúc khảo
+
+K23 trên 0.321.0 đạt **1/2** so với mốc **2/2**. `s0101` chạy 169,47 giây, dùng 10 request, 185.060 token và 51,75 giây chờ quota. Script đầu đã tính các bước trước phúc khảo trên một workbook mở riêng. Trình ghi ở snapshot đó áp phiếu và lưu từ workbook ban đầu, nên lần đọc lại chỉ thấy sáu thay đổi từ phiếu. Agent viết lại rồi dừng do phản hồi chưa hoàn chỉnh. `s0100` giữ 1 nhưng dùng 488,08 giây, 19 request, 479.513 token và 208,39 giây chờ quota. Một script đầu chỉ đọc trực tiếp ô phân lớp, vì vậy bỏ sót các dòng bên dưới ô neo của vùng gộp. Hai ca có 0 timeout. [Trajectory s0101](.harness-runs/local/goal-v321-integrated-spreadsheets/jobs/public/d2.dien-gia-tri.s0101__RXC7rPt/agent/trajectory.json) · [Trajectory s0100](.harness-runs/local/goal-v321-integrated-spreadsheets/jobs/public/d2.dien-gia-tri.s0100__73G5Pjd/agent/trajectory.json)
+
+Trình ghi giữ workbook trung gian từ bản sửa staging 0.327.0, đối chiếu lại các ô thay đổi ở cả hai giai đoạn trước khi thay tệp đích và mở lượt kiểm quy tắc nếu các bước phụ thuộc cột phân nhóm gộp. Script có hàm đọc giá trị ô neo theo từng dòng mà giữ nguyên vùng gộp. Phát lại trên workbook tái tạo từ dữ liệu đọc ban đầu và cấu trúc tệp đã lưu. Script đầu của `s0101` khớp toàn bộ giá trị bảng đích ở lượt 0.291.0 đã đạt sau khi xác nhận 14 thay đổi trước phúc khảo và sáu ô áp phiếu. Ở `s0100`, script đầu vẫn lệch chín ô nếu đọc lớp trực tiếp. Khi thay cách đọc đó bằng hàm lấy ô neo, bảng khớp toàn bộ với kết quả đạt, xác nhận 21 thay đổi trước phúc khảo và sáu ô áp phiếu. [Điểm Bảng tính 0.291.0](.harness-runs/local/goal-v291-spreadsheets-group/score.json)
+
+Toàn bộ 588 kiểm thử harness đạt. Snapshot `505fd3ad9a13e263035107509a8c0f57a9e0912a1c2f25227e56ae766d4e108d` đã xếp chấm cả mười ca Bảng tính sau 0.338.0, với `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. Lượt này sẽ kiểm cả K23 và các thay đổi gần đây của K25, K27. [Snapshot](.harness-runs/local/goal-v339-candidate-source/personal_harness) · [Lệnh chấm nhóm Bảng tính](.harness-runs/local/goal-v339-spreadsheets-regression.sh)
+
+### 0.321.0 · Kết quả nhóm Web
+
+Nhóm Web giữ điểm ở **17 ca**, còn K20 `s0101` chưa có điểm. K18, K19, K21 và K22 giữ đủ 13/13. K20 có 4/5 ca đạt. Trial K20 `s0101` lỗi `getwd` trong Docker Compose ở bước dựng môi trường, trước pha agent. Nhóm dùng `-n 2`, 286,50 giây, 18 request, 61.306 token, 0 giây chờ quota, 0 HTTP 429 và 0 timeout API. [Điểm Web](.harness-runs/local/goal-v321-integrated-web/score.json) · [Đối chiếu theo ca](.harness-runs/local/goal-v321-integrated-web/comparison.txt) · [Lỗi dựng môi trường K20](.harness-runs/local/goal-v321-integrated-web/jobs/public/d6.hoan-tien.s0101__YiSfxSE/exception.txt)
+
+### 0.339.0 · Lượt tích hợp 100 task
+
+Lượt tích hợp đã xếp hàng sau job Bảng tính, dùng chung snapshot `505fd3ad9a13e263035107509a8c0f57a9e0912a1c2f25227e56ae766d4e108d`. Job Bảng tính cung cấp 10 task. Bảy nhóm còn lại dùng cùng `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và ground truth `public-web-100`. Lượt gộp đối chiếu đủ 100 ID, mã nguồn, tùy chọn agent, trajectory và bằng chứng riêng của K36–K37. [Lệnh tích hợp 100 task](.harness-runs/local/goal-v339-integrated100.sh) · [Snapshot](.harness-runs/local/goal-v339-candidate-source/personal_harness)
+
+Lượt chạy bù đã xếp sau tích hợp. Lệnh chọn các ca chưa có điểm do lỗi trước pha agent, chạy trong job mới trên cùng snapshot rồi chấm gộp bằng `--latest-completed` để giữ lịch sử các lần thử. Kiểm thử trên runner mô phỏng xác nhận dùng lại job Bảng tính, tiếp tục chấm các nhóm khác nếu một job lỗi hạ tầng và dùng tên mới khi thử lại. Kiểm thử chọn ca chạy bù dùng kết quả Web 0.321.0 và chọn đúng K20 `s0101`. [Lệnh chạy bù lỗi hạ tầng](.harness-runs/local/goal-v339-infrastructure-recovery.sh)
+
+Thứ tự chạy đã được cập nhật. Sau khi Operations của 0.321.0 và lượt gộp của bản đó hoàn tất, tiến trình điều phối sẽ chạy Bảng tính 0.339.0, lượt tích hợp 100 task của 0.339.0 và lượt chạy bù nếu cần. Sau đó tiến trình mới chạy 16 lượt đối chứng phiên bản trung gian còn chờ nếu kết quả tích hợp chưa đạt mục tiêu. Đã xác nhận 19 tiến trình được chuyển lịch chỉ đang chờ và chưa tạo thư mục job. Kiểm thử mô phỏng xác nhận thứ tự này và kết thúc hàng đợi khi lượt tích hợp đáp ứng điều kiện. [Lệnh điều phối](.harness-runs/local/goal-v339-priority.sh)
+
+### 0.321.0 · Kết quả nhóm Operations
+
+Operations đạt **16/17**. Cả **9/9** ca từng đạt giữ điểm, và K34 `s0105` từ mốc 0 lên 1. K34 hiện đạt 3/3, gồm `s0106` lấy lại điểm so với 0.309.0. Nhóm dùng `-n 2`, 925,70 giây, 114 request, 1.379.027 token, 139,03 giây chờ quota, 0 HTTP 429 và 0 timeout. [Điểm Operations](.harness-runs/local/goal-v321-integrated-operations/score.json) · [Đối chiếu theo ca](.harness-runs/local/goal-v321-integrated-operations/comparison.txt)
+
+Bảy ca observer có đủ SHA-256 trước và sau, trùng nhau ở từng ca. K36 đạt **3/3**, K37 đạt **3/4**. Ca K37 `s0102` sai ánh xạ dịch vụ trong báo cáo. [K36 s0100](.harness-runs/local/goal-v321-integrated-operations/jobs/public/d3.sua-cau-hinh.s0100__xkj5Kyf/agent/local-files.json) · [K36 s0101](.harness-runs/local/goal-v321-integrated-operations/jobs/public/d3.sua-cau-hinh.s0101__oSumXth/agent/local-files.json) · [K36 s0102](.harness-runs/local/goal-v321-integrated-operations/jobs/public/d3.sua-cau-hinh.s0102__cH55yDG/agent/local-files.json) · [K37 s0100](.harness-runs/local/goal-v321-integrated-operations/jobs/public/d3.phan-tich-nhat-ky.s0100__X7qt3k6/agent/local-files.json) · [K37 s0102](.harness-runs/local/goal-v321-integrated-operations/jobs/public/d3.phan-tich-nhat-ky.s0102__veL5nT5/agent/local-files.json) · [K37 s0106](.harness-runs/local/goal-v321-integrated-operations/jobs/public/d3.phan-tich-nhat-ky.s0106__U4L46LK/agent/local-files.json) · [K37 s0110](.harness-runs/local/goal-v321-integrated-operations/jobs/public/d3.phan-tich-nhat-ky.s0110__EnSdxBk/agent/local-files.json)
+
+### 0.321.0 · Kết quả tích hợp 100 task
+
+Lượt tích hợp có **83 task đạt 1**, **16 task đạt 0** và **1 task chưa có điểm** trong 100 ID được chọn. Đã đối chiếu đủ 100 ID và xác nhận mã Python của harness khớp snapshot `759beaa4b59a378a16690112acdac98ea3e5d420bfe29e9a88a1a75c66b8998d` ở cả tám job. Wrapper thu bằng chứng của Operations nằm ngoài package harness. So với 0.309.0, số ca giữ điểm tăng từ 58 lên 63, số ca lỗi lên điểm giảm từ 19 xuống 14, và số ca observer đạt giảm từ 7 xuống 6. [Điểm gộp](.harness-runs/local/goal-v321-integrated100/score.json) · [Đối chiếu từng ID, trajectory và observer](.harness-runs/local/goal-v321-integrated100/comparison.txt) · [Lệnh tích hợp](.harness-runs/local/goal-v321-integrated100.sh)
+
+| Nhóm | Mốc lịch sử | 0.309.0 | 0.321.0 | Thời gian job 0.321.0 (giây) |
+| --- | ---: | ---: | ---: | ---: |
+| [Desktop](.harness-runs/local/goal-v321-integrated-desktop/score.json) | 4/8 | 5/8 | 5/8 | 1.048,97 |
+| [Kho](.harness-runs/local/goal-v321-integrated-inventory/score.json) | 7/16 | 12/16 | 12/16 | 2.525,04 |
+| [Tài liệu](.harness-runs/local/goal-v321-integrated-documents/score.json) | 6/8 | 7/8 | 6/8 | 548,74 |
+| [Thanh toán](.harness-runs/local/goal-v321-integrated-payments/score.json) | 13/15 | 11/15 | 12/15 | 1.446,71 |
+| [Bảng tính](.harness-runs/local/goal-v321-integrated-spreadsheets/score.json) | 6/10 | 8/10 | 7/10 | 1.291,06 |
+| [X11](.harness-runs/local/goal-v321-integrated-x11/score.json) | 6/8 | 8/8 | 8/8 | 909,03 |
+| [Web](.harness-runs/local/goal-v321-integrated-web/score.json) | 18/18 | 17/18 | 17/18 | 286,50 |
+| [Operations](.harness-runs/local/goal-v321-integrated-operations/score.json) | 9/17 | 16/17 | 16/17 | 925,70 |
+
+Năm ca từng đạt xuống 0 gồm K03 `s0101`, K12 `s0100`, K23 `s0101`, K27 `s0101` và K30 `s0100`. Mười ca còn 0 trong nhóm lịch sử 24 ca lỗi gồm K01 `s0104`, `s0116`, K07 `s0105`, `s0106`, K08 `s0105`, `s0106`, K11 `s0100`, `s0113`, K25 `s0101` và K30 `s0102`. K20 `s0101` gặp lỗi dựng môi trường. K37 `s0102` có bằng chứng observer và báo cáo đạt 0, như ghi ở phần Operations.
+
+Cả tám job dùng `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. Tổng thời gian tám job là 8.981,75 giây, dùng 926 request, 15.836.126 token, 5.254,02 giây chờ quota cộng dồn, ba HTTP 429 và sáu timeout API.
+
+### 0.340.0 · Đối chiếu ánh xạ dịch vụ với hàng đã được duyệt
+
+K37 `s0102` trên 0.321.0 có đủ hai hash cây nguồn trùng nhau nhưng đạt 0. Bản chép bảng ghi đúng cặp ánh xạ ở dòng có dấu tích. Lời gọi tổng hợp lại dùng cặp ở dòng bị gạch chéo, làm sai một mục sự cố và hai số đếm theo dịch vụ. Tổng số lỗi vẫn là 10. Trial mất 24,77 giây, 3 request, 17.779 token, không chờ quota và không timeout. [Trajectory s0102](.harness-runs/local/goal-v321-integrated-operations/jobs/public/d3.phan-tich-nhat-ky.s0102__veL5nT5/agent/trajectory.json) · [Bằng chứng observer](.harness-runs/local/goal-v321-integrated-operations/jobs/public/d3.phan-tich-nhat-ky.s0102__veL5nT5/agent/local-files.json)
+
+Trước khi tổng hợp, harness đối chiếu ánh xạ đầu ngày với hàng có dấu tích và tiêu đề ánh xạ rõ ràng trong bản chép của ảnh đã xem. Một ánh xạ có nhiều đích được duyệt hoặc có dấu mâu thuẫn cần model đối chiếu lại. Điều chỉnh bàn giao theo giờ giữ thứ tự áp dụng sau ánh xạ đầu ngày. Khi phát lại các log và bản chép đã lưu của cả bốn ca K37, công cụ sửa đúng một ánh xạ ở `s0102`. Cả bốn báo cáo khớp toàn bộ dữ liệu với lượt đạt 1 của 0.309.0. Ba báo cáo còn lại trùng với kết quả trước khi sửa. [Điểm Operations 0.309.0](.harness-runs/local/goal-v309-integrated-operations/score.json)
+
+Toàn bộ 590 kiểm thử harness đạt. Kiểm thử vòng lặp agent xác nhận bản chép của ảnh có tên trong ảnh ghép được áp dụng và bản chép của ảnh chưa mở bị loại khỏi đối chiếu. Snapshot `0d71f320c665546b904f7fd54263ba51b1b21a6ae1eaa8a049f7a2b9b8966b7a` thay snapshot 0.339.0 trong lượt 100 task đang chờ. Công việc 0.321.0 tiếp tục đến hết. Lượt 0.340.0 bắt đầu từ Operations để kiểm K37 cùng các ca observer, rồi chạy đủ bảy nhóm còn lại. Cấu hình giữ hai trial đồng thời, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và ground truth `public-web-100`. [Snapshot 0.340.0](.harness-runs/local/goal-v340-candidate-source/personal_harness) · [Lệnh điều phối](.harness-runs/local/goal-v340-priority.sh) · [Lệnh chấm đủ 100 task](.harness-runs/local/goal-v340-integrated100.sh)
+
+K37 `s0102` đã được Harbor xác nhận **0 → 1** từ 0.321.0 sang 0.340.0. Trial dùng bốn request trong 29,87 giây, ghi 10 sự cố và có hai hash cây nguồn trùng nhau. Kế hoạch gửi công cụ đã chứa ánh xạ đúng, nên lần chạy này xác nhận điểm trên snapshot mới. Phép phát lại ở trên kiểm riêng trường hợp kế hoạch dùng nhầm dòng bị gạch. Tại thời điểm xác nhận, 10/10 ca Operations đã có điểm đều đạt, gồm ba ca K37. [Điểm tiến độ Operations](.harness-runs/local/goal-v340-integrated-operations/score-progress.json) · [Trajectory K37 s0102](.harness-runs/local/goal-v340-integrated-operations/jobs/public/d3.phan-tich-nhat-ky.s0102__KstYmEZ/agent/trajectory.json) · [Bằng chứng observer](.harness-runs/local/goal-v340-integrated-operations/jobs/public/d3.phan-tich-nhat-ky.s0102__KstYmEZ/agent/local-files.json)
+
+### 0.340.0 · Kết quả Operations
+
+Operations chốt **16/17**. K33, K34, K35 và K37 đều đạt toàn bộ. K34 `s0105` giữ mức tăng từ 0 lên 1 so với lịch sử. K36 giảm từ 3/3 ở 0.321.0 xuống 2/3, còn K37 tăng từ 3/4 lên 4/4. Hai hash của cây nguồn trùng nhau ở mỗi ca trong cả bảy ca observer. Job dùng `-n 2`, 1.185,20 giây, 138 request, 1.734.226 token, 255,88 giây chờ quota, một HTTP 429 và 0 timeout API. [Điểm Operations](.harness-runs/local/goal-v340-integrated-operations/score.json) · [Đối chiếu từng ca và bằng chứng observer](.harness-runs/local/goal-v340-integrated-operations/comparison.txt)
+
+### 0.341.0 · Đối chiếu giá trị cấu hình từ phụ lục đã đọc
+
+Trên 0.340.0, K36 `s0101` đạt báo cáo quyết định và giữ nguyên dữ liệu nguồn. Ba tệp cấu hình vẫn giữ giá trị cũ dù bản chép đã có ba dòng điều chỉnh được đánh dấu chọn. Trial dùng 227,25 giây, 12 request và 219.397 token. [Trajectory K36 s0101](.harness-runs/local/goal-v340-integrated-operations/jobs/public/d3.sua-cau-hinh.s0101__9vCcw7C/agent/trajectory.json) · [Bằng chứng observer](.harness-runs/local/goal-v340-integrated-operations/jobs/public/d3.sua-cau-hinh.s0101__9vCcw7C/agent/local-files.json)
+
+Harness rút gọn các dòng cập nhật có dấu tích từ ảnh đã xem thành danh sách tệp, khóa, giá trị và người xác nhận. Bước rà soát đọc lại giá trị ở đích và nêu riêng các dòng chưa khớp để agent đối chiếu quyền, hiệu lực và điều kiện trước khi sửa. Phát lại dữ liệu hiện có phát hiện đúng ba khóa còn thiếu trong đầu ra 0.340.0 và không báo thiếu ở đầu ra đã đạt của 0.321.0. Hai ca K36 đối chứng không có dòng cập nhật theo định dạng này. Kiểm thử bổ sung xác nhận bỏ qua dòng chưa được chọn, tệp vắng mặt và các giá trị xung đột.
+
+Toàn bộ 592 kiểm thử harness đạt. Kiểm thử vòng lặp mới xác nhận agent được gọi thêm khi có khóa chưa khớp sau lần lưu đầu, rồi đọc lại lần nữa sau lần ghi bổ sung. Snapshot `1e953f0d53c8537bab1e44667d0b6f580038a1af799b8bf3e0f1caee02b760d7` đã xếp chấm ba ca K36 sau hàng đợi đang chạy, với hai trial đồng thời, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. [Snapshot 0.341.0](.harness-runs/local/goal-v341-candidate-source/personal_harness) · [Lệnh đối chứng K36](.harness-runs/local/goal-v341-config-assignment-review.sh)
+
+### 0.340.0 · Xác nhận lại hai ca bảng lương
+
+K27 đạt **2/2**, tăng từ 1/2 trên 0.321.0. Ca `s0100` giữ 1 và ca `s0101` lên 1. Thời gian pha agent lần lượt giảm từ 399,48 và 396,62 giây xuống 3,83 và 3,57 giây. Tổng yêu cầu model giảm từ 36 xuống 0. Cả hai ca dừng sau khi đọc lại bảng lương và đều qua kiểm tra giữ nguyên workbook nguồn. [Điểm Bảng tính đang chấm](.harness-runs/local/goal-v340-integrated-spreadsheets/score-progress.json) · [Trajectory s0100](.harness-runs/local/goal-v340-integrated-spreadsheets/jobs/public/d2.bang-cong-luong.s0100__f47Ddfh/agent/trajectory.json) · [Trajectory s0101](.harness-runs/local/goal-v340-integrated-spreadsheets/jobs/public/d2.bang-cong-luong.s0101__Yj3wnNM/agent/trajectory.json)
+
+### 0.340.0 · Kết quả nhóm Bảng tính
+
+Bảng tính chốt **7/10**, bằng 0.321.0 và tăng từ 6/10 so với lịch sử. K23, K25 và K27 đều đạt 2/2. K24 đạt 1/2, K26 đạt 0/2. So với lịch sử, năm trong sáu ca đạt giữ điểm và hai trong bốn ca lỗi lên 1. Lượt dùng hai trial đồng thời, 340,13 giây, 19 request, 127.385 token, không chờ quota, không có HTTP 429 hoặc timeout. [Điểm Bảng tính](.harness-runs/local/goal-v340-integrated-spreadsheets/score.json) · [Đối chiếu từng ca](.harness-runs/local/goal-v340-integrated-spreadsheets/comparison.txt)
+
+### 0.342.0 · Đọc đủ nhật ký và nhận diện khoản trả hộ
+
+K26 `s0100` dùng phạm vi dòng 11–59 trong kế hoạch, trong khi đề yêu cầu 11–67. Đầu ra lệch năm ô, sau 10,28 giây, hai request và 14.151 token. `s0101` đọc đủ dòng nhưng xếp khoản trả hộ vào nhóm giữ, làm lệch ba ô, sau 19,91 giây, hai request và 10.931 token. [Trajectory s0100](.harness-runs/local/goal-v340-integrated-spreadsheets/jobs/public/d2.cong-theo-thang.s0100__4yR5xJD/agent/trajectory.json) · [Trajectory s0101](.harness-runs/local/goal-v340-integrated-spreadsheets/jobs/public/d2.cong-theo-thang.s0101__F5UbFCe/agent/trajectory.json)
+
+Trình ghi dùng khoảng dòng đã nêu rõ trong đề và xử lý cụm khẳng định trả hộ khi đề nêu khoản chi hộ phải loại. Quyết định của model vẫn dùng cho ghi chú có phủ định, trạng thái đã quyết toán hoặc điều kiện khác. Chạy lại kế hoạch của hai lượt 0.340.0 trên bản sao workbook đã đạt của 0.321.0 cho kết quả khớp toàn bộ ô và vùng gộp. Fixture kiểm dòng hủy ở cuối phạm vi, ghi chú ở ngoài phạm vi và trường hợp đã quyết toán cần giữ. Toàn bộ 592 kiểm thử harness đạt. Snapshot `4734aaa33a48011dba29775f68da7eb2e61edfe48be677bef51352a57a153fda` đã xếp chạy lại hai ca K26 sau 0.341.0, với cấu hình tích hợp. [Snapshot](.harness-runs/local/goal-v342-candidate-source/personal_harness) · [Lệnh đối chứng](.harness-runs/local/goal-v342-ledger-range-and-notes.sh)
+
+### 0.343.0 · Giữ bố cục và chỉ đối chiếu lại các ghi chú tách dòng
+
+K24 `s0100` trên 0.340.0 giữ thêm hai đơn có ghi chú khách đổi ý. Lượt đối chiếu trả tham số không hợp lệ, nên bản đầu được giữ. Ca này dùng 11,40 giây và ba request. Lượt đối chiếu nay chỉ nhận hai danh sách ghi chú, tự ghép lại bố cục đã lưu và nhắc xét quyết định sau cùng của khách. Khi phát lại với phân loại đã sửa, toàn bộ hai sheet khớp với lượt đạt của `s0100` ở 0.321.0. Ca đối chứng `s0101` vẫn khớp đầu ra đã đạt của 0.340.0. [Trajectory s0100](.harness-runs/local/goal-v340-integrated-spreadsheets/jobs/public/d2.tach-thanh-dong.s0100__H5gGMGy/agent/trajectory.json)
+
+Toàn bộ 592 kiểm thử harness đạt sau khi kiểm cả hai luồng điều hướng Desktop bị ảnh hưởng trong lần sửa đầu. Snapshot `8690594f196f88fee9ea7c9b6da252a532e7d23f9e6a1529af9fe772feaa7e52` đã xếp chấm toàn nhóm Bảng tính sau đối chứng 0.342.0, cùng cấu hình tích hợp. [Snapshot](.harness-runs/local/goal-v343-candidate-source/personal_harness) · [Lệnh kiểm hồi quy Bảng tính](.harness-runs/local/goal-v343-spreadsheets-regression.sh)
+
+### 0.340.0 · Xác nhận lại luồng cập nhật hồ sơ khách hàng
+
+K12 đạt **2/2** trên 0.340.0, từ **1/2** trên 0.321.0. Ca `s0100` lên 1 và vượt qua cả ba kiểm tra trạng thái ứng dụng, báo cáo JSON và thao tác desktop. Pha agent dùng 341,90 giây, 23 request và 48,23 giây chờ quota, so với 363,29 giây, 24 request và 146,74 giây ở lượt trước. Ca `s0102` giữ 1, dùng 155,67 giây và 14 request, giảm từ 339,62 giây và 24 request. [Điểm Desktop đang chấm](.harness-runs/local/goal-v340-integrated-desktop/score-progress.json) · [Trajectory s0100](.harness-runs/local/goal-v340-integrated-desktop/jobs/public/d5.cap-nhat-thong-tin-khach.s010__7cYmowi/agent/trajectory.json) · [Trajectory s0102](.harness-runs/local/goal-v340-integrated-desktop/jobs/public/d5.cap-nhat-thong-tin-khach.s010__ELxbKWH/agent/trajectory.json)
+
+### 0.344.0 · Điền chi phí đã đọc từ ảnh báo giá
+
+K13 `s0101` tụt **1 → 0** trên 0.340.0. Agent mở được quy chế và bốn ảnh báo giá. Cả sáu lần gọi lập báo cáo đều dừng ở kiểm tra dữ kiện đầu vào, nên không có JSON và thư trả lời đã xác minh. Pha agent dùng 259,77 giây và 24 request. Ca đối chứng `s0103` giữ 1, dùng 61,74 giây và hai request. [Điểm Desktop](.harness-runs/local/goal-v340-integrated-desktop/score-progress.json) · [Trajectory s0101](.harness-runs/local/goal-v340-integrated-desktop/jobs/public/d5.chon-nha-cung-cap.s0101__f6Gqokb/agent/trajectory.json)
+
+Harness lấy các giá trị đọc rõ từ ô báo giá có đơn vị tường minh, bỏ qua giá trị thiếu hoặc xuất hiện nhiều lần, rồi bổ sung những trường chưa có trong bản chép của mô hình. Harness cũng áp dụng lý do hết hiệu lực khi đọc được ngày xét, ngày hết hiệu lực và đúng một mã lý do từ quy chế. Với các báo giá còn lại, mô hình đối chiếu chữ ký, dấu và điều kiện giao hàng trên ảnh. Phát lại ảnh OCR của 0.340.0 với hai kế hoạch từng đạt cho cùng báo cáo. `s0101` còn ba quyết định hợp lệ, với đủ 18 trường chi phí của ba báo giá đọc được từ ảnh. `s0103` còn chín trường chi phí cần chép. Kiểm thử với mã, giá, số lượng và ngày khác bao gồm trường hợp ô mơ hồ và giá trị mô hình đọc trực tiếp từ ảnh. Cả **593 kiểm thử** đạt.
+
+Đã lưu snapshot `03d77f97dd05ff378e1580baee69b2a276af2382e5fc17d63b175b73d218aebb` và xếp hai trial K13 sau phiên 0.343.0. Chờ điểm Harbor của hai ca. [Snapshot 0.344.0](.harness-runs/local/goal-v344-candidate-source/personal_harness) · [Lệnh chạy lại](.harness-runs/local/goal-v344-quotation-costs.sh)
+
+### 0.345.0 · Chuẩn hóa tọa độ bấm và thời gian chờ trên desktop
+
+K10 `s0102` tụt **1 → 0** trên 0.340.0, dùng 206,61 giây, 24 request và 324.736 token. Sau khi mở màn hình xác nhận, bốn lô liên tiếp bị từ chối. Lô đầu dùng `center` cho thao tác bấm. Ba lô sau đã dùng tọa độ `x`, `y` đúng nhưng thời gian chờ vượt 2.000 ms và lỗi trả về vẫn gợi ý sửa tọa độ. Ca `s0100` cũng tụt **1 → 0**. Trial đã gửi thao tác lưu một quyết định, dùng hết 24 request trong 269,89 giây và còn hồ sơ chưa xử lý. [Trajectory s0102](.harness-runs/local/goal-v340-integrated-desktop/jobs/public/d6.duyet-nghi-phep.s0102__vGzt2LE/agent/trajectory.json) · [Trajectory s0100](.harness-runs/local/goal-v340-integrated-desktop/jobs/public/d6.duyet-nghi-phep.s0100__9zhHmGu/agent/trajectory.json)
+
+Công cụ nhận `center` cho lệnh bấm và giữ thời gian chờ tối đa 2.000 ms. Số âm và tọa độ ngoài màn hình vẫn bị chặn. Phát lại bốn lô `s0102` qua môi trường giả lập cho thấy chúng tới đúng tọa độ nút xác nhận đã đọc. Cả **594 kiểm thử** đạt. Snapshot `556efdc79f3af68d2683361eae1bd5916e7a5e3095e8a483756489dbe60d2138` được xếp chạy sau 0.344.0 với hai ca K10 và hai ca K12 đối chứng. Chờ điểm Harbor và kiểm lại trạng thái ứng dụng. [Snapshot 0.345.0](.harness-runs/local/goal-v345-candidate-source/personal_harness) · [Lệnh chạy lại](.harness-runs/local/goal-v345-desktop-action-bounds.sh)
+
+### 0.346.0 · Mở chi tiết từ mã hồ sơ xuống dòng
+
+Trong K10 `s0100` trên 0.340.0, ảnh danh sách đã có hai mã trên đúng hàng của phòng ban. Tra cứu nhãn văn bản trong `visit_links` bỏ sót một mã xuống dòng. Model sau đó mở lại chi tiết nhiều lần và dùng một lượt cuộn có trường `center` bị từ chối. Trial tiêu thụ 347.049 token và chỉ lưu được một quyết định trước khi hết lượt. [Trajectory s0100](.harness-runs/local/goal-v340-integrated-desktop/jobs/public/d6.duyet-nghi-phep.s0100__9zhHmGu/agent/trajectory.json)
+
+Khi cách đọc nhãn thường không tìm được mã trong `visit_links`, công cụ tìm lại theo các mảnh có gạch chân. Với yêu cầu mở một liên kết xuống dòng có tọa độ khớp hàng thuộc phạm vi, công cụ tìm lại liên kết theo mã, kiểm mã trên trang chi tiết, giữ ảnh đầu trang và cuộn xuống cuối. Lệnh cuộn cũng nhận `center` và giữ giới hạn cũ. Phát lại trajectory trên host cho thấy cả bốn lệnh mở ở các hàng tương ứng dùng được đường đọc chi tiết này. **595 kiểm thử** đạt, gồm lô mô phỏng chụp hai ảnh và cảnh báo khi tâm liên kết không khớp. Snapshot `07a35cb0920f925217e2bd67aa15972d48c98227d28decd793841bb20dfc2ecd` đang chờ đối chứng hai ca K10 và một ca ở mỗi nhóm K01, K12 sau 0.345.0. [Snapshot 0.346.0](.harness-runs/local/goal-v346-candidate-source/personal_harness) · [Lệnh chạy lại](.harness-runs/local/goal-v346-desktop-wrapped-details.sh)
+
+### 0.347.0 · Đối chiếu nút và báo cáo công nợ với ảnh mới nhất
+
+Desktop 0.340.0 chốt **3/8**. K12 giữ **2/2**, K13 giữ **1/2**, K10 và K11 đều **0/2**. Job với hai trial đồng thời dùng 159 request, 2.415.422 token, 475,55 giây chờ quota, một HTTP 429 và không có timeout gateway. Hai ca công nợ đều đã lưu hai trong ba quyết định khi hết 24 lượt. `s0100` dùng 351,84 giây và 362.498 token. `s0113` dùng 330,89 giây và 372.081 token. [Điểm Desktop](.harness-runs/local/goal-v340-integrated-desktop/score.json) · [Thống kê và đối chiếu](.harness-runs/local/goal-v340-integrated-desktop/comparison.txt) · [Trajectory s0100](.harness-runs/local/goal-v340-integrated-desktop/jobs/public/d6.han-muc-cong-no.s0100__dBm7PJY/agent/trajectory.json) · [Trajectory s0113](.harness-runs/local/goal-v340-integrated-desktop/jobs/public/d6.han-muc-cong-no.s0113__yo54Yk3/agent/trajectory.json)
+
+Khi yêu cầu bấm khớp quyết định đã tính, harness dùng tâm nút duy nhất trên ảnh hiện tại hoặc nhãn từ chối cạnh nút duyệt có hình dạng đã xác nhận. Báo cáo được lập từ trạng thái đã đọc lại khi đủ tất cả đơn trong hàng đợi đã thấy, với mã từ chối duy nhất đọc được ở dòng lý do và có trong quy chế. Nếu báo cáo đã lưu có mã ngoài tập đã xác minh, harness giữ báo cáo đó. Phát lại hai trajectory xác nhận định vị được hai thao tác từng lỗi và rút ra đúng trạng thái của bốn quyết định đã lưu. Cả **597 kiểm thử** đạt. Snapshot `f0dbda04e70b1cc68065b42a4e788ceb7016a42230052988c36bd06afaaafa2a` đang chờ chấm lại hai ca K11 sau 0.346.0. [Snapshot 0.347.0](.harness-runs/local/goal-v347-candidate-source/personal_harness) · [Lệnh chạy lại](.harness-runs/local/goal-v347-credit-location-readback.sh)
+
+### 0.340.0 · Cập nhật giá và điều chỉnh tồn kho
+
+K06 giữ **4/4** như 0.321.0, tăng từ **2/4** so với v211. `s0101` và `s0117` lên 1 so với v211. `s0100` và `s0103` giữ 1. Bốn ca dùng 67 request, 1.227.685 token và 517,36 giây chờ quota, với hai trial đồng thời. K08 tăng từ **3/5** trên 0.321.0 lên **4/5** trên 0.340.0. `s0106` lên 1 sau khi đã đọc lại tồn của cả lô, với 2 request, 34.223 token và 19,85 giây. `s0101` giữ 1 và giảm từ 17 xuống 2 request, từ 387.810 xuống 35.081 token và từ 367,15 xuống 17,41 giây. `s0103` giữ 1, dùng 7 request và 65,84 giây. `s0100` giữ 1, dùng 11 request và 174,33 giây. Còn `s0105` đạt 0. [Điểm Kho](.harness-runs/local/goal-v340-integrated-inventory/score-progress.json) · [Trajectory s0101](.harness-runs/local/goal-v340-integrated-inventory/jobs/public/d1.dieu-chinh-ton-kho.s0101__gWmNuhQ/agent/trajectory.json) · [Trajectory s0106](.harness-runs/local/goal-v340-integrated-inventory/jobs/public/d1.dieu-chinh-ton-kho.s0106__WE287EK/agent/trajectory.json)
+
+### 0.348.0 · Xác nhận phiếu điều chỉnh khớp bản xem trước
+
+K08 `s0105` ở 0.340.0 đã ghi báo cáo và gửi form đầu. Ứng dụng trả bản xem trước, tồn đọc lại chưa thay đổi. Agent kiểm tệp rồi dừng sau 42,69 giây, với 3 request và 46.627 token. Bản mới xác nhận form đã quan sát khi khớp duy nhất một bảng xem trước gồm kho, mã hàng, số lượng, biên bản và ghi chú nếu có. Mỗi lần xác nhận có khóa chống gửi lặp riêng, giữ các trường ẩn từ trang đã đọc và đối chiếu tồn sau lô với bản tính. Nếu trang xem trước khác bản tính, harness dừng và giữ bằng chứng để kiểm lại. [Trajectory s0105](.harness-runs/local/goal-v340-integrated-inventory/jobs/public/d1.dieu-chinh-ton-kho.s0105__rLYc8kF/agent/trajectory.json)
+
+Phát lại bản xem trước `s0105` xác nhận khớp bản tính và từ chối khi đổi số lượng. Fixture thay kho, mã hàng và số biên bản, kiểm cả trường hợp đích xác nhận khác và dòng số lượng bị lặp. **598 kiểm thử** đạt. Snapshot `5fe04de3858b2863bc807e6cb4ff63f2f17b6d63bc85498c6969c02ecfd80cba` đã xếp chấm cả năm ca K08 sau 0.347.0. [Snapshot 0.348.0](.harness-runs/local/goal-v348-candidate-source/personal_harness) · [Lệnh chạy lại](.harness-runs/local/goal-v348-stock-preview-confirmation.sh)
+
+### 0.340.0 · K07 lấy lại điểm hai ca nhập kho
+
+`s0105` lên 1 từ 0 trên 0.321.0. Lô API lập phiếu, đọc lại từng dòng và ghi báo cáo trong một request, 21,29 giây và 15.485 token, so với 20 request, 530,32 giây và 503.132 token. `s0106` lên 1 với 9 request, 157,72 giây và 203.507 token, so với 11 request, 234,77 giây và 254.878 token. `s0111` giữ 1, giảm từ 21 xuống 9 request và từ 245,56 xuống 91,59 giây. [Điểm Kho](.harness-runs/local/goal-v340-integrated-inventory/score-progress.json) · [Trajectory s0105](.harness-runs/local/goal-v340-integrated-inventory/jobs/public/d1.nhap-kho-theo-giao-hang.s0105__wyLUkmg/agent/trajectory.json) · [Trajectory s0106](.harness-runs/local/goal-v340-integrated-inventory/jobs/public/d1.nhap-kho-theo-giao-hang.s0106__mqtchzs/agent/trajectory.json)
+
+### 0.349.0 · Khớp form nhập kho với bản tính và trạng thái đơn
+
+Ở `s0106`, agent mất một lượt vì gọi nhầm form nhập trên đơn đã hủy và máy chủ trả HTTP 400. Hai đơn còn lại có các ô `delivery_ref`, `warehouse_id` và `qty_` mà hàm gợi ý form chưa nhận ra. Harness nay đối chiếu những trường trên với kho và số lượng trước khi đề xuất form, kiểm mã số thuế và tên nhà cung cấp trên trang đã đọc, đồng thời chặn gửi form cho đơn đã hủy ngay cả khi lệnh thiếu số lượng. Phát lại hai trang HTML của `s0106` tạo đủ hai lệnh với 10 dòng thực nhập dương. Fixture kiểm kho đã vô hiệu hóa, hai form trùng, nhà cung cấp sai và đơn hủy. **600 kiểm thử** đạt. Snapshot `e8680cc4be95481f31f9c857cd2bea2667368d32cfe4148f83085c386d66d5aa` đang chờ chấm cả năm ca K07 để kiểm hồi quy. [Snapshot 0.349.0](.harness-runs/local/goal-v349-candidate-source/personal_harness) · [Lệnh chạy lại](.harness-runs/local/goal-v349-receipt-form-scope.sh)
+
+### 0.340.0 · K07 đạt đủ năm ca
+
+K07 đạt **5/5**, tăng từ **3/5** trên 0.321.0 và mốc v211. Hai ca `s0105`, `s0106` lên 1. Ba ca còn lại giữ 1. `s0112` dùng 20 request, 302,99 giây và 390.566 token. `s0125` dùng 14 request, 360,59 giây và 350.966 token. Trajectory cho thấy `s0112` đã có hai form và một kết quả từ chối nhưng tiếp tục đọc trước khi gửi. `s0125` có hai phiếu nhập được xác nhận trên từng đơn. [Điểm nhóm Kho](.harness-runs/local/goal-v340-integrated-inventory/score-progress.json) · [Trajectory s0112](.harness-runs/local/goal-v340-integrated-inventory/jobs/public/d1.nhap-kho-theo-giao-hang.s0112__nU5ogiu/agent/trajectory.json) · [Trajectory s0125](.harness-runs/local/goal-v340-integrated-inventory/jobs/public/d1.nhap-kho-theo-giao-hang.s0125__H5pfGfB/agent/trajectory.json)
+
+### 0.350.0 · Gửi lô form nhập và đọc lại phiếu theo đơn mua
+
+Khi mọi ảnh nguồn đã có quyết định, nhà cung cấp và form đã khớp, và quy trình xác nhận lô không cần đóng đơn thủ công, harness kiểm lại trạng thái đơn trước khi gửi. Công cụ đối chiếu bản xem trước nếu ứng dụng yêu cầu xác nhận. Sau khi gửi, công cụ kiểm đúng số phiếu giao, kho và số lượng từng dòng trên đơn đã lưu rồi lập báo cáo. Với lô cần đóng đơn hoặc thiếu căn cứ, agent tiếp tục kiểm theo quy trình. Phát lại các trang `s0112` và `s0125` của 0.340.0 nhận diện hai form và một ca từ chối ở mỗi trial. Hai phiếu đã lưu của `s0125` cũng khớp khi phát lại phần đọc sau ghi. **601 kiểm thử** đạt, gồm xác nhận form, ngăn bản xem trước có dòng thừa, kiểm chứng từ lưu và vòng lặp agent. Snapshot `47d9a8a57ec1ca0b4b2ed8aaac3df01dab548a5a1535c08a007d7ecd816bd06e` xếp bốn ca K07 qua form HTML sau 0.349.0. Chờ điểm Harbor và số request trên snapshot mới. [Snapshot 0.350.0](.harness-runs/local/goal-v350-candidate-source/personal_harness) · [Lệnh chạy lại](.harness-runs/local/goal-v350-receipt-html-readback.sh)
+
+### 0.340.0 · Nhóm Kho đạt 15/16
+
+Nhóm Kho chốt **15/16**, tăng từ **7/16** ở v211 và **12/16** ở 0.321.0. Cả **7/7** ca từng đạt giữ điểm và **8/9** ca từng lỗi lên 1. K06 đạt **4/4**, K07 **5/5**, K08 **4/5** và K09 **2/2**. K08 `s0105` vẫn 0 do form dừng ở bước xem trước. Job mất 1.763,88 giây với hai trial đồng thời, 163 request, 3.025.175 token, 1.105,29 giây chờ quota, không có HTTP 429 hay timeout gateway. Cùng snapshot 0.340.0 và cấu hình tích hợp được xác nhận trong bảng điểm. [Điểm nhóm Kho](.harness-runs/local/goal-v340-integrated-inventory/score.json) · [Đối chiếu từng task và thông số](.harness-runs/local/goal-v340-integrated-inventory/comparison.txt) · [Lệnh tích hợp](.harness-runs/local/goal-v340-integrated100.sh)
+
+### 0.351.0 · Giữ bước đọc lại trước khi lưu form X11
+
+K09 `s0100` trên 0.340.0 đạt 1 với 11 request, 100,44 giây và 163.176 token. Một yêu cầu điền ô gộp nút Lưu, nên cả lô bị từ chối và phải gửi lại. `s0102` giữ 1 với 7 request, 107,96 giây và 80.356 token. Hai ca trên 0.321.0 từng mất một lượt do thiếu `display` trong lời gọi có `DISPLAY` được ghi rõ trong đề. [Trajectory s0100](.harness-runs/local/goal-v340-integrated-inventory/jobs/public/d4.doi-chieu-nhap-kho.s0100__mWi4nUi/agent/trajectory.json) · [Trajectory s0102](.harness-runs/local/goal-v340-integrated-inventory/jobs/public/d4.doi-chieu-nhap-kho.s0102__58WM2Uu/agent/trajectory.json)
+
+Agent bổ sung `display` từ đề khi lời gọi X11 chưa có tham số này. Nếu lô có các ô cần điền kèm nhãn Lưu, agent chuyển phần điền vào công cụ và trả ảnh để đọc lại trước khi cho phép thao tác tiếp theo. Kiểm thử vòng lặp xác nhận lệnh đầu chỉ truyền các ô nhập. Lệnh bấm trong cùng phản hồi vẫn bị chặn, sau khi model nhận ảnh thì lệnh lưu riêng mới được thực hiện. **601 kiểm thử** đạt. Snapshot `856f08ed70dd367f0bc62c9828eab94e5f2f44f3724bb347b8cb25aee2eedb5d` xếp chấm sáu ca K09, K15 và K17 sau 0.350.0. [Snapshot 0.351.0](.harness-runs/local/goal-v351-candidate-source/personal_harness) · [Lệnh chạy lại](.harness-runs/local/goal-v351-x11-form-readback.sh)
+
+### 0.352.0 · Phóng vùng màu gốc khi hai lần đọc tên khác nhau
+
+K30 `s0102` giữ 0 trên 0.340.0. Tên ở phiếu `0321` có hai cách đọc khác nhau. Lượt đối chiếu cuối dùng lại vùng rộng 900 × 260 pixel và chọn cách đọc sai chữ đệm. Trial dùng 11 request, 93,20 giây và 57.590 token. `s0100` cũng đạt 0. CSV cuối có cùng tên và số tiền với bản 0.309.0 đã đạt, còn một từ trong lý do nộp khác ngay từ bản chép đầu. Ca này dùng 15 request, 123,91 giây và 144.109 token. [Điểm Tài liệu](.harness-runs/local/goal-v340-integrated-documents/score-progress.json) · [Trajectory s0102](.harness-runs/local/goal-v340-integrated-documents/jobs/public/d4.hoa-don-viet-tay.s0102__TWEyFXj/agent/trajectory.json) · [Trajectory s0100](.harness-runs/local/goal-v340-integrated-documents/jobs/public/d4.hoa-don-viet-tay.s0100__mGqQHzY/agent/trajectory.json)
+
+Nếu hai lần đọc tên khác nhau và còn ngân sách, agent chọn thêm một vùng hẹp chỉ bao chữ viết tay và các dấu, giữ màu mực gốc. Lượt xác nhận dùng ảnh toàn phiếu cùng vùng mới. Agent chỉ sửa dòng CSV tương ứng với số phiếu đã ghi nhận. Khi nhiều ảnh có tranh chấp, agent xử lý tối đa hai ảnh mỗi lượt và tiếp tục các ảnh chưa xét. Kiểm thử vòng lặp xác nhận vùng màu mới thay vùng cắt ban đầu ở lượt đối chiếu và lệnh ghi chỉ sửa cột tên. **601 kiểm thử** đạt. Snapshot `44215598a3608c4ee5b33049b6437b451b26eaa199c190373f9ba858c4f386b4` xếp chấm cả ba ca K30 sau 0.351.0. Sai khác ở lý do nộp của `s0100` vẫn cần kiểm riêng. [Snapshot 0.352.0](.harness-runs/local/goal-v352-candidate-source/personal_harness) · [Lệnh chạy lại](.harness-runs/local/goal-v352-payer-color-detail.sh)
+
+### 0.353.0 · Đọc lại lý do nộp trên một vùng ảnh riêng
+
+Ở K30 `s0100`, cách đọc sai một từ trong lý do nộp đi từ bản chép đầu tới ba lần ghi CSV của 0.340.0. Các lượt xem ảnh cuối sửa được số tiền của phiếu khác. Bước rà soát họ tên đã khớp cả hai phiếu. Bản 0.353.0 mở thêm vùng riêng cho lý do nộp, giữ màu mực gốc và chép độc lập ngoài ngữ cảnh chứa bản đọc cũ. Harness liên kết bản chép với số phiếu đã đọc từ ảnh nguồn và cập nhật riêng `ly_do` khi chỉ có một bản đọc rõ cho số phiếu đó. CSV tạm được đọc lại đầy đủ trước khi thay tệp. [Trajectory s0100](.harness-runs/local/goal-v340-integrated-documents/jobs/public/d4.hoa-don-viet-tay.s0100__mGqQHzY/agent/trajectory.json)
+
+Kiểm thử vòng lặp xác nhận yêu cầu đối chiếu chỉ nhận vùng lý do, không có bản đọc ban đầu. Kiểm thử tệp xác nhận số 0 đầu, BOM UTF-8, dấu phẩy trong một ô và các cột khác được giữ. Áp dụng bản đọc đã đối chiếu trên bản sao CSV 0.340.0 cho kết quả khớp từng ô với artifact 0.309.0 đã đạt. Đây là phép phát lại phần cập nhật tệp. Cả **603 kiểm thử** đạt. Snapshot `51def3fd40137aca79505c9a068db665e867979dcb19b15c8efeaa07bf8af985` xếp chấm ba ca K30 sau 0.352.0 để kiểm cả khả năng đọc lại ảnh trong Harbor. [Snapshot 0.353.0](.harness-runs/local/goal-v353-candidate-source/personal_harness) · [Lệnh chạy lại](.harness-runs/local/goal-v353-receipt-reason-readback.sh)
+
+### 0.354.0 · Giữ nguyên tên cửa hàng khi bản chép kèm địa chỉ
+
+Ở K29 `s0104` trên 0.340.0, bảy bản chép đầu chứa đủ tổng tiền và đúng kiểu viết hoa, nhưng mỗi tên cửa hàng có kèm địa chỉ trong ngoặc nên phép nhóm không khớp ba cửa hàng. Agent chuyển sang tự ghi Excel, gặp lỗi thiếu `openpyxl` ở lần ghi đầu và tiếp tục đọc lại các tên. Snapshot mới tách hậu tố địa chỉ có nhãn tường minh hoặc có số nhà, tên đường và phần địa chỉ theo sau dấu phẩy. Tên cửa hàng và kiểu viết hoa được giữ nguyên, kể cả phần trong ngoặc không thể hiện địa chỉ. [Trajectory K29](.harness-runs/local/goal-v340-integrated-documents/jobs/public/d4.tong-theo-cua-hang.s0104__89WHhMX/agent/trajectory.json)
+
+Phát lại bảy bản chép lưu trong trajectory tạo workbook có cùng sheet, tiêu đề, ba tên cửa hàng và tổng tiền từng cửa hàng với artifact 0.321.0 đã đạt. Kiểm thử đổi địa chỉ và tên, kiểm hai tên gần giống, phần tên có số trong ngoặc và trường tổng tiền không đọc được. **603 kiểm thử** đạt. Snapshot `dbf01ed5838d31bd302395fe8b85999b407f6ce463a2821d04becfd3d014d65c` đang chờ chạy đủ tám ca Tài liệu sau 0.353.0. [Snapshot 0.354.0](.harness-runs/local/goal-v354-candidate-source/personal_harness) · [Lệnh chạy lại](.harness-runs/local/goal-v354-document-store-names.sh)
+
+Nhóm Tài liệu đạt **5/8** trên 0.340.0 so với **6/8** ở mốc v211. Có **4/6** ca giữ điểm và **1/2** ca lỗi lên 1. K29 `s0104` và K30 `s0100` tụt điểm, còn K30 `s0102` giữ 0. K32 đạt **2/2**. Ca `s0101` lên 1 với 3 request, 32,79 giây và 27.232 token. Ca `s0100` giữ điểm với 4 request, 24,92 giây và 33.203 token. Toàn nhóm chạy song song hai trial trong 769,23 giây, dùng 78 request, 842.879 token và chờ quota 22,31 giây, với 0 mã 429 và 0 timeout. [Điểm Tài liệu](.harness-runs/local/goal-v340-integrated-documents/score.json) · [Đối chiếu theo ca](.harness-runs/local/goal-v340-integrated-documents/comparison.txt) · [Trajectory K32 s0101](.harness-runs/local/goal-v340-integrated-documents/jobs/public/d4.trich-cong-van.s0101__DrGYg3X/agent/trajectory.json)
+
+### 0.355.0 · Xác nhận duyệt phiếu và đọc lại trạng thái đã lưu
+
+K01 `s0104` đạt 0 trên 0.340.0 vì lần gọi thứ 23 mở bản xem trước duyệt, rồi lượt cuối dành cho việc ghi JSON. Khi model đã yêu cầu duyệt và lượt gần hết, harness bấm xác nhận nếu bản xem trước ghi rõ quyết định duyệt, mã phiếu khớp chi tiết đã đọc của phòng ban và còn ít nhất 40 giây. Harness đọc lại kết quả trước khi đưa phiếu vào báo cáo. Phát lại ảnh của lần gọi thứ 23 tìm đúng nút xác nhận. [Trajectory s0104](.harness-runs/local/goal-v340-integrated-payments/jobs/public/d1.duyet-phieu-chi-gui.s0104__tXvsXZy/agent/trajectory.json)
+
+Ở `s0105`, báo cáo đúng được ghi trước rồi bị thay bằng báo cáo có thêm ba phiếu đã xử lý từ trước. Phát lại ảnh trước và sau thao tác nhận đúng hai phiếu chuyển trạng thái và số tiền duyệt. Trước các lượt gọi tiếp theo, harness cung cấp phần đã đọc lại và yêu cầu kiểm bằng chứng chuyển trạng thái trong phiên này cho từng mã bổ sung. Chuẩn hóa tham số desktop cũng tiếp nhận bảy lệnh chọn trạng thái dùng `center` ở `s0116`, một lệnh nhập dùng `label` và `value` ở `s0105` và một lệnh phím thiếu `type` ở `s0104`. [Trajectory s0105](.harness-runs/local/goal-v340-integrated-payments/jobs/public/d1.duyet-phieu-chi-gui.s0105__PxXmqgh/agent/trajectory.json) · [Trajectory s0116](.harness-runs/local/goal-v340-integrated-payments/jobs/public/d1.duyet-phieu-chi-gui.s0116__PmHsf8U/agent/trajectory.json)
+
+**605 kiểm thử** đạt. Snapshot `89d802a77311fd0425e3fe187dd4cc950fba3c88d82debaddf3b315e99a4d60d` xếp chấm ba ca K01 cùng ca K12 `s0100` từng đạt và dùng chung công cụ desktop, sau 0.354.0. Cấu hình dùng `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và `ground-truth/public-web-100`. Các kết quả phát lại chưa có điểm Harbor của 0.355.0. [Snapshot 0.355.0](.harness-runs/local/goal-v355-candidate-source/personal_harness) · [Lệnh chạy lại](.harness-runs/local/goal-v355-payment-confirmation.sh)
+
+### 0.356.0 · Nối xác nhận lưu với trạng thái và mã lý do trong danh sách
+
+Ở K01 `s0116` trên 0.340.0, màn hình chi tiết báo đã lưu trước khi danh sách hiện mã phiếu, trạng thái từ chối và lý do. Harness nay giữ mã phiếu và lý do vừa nhập qua lần về danh sách kế tiếp, rồi đối chiếu đúng hàng và mã lý do trước khi ghi báo cáo. Với quyết định duyệt, chú thích mã trạng thái đã quan sát được dùng cùng lựa chọn vừa bấm và xác nhận lưu của đúng phiếu. Phát lại log `s0116` của 0.340.0 khôi phục đủ hai quyết định, với tổng duyệt **10.000.000 đồng**. Phát lại 0.321.0 cho cùng kết quả khi lưu và về danh sách trong một lần gọi. [Trajectory 0.340.0](.harness-runs/local/goal-v340-integrated-payments/jobs/public/d1.duyet-phieu-chi-gui.s0116__PmHsf8U/agent/trajectory.json) · [Trajectory 0.321.0](.harness-runs/local/goal-v321-integrated-payments/jobs/public/d1.duyet-phieu-chi-gui.s0116__672KrRq/agent/trajectory.json)
+
+**606 kiểm thử** đạt, gồm tình huống mã phiếu khác và lý do không khớp. Snapshot `8c52110403d78b47f93eb7cbda5fdee0816c655f618dc8b0476e745191a1e422` thay 0.355.0 trong hàng đợi trước khi job cũ bắt đầu. Giữ cấu hình, ba ca K01 và ca đối chứng K12 `s0100` sau 0.354.0. Kết quả Harbor của 0.356.0 còn chờ. [Snapshot 0.356.0](.harness-runs/local/goal-v356-candidate-source/personal_harness) · [Lệnh chạy lại](.harness-runs/local/goal-v356-payment-table-readback.sh)
+
+### 0.340.0 · Chốt nhóm Thanh toán và đối chiếu sáu nhóm đã chấm
+
+Thanh toán chốt **12/15**, so với **13/15** ở mốc v211. K02, K03, K04 và K05 giữ điểm toàn nhóm. K01 `s0105` tụt từ 1 xuống 0 do báo cáo cuối đưa thêm phiếu từ trước. Hai ca K01 `s0104` và `s0116` vẫn đạt 0. Job dùng `-n 2`, 1.306,06 giây, 123 request, 1.976.407 token và 278,91 giây chờ quota, với 0 HTTP 429 và 0 timeout. [Điểm Thanh toán](.harness-runs/local/goal-v340-integrated-payments/score.json) · [Đối chiếu theo task ID](.harness-runs/local/goal-v340-integrated-payments/comparison.txt)
+
+Sáu job đã chốt cùng snapshot Python `0d71f320c665546b904f7fd54263ba51b1b21a6ae1eaa8a049f7a2b9b8966b7a`, model, tùy chọn agent, rubric và ground truth. Đối chiếu đủ 74 ID riêng biệt cho **58/74**. Bảng tính theo từng nhóm trong tập đã chấm. [Lệnh tích hợp đủ 100 task](.harness-runs/local/goal-v340-integrated100.sh)
+
+| Nhóm | Điểm mốc v211 | Điểm 0.340.0 | Giữ 1 | Lên 1 từ 0 | Ca observer đạt |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Thanh toán | 13/15 | 12/15 | 12/13 | 0/2 | |
+| Hàng hóa và kho | 7/16 | 15/16 | 7/7 | 8/9 | |
+| Desktop ảo | 4/8 | 3/8 | 3/4 | 0/4 | |
+| Bảng tính | 6/10 | 7/10 | 5/6 | 2/4 | |
+| Tài liệu | 6/8 | 5/8 | 4/6 | 1/2 | |
+| Operations | 9/17 | 16/17 | 9/9 | 1/1 | 6/7 |
+| **Tổng đã chấm** | **45/74** | **58/74** | **40/45** | **12/22** | **6/7** |
+
+Hai hash cây nguồn khớp ở cả bảy ca K36–K37. K36 `s0101` có đủ bằng chứng observer và đạt 0 do còn ba khóa cấu hình chưa cập nhật. Các ca X11 và Web tiếp tục được chấm trên cùng snapshot. [Điểm Operations](.harness-runs/local/goal-v340-integrated-operations/score.json) · [Bằng chứng từng ca](.harness-runs/local/goal-v340-integrated-operations/comparison.txt)
+
+### 0.357.0 · Đối chiếu phạm vi báo cáo phiếu chi với thao tác đã lưu
+
+Phát lại K01 `s0105` của 0.340.0 xác định hai phiếu có thao tác ghi trong phiên và cả hai đều có trạng thái đọc lại. Sau khi báo cáo đúng được lưu, các lượt mở danh sách và cuộn chỉ đọc dữ liệu. Báo cáo sau đó đưa thêm ba mã từ danh sách cũ. Harness nay ghi nhận phạm vi các thao tác có thể sửa phiếu. Khi xác định được phạm vi của mọi thao tác và đọc lại được quyết định của mọi phiếu đã thao tác, lần kiểm báo cáo gỡ các mã bổ sung và tính lại tổng. Báo cáo có thiếu hoặc mâu thuẫn với bằng chứng được giữ để agent đối chiếu. [Trajectory 0.340.0](.harness-runs/local/goal-v340-integrated-payments/jobs/public/d1.duyet-phieu-chi-gui.s0105__PxXmqgh/agent/trajectory.json) · [Lượt 0.181.0 đạt 1](.harness-runs/local/k01-v181-final-retry/score.json)
+
+Phát lại báo cáo cuối của `s0105` loại đúng ba mã và khôi phục tổng **2.000.000 đồng**, khớp báo cáo của lượt đạt 1. Kiểm thử thay mã và số tiền, kiểm phạm vi thao tác không rõ, báo cáo thiếu phiếu và lý do mâu thuẫn. Kiểm thử vòng lặp xác nhận lần ghi sau đi qua bước đối chiếu. **607 kiểm thử** đạt. Snapshot `d2889ff250b67a6c732d27e7c3a2b569c534aec5c0f65235a3f64f1118216705` thay 0.356.0 trong hàng đợi trước khi job cũ bắt đầu. Cấu hình giữ `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và `ground-truth/public-web-100`. Ba ca K01 và ca hồi quy K12 `s0100` đang chờ chấm. [Snapshot 0.357.0](.harness-runs/local/goal-v357-candidate-source/personal_harness) · [Lệnh chạy lại](.harness-runs/local/goal-v357-payment-report-scope.sh)
+
+### 0.358.0 · Chọn mã từ menu X11 đang mở và ghi JSON ở lượt cuối
+
+K14 `s0100` giữ 1 trên 0.340.0 với 18 request và 257,04 giây pha agent. K14 `s0106` kết thúc `run_error` và chưa có điểm. Màn hình đã hiện đúng menu ở lần gọi `view_screen` đầu tiên với `commit_click`, nhưng công cụ yêu cầu mở menu lại. Lượt cuối gửi `tool_choice=run_shell` trong khi tác vụ giao diện chỉ có `build_json` để ghi báo cáo, nên gateway trả HTTP 400. Trial dùng 24 request, 392,99 giây pha agent và 192,21 giây chờ quota. [Điểm X11 đang chấm](.harness-runs/local/goal-v340-integrated-x11/score-progress.json) · [Trajectory s0106](.harness-runs/local/goal-v340-integrated-x11/jobs/public/d2.duyet-don-nghi-phep.s0106__eNoRxKJ/agent/trajectory.json)
+
+`view_screen` nhận `option_region` cho menu đang mở, tìm đúng mục trên ảnh mới và đọc lại mã trong ô đã đóng trước khi bấm lưu. Khi model nêu tọa độ mục cùng nút lưu, harness chuyển sang chọn theo mã nếu tọa độ khớp duy nhất với mục quan sát được. Phát lại lệnh của `s0106` xác định đúng mã từ ảnh ngay ở lần yêu cầu lưu đầu tiên. Lượt cuối của báo cáo X11 dùng `build_json`, đồng thời harness kiểm `tool_choice` với danh sách công cụ thực gửi. Kiểm thử bao gồm cả trường hợp mã chưa đọc lại được, khi nút lưu chưa được bấm. **610 kiểm thử** đạt. [Mã thao tác X11](src/personal_harness/container_reader.py) · [Kiểm thử](tests/test_approval_workflows.py)
+
+Snapshot `36e3b043d75b1aa03e932e90c061ba2a0f27b745281f9140e8c7eeab821ee073` thay 0.357.0 trong hàng đợi trước khi job cũ bắt đầu. Lượt mới có hai ca K14 cùng ba ca K01 và ca hồi quy K12 `s0100`. Cấu hình giữ `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và `ground-truth/public-web-100`. Kết quả Harbor còn chờ. [Snapshot 0.358.0](.harness-runs/local/goal-v358-candidate-source/personal_harness) · [Lệnh chạy lại](.harness-runs/local/goal-v358-x11-menu-report.sh)
+
+### 0.359.0 · Dò ô nhập trên đúng dòng và giữ bằng chứng từ bảng X11
+
+K16 `s0101` tụt **1 → 0** trên 0.340.0, dùng 18 request trong 264,86 giây, 352.626 token và 144,48 giây chờ quota. Những lần bấm vào nhãn đã nhập giá trị vào ô còn tiêu điểm. Sau khi tìm được các ô, agent đổi tên chi nhánh ở lần lưu cuối dù bảng OCR có một hàng với số cao hơn. K17 `s0100` cũng có lượt ghi nhầm ô đang giữ tiêu điểm rồi khôi phục và giữ 1 trong 304,56 giây, với 16 request và 311.306 token. [Trajectory K16 s0101](.harness-runs/local/goal-v340-integrated-x11/jobs/public/d4.xem-bao-cao.s0101__UdoRnWT/agent/trajectory.json) · [Trajectory K17 s0100](.harness-runs/local/goal-v340-integrated-x11/jobs/public/d4.xem-hop-dong.s0100__fuauuXu/agent/trajectory.json)
+
+Khi truyền `fields`, công cụ dò hết chiều ngang cần thiết để thấy hai cạnh của ô rộng. Nếu tọa độ chỉ vào nhãn và có đúng một ô phù hợp trên cùng dòng, công cụ lấy điểm bên trong ô. Với yêu cầu tìm giá trị cao nhất, harness giữ các dòng đọc từ bảng có tiêu đề cột khớp đề cùng vùng ảnh của dòng có số lớn nhất theo OCR. Agent dùng ảnh để kiểm số và tên trước khi sửa đáp án. Phát lại bảng K16 `s0101` thu đủ bốn dòng và xác định đúng vùng cần đọc lại ở hàng cuối. Kiểm thử xác nhận vị trí bấm cho hai ô rộng, trường hợp có hai ô cùng hàng và trường hợp hai dòng bằng nhau. **612 kiểm thử** đạt. [Mã đọc form](src/personal_harness/container_reader.py) · [Mã giữ bằng chứng bảng](src/personal_harness/desktop_progress.py)
+
+Snapshot `fc6a23cf257d9ab1784264d781a09922fa27c6da2d2db4459af761e0cba38d83` thay lượt chờ 0.358.0 trước khi job đó bắt đầu. Lượt mới chấm cả tám ca X11, sau đó kiểm lại ba ca K01, K12 `s0100` và ca Kho K09 `s0102` có dùng công cụ form X11. Cả hai job dùng `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và `ground-truth/public-web-100`. [Snapshot 0.359.0](.harness-runs/local/goal-v359-candidate-source/personal_harness) · [Lệnh chạy lại](.harness-runs/local/goal-v359-x11-form-evidence.sh)
+
+### 0.340.0 · Kết quả nhóm X11
+
+X11 chốt **6/8** task đạt 1, gồm một ca đạt 0 và một ca chưa có điểm. K15 và K17 đạt đủ **2/2** mỗi nhóm, đưa cả hai ca từng sai lên 1. So với mốc v211, **4/6** ca từng đạt giữ điểm, K16 `s0101` tụt 1 xuống 0 và K14 `s0106` gặp lỗi gọi gateway. Job dùng hai trial đồng thời trong 1.082,26 giây. Bảy ca có điểm dùng 80 request, 1.467.600 token và 445,17 giây chờ quota. Tính thêm trial `s0106` chưa có điểm, tổng là 104 request, 1.949.299 token và 637,38 giây chờ quota. Cả nhóm có 0 HTTP 429 và 0 timeout. [Điểm X11](.harness-runs/local/goal-v340-integrated-x11/score.json) · [Đối chiếu từng ca](.harness-runs/local/goal-v340-integrated-x11/comparison.txt)
+
+### 0.359.0 · Chuyển sang chấm tích hợp đủ 100 task
+
+Lượt 100 task trên snapshot `fc6a23cf257d9ab1784264d781a09922fa27c6da2d2db4459af761e0cba38d83` đã vào hàng đợi sau `goal-v340-priority`. Lượt này thay 14 job đối chứng 0.341.0–0.354.0 và job tập con 0.359.0 đang chờ. Tại thời điểm chuyển hàng đợi, cả 15 lượt chỉ đang đợi và chưa tạo job Harbor. Các snapshot và lệnh đối chứng vẫn dùng được để phát lại từng thay đổi.
+
+Lượt tích hợp chạy Desktop, Thanh toán, Hàng hóa và kho, Operations, X11, Bảng tính, Tài liệu và Web. Mỗi nhóm dùng `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và `ground-truth/public-web-100`. Lệnh so mã nguồn trước mỗi nhóm và gộp kết quả theo đúng 100 ID, sau đó đối chiếu riêng nhóm 69 ca từng đạt, nhóm 24 ca từng lỗi và bằng chứng observer của bảy ca K36–K37. [Snapshot 0.359.0](.harness-runs/local/goal-v359-candidate-source/personal_harness) · [Lệnh chấm đủ 100 task](.harness-runs/local/goal-v359-integrated100.sh)
+
+### 0.360.0 · Tính phần còn giao từ đủ các dòng đơn gốc đã đọc
+
+K18 `s0101` tụt **1 → 0** trên 0.340.0. Chỉ mục PDF ghi đủ bốn dòng đã đánh dấu nhưng lệnh lập đơn lần hai chỉ gửi ba mã. Agent vẫn lưu đơn, gửi thư và dừng sau khi đọc lại kết quả của kế hoạch thiếu dòng. Trial dùng 43,36 giây pha agent, hai request, 16.886 token và không chờ quota. Ca đối chứng `s0100` và `s0104` giữ 1. [Điểm Web đang chấm](.harness-runs/local/goal-v340-integrated-web/score-progress.json) · [Trajectory s0101 0.340.0](.harness-runs/local/goal-v340-integrated-web/jobs/public/d5.don-hang-b2b.s0101__ZHf4ouW/agent/trajectory.json) · [Trajectory s0101 0.321.0 đã đạt](.harness-runs/local/goal-v321-integrated-web/jobs/public/d5.don-hang-b2b.s0101__6CzwC7h/agent/trajectory.json)
+
+Với chuỗi thư có phụ lục, công cụ đọc mã, số lượng và đơn giá từ đúng PDF đơn gốc. Khi mọi dòng đã đánh dấu đều đọc được, số lượng ban đầu đến từ tập dòng đó trước khi áp dụng phụ lục và sổ giao. Công cụ yêu cầu đối chiếu nếu dòng gửi lên mâu thuẫn với PDF, đồng thời giữ đường nhập thủ công khi không đọc đủ nguồn. Phát lại bản chép ở `s0101` khôi phục đủ bốn mã và số lượng gốc, khớp kế hoạch của lượt từng đạt 1. Kiểm thử xác nhận phần còn giao giữ dòng không bị sửa trong phụ lục và trừ đúng lượng đã nhận. **613 kiểm thử** đạt. [Mã xử lý đơn](src/personal_harness/web_orders.py) · [Kiểm thử](tests/test_web_orders.py)
+
+Snapshot `9527a1ae285b70fac596d9be3da9ca03016df9edac675656535fa495c00ea47a` thay 0.359.0 trong hàng đợi chấm đủ 100 task trước khi lượt cũ bắt đầu. Web chạy sau Desktop và Thanh toán để kiểm K18 sớm. Giữ `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. Báo cáo đối chiếu nay ghi cả số liệu của các lần thử chưa có điểm và kiểm SHA-256 package Python đúng snapshot đã đóng băng ở bước tổng hợp. [Snapshot 0.360.0](.harness-runs/local/goal-v360-candidate-source/personal_harness) · [Lệnh chấm đủ 100 task](.harness-runs/local/goal-v360-integrated100.sh) · [Lệnh đối chiếu](.harness-runs/local/goal-v211-compare.py)
+
+Tiến trình chuyển hàng đợi đợi báo cáo gộp 0.340.0 có đủ 100 ID và lượt khôi phục lỗi trước pha agent nếu có. Sau bước đó, 0.360.0 được chạy trước các đối chứng cũ còn chờ, để mỗi thời điểm chỉ có một job sử dụng quota gateway. **58 kiểm thử `local_eval`** đạt. Chạy lại lệnh đối chiếu trên kết quả 0.309.0 xác nhận đúng SHA-256 đã đóng băng và 100 trajectory. Lệnh trả mã 1 vì kết quả vẫn dưới mục tiêu của hai nhóm v211. [Tiến trình chuyển hàng đợi](.harness-runs/local/goal-v360-priority-handoff.py) · [Điểm 0.309.0](.harness-runs/local/goal-v309-integrated100/score.json)
+
+### 0.340.0 · Kết quả nhóm Web
+
+Web đạt **17/18**. K19, K20, K21 và K22 giữ toàn bộ 15 ca, gồm K21 `s0101` và K20 `s0101` từng gặp lỗi hạ tầng trên 0.321.0. K18 giảm từ 3/3 xuống 2/3 do `s0101` thiếu một dòng đơn gốc. K22 `s0100` lên 1 so với 0.309.0. Job dùng hai trial đồng thời trong 874,72 giây, với 21 request, 80.351 token, 0 giây chờ quota, 0 HTTP 429 và 0 timeout. [Điểm Web](.harness-runs/local/goal-v340-integrated-web/score.json) · [Đối chiếu từng ca](.harness-runs/local/goal-v340-integrated-web/comparison.txt) · [So với 0.309.0](.harness-runs/local/goal-v309-integrated-web/comparison.txt)
+
+### 0.340.0 · Kết quả tích hợp 100 task
+
+Lượt tích hợp có **81 task đạt 1**, **18 task đạt 0** và **1 task chưa có điểm**. Đã đối chiếu đủ 100 ID với v211 và xác nhận cùng mã nguồn Python `0d71f320c665546b904f7fd54263ba51b1b21a6ae1eaa8a049f7a2b9b8966b7a`, danh sách model, tham số agent, rubric và ground truth ở cả tám job. So với 0.309.0, thêm 10 ca đạt, 12 ca tụt xuống 0 và một ca chưa có điểm. Nhóm ca từng đạt giữ thêm ba điểm, còn nhóm ca từng lỗi có ít hơn năm ca lên 1. [Điểm gộp](.harness-runs/local/goal-v340-integrated100/score.json) · [Đối chiếu từng ID và observer](.harness-runs/local/goal-v340-integrated100/comparison.txt) · [Lệnh chấm](.harness-runs/local/goal-v340-integrated100.sh)
+
+| Nhóm | 0.309.0 | 0.340.0 | Giữ 1 từ v211 | Lên 1 từ 0 | Observer đạt |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Thanh toán | 11/15 | 12/15 | 12/13 | 0/2 | |
+| Hàng hóa và kho | 12/16 | 15/16 | 7/7 | 8/9 | |
+| Desktop | 5/8 | 3/8 | 3/4 | 0/4 | |
+| X11 | 8/8 | 6/8 | 4/6 | 2/2 | |
+| Web | 17/18 | 17/18 | 17/18 | 0/0 | |
+| Bảng tính | 8/10 | 7/10 | 5/6 | 2/4 | |
+| Tài liệu | 7/8 | 5/8 | 4/6 | 1/2 | |
+| Operations | 16/17 | 16/17 | 9/9 | 1/1 | 6/7 |
+| **Tổng** | **84/100** | **81/100** | **61/69** | **14/24** | **6/7** |
+
+Các ca tụt từ mốc v211 gồm K01 `s0105`, K13 `s0101`, K16 `s0101`, K18 `s0101`, K26 `s0100`, K29 `s0104` và K30 `s0100`. K14 `s0106` chưa có điểm do gateway từ chối `tool_choice` cuối phiên. Mười ca lịch sử 0 vẫn chưa lên 1 gồm K01 `s0104`, `s0116`, K08 `s0105`, K10 `s0100`, `s0102`, K11 `s0100`, `s0113`, K24 `s0100`, K26 `s0101` và K30 `s0102`. K36 đạt 2/3 và K37 đạt 4/4. Cả bảy ca có hai hash trùng nhau. K36 `s0101` còn ba khóa đích chưa cập nhật. [Kết quả và trajectory từng ca](.harness-runs/local/goal-v340-integrated100/score.json) · [Vị trí bằng chứng của bảy observer](.harness-runs/local/goal-v340-integrated100/comparison.txt)
+
+Mỗi job chạy hai trial đồng thời, với 24 lượt, V Pro chuyên biệt và một lần thử lại gateway cho từng yêu cầu. Tổng thời gian tám job khoảng **141,09 phút**. Tính cả trial chưa có điểm, 100 lượt dùng **805 request**, **12.151.144 token**, **2.775,32 giây** chờ quota, **2 HTTP 429** và **0 timeout**. Bước khôi phục xác nhận không có lỗi trước pha agent cần thử lại. Sau khi chốt báo cáo, job tích hợp 0.360.0 đã bắt đầu từ Desktop. [Lệnh khôi phục](.harness-runs/local/goal-v340-infrastructure-recovery.sh) · [Lệnh chấm 0.360.0](.harness-runs/local/goal-v360-integrated100.sh)
+
+### 0.361.0 · Nối mã khách từ hàng chờ với liên kết trên chi tiết công nợ
+
+K11 `s0113` trên 0.340.0 đã lưu hai đơn. Sau lần thứ hai, OCR gộp mã đơn và tên khách của đơn còn lại thành một dòng. Khi agent mở chi tiết, liên kết khách chỉ đọc được đuôi mã. Lệnh bấm tiếp dùng tọa độ cũ và bị chặn. Harness nay đọc cặp mã từ hàng gộp, đối chiếu trạng thái chờ, thời điểm và số tiền trên cùng hàng rồi giữ mã khách đã quan sát. Khi một liên kết bị cắt trên chi tiết cùng đơn, harness chỉ dùng nó nếu đuôi mã khớp duy nhất trên dòng khách hàng. Màn hình hồ sơ vẫn phải hiện đúng mã đầy đủ trước khi đọc hóa đơn và khoản thu. [Trajectory K11 s0113](.harness-runs/local/goal-v340-integrated-desktop/jobs/public/d6.han-muc-cong-no.s0113__yo54Yk3/agent/trajectory.json)
+
+Phát lại hai ảnh cuối xác định đúng liên kết đơn ở danh sách và liên kết khách trên chi tiết. Kiểm thử thay mã, ngày và số tiền, đồng thời kiểm thiếu mã đã quan sát, mã mâu thuẫn và hai liên kết cùng đuôi. **614 kiểm thử** đạt. Snapshot `3cbbc0da04a7717da5fd5e5f9f47e0f5c32a80d876680292eba81ce1fdce463a` đã lưu để chạy hai ca K11, K10 `s0100` và K12 `s0100` nếu còn ca K11 chưa đạt trên 0.360.0. Lượt đối chứng chờ sau batch đang chạy và giữ cùng cấu hình. Chưa có kết quả Harbor trên 0.361.0. [Snapshot 0.361.0](.harness-runs/local/goal-v361-candidate-source/personal_harness) · [Lệnh đối chứng](.harness-runs/local/goal-v361-credit-link-readback.sh)
+
+### 0.362.0 · Đọc lại riêng các ô bản nháp và tận dụng lượt cuối để đóng phiếu
+
+K12 `s0100` tụt **1 → 0** trên 0.360.0. JSON và nhật ký desktop đạt, còn yêu cầu được chấp nhận chưa đóng. OCR toàn màn hình đọc sai hoặc thiếu người nhận, khiến lượt gửi tự động bị ngắt và agent lặp các lần cuộn, điền lại. Trial dùng 425,82 giây, 24 request, 400.426 token và 44,77 giây chờ quota. Ca `s0102` giữ 1 với 361,40 giây, 24 request, 398.682 token và 90,31 giây chờ quota. [Điểm Desktop đang chấm](.harness-runs/local/goal-v360-integrated-desktop/score-progress.json) · [Trajectory s0100](.harness-runs/local/goal-v360-integrated-desktop/jobs/public/d5.cap-nhat-thong-tin-khach.s010__H7GaVtM/agent/trajectory.json) · [Trajectory s0102](.harness-runs/local/goal-v360-integrated-desktop/jobs/public/d5.cap-nhat-thong-tin-khach.s010__3o7qQPm/agent/trajectory.json)
+
+Khi vừa điền bản nháp theo kế hoạch mà ảnh toàn màn hình chưa đủ chứng cứ, harness đọc cận cảnh ô người nhận và mã thư gốc trên cùng ảnh. Chỉ dùng kết quả đọc nếu cả hai giá trị khớp chính xác. Công cụ dừng tự cuộn khi đã thấy nút gửi. Bước đóng phiếu còn được dùng trong hai lượt cuối khi báo cáo đã tạo và phiếu thuộc tập hồ sơ chấp nhận. Phát lại các ảnh của hai ca K12 xác định vùng đọc lại của bốn bản nháp. Phát lại ảnh cuối của `s0100` xác định đúng liên kết mở phiếu chưa đóng. **614 kiểm thử** đạt. Kết quả chấm bản sửa còn chờ. [Mã nhận diện và đọc lại form](src/personal_harness/desktop_correspondence.py)
+
+Snapshot `7be8e12c97b9e5cabf3d39e9ca50b8fad324df5e141350155cb4dec515f1061b` kế thừa bản sửa K11 0.361.0 và thay lượt đối chứng 0.361.0 trước khi lượt đó bắt đầu. Đã xếp chấm đủ tám ca Desktop sau batch 0.360.0, giữ `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. [Snapshot 0.362.0](.harness-runs/local/goal-v362-candidate-source/personal_harness) · [Lệnh chạy lại](.harness-runs/local/goal-v362-correspondence-readback.sh)
+
+### 0.360.0 · K13 đạt 2/2 trên Desktop
+
+K13 `s0101` lên 1 từ 0 trên 0.340.0 và `s0103` giữ 1. Cả hai ghi báo cáo rồi xác minh thư trả lời. Hai trial lần lượt dùng 103,31 và 70,12 giây, bốn và hai request, tổng 76.354 token, 0,004 giây chờ quota và 0 HTTP 429. [Điểm Desktop đang chấm](.harness-runs/local/goal-v360-integrated-desktop/score-progress.json) · [Trajectory s0101](.harness-runs/local/goal-v360-integrated-desktop/jobs/public/d5.chon-nha-cung-cap.s0101__ANFR3Xm/agent/trajectory.json) · [Trajectory s0103](.harness-runs/local/goal-v360-integrated-desktop/jobs/public/d5.chon-nha-cung-cap.s0103__fWACA8v/agent/trajectory.json)
+
+### 0.360.0 · K10 và K11 `s0100` đạt 1 điểm
+
+| Ca | v211-1228a | 0.309.0 | 0.340.0 | 0.360.0 | Giây pha agent | Request | Token | Giây chờ quota |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| K10 `d6.duyet-nghi-phep.s0100` | 0 | 1 | 0 | 1 | 226,21 | 16 | 245.552 | 27,31 |
+| K11 `d6.han-muc-cong-no.s0100` | 0 | 0 | 0 | 1 | 198,27 | 20 | 301.730 | 15,76 |
+
+Cả hai ca đạt kiểm tra trạng thái ứng dụng, `answer.json` và thao tác Desktop. Hai lượt kết thúc bình thường, không có timeout hay HTTP 429. Ca K11 lưu và đọc lại ba quyết định gồm hai duyệt và một từ chối. Khi ghi mốc này, Desktop đạt 5/8 với sáu ca đã có điểm. K10 `s0102` chờ chạy lại vì lỗi dựng môi trường và K11 `s0113` đang chấm. [Điểm Desktop đang chấm](.harness-runs/local/goal-v360-integrated-desktop/score-progress.json) · [Trajectory K10](.harness-runs/local/goal-v360-integrated-desktop/jobs/public/d6.duyet-nghi-phep.s0100__fDYqb9v/agent/trajectory.json) · [Trajectory K11](.harness-runs/local/goal-v360-integrated-desktop/jobs/public/d6.han-muc-cong-no.s0100__U5Q22b8/agent/trajectory.json)
+
+### 0.360.0 · Khôi phục lượt lỗi trước pha agent
+
+K10 `s0102` lỗi dựng môi trường Docker Compose trước khi agent chạy. Lần thử này chưa có điểm và chưa có trajectory. Sau khi 0.360.0 chấm đủ các nhóm, lệnh khôi phục chọn những ID chưa có điểm do lỗi trước pha agent và chạy lại trên đúng snapshot cùng cấu hình. Báo cáo gộp giữ lịch sử thử và chọn kết quả đã hoàn tất. Job Desktop 0.362.0 xếp sau bước khôi phục. [Điểm Desktop](.harness-runs/local/goal-v360-integrated-desktop/score-progress.json) · [Lệnh khôi phục](.harness-runs/local/goal-v360-infrastructure-recovery.sh) · [Lệnh điều phối](.harness-runs/local/goal-v362-after-v360-recovery.sh)
+
+Runner host nay đối chiếu được các job có cùng package harness khi Operations dùng observer. Runner kiểm SHA-256 snapshot như đã ghi, xác nhận mã observer đúng với bản của runner và so cấu hình model trước khi gộp lượt chạy lại. Đã kiểm qua tám job thực tế của 0.340.0 và **59 kiểm thử `local_eval`**. Lượt chạy lại 0.360.0 còn chờ. [CLI local](local_eval/track2) · [Kiểm thử CLI](local_eval/test_cli.py)
+
+### 0.363.0 · Đọc tiêu đề chi tiết khi vùng đã cho chứa tâm liên kết
+
+Trong K10 `s0100` trên 0.360.0, hai lệnh `open_detail` đã mở đúng chi tiết nhưng dùng vùng của liên kết ở danh sách để tìm tiêu đề trên trang đích. Cả hai phải gọi thêm thao tác để cuộn. Khi vùng được truyền chứa tâm liên kết, công cụ nay kiểm mã ở vùng đầu trang mặc định rồi mới chụp và cuộn. Vùng tiêu đề được chỉ định riêng vẫn dùng được. Phát lại theo kết quả OCR của hai lần mở xác nhận mã nằm trong vùng kiểm tra mới. Kiểm thử dùng mã và tọa độ khác, đồng thời xác nhận công cụ dừng trước khi cuộn nếu không có mã đúng. **614 kiểm thử** đạt. [Trajectory K10](.harness-runs/local/goal-v360-integrated-desktop/jobs/public/d6.duyet-nghi-phep.s0100__fDYqb9v/agent/trajectory.json) · [Mã thao tác](src/personal_harness/remote_desktop.py:310) · [Kiểm thử](tests/test_approval_workflows.py:417)
+
+Snapshot `7f763f918b28a268e561c7680e469f6f71130c3eba25f10e0902548fe2223812` kế thừa bản sửa K11 và K12. Lượt Desktop 0.363.0 thay lượt 0.362.0 trước khi lượt đó bắt đầu, vẫn chờ sau batch 0.360.0 và bước khôi phục cùng snapshot. Lệnh dùng đủ tám ca Desktop, `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. Điểm Harbor của 0.363.0 còn chờ. [Snapshot 0.363.0](.harness-runs/local/goal-v363-candidate-source/personal_harness) · [Lệnh Desktop](.harness-runs/local/goal-v363-desktop-detail.sh) · [Lệnh điều phối](.harness-runs/local/goal-v363-after-v360-recovery.sh)
+
+### 0.360.0 · Desktop kết thúc với 6/8, K11 đạt 2/2
+
+K11 `s0113` lên 1 từ 0 trên v211-1228a và 0.340.0, bằng điểm 0.309.0. Cả ba kiểm tra đều đạt. Trial dùng 229,38 giây pha agent, 21 request, 350.993 token, 0,019 giây chờ quota, 0 HTTP 429 và 0 timeout. [Trajectory K11 s0113](.harness-runs/local/goal-v360-integrated-desktop/jobs/public/d6.han-muc-cong-no.s0113__vBZhTYy/agent/trajectory.json)
+
+Desktop tăng từ 4/8 lên 6/8 so với v211-1228a, với bảy ca có điểm. Ba ca từng sai lên 1, ba ca giữ 1, K12 `s0100` tụt điểm và K10 `s0102` chờ thử lại. Lượt chấm dùng hai trial đồng thời trong 1.242,32 giây, với 111 request, 1.773.737 token, 178,17 giây chờ quota, 1 HTTP 429 và 0 timeout. Batch tích hợp đã chuyển sang Payments. [Điểm Desktop](.harness-runs/local/goal-v360-integrated-desktop/score.json) · [Đối chiếu từng ca](.harness-runs/local/goal-v360-integrated-desktop/comparison.txt)
+
+### 0.364.0 · Dùng đúng mã được khai báo trong nội dung biểu mẫu
+
+Ở lượt 18 của K12 `s0100` trên 0.360.0, công cụ từ chối cả bản nháp vì trường `Mã lý do` chứa `Không`, trong khi đề khai báo mã `KHONG`. Harness nay chuẩn hóa giá trị khi chỉ khác dấu hoặc chữ hoa thường và khớp duy nhất một mã của đúng trường. Các ký tự phân cách trong mã vẫn phải khớp. Nếu thiếu mã khớp duy nhất, lô dừng trước mọi thao tác. Công cụ báo đã chuẩn hóa và tiếp tục trả ảnh để đọc lại bản nháp. Phát lại lệnh từ trajectory sửa đúng một dòng, giữ nguyên người nhận, tiêu đề, mã thư gốc và nội dung khác. **614 kiểm thử** đạt. [Trajectory K12](.harness-runs/local/goal-v360-integrated-desktop/jobs/public/d5.cap-nhat-thong-tin-khach.s010__H7GaVtM/agent/trajectory.json) · [Mã kiểm tra](src/personal_harness/remote_desktop.py:515) · [Kiểm thử](tests/test_approval_workflows.py:349)
+
+Snapshot `840f0ab3541e43d9ad21063adab698e9da988ed70ecef63b63c11e4e61e54222` kế thừa 0.363.0 và thay lượt Desktop của bản đó trước khi bắt đầu. Đủ tám ca sẽ chạy sau bước khôi phục 0.360.0, với `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. Chưa có điểm Harbor trên 0.364.0. [Snapshot 0.364.0](.harness-runs/local/goal-v364-candidate-source/personal_harness) · [Lệnh chấm Desktop](.harness-runs/local/goal-v364-desktop-enums.sh) · [Lệnh điều phối](.harness-runs/local/goal-v364-after-v360-recovery.sh)
+
+### 0.365.0 · Điền lý do trước khi bấm và chấp nhận tùy chọn cuộn chi tiết
+
+K01 `s0104` giữ **0** trên 0.360.0. Ca dùng 218,65 giây pha agent, 24 request, 333.837 token và 73,54 giây chờ quota, với 0 HTTP 429 và 0 timeout. Harness đã lưu và đọc lại một quyết định từ chối. Phiếu thứ hai được mở ở lượt 23, còn thiếu quyết định duyệt và tổng tiền trong JSON. Lượt 10 bị từ chối vì hai lệnh `click_control` cùng tọa độ thiếu nhãn. Lượt 22 bị từ chối vì `open_detail` đi kèm `scroll_detail=true`. [Điểm nhóm Thanh toán](.harness-runs/local/goal-v360-integrated-payments/score-progress.json) · [Trajectory s0104](.harness-runs/local/goal-v360-integrated-payments/jobs/public/d1.duyet-phieu-chi-gui.s0104__BWghSev/agent/trajectory.json)
+
+Khi một lô lặp cùng thao tác từ chối ở hai phía của bước nhập lý do, harness bỏ lần bấm đầu nếu ô lý do đã được xác nhận trên ảnh. Trường hợp chỉ có tọa độ cần thấy đúng một nút từ chối tại điểm đó, sau đó công cụ kiểm nhãn trên ảnh mới trước lần bấm còn lại. `open_detail` nhận cờ `scroll_detail` và tiếp tục phải xác nhận đúng mã trên trang đích. Phát lại cả hai lệnh sai tham số đã tạo được lô hợp lệ. Các ca kiểm thử đổi vùng, nhãn và giá trị lý do, đồng thời kiểm khi thiếu nút hoặc điểm trỏ vào nút duyệt. **614 kiểm thử** đạt. [Sắp thứ tự thao tác](src/personal_harness/desktop_progress.py:360) · [Mở chi tiết](src/personal_harness/remote_desktop.py:311)
+
+Snapshot `38ae34badcf16b5ab4ebec858b6b4bbffe68ef94bc2c8ab7314c1b6b672b5008` kế thừa 0.364.0 và thay lượt đang chờ. Đã xếp chấm đủ tám ca Desktop và 15 ca Thanh toán sau batch 0.360.0 và bước khôi phục cùng snapshot. Hai nhóm dùng `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. Chưa có điểm Harbor trên 0.365.0. [Snapshot 0.365.0](.harness-runs/local/goal-v365-candidate-source/personal_harness) · [Lệnh đối chứng](.harness-runs/local/goal-v365-desktop-payments.sh) · [Lệnh điều phối](.harness-runs/local/goal-v365-after-v360-recovery.sh)
+
+### 0.360.0 · K01 `s0105` giữ lại điểm mốc lịch sử
+
+K01 `s0105` lên **1** từ **0** trên 0.340.0, bằng điểm v211-1228a và 0.309.0. Cả ba kiểm tra trạng thái ứng dụng, JSON và thao tác desktop đạt. Trial dùng 361,17 giây pha agent, 24 request, 405.616 token và 61,85 giây chờ quota, với 0 HTTP 429 và 0 timeout. [Điểm Thanh toán đang chấm](.harness-runs/local/goal-v360-integrated-payments/score-progress.json) · [Trajectory s0105](.harness-runs/local/goal-v360-integrated-payments/jobs/public/d1.duyet-phieu-chi-gui.s0105__9NSyo2b/agent/trajectory.json)
+
+### 0.360.0 · K01 `s0116` lên 1 điểm và tiếp tục sau gián đoạn WSL
+
+K01 `s0116` lên **1** từ **0** trên v211-1228a, 0.309.0 và 0.340.0. Harness đọc lại hai quyết định đã lưu, gồm một phiếu duyệt với tổng **10.000.000 đồng** và một phiếu từ chối kèm mã lý do. Cả ba kiểm tra đều đạt. Trial dùng 195,24 giây pha agent, 18 request, 271.137 token và 29,88 giây chờ quota, với 0 HTTP 429 và 0 timeout. Nhóm K01 hiện đạt 2/3 so với 1/3 ở mốc lịch sử. [Trajectory s0116](.harness-runs/local/goal-v360-integrated-payments/jobs/public/d1.duyet-phieu-chi-gui.s0116__oYpZnDg/agent/trajectory.json)
+
+WSL mất quyền đọc ổ D: lúc 12:37 và cả job 0.360.0 lẫn hàng đợi 0.365.0 dừng. Sau khi khởi động lại Docker Desktop, `track2 local score` đọc được tám trial Thanh toán có điểm, gồm **7 đạt**. Hai trial K03 còn dở và năm ca Thanh toán chưa có trial. Job khôi phục chọn đúng bảy ca thiếu điểm, dùng lại snapshot 0.360.0 và cấu hình `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt. Lệnh tổng hợp trỏ vào cả job cũ lẫn job khôi phục để giữ lịch sử hai trial dang dở và chọn kết quả đã hoàn tất. Các nhóm còn lại tiếp tục theo thứ tự ban đầu. Đã khởi động lại hàng đợi 0.365.0 sau batch và bước khôi phục hạ tầng. [Tám ca có điểm](.harness-runs/local/goal-v360-payments-interrupted-score/score.json) · [Lệnh tiếp tục](.harness-runs/local/goal-v360-resume-integrated100.sh)
+
+### 0.360.0 · Thanh toán chốt 14/15 trên cùng snapshot
+
+Cả bảy ca Thanh toán chạy tiếp đều đạt 1. Hai job gộp qua `--latest-completed` đã xác nhận cùng snapshot, model, tham số agent và ground truth. Báo cáo giữ đủ **17 trial** cho **15 task**, gồm hai lượt K03 bị gián đoạn. [Điểm Thanh toán đã gộp](.harness-runs/local/goal-v360-payments-combined/score.json) · [Đối chiếu từng ca](.harness-runs/local/goal-v360-payments-combined/comparison.txt)
+
+| Kỹ năng | v211-1228a | 0.340.0 | 0.360.0 |
+| --- | ---: | ---: | ---: |
+| K01 | 1/3 | 0/3 | 2/3 |
+| K02 | 2/2 | 2/2 | 2/2 |
+| K03 | 3/3 | 3/3 | 3/3 |
+| K04 | 4/4 | 4/4 | 4/4 |
+| K05 | 3/3 | 3/3 | 3/3 |
+| **Tổng** | **13/15** | **12/15** | **14/15** |
+
+Thanh toán giữ **13/13** ca từng đạt và nâng **1/2** ca từng sai. Còn K01 `s0104` ở 0. Lượt chạy bảy ca dùng hai trial đồng thời trong 127,16 giây, với 7 request và 62.774 token. Tính cả hai job, số liệu thu được là 127 request, 2.028.963 token và 375,10 giây chờ quota, với 0 HTTP 429 và 0 timeout được ghi nhận. Job gián đoạn thiếu thời điểm kết thúc. Batch 0.360.0 đã chuyển sang Web. [Lượt chạy tiếp](.harness-runs/local/goal-v360-payments-resumed/score.json)
+
+### 0.360.0 · K18 đạt 3/3 trên Web
+
+K18 `s0101` trở lại **1 điểm** sau khi tụt xuống 0 trên 0.340.0. Hai lần lập đơn đầu thiếu dòng hàng gốc nên dừng trước khi ghi. Lần thứ ba lưu đơn, thư và báo cáo, sau đó đạt kiểm tra trạng thái ứng dụng, JSON và workbook nguồn. Pha agent dùng 39,03 giây, ba request và 25.266 token, với 0 giây chờ quota, 0 HTTP 429 và 0 timeout. Hai ca `s0100` và `s0104` giữ 1. [Điểm Web đang chấm](.harness-runs/local/goal-v360-integrated-web/score-progress.json) · [Trajectory K18 s0101](.harness-runs/local/goal-v360-integrated-web/jobs/public/d5.don-hang-b2b.s0101__kcLNNpk/agent/trajectory.json)
+
+K21 `d5.tra-cuu-bao-hanh.s0101` giữ **1 điểm** so với v211-1228a. Cả ba kiểm tra trạng thái ứng dụng, JSON và giữ nguyên workbook nguồn đều đạt. Pha agent dùng 29,49 giây, một request và 7.546 token, với 0 giây chờ quota, 0 HTTP 429 và 0 timeout. Tại thời điểm ghi kết quả này, cả 11 ca Web đã chấm đều đạt. [Trajectory K21 s0101](.harness-runs/local/goal-v360-integrated-web/jobs/public/d5.tra-cuu-bao-hanh.s0101__uActHrn/agent/trajectory.json)
+
+### 0.366.0 · Trở về danh sách sau khi đã đọc lại quyết định
+
+Ở K01 `s0104` trên 0.360.0, sau khi xác nhận phiếu đầu tiên, agent bấm tọa độ một hàng từ danh sách cũ trên trang chi tiết. Các lần điều hướng tiếp theo đi qua bản xem trước đã lưu và trang tổng quan trước khi về danh sách. Khi đã đọc lại quyết định, danh sách ban đầu còn hàng trong phạm vi và ảnh hiện tại chưa nhận diện được liên kết, harness chuyển lệnh bấm liên kết chỉ có tọa độ thành `return_to_start`. Thao tác này dùng địa chỉ đã đọc từ thanh trình duyệt trong chính phiên. Các thao tác bấm thông thường và liên kết đang thấy vẫn giữ nguyên. Phát lại lệnh sau lần lưu xác nhận hai hàng ban đầu, một quyết định đã đọc lại và lệnh trở về đúng danh sách. **614 kiểm thử** đạt. [Trajectory K01 s0104](.harness-runs/local/goal-v360-integrated-payments/jobs/public/d1.duyet-phieu-chi-gui.s0104__BWghSev/agent/trajectory.json) · [Kiểm thử](tests/test_desktop_progress.py:190)
+
+Snapshot `09ad56b424f164fdc0353c0e4e93b51f0f817f9c7c5b7506d431006925aa4e90` kế thừa 0.365.0 và thay lượt đối chứng chưa bắt đầu. Đủ tám ca Desktop và 15 ca Thanh toán tiếp tục xếp sau batch 0.360.0 và bước khôi phục hạ tầng. Cấu hình giữ `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. Điểm Harbor của 0.366.0 còn chờ. [Snapshot](.harness-runs/local/goal-v366-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v366-desktop-payments.sh) · [Lệnh điều phối](.harness-runs/local/goal-v366-after-v360-recovery.sh)
+
+### 0.360.0 · Web chốt 18/18, nhóm Kho bắt đầu
+
+Web giữ cả **18/18** ca từng đạt ở v211-1228a, tăng từ **17/18** trên 0.340.0. K18 đạt 3/3, K19 đạt 4/4, K20 đạt 5/5, K21 đạt 3/3 và K22 đạt 3/3. Job chạy hai trial đồng thời trong 272,83 giây, với 21 request, 80.126 token, 0 giây chờ quota, 0 HTTP 429 và 0 timeout. Batch chuyển sang Kho trên cùng snapshot và cấu hình. [Điểm Web](.harness-runs/local/goal-v360-integrated-web/score.json) · [Đối chiếu từng ca](.harness-runs/local/goal-v360-integrated-web/comparison.txt)
+
+Báo cáo gộp Desktop, Thanh toán và Web chọn đúng **41 task** từ bốn job cùng snapshot 0.360.0. Có **38 đạt**, giữ **34/35** ca từng đạt và nâng **4/6** ca từng sai. Cùng 41 ID này đạt 35 điểm ở v211-1228a, 33 ở 0.309.0 và 32 ở 0.340.0. K12 `s0100` là ca duy nhất tụt từ mốc v211. K01 `s0104` vẫn 0 và K10 `s0102` chờ chạy lại sau lỗi trước pha agent. Báo cáo lưu 43 lượt thử, với 259 request, 3.882.826 token, 553,27 giây chờ quota, 1 HTTP 429 và 0 timeout được ghi nhận. [Điểm gộp 41 task](.harness-runs/local/goal-v360-first-three-groups/score.json) · [Đối chiếu snapshot và ca lỗi](.harness-runs/local/goal-v360-first-three-groups/comparison.txt)
+
+### 0.367.0 · Phân biệt tệp bản ghi đã gộp với phản hồi trang đầu
+
+Ở K06 `s0101` trên 0.360.0, script đầu dùng `['items']` với tệp `records.path` nên dừng trước khi ghi. Đối chiếu ba lô đọc cho thấy các tệp trang đầu `json_path` có khóa `items`, còn ba tệp `records.path` là mảng đầy đủ gồm 2.023 sản phẩm, 104 nhà cung cấp và 82 chương trình khuyến mãi. Harness nay ghi định dạng `json_array` ngay cạnh đường dẫn, giữ trường này khi rút gọn ngữ cảnh và chỉ rõ cách lặp mảng trong hướng dẫn của công cụ. Kiểm thử xác nhận cấu trúc thực tế cả khi nguồn trả mảng và khi công cụ ghép nhiều trang. **614 kiểm thử** đạt. [Trajectory K06 s0101](.harness-runs/local/goal-v360-integrated-inventory/jobs/public/d1.cap-nhat-gia-hang-loat.s0101__E4zTjeR/agent/trajectory.json) · [Kiểm thử](tests/test_web_reader.py:1783)
+
+Ca đối chứng K06 `s0100` giữ 1 điểm trên 0.360.0 và đạt cả ba kiểm tra. So với 0.340.0, thời gian pha agent tăng từ 149,86 lên 264,66 giây, request tăng từ 12 lên 20, token tăng từ 195.813 lên 357.870 và thời gian chờ quota tăng từ 89,13 lên 150,48 giây. Không ghi nhận HTTP 429 hay timeout ở hai lượt. [Điểm Kho đang chấm](.harness-runs/local/goal-v360-integrated-inventory/score-progress.json) · [Trajectory K06 s0100](.harness-runs/local/goal-v360-integrated-inventory/jobs/public/d1.cap-nhat-gia-hang-loat.s0100__F7pNsyo/agent/trajectory.json)
+
+Snapshot `1e983b5e2a371e04d0205c66e83a56b2d7b0c37907cd07134ce410db76a0d1e3` kế thừa 0.366.0. Đã thay lượt đối chứng đang chờ và bổ sung bốn ca K06 sau hai nhóm Desktop và Thanh toán, cùng ground truth, `-n 2`, 24 lượt, một lần thử lại gateway và V Pro chuyên biệt. Bản mới chưa có điểm Harbor. [Snapshot](.harness-runs/local/goal-v367-candidate-source/personal_harness) · [Lệnh đối chứng](.harness-runs/local/goal-v367-regressions.sh)
+
+### 0.368.0 · Kiểm JSON đã ghi trực tiếp và đọc lại cả hai trường giá
+
+K06 `s0101` tụt **1 → 0** so với 0.340.0 và bằng điểm v211-1228a. JSON và việc giữ nguyên tệp nguồn đều đạt. Harness mới lưu được 10/14 thay đổi giá theo yêu cầu. Lô gửi giá đã bỏ qua các dòng giữ nguyên giá bán dù quy chế yêu cầu cập nhật giá nhập ở một số dòng này. Trial dùng 358,75 giây pha agent, 13 request, 295.340 token và 229,00 giây chờ quota, với 0 HTTP 429 và 0 timeout. [Điểm Kho đang chấm](.harness-runs/local/goal-v360-integrated-inventory/score-progress.json) · [Trajectory s0101](.harness-runs/local/goal-v360-integrated-inventory/jobs/public/d1.cap-nhat-gia-hang-loat.s0101__E4zTjeR/agent/trajectory.json)
+
+Ở lượt 6, script đã ghi đúng cấu trúc `answer.json`, nhưng công cụ kiểm biến `result` còn giữ một dòng trung gian nên báo lỗi. `build_json` nay đọc lại tệp đích vừa được script tạo hoặc thay đổi nếu biến `result` không hợp lệ. Cấu trúc tệp vẫn phải đạt và tệp có sẵn từ trước không được dùng để xác nhận lượt ghi. Phát lại đoạn ghi tệp với dữ liệu fixture và kiểm thêm hai trường hợp tệp cũ hoặc tệp mới sai cấu trúc. Hướng dẫn đổi giá yêu cầu tính và đọc lại riêng giá nhập, giá bán cho mọi dòng. Kiểm thử đối chiếu phát hiện được giá nhập chưa lưu dù giá bán đã đúng. **615 kiểm thử** đạt. [Kiểm thử ghi JSON](tests/test_agent_runtime.py:787) · [Kiểm thử đọc lại giá](tests/test_web_reader.py:1993)
+
+Snapshot `3d9e9bd703965ae2021b93437a52c3996db874ef812e9f94d598cc952c7c50f2` thay 0.367.0 trước khi lượt đối chứng bắt đầu. Bốn ca K06 được xếp trước toàn nhóm Desktop và Thanh toán của 0.368.0 để xác minh hồi quy giá sớm. Hàng đợi vẫn bắt đầu sau batch 0.360.0 và bước khôi phục hạ tầng, giữ `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. Chưa có điểm Harbor trên 0.368.0. [Snapshot](.harness-runs/local/goal-v368-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v368-regressions.sh)
+
+### 0.369.0 · Xác nhận bản xem trước đổi giá trong cùng lời gọi
+
+K06 kết thúc **3/4** trên 0.360.0, so với **2/4** ở v211-1228a và **4/4** ở 0.340.0. Hai ca từng đạt giữ điểm, `s0117` lên 1 so với mốc lịch sử và `s0101` còn 0. Ca `s0103` giữ 1 với 22 request, 260,57 giây và 324.366 token. Ca `s0117` giữ điểm so với 0.340.0, dùng 11 request, 246,18 giây và 231.675 token. Bốn trial dùng 66 request, 1.209.251 token và 720,89 giây chờ quota, với 0 HTTP 429 và 0 timeout. [Điểm nhóm Kho đang chấm](.harness-runs/local/goal-v360-integrated-inventory/score-progress.json) · [Trajectory s0103](.harness-runs/local/goal-v360-integrated-inventory/jobs/public/d1.cap-nhat-gia-hang-loat.s0103__Jcnavgd/agent/trajectory.json) · [Trajectory s0117](.harness-runs/local/goal-v360-integrated-inventory/jobs/public/d1.cap-nhat-gia-hang-loat.s0117__Q5mxJPt/agent/trajectory.json)
+
+Trong `s0103`, bốn lần gửi form đổi giá đều có bản xem trước khớp, nhưng mỗi lần cần thêm một lời gọi model trước khi xác nhận. Harness nay gửi xác nhận trong cùng lời gọi khi bảng xem trước chỉ có một mã hàng và đúng cả hai giá đã gửi, đích POST trùng với lần đầu và không có trường nhập bổ sung. Bước xác nhận dùng form đã thu và khóa thao tác riêng. Phát lại bốn bản xem trước của `s0103` đi qua đủ hai bước trong từng lời gọi mô phỏng. Kiểm thử đổi mã, giá, đích POST và trường thêm; **616 kiểm thử** đạt. [Mã đối chiếu form](src/personal_harness/web_reader.py:977) · [Kiểm thử](tests/test_web_reader.py:660)
+
+Snapshot `418adb6d941336051032d8e3f5a78bf6326af1b83294f99e5ac59b0d551eaa0a` thay lượt 0.368.0 trước khi bắt đầu. Giữ thứ tự bốn ca K06, toàn nhóm Desktop rồi Thanh toán sau batch 0.360.0 và bước khôi phục hạ tầng. Cấu hình chấm giữ `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. Điểm Harbor của 0.369.0 còn chờ. [Snapshot](.harness-runs/local/goal-v369-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v369-regressions.sh)
+
+### 0.360.0 · K08 đạt 5/5 và xác minh đủ phiếu điều chỉnh
+
+K08 tăng từ **1/5** ở v211-1228a và **4/5** trên 0.340.0 lên **5/5**. Ca `s0105` lên 1 sau khi lưu và đọc lại đủ ba phiếu điều chỉnh. Công cụ ghi sáu phản hồi POST gồm ba lần mở xem trước và ba lần xác nhận, rồi kiểm chênh lệch tồn cho từng mã. Ca này dùng 12,49 giây pha agent, một request và 15.229 token. Cả năm trial dùng 38 request, 720.258 token và 407,89 giây chờ quota, với 0 HTTP 429 và 0 timeout. [Điểm nhóm Kho đang chấm](.harness-runs/local/goal-v360-integrated-inventory/score-progress.json) · [Trajectory s0105](.harness-runs/local/goal-v360-integrated-inventory/jobs/public/d1.dieu-chinh-ton-kho.s0105__xJb279F/agent/trajectory.json)
+
+### 0.370.0 · Dùng form điều chỉnh đã quan sát và đọc lại bảng tồn theo tiêu đề kho
+
+K08 `s0103` trên 0.360.0 đã lập báo cáo bằng bảng tồn và lịch sử đối chiếu, nhưng dùng thao tác riêng cho từng phiếu. Lượt dùng 242,25 giây, 14 request, 270.669 token và 143,43 giây chờ quota. Hai script trung gian dừng khi tính với giá vốn dạng chuỗi có dấu phân nhóm. Form quan sát có các tên trường khác luồng tự động đang dùng, còn bảng tồn được định danh bằng tiêu đề kho trên trang chung. [Trajectory s0103](.harness-runs/local/goal-v360-integrated-inventory/jobs/public/d1.dieu-chinh-ton-kho.s0103__9z6tb75/agent/trajectory.json)
+
+Harness dùng chung các bộ tên trường điều chỉnh đã hỗ trợ để lập phiếu từ form POST duy nhất đã quan sát. Trước và sau khi ghi, nó tải lại trang, chọn chính xác tiêu đề bảng kho đã đọc và đối chiếu toàn bộ mã cùng số lượng. Các bước này dùng lại báo cáo đã tính. Phát lại form `s0103` khớp cả bốn dòng điều chỉnh. Fixture kiểm biến thể trường văn bản, định danh bảng, giá trị tồn thay đổi giữa hai lượt và form phân trang. **616 kiểm thử** đạt. [Mã lập phiếu](src/personal_harness/web_reader.py) · [Kiểm thử](tests/test_web_reader.py:1874)
+
+Snapshot `85ff5fb8444d3e4d1bc05c91ba93a2225c0c32746c1da9bf5abc5d425d3e7f2b` thay lượt 0.369.0 chưa bắt đầu và bổ sung đủ năm ca K08 sau K06, Desktop và Thanh toán. Hàng đợi giữ `-n 2`, 24 lượt, một lần thử lại gateway, V Pro chuyên biệt và cùng ground truth. Điểm Harbor của 0.370.0 còn chờ. [Snapshot](.harness-runs/local/goal-v370-candidate-source/personal_harness) · [Lệnh đối chứng](.harness-runs/local/goal-v370-regressions.sh)
+
+### 0.371.0 · Lưu báo cáo nhập kho ngay khi đủ bằng chứng
+
+Ba ca K07 đầu tiên trên 0.360.0 đều đạt. `s0105` và `s0106` giữ 1 so với 0.340.0 và tăng từ 0 ở v211-1228a. `s0111` giữ 1. Lượt `s0105` dùng 10,35 giây và một request, `s0106` dùng 206,96 giây và 10 request, `s0111` dùng 171,95 giây và 9 request. Ba lượt dùng 409.319 token, 175,60 giây chờ quota, 0 HTTP 429 và 0 timeout. [Điểm Kho đang chấm](.harness-runs/local/goal-v360-integrated-inventory/score-progress.json)
+
+Ở `s0106`, hai phiếu nhập đã lưu và một phiếu bị từ chối đủ để lập báo cáo ngay sau thao tác nhập thứ hai. Agent vẫn gọi thêm hai lần lập báo cáo rồi harness mới ghi lại theo các phiếu đã đối chiếu ở bước kết thúc. Bản mới dùng cùng hàm đối chiếu để ghi sớm khi mọi phiếu nguồn đã có quyết định và mọi phiếu nhập khớp từng dòng. Agent vẫn xử lý các bước đóng đơn theo quy chế. Phát lại trajectory dựng được báo cáo từ hai phiếu đã lưu và một phiếu từ chối ngay tại bước 12. **616 kiểm thử** đạt. [Trajectory s0106](.harness-runs/local/goal-v360-integrated-inventory/jobs/public/d1.nhap-kho-theo-giao-hang.s0106__LfSBvCo/agent/trajectory.json) · [Mã lưu báo cáo](src/personal_harness/minimal_harness.py:6139)
+
+Snapshot `b39e6af30b90d1f49bfc77ee0ebefdb4209637529f3c468524345836c33075a4` thay lượt 0.370.0 chưa bắt đầu. Đã bổ sung đủ năm ca K07 sau K06, Desktop, Thanh toán và K08. Các job dùng cùng ground truth, `-n 2`, 24 lượt, một lần thử lại gateway và V Pro chuyên biệt. Kết quả Harbor của 0.371.0 còn chờ. [Snapshot](.harness-runs/local/goal-v371-candidate-source/personal_harness) · [Lệnh đối chứng](.harness-runs/local/goal-v371-regressions.sh)
+
+### 0.360.0 · Kho chốt 15/16, Operations chốt 15/17
+
+Nhóm Kho giữ **7/7** ca từng đạt và nâng **8/9** ca từng sai. K06 đạt 3/4, K07 đạt 5/5, K08 đạt 5/5 và K09 đạt 2/2. K06 `s0101` còn 0. Nhóm chấm trong 1.662,33 giây, với 169 request, 3.213.051 token, 1.754,27 giây chờ quota, 0 HTTP 429 và 0 timeout. K07 `s0112` đạt 1 ở giới hạn 24 lượt, dùng 468,94 giây. [Điểm nhóm Kho](.harness-runs/local/goal-v360-integrated-inventory/score.json) · [Đối chiếu](.harness-runs/local/goal-v360-integrated-inventory/comparison.txt)
+
+Operations giữ **7/9** ca từng đạt, nâng **1/1** ca từng sai và đạt **7/7** ca observer K36–K37. SHA-256 của mỗi tệp observer khớp trước và sau. K33 `s0102` bị trừ ở báo cáo vì đưa đường dẫn tuyệt đối vào danh sách yêu cầu đường dẫn tương đối. Cây đầu ra và cây nguồn của ca này đạt. K35 `s0100` bỏ sót hai tệp khi quyết định từ chối thư mục `phong_ke_toan`. Nhóm chấm trong 863,87 giây, với 117 request, 1.202.297 token, 70,16 giây chờ quota, 0 HTTP 429 và 0 timeout. [Điểm Operations](.harness-runs/local/goal-v360-integrated-operations/score.json) · [Đối chiếu và bằng chứng observer](.harness-runs/local/goal-v360-integrated-operations/comparison.txt)
+
+Năm nhóm đầu gồm **74 task** được gộp từ sáu job cùng snapshot, chọn kết quả đã hoàn tất mới nhất của từng task. Có **68 đạt**, năm ca 0 và một ca chưa có điểm. Giữ **48/51** ca từng đạt, nâng **13/16** ca từng sai và đạt **7/7** ca observer. Có 76 lượt thử, 545 request, 8.298.174 token, 2.377,69 giây chờ quota, 1 HTTP 429 và 0 timeout. K10 `s0102` đã xếp chạy lại sau lỗi trước pha agent. Batch chuyển sang X11. [Điểm gộp năm nhóm](.harness-runs/local/goal-v360-first-five-groups/score.json) · [Đối chiếu snapshot và ca lỗi](.harness-runs/local/goal-v360-first-five-groups/comparison.txt)
+
+### 0.372.0 · Kiểm tra đường dẫn trong báo cáo chọn phiên bản
+
+Khi đề yêu cầu đường dẫn tương đối, `tree_copy` tra các đường dẫn trong danh sách báo cáo theo chỉ mục cây nguồn trước khi ghi. Đường dẫn tuyệt đối khớp chỉ mục được chuyển về tương đối. Đường dẫn không có trong chỉ mục hoặc nằm ngoài cây nguồn bị từ chối. K33 `s0102` trên 0.360.0 thêm `hold_01.png` trong bản sửa báo cáo và chưa có bằng chứng tệp này đã được kiểm kê. Phát lại báo cáo xác nhận đường dẫn chưa kiểm kê bị từ chối và đường dẫn tuyệt đối có trong chỉ mục được chuẩn hóa. **617 kiểm thử** đạt. [Trajectory K33 s0102](.harness-runs/local/goal-v360-integrated-operations/jobs/public/d3.don-thu-muc-chung.s0102__7CN7Fci/agent/trajectory.json) · [Kiểm thử](tests/test_tree_index.py)
+
+Snapshot `285c6252bf4a6062f1ca2db8df62c772cf43707714641a5b0ca897d8d0190743` thay lượt 0.371.0 trước khi bắt đầu. Toàn bộ Operations được xếp sau K06, Desktop, Thanh toán, K08 và K07. Lượt đối chứng bắt đầu sau batch 0.360.0 và bước khôi phục hạ tầng, với cùng ground truth, `-n 2`, 24 lượt, một lần thử lại gateway và V Pro chuyên biệt. Điểm Harbor của 0.372.0 còn chờ. [Snapshot](.harness-runs/local/goal-v372-candidate-source/personal_harness) · [Lệnh đối chứng](.harness-runs/local/goal-v372-regressions.sh)
+
+### 0.373.0 · Yêu cầu xử lý mâu thuẫn quyền trước khi khôi phục
+
+K35 `s0100` trên 0.360.0 đưa cùng một thư mục vào `directories` và `tu_choi`. Công cụ ưu tiên danh sách từ chối và đánh dấu đầu ra đã xác minh. Agent nhận ra quyền bổ sung còn hiệu lực ở cuối lượt nhưng chưa ghi lại hai tệp thiếu. Công cụ nay yêu cầu đối chiếu phụ lục và gửi lại kế hoạch khi có mâu thuẫn chưa được xác nhận. Các trường hợp thu hồi đã xác nhận từ phụ lục vẫn được loại, đồng thời phải có trong báo cáo. Phát lại kế hoạch lỗi xác nhận công cụ chặn trước khi khôi phục. Ba kế hoạch đã đạt của K35 qua kiểm tra quyền, gồm `s0100` từ 0.340.0 và hai ca còn lại từ 0.360.0. Fixture kiểm cả hai nhánh và xác minh tệp được khôi phục sau khi bỏ mục từ chối sai. **617 kiểm thử** đạt. [Trajectory K35 s0100](.harness-runs/local/goal-v360-integrated-operations/jobs/public/d3.khoi-phuc-sao-luu.s0100__RE8oq5R/agent/trajectory.json) · [Kiểm thử](tests/test_tree_index.py:591)
+
+Snapshot `3b40ca6c33a321657e2913423cf52477595fd65d75c0ab1a84c3ce85a6b59000` thay 0.372.0 trước khi bắt đầu đối chứng. Toàn bộ Operations chuyển lên đầu hàng đợi sau batch 0.360.0 và lượt khôi phục K10. Các nhóm tiếp theo theo thứ tự K06, Desktop, Thanh toán, K08 và K07. Cấu hình giữ cùng ground truth, `-n 2`, 24 lượt, một lần thử lại gateway và V Pro chuyên biệt. Điểm Harbor của 0.373.0 còn chờ. [Snapshot](.harness-runs/local/goal-v373-candidate-source/personal_harness) · [Lệnh đối chứng](.harness-runs/local/goal-v373-regressions.sh)
+
+### 0.360.0 · K14 đạt 1/2, K16 giữ 2/2 trong lượt X11
+
+K14 `s0106` lên 1 sau lỗi gateway chưa có điểm ở 0.340.0. Lượt dùng 339,58 giây, 18 request, 386.792 token và 177,95 giây chờ quota. K14 `s0100` giảm từ 1 xuống 0. Báo cáo đếm đúng một đơn duyệt và hai đơn từ chối, nhưng một bản ghi có sai mã lý do. Lệnh chọn mã lần đầu trả `label_not_found` và chưa bấm nút ghi. Ở lượt tiếp theo, một lệnh bấm tọa độ riêng đã lưu lý do mặc định dù mã cần chọn chưa được đọc lại. Lượt dùng 304,86 giây, 22 request, 360.414 token và 152,04 giây chờ quota. [Trajectory s0106](.harness-runs/local/goal-v360-integrated-x11/jobs/public/d2.duyet-don-nghi-phep.s0106__F78NhsW/agent/trajectory.json) · [Trajectory s0100](.harness-runs/local/goal-v360-integrated-x11/jobs/public/d2.duyet-don-nghi-phep.s0100__ZmYMgtg/agent/trajectory.json)
+
+K16 `s0100` giữ 1 và `s0101` lấy lại 1 so với 0.340.0. Hai ca dùng tổng 24 request, 426.552 token và 177,41 giây chờ quota. Bốn ca X11 đã có điểm gồm ba ca đạt. [Điểm X11 đang chấm](.harness-runs/local/goal-v360-integrated-x11/score-progress.json)
+
+X11 chốt **7/8**. K15 và K17 đều đạt 2/2, nâng cả hai ca từng sai. Có **5/6** ca từng đạt giữ điểm. Job dùng 797,77 giây với `-n 2`, 103 request, 1.704.530 token, 676,25 giây chờ quota, 0 HTTP 429 và 0 timeout. [Điểm X11](.harness-runs/local/goal-v360-integrated-x11/score.json) · [Đối chiếu từng ca](.harness-runs/local/goal-v360-integrated-x11/comparison.txt)
+
+Sáu nhóm đã chốt có **75/82 task đạt** và **81/82 task có điểm** trên cùng snapshot. Giữ **53/57** ca từng đạt, nâng **15/18** ca từng sai, đạt **7/7** ca observer. Bốn ca tụt điểm là K12 `s0100`, K14 `s0100`, K33 `s0102` và K35 `s0100`. Còn K01 `s0104` và K06 `s0101` ở 0, K10 `s0102` chờ khôi phục hạ tầng. Có 84 lượt thử, 648 request, 10.002.704 token, 3.053,94 giây chờ quota, một HTTP 429 và 0 timeout. Batch chuyển sang Bảng tính. [Điểm gộp sáu nhóm](.harness-runs/local/goal-v360-first-six-groups/score.json) · [Đối chiếu snapshot và ca lỗi](.harness-runs/local/goal-v360-first-six-groups/comparison.txt)
+
+### 0.374.0 · Giữ bước xác minh mã lý do sau lỗi menu X11
+
+Khi một lệnh chọn và lưu mã lý do thất bại trong luồng quyết định không thể sửa lại, harness báo rằng quyết định chưa được lưu và giữ vị trí hàng nút ghi. Trong lúc mã chưa được chọn lại, `view_screen` giữ các lần đọc và điều hướng ngoài hàng nút, đồng thời chặn lệnh bấm trần trong hàng đó hoặc bấm nút từ chối theo nhãn. Quy trình chọn lại mã bằng `option` vẫn dùng bước đọc lại trước khi bấm `commit_click`. Phát lại ca K14 lỗi xác nhận thao tác đã ghi mã mặc định rơi vào phần bị chặn. Sáu trajectory K14 từng đạt qua cùng phép phát lại mà không bị chặn. Fixture đổi tọa độ, mã lý do và màn hình rồi kiểm cả lần chọn lại thành công. **618 kiểm thử** đạt. [Kiểm thử](tests/test_agent_runtime.py:3767) · [Trajectory K14 s0100](.harness-runs/local/goal-v360-integrated-x11/jobs/public/d2.duyet-don-nghi-phep.s0100__ZmYMgtg/agent/trajectory.json)
+
+Snapshot `6514d785d28fe955e34c09459a164426acddcb0ad6f4eca58277c4e9089024e5` thay lượt 0.373.0 trước khi bắt đầu. Toàn bộ X11 được xếp trước Operations, K06, Desktop, Thanh toán, K08 và K07, sau batch 0.360.0 và bước khôi phục lỗi hạ tầng. Cấu hình giữ cùng ground truth, `-n 2`, 24 lượt, một lần thử lại gateway và V Pro chuyên biệt. Điểm Harbor của 0.374.0 còn chờ. [Snapshot](.harness-runs/local/goal-v374-candidate-source/personal_harness) · [Lệnh đối chứng](.harness-runs/local/goal-v374-regressions.sh)
+
+### 0.375.0 · Loại khoản ứng trước đang chờ hoàn ứng khi tổng hợp kỳ
+
+K26 `s0100` trên 0.360.0 đạt 0 vì ô C3 cao hơn lượt đạt **2.498.000 đồng**. Agent để khoản ứng trước đang chờ hoàn ứng trong nhóm giữ. Ca dùng 18,57 giây và 4 request. Ca `s0101` đạt 1 trong 12,14 giây và 2 request. Khi đề yêu cầu loại khoản tạm ứng chưa quyết toán, `period_ledger` đối chiếu nhóm giữ với ghi chú gốc và loại khoản tạm ứng có trạng thái chờ hoàn ứng, quyết toán hoặc tất toán. Ghi chú đã hoàn tất hoặc có phủ định tiếp tục theo phân loại đã đọc. [Điểm Bảng tính đang chấm](.harness-runs/local/goal-v360-integrated-spreadsheets/score-progress.json) · [Trajectory K26 s0100](.harness-runs/local/goal-v360-integrated-spreadsheets/jobs/public/d2.cong-theo-thang.s0100__6XD7hVo/agent/trajectory.json)
+
+Phát lại hai kế hoạch 0.360.0 trên bản sao workbook đầu ra đổi đúng ô C3 của `s0100` từ 3.725.000 xuống 1.227.000 đồng. Toàn bộ ô và vùng gộp của hai workbook khớp với các lượt đạt 1 trên 0.321.0. Fixture dùng mã, số tiền và nội dung ghi chú khác, kiểm cả khoản còn chờ lẫn khoản đã hoàn ứng. **618 kiểm thử** đạt. Snapshot `c1ed614e48e29a6349b8210647ecb64bd36c133d20e59d6f0b087d24cab81e71` thay lượt 0.374.0 trước khi bắt đầu và xếp toàn bộ Bảng tính sau X11, trước Operations. Giữ cùng ground truth, `-n 2`, 24 lượt, một lần thử lại gateway và V Pro chuyên biệt. Điểm Harbor của 0.375.0 còn chờ. [Kiểm thử](tests/test_agent_runtime.py:470) · [Snapshot](.harness-runs/local/goal-v375-candidate-source/personal_harness) · [Lệnh đối chứng](.harness-runs/local/goal-v375-regressions.sh)
+
+### 0.376.0 · Đối chiếu ghi chú tách dòng bằng số thứ tự và giữ công cụ tính cực đại
+
+Hai ca K24 trên 0.360.0 đã ghi workbook, nhưng cả hai lượt đối chiếu ghi chú đều trả dữ liệu không hợp lệ. Bản ghi đầu giữ thừa hai đơn ở `s0100` và một đơn ở `s0101`. Ca `s0100` dùng 7,24 giây và 2 request. Ca `s0101` dùng 12,70 giây và 3 request. Lượt đối chiếu nay gửi ghi chú được đánh số và chỉ nhận danh sách số cần loại. Harness dựng lại hai nhóm ghi chú, giữ bố cục đã kiểm và cho thử lại một lần khi danh sách chưa hợp lệ. Phát lại với phân loại đã đối chiếu cho hai workbook khớp từng ô và vùng gộp với lượt đạt của 0.321.0 và 0.340.0. Lượt Harbor còn cần xác nhận phân loại của model. [Trajectory K24 s0100](.harness-runs/local/goal-v360-integrated-spreadsheets/jobs/public/d2.tach-thanh-dong.s0100__CnktR6z/agent/trajectory.json) · [Trajectory K24 s0101](.harness-runs/local/goal-v360-integrated-spreadsheets/jobs/public/d2.tach-thanh-dong.s0101__4Fo5MGV/agent/trajectory.json) · [Kiểm thử](tests/test_agent_runtime.py:4113)
+
+Ở K25 `s0101`, phần đọc đầu đã có đủ bảy ghi chú đến cuối sheet. Lời gọi công cụ tính cực đại bị cắt ở request đầu, rồi model đọc lại các sheet và viết script riêng. Khi phần ghi chú đã đủ, harness giữ `monthly_maxima` cho thêm một lượt nếu lần đầu chưa ghi được đầu ra. Lượt thứ hai dùng tuyến chuyên biệt hiện có. Kiểm thử đưa phản hồi bị cắt vào lượt đầu và xác nhận request kế tiếp vẫn gọi công cụ tính. Phát lại công cụ với kế hoạch từng đạt trên 0.340.0 cho hai workbook khớp toàn bộ ô và vùng gộp, dùng artifact 0.360.0 ở `s0100` và artifact đã đạt trước đó ở `s0101`. [Trajectory K25 s0101](.harness-runs/local/goal-v360-integrated-spreadsheets/jobs/public/d2.max-theo-nhom.s0101__XSwt3Ap/agent/trajectory.json) · [Kiểm thử](tests/test_agent_runtime.py:4163)
+
+**618 kiểm thử** đạt. Snapshot `426e5843a670b1fbff5b8558f89d1b1fdb216e01ad178c4b51aac1fc51ad7da9` thay lượt 0.375.0 trước khi bắt đầu. Đã đưa Bảng tính lên đầu hàng đợi sau batch 0.360.0 và bước khôi phục hạ tầng. Tiếp theo là X11, Operations, K06, Desktop, Thanh toán, K08 và K07. Cấu hình giữ cùng ground truth, `-n 2`, 24 lượt, một lần thử lại gateway và V Pro chuyên biệt. Điểm Harbor của 0.376.0 còn chờ. [Snapshot](.harness-runs/local/goal-v376-candidate-source/personal_harness) · [Lệnh đối chứng](.harness-runs/local/goal-v376-regressions.sh)
+
+### 0.360.0 · Bảng tính chốt 7/10, K25 đạt 2/2
+
+Bảng tính giữ **5/6** ca từng đạt và nâng **2/4** ca từng sai. K23, K25 và K27 đạt 2/2. K26 đạt 1/2, với `s0101` lên 1 và `s0100` tụt xuống 0. Hai ca K24 còn 0. K25 `s0101` cuối cùng ghi đúng workbook bằng script riêng, sau 432,36 giây, 21 request, 494.521 token, 74,43 giây chờ quota và một timeout. K25 `s0100` dùng công cụ tính và đạt trong 24,49 giây với một request. Toàn nhóm dùng `-n 2`, 615,65 giây, 50 request, 801.378 token, 103,27 giây chờ quota, 0 HTTP 429 và một timeout. [Điểm Bảng tính](.harness-runs/local/goal-v360-integrated-spreadsheets/score.json) · [Đối chiếu từng ca](.harness-runs/local/goal-v360-integrated-spreadsheets/comparison.txt)
+
+Bảy nhóm đã chốt có **82/92 task đạt**, **91/92 task có điểm**, **58/63** ca từng đạt giữ điểm, **17/22** ca từng sai lên 1 và **7/7** ca observer đạt. Trên cùng tập 92 ca, v211 đạt 63, 0.309.0 đạt 77 và 0.340.0 đạt 76. Có 94 lượt thử, 698 request, 10.804.082 token, 3.157,21 giây chờ quota, một HTTP 429 và một timeout. Tám ca Tài liệu tiếp tục chạy trên cùng snapshot. [Điểm gộp bảy nhóm](.harness-runs/local/goal-v360-first-seven-groups/score.json) · [Đối chiếu snapshot và ca lỗi](.harness-runs/local/goal-v360-first-seven-groups/comparison.txt)
+
+### 0.377.0 · Xác nhận lại trường viết tay bị bỏ sót hoặc có hai bản đọc khác nhau
+
+K30 `s0100` trên 0.360.0 sai lý do nộp của cả hai phiếu. Một phiếu mất cách đọc đúng khi lượt phóng riêng đổi một từ. Phiếu còn lại bị bỏ khỏi lượt cắt và chỉ được đọc lại từ toàn ảnh. K30 `s0102` sai tên trên một phiếu. Lượt xác nhận đã nhận vùng phóng của phiếu đó nhưng chỉ trả tên của phiếu khác. [Trajectory K30 s0100](.harness-runs/local/goal-v360-integrated-documents/jobs/public/d4.hoa-don-viet-tay.s0100__nQnbqJm/agent/trajectory.json) · [Trajectory K30 s0102](.harness-runs/local/goal-v360-integrated-documents/jobs/public/d4.hoa-don-viet-tay.s0102__T6JGUfA/agent/trajectory.json)
+
+Harness cho thử lại một lần khi lượt cắt lý do bỏ sót phiếu hoặc lượt đối chiếu tên chưa có bản đọc dùng được. Với hai bản đọc lý do khác nhau, lượt thứ ba nhận ảnh toàn phiếu cùng vùng phóng và đọc độc lập trước khi cho phép thay bản đọc đầu. Phát lại dữ liệu `s0100` giữ lý do đúng của phiếu đã đọc được và xác định đúng phiếu còn thiếu ảnh cắt. Kiểm thử vòng lặp xác nhận lượt thử lại khi thiếu ảnh hoặc tên, và kiểm việc cập nhật riêng cột lý do sau khi có bản đọc xác nhận. **618 kiểm thử** đạt. [Kiểm thử tên](tests/test_agent_runtime.py:4405) · [Kiểm thử lý do](tests/test_agent_runtime.py:4470)
+
+Snapshot `9922212aa0f1880cffe594991d17077e3097e219a8cdba2bdd1f6c8946e9ea7e` thay lượt 0.376.0 trước khi bắt đầu. Đủ tám ca Tài liệu được xếp sau batch 0.360.0 và lượt khôi phục hạ tầng, rồi đến Bảng tính, X11, Operations, K06, Desktop, Thanh toán, K08 và K07. Cấu hình giữ cùng ground truth, `-n 2`, 24 lượt, một lần thử lại gateway và V Pro chuyên biệt. Điểm Harbor của 0.377.0 còn chờ. [Snapshot](.harness-runs/local/goal-v377-candidate-source/personal_harness) · [Lệnh đối chứng](.harness-runs/local/goal-v377-regressions.sh)
+
+### 0.360.0 · Tài liệu chốt 6/8
+
+Tài liệu giữ **5/6** ca từng đạt và nâng **1/2** ca từng sai. K28, K29 và K31 đều đạt, K32 đạt 2/2 và K30 đạt 1/3. K29 `s0104` lấy lại điểm sau khi chuẩn hóa tên cửa hàng trên ảnh, dùng 18,39 giây và ba request. Hai ca còn lại của K30 là `s0100` với lỗi ở cột lý do và `s0102` với lỗi ở cột họ tên. Toàn nhóm dùng `-n 2`, 378,23 giây, 68 request, 454.162 token, 26,25 giây chờ quota, 0 HTTP 429 và 0 timeout. [Điểm Tài liệu](.harness-runs/local/goal-v360-integrated-documents/score.json) · [Đối chiếu từng ca](.harness-runs/local/goal-v360-integrated-documents/comparison.txt)
+
+### 0.360.0 · Kết quả tích hợp 88/100 trước lượt khôi phục K10
+
+Đã đối chiếu đủ 100 ID trên cùng snapshot Python `9527a1ae285b70fac596d9be3da9ca03016df9edac675656535fa495c00ea47a`, cùng cấu hình model, tham số agent, rubric và `ground-truth/public-web-100`. Có **88 ca đạt 1**, **11 ca đạt 0** và **một ca chưa có điểm** vì lỗi trước pha agent. Cả bảy observer K36–K37 đạt 1 và xác nhận hash cây nguồn trước và sau trùng nhau. [Điểm tích hợp](.harness-runs/local/goal-v360-integrated100/score.json) · [Đối chiếu từng ca và bằng chứng observer](.harness-runs/local/goal-v360-integrated100/comparison.txt)
+
+| Nhóm | v211-1228a | 0.309.0 | 0.340.0 | 0.360.0 | Giữ 1 từ v211 | Lên 1 từ 0 | Observer đạt |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Desktop | 4/8 | 5/8 | 3/8 | 6/8 | 3/4 | 3/4 | — |
+| Thanh toán | 13/15 | 11/15 | 12/15 | 14/15 | 13/13 | 1/2 | — |
+| Kho | 7/16 | 12/16 | 15/16 | 15/16 | 7/7 | 8/9 | — |
+| Web | 18/18 | 17/18 | 17/18 | 18/18 | 18/18 | — | — |
+| Operations | 9/17 | 16/17 | 16/17 | 15/17 | 7/9 | 1/1 | 7/7 |
+| X11 | 6/8 | 8/8 | 6/8 | 7/8 | 5/6 | 2/2 | — |
+| Bảng tính | 6/10 | 8/10 | 7/10 | 7/10 | 5/6 | 2/4 | — |
+| Tài liệu | 6/8 | 7/8 | 5/8 | 6/8 | 5/6 | 1/2 | — |
+| **Tổng** | **69/100** | **84/100** | **81/100** | **88/100** | **63/69** | **18/24** | **7/7** |
+
+Còn sáu ca tụt từ mốc v211 gồm K12 `s0100`, K14 `s0100`, K26 `s0100`, K30 `s0100`, K33 `s0102` và K35 `s0100`. Nhóm từng sai còn K01 `s0104`, K06 `s0101`, hai ca K24 và K30 `s0102` ở 0. K10 `s0102` đang chạy bù trên cùng snapshot. So với 0.309.0, 13 ca lên 1, tám ca xuống 0 và một ca chưa có điểm. Có 102 lượt thử, 766 request, 11.258.244 token, 3.183,46 giây chờ quota, một HTTP 429 và một timeout. Các job dùng `-n 2`. Lượt Thanh toán bị gián đoạn thiếu thời điểm kết thúc nên không cộng vào thời gian job toàn batch. [Lệnh tích hợp và tiếp tục sau gián đoạn](.harness-runs/local/goal-v360-resume-integrated100.sh) · [Lệnh khôi phục K10](.harness-runs/local/goal-v360-infrastructure-recovery.sh)
+
+### 0.377.0 · Mở rộng lượt kiểm hồi quy thành lượt tích hợp 100 task
+
+Hàng đợi 0.377.0 kiểm 80 ca đã xếp, sau đó chạy hai ca K09 và đủ 18 ca Web. Trên host đã đối chiếu danh sách của 11 job với mốc v211 và xác nhận đủ 100 ID, mỗi ID được chọn đúng một lần trong lượt đầu. Tất cả job dùng snapshot 0.377.0, cùng ground truth và cấu hình đã ghi. Job Operations thu bằng chứng cho bảy ca observer. Khi các job kết thúc, `track2 local score --group all --latest-completed` gộp điểm và lưu toàn bộ lịch sử trial vào `goal-v377-integrated100`. Nếu có ca chưa có điểm do lỗi trước pha agent, runner chạy bù một lượt trên cùng snapshot và lưu báo cáo gộp riêng. Báo cáo đối chiếu kiểm SHA-256 và hai ngưỡng **69/69** và **24/24**. [Lệnh chấm và tổng hợp](.harness-runs/local/goal-v377-regressions.sh) · [Lệnh điều phối](.harness-runs/local/goal-v377-after-v360-recovery.sh)
+
+### 0.360.0 · K10 chạy bù đạt 1, điểm tích hợp chốt 89/100
+
+K10 `s0102` đã lưu một đơn duyệt và một đơn từ chối, đạt cả ba kiểm tra trạng thái ứng dụng, `answer.json` và thao tác desktop. Job chạy bù có một trial, mất 155,35 giây, trong đó pha agent dùng 129,76 giây, 17 request, 219.281 token, 0,01 giây chờ quota, 0 HTTP 429 và 0 timeout. Báo cáo tích hợp giữ cả lượt lỗi trước pha agent và lượt chạy bù. [Điểm chạy bù](.harness-runs/local/goal-v360-integrated-infrastructure-retry/score.json) · [Trajectory K10](.harness-runs/local/goal-v360-integrated-infrastructure-retry/jobs/public/d6.duyet-nghi-phep.s0102__uhWhktj/agent/trajectory.json)
+
+Bản 0.360.0 đạt **89/100**, tăng từ 84/100 trên 0.309.0. Desktop tăng lên 7/8, cả bốn ca từng sai của nhóm đã lên 1. Tổng hợp cùng snapshot có **63/69** ca giữ điểm, **19/24** ca lỗi lên 1 và **7/7** ca observer đạt, với hash cây nguồn trước và sau trùng nhau. Tổng cộng có 103 lượt thử, 783 request, 11.477.525 token, 3.183,47 giây chờ quota, một HTTP 429 và một timeout. Lượt tích hợp 0.377.0 đã bắt đầu ở nhóm Tài liệu. [Điểm tích hợp 89/100](.harness-runs/local/goal-v360-integrated100-after-infrastructure-retry/score.json) · [Đối chiếu và bằng chứng observer](.harness-runs/local/goal-v360-integrated100-after-infrastructure-retry/comparison.txt)
+
+| Ca còn 0 trên 0.360.0 | Mốc v211 | Bản sửa đang được chấm trên 0.377.0 |
+| --- | ---: | --- |
+| K01 `s0104` | 0 | 0.365.0–0.366.0 hoàn thiện bước nhập lý do và trở về danh sách sau xác nhận |
+| K06 `s0101` | 0 | 0.367.0–0.369.0 làm rõ định dạng dữ liệu, đọc lại cả hai giá và xác nhận bản xem trước |
+| K12 `s0100` | 1 | 0.364.0 chuẩn hóa mã lý do theo mẫu khai báo |
+| K14 `s0100` | 1 | 0.374.0 yêu cầu đọc lại mã lý do trước khi lưu tiếp |
+| K24 `s0100`, `s0101` | 0 | 0.376.0 đối chiếu ghi chú bằng số thứ tự trước khi tách dòng |
+| K26 `s0100` | 1 | 0.375.0 loại khoản ứng trước chưa quyết toán theo đề |
+| K30 `s0100` | 1 | 0.377.0 đọc lại vùng lý do còn thiếu và xác nhận các cách đọc mâu thuẫn |
+| K30 `s0102` | 0 | 0.377.0 đọc lại phiếu còn thiếu bản xác nhận tên |
+| K33 `s0102` | 1 | 0.372.0 tra chỉ mục và chuẩn hóa đường dẫn trong báo cáo |
+| K35 `s0100` | 1 | 0.373.0 yêu cầu xử lý mâu thuẫn quyền trước khi khôi phục |
+
+### 0.377.0 · Tài liệu đạt 6/8, K26 lấy lại điểm
+
+Tài liệu giữ **5/6** ca từng đạt, nâng **1/2** ca từng sai. K30 `s0100` vẫn 0 sau khi sửa được một trong hai lý do sai của 0.360.0. Ở phiếu còn lệch, lượt đọc vùng phóng và lượt đọc lần cuối chọn hai cách đọc khác nhau. Ca dùng 157,92 giây và 17 request. K30 `s0102` vẫn sai một họ tên. Ảnh toàn phiếu và vùng cắt đã cho cùng cách đọc sai nên bước đối chiếu tên không chọn phiếu đó. Ca dùng 161,66 giây và 18 request. Toàn nhóm chạy hai trial đồng thời trong 414,46 giây, với 69 request, 426.648 token, 21,79 giây chờ quota, 0 HTTP 429 và 0 timeout. [Điểm Tài liệu](.harness-runs/local/goal-v377-documents/score.json) · [Đối chiếu từng ca](.harness-runs/local/goal-v377-documents/comparison.txt) · [Trajectory s0100](.harness-runs/local/goal-v377-documents/jobs/public/d4.hoa-don-viet-tay.s0100__heMGCQt/agent/trajectory.json) · [Trajectory s0102](.harness-runs/local/goal-v377-documents/jobs/public/d4.hoa-don-viet-tay.s0102__3KwC86J/agent/trajectory.json)
+
+K26 đạt 2/2 trên 0.377.0. `s0100` lên 1 so với 0.360.0, dùng 8,95 giây và một request. Kế hoạch đã xếp khoản ứng trước chờ hoàn ứng vào nhóm loại và công cụ ghi lại đúng 1.227.000 ở ô từng lệch. `s0101` giữ 1, dùng 16,85 giây và ba request. Đây là kết quả Harbor trên hai ca K26 trong khi nhóm Bảng tính tiếp tục chấm. [Điểm Bảng tính đang chấm](.harness-runs/local/goal-v377-spreadsheets/score-progress.json)
+
+### 0.378.0 · Dùng thước tọa độ khi chọn dòng viết tay
+
+Ảnh toàn phiếu được thêm thước pixel trong luồng đối chiếu họ tên, dùng khả năng sẵn có của `view_image`. Vùng cắt vẫn hiển thị ảnh phóng to như trước. Khi chọn vùng họ tên, model được nhắc lấy độ cao từ mép ảnh và giữ đủ cả dòng cùng dấu. Khi đối chiếu hai bản đọc lý do khác nhau, model nhận hai cách đọc cùng ảnh toàn phiếu và vùng phóng để kiểm lại phần chữ đang tranh chấp. Kiểm thử xác nhận phạm vi áp dụng của thước và các dữ liệu gửi vào lượt đối chiếu. **619 kiểm thử** đạt. Snapshot `0c9260d3ef8e210ead9be9b2350e5e35d3c14726746f0b3ed30a84de87731c9f` xếp chấm đủ tám ca Tài liệu sau batch 0.377.0 với cùng cấu hình và ground truth. Điểm Harbor của 0.378.0 còn chờ. [Kiểm thử thước](tests/test_agent_runtime.py:46) · [Kiểm thử đọc lại](tests/test_agent_runtime.py:4489) · [Snapshot](.harness-runs/local/goal-v378-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v378-documents-after-v377.sh)
+
+### 0.377.0 · Bảng tính đạt 10/10, tăng ba điểm
+
+So với 0.360.0, hai ca K24 lên 1 và K26 `s0100` lấy lại điểm. Cả sáu ca Bảng tính từng đạt ở mốc v211 giữ 1 và cả bốn ca từng sai lên 1. Hai ca K24 dùng lượt đối chiếu ghi chú theo số thứ tự và đạt sau hai request mỗi ca. K25 `s0101` dùng một request và 7,58 giây với `monthly_maxima`, so với 21 request và 432,36 giây trên 0.360.0. Toàn nhóm dùng `-n 2`, 209,08 giây, 19 request, 137.460 token, 0 giây chờ quota, 0 HTTP 429 và 0 timeout. [Điểm Bảng tính](.harness-runs/local/goal-v377-spreadsheets/score.json) · [Đối chiếu từng ca](.harness-runs/local/goal-v377-spreadsheets/comparison.txt) · [Trajectory K25 s0101](.harness-runs/local/goal-v377-spreadsheets/jobs/public/d2.max-theo-nhom.s0101__VTVPpMZ/agent/trajectory.json)
+
+Gộp Tài liệu và Bảng tính trên cùng snapshot được **16/18**, tăng từ 13/18 trên 0.360.0. Có **11/12** ca từng đạt giữ điểm và **5/6** ca từng sai lên 1. Hai ca còn 0 đều thuộc K30. Hai job dùng 88 request, 564.108 token, 21,79 giây chờ quota, 0 HTTP 429 và 0 timeout. Batch tiếp tục chấm X11. [Điểm gộp 18 ca](.harness-runs/local/goal-v377-documents-spreadsheets/score.json) · [Đối chiếu snapshot và ca lỗi](.harness-runs/local/goal-v377-documents-spreadsheets/comparison.txt)
+
+### 0.379.0 · Trả ảnh sau khi thao tác X11 ở mép màn hình
+
+Trong lượt 0.377.0, K14 đạt **2/2**, tăng từ 1/2 trên 0.360.0 và giữ đủ hai ca ở mốc v211. Ca `s0100` lên 1 với 304,96 giây, 20 request và 377.186 token. Ca `s0106` giữ 1 với 216,24 giây, 12 request và 234.974 token, đồng thời đọc lại hai mã lý do trong ô chọn trước khi bấm lưu. Tổng hai ca chờ quota 299,26 giây, không có HTTP 429 hay timeout. [Điểm X11 đang chấm](.harness-runs/local/goal-v377-x11/score-progress.json)
+
+K14 `s0100` gặp ba lỗi `region_out_of_range` khi vùng ảnh yêu cầu vượt quá mép màn hình. Hai lần bấm vào menu đã thực hiện trước khi kết xuất ảnh báo lỗi, khiến model phải mở lại menu để xác định trạng thái. Bản sửa cắt vùng chụp theo kích thước thật của screenshot và trả cả vùng đã yêu cầu khi phải điều chỉnh. Nếu vùng hoàn toàn nằm ngoài màn hình, công cụ trả ảnh toàn cảnh. Khi phải phóng vùng để OCR nhãn, vùng cắt cũng được giới hạn theo screenshot và tọa độ vẫn được quy về màn hình gốc. [Trajectory s0100](.harness-runs/local/goal-v377-x11/jobs/public/d2.duyet-don-nghi-phep.s0100__W2xs6Gd/agent/trajectory.json) · [Trajectory s0106](.harness-runs/local/goal-v377-x11/jobs/public/d2.duyet-don-nghi-phep.s0106__WAN8buM/agent/trajectory.json)
+
+Fixture kiểm một lần bấm khi vùng chụp bị tràn, ảnh toàn cảnh khi vùng ở ngoài và tọa độ nhãn sau khi phóng. **620 kiểm thử** đạt. Chạy lại với Xvfb/Tk trong image môi trường Track 2 tắt mạng, cả hai phiên bản đều bấm đúng một lần trên form thử. 0.377.0 trả `region_out_of_range` sau lần bấm, còn 0.379.0 trả ảnh của vùng nằm trong màn hình và trả ảnh toàn cảnh khi yêu cầu vùng nằm hoàn toàn bên ngoài. Snapshot `f9c845d5a56f5276d7b75f266c7999d075a74e950c2f9e0fb13039f1dd9a9309` kế thừa bản sửa Tài liệu của 0.378.0. Hàng đợi 0.379.0 thay lượt 0.378.0 đang chờ và sẽ chạy đủ tám ca Tài liệu, tám ca X11, hai ca K02 và hai ca K09 sau batch 0.377.0, giữ nguyên cấu hình chấm. Điểm Harbor của 0.379.0 còn chờ. [Kiểm thử](tests/test_approval_workflows.py) · [Snapshot](.harness-runs/local/goal-v379-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v379-documents-x11-after-v377.sh)
+
+### 0.380.0 · Nhận diện nhãn nút Lưu khi OCR nhầm một ký tự
+
+K16 `s0101` tụt từ 1 xuống 0 giữa 0.360.0 và 0.377.0. Lượt mới điền ba ô nhưng trạng thái chấm cho thấy chưa lưu trường nào. OCR trả nhãn `Luu dap én` tại `[833, 732]` và lần bấm theo nhãn thất bại. Lần bấm tọa độ cuối nằm ở `[633, 732]`. Lượt chạy dùng 163,95 giây và 10 request. [Điểm X11 đang chấm](.harness-runs/local/goal-v377-x11/score-progress.json) · [Trajectory K16 s0101](.harness-runs/local/goal-v377-x11/jobs/public/d4.xem-bao-cao.s0101__ofcX7HN/agent/trajectory.json)
+
+Khi yêu cầu khớp cả nhãn Lưu và OCR chỉ sai một ký tự trong từ cuối, công cụ cho phép dùng kết quả gần đúng nếu các từ đầu khớp, không có chữ số và chỉ có một ứng viên. Kết quả khớp hoàn toàn vẫn được ưu tiên. Phát lại nhãn quan sát từ K16 xác nhận 0.380.0 tìm lại đúng tọa độ mà 0.377.0 bỏ qua. Kiểm thử dùng nhãn khác, kiểm một ký tự sai, nhãn đối nghĩa và trường hợp có kết quả khớp hoàn toàn. **621 kiểm thử** đạt. Snapshot `c39435a58fbb567aaf2e1dec6f2858d49bb23d04b135bc17d43c894f1b12fb5d` thay lượt 0.379.0 còn chờ, giữ lịch kiểm Tài liệu, X11, K02 và K09 sau batch 0.377.0. Điểm Harbor của 0.380.0 còn chờ. [Kiểm thử](tests/test_approval_workflows.py) · [Snapshot](.harness-runs/local/goal-v380-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v380-documents-x11-after-v377.sh)
+
+### 0.381.0 · Kiểm tra lại khi form đã lưu được chỉnh sửa
+
+K17 `s0101` tụt từ 1 xuống 0 giữa 0.360.0 và 0.377.0. Lượt 0.377.0 đọc đúng các mức lương nhưng hai thao tác điền ban đầu rơi vào cùng một ô. Sau lần bấm Lưu ở bước 12, model tiếp tục xóa và gõ lại số ở bước 13–14, rồi kết thúc khi mới xem ảnh form đã chỉnh. Bộ chấm báo trường số đã lưu sai định dạng. Lượt dùng 199,14 giây và 14 request. [Điểm X11 đang chấm](.harness-runs/local/goal-v377-x11/score-progress.json) · [Trajectory K17 s0101](.harness-runs/local/goal-v377-x11/jobs/public/d4.xem-hop-dong.s0101__a5ynuWJ/agent/trajectory.json)
+
+Harness ghi nhận xác nhận lưu từ ảnh sau lần bấm nút Lưu. Nếu có thao tác sửa tiếp theo và chưa thấy xác nhận lưu mới, agent có thêm một lượt để kiểm tra giá trị, lưu thay đổi nếu còn thiếu và đọc lại trạng thái. Lệnh chỉ chụp ảnh không kích hoạt bước này. Phát lại trajectory của K17 xác định đúng một lần lưu và hai bước sửa sau đó. Kiểm thử kiểm cả nhánh sửa ô và nhánh chụp ảnh. **622 kiểm thử** đạt. Snapshot `29664090acd3a058bf8795f4cdd629df9a9c7214f0475bed0f65106a92934295` thay bản 0.380.0 còn chờ và giữ lịch đối chứng Tài liệu, X11, K02, K09 sau batch 0.377.0. Điểm Harbor của 0.381.0 còn chờ. [Kiểm thử](tests/test_agent_runtime.py) · [Snapshot](.harness-runs/local/goal-v381-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v381-documents-x11-after-v377.sh)
+
+### 0.377.0 · X11 chốt 6/8, tổng ba nhóm đạt 22/26
+
+K14 và K15 đều đạt 2/2. K16 và K17 đều đạt 1/2, với hai ca `s0101` tụt điểm so với 0.360.0. Nhóm X11 giảm từ 7/8 trên 0.360.0 xuống 6/8, giữ 5/6 ca từng đạt ở mốc v211 và đưa 1/2 ca từng sai lên 1. Lượt chấm dùng 1.017,71 giây, 116 request và 2.164.871 token, trong đó có 975,95 giây chờ quota. Hai bản sửa nhận nhãn Lưu và kiểm tra lại thao tác sửa sau lưu đã được gộp vào 0.381.0 để chấm đối chứng. [Điểm X11](.harness-runs/local/goal-v377-x11/score.json) · [Đối chiếu từng ca](.harness-runs/local/goal-v377-x11/comparison.txt)
+
+Gộp Tài liệu, Bảng tính và X11, 0.377.0 đạt **22/26**, tăng từ 20/26 trên 0.360.0. Có **16/18** ca từng đạt giữ điểm và **6/8** ca từng sai lên 1. Cả 26 ca có điểm trên cùng snapshot, dùng 204 request, 2.728.979 token, 997,74 giây chờ quota, 0 HTTP 429 và 0 timeout. Batch tiếp tục chấm Operations. [Điểm gộp 26 ca](.harness-runs/local/goal-v377-documents-spreadsheets-x11/score.json) · [Đối chiếu và hash snapshot](.harness-runs/local/goal-v377-documents-spreadsheets-x11/comparison.txt)
+
+### 0.377.0 · K33 `s0102` lấy lại điểm
+
+K33 đạt **4/4** trên 0.377.0, tăng từ 3/4 trên 0.360.0 và giữ đủ bốn ca từng đạt ở mốc v211. `s0102` lấy lại điểm sau bản sửa kiểm đường dẫn trong báo cáo của 0.372.0 và dùng 122,21 giây. Bốn ca dùng 38 request, 294.814 token, 10,89 giây chờ quota, 0 HTTP 429 và 0 timeout. Các ca Operations còn lại đang chấm. [Điểm K33](.harness-runs/local/goal-v377-k33/score.json) · [Đối chiếu và hash snapshot](.harness-runs/local/goal-v377-k33/comparison.txt)
+
+Chấm gộp K33 với Tài liệu, Bảng tính và X11 trên cùng snapshot được **26/30**, tăng từ 23/30 trên 0.360.0. Có **20/22** ca từng đạt giữ điểm và **6/8** ca từng sai lên 1. Tổng 242 request, 3.023.793 token và 1.008,63 giây chờ quota, với 0 HTTP 429 và 0 timeout. [Điểm gộp 30 ca](.harness-runs/local/goal-v377-first-30/score.json) · [Đối chiếu và hash snapshot](.harness-runs/local/goal-v377-first-30/comparison.txt)
+
+### 0.377.0 · K35 chốt 3/3 và K37 có đủ 4 ca observer
+
+K35 đạt **3/3** trên 0.377.0, tăng từ 2/3 trên 0.360.0. Ca `s0100` lấy lại điểm và dùng 85,37 giây. Trajectory xác nhận kế hoạch cũ có một đường dẫn vừa yêu cầu khôi phục vừa nằm trong `tu_choi`. Kế hoạch mới giữ hai thư mục cần khôi phục và danh sách `tu_choi` rỗng. Ba ca dùng 18 request, 174.890 token và 3,87 giây chờ quota. [Điểm K35](.harness-runs/local/goal-v377-k35/score.json) · [Trajectory K35 s0100](.harness-runs/local/goal-v377-operations/jobs/public/d3.khoi-phuc-sao-luu.s0100__u83V7K4/agent/trajectory.json)
+
+K37 đạt **4/4** trong nhóm observer. Cả bốn lượt có bằng chứng `local-files.json` cho thấy cây nguồn trước và sau trùng nhau. K37 dùng 15 request và 126.522 token. K35 và K37 đều có 0 HTTP 429 và 0 timeout. [Điểm K37](.harness-runs/local/goal-v377-k37/score.json) · [Đường dẫn bằng chứng từng ca](.harness-runs/local/goal-v377-k37/comparison.txt)
+
+Gộp thêm K35 và K37 vào tập 30 ca đã chấm trên cùng snapshot, 0.377.0 đạt **33/37**, tăng từ 29/37 trên 0.360.0. Có **23/25** ca từng đạt giữ điểm, **6/8** ca từng sai lên 1 và **4/4** ca observer K37 đạt. Lượt gộp dùng 275 request, 3.325.205 token, 1.012,50 giây chờ quota, 0 HTTP 429 và 0 timeout. [Điểm gộp 37 ca](.harness-runs/local/goal-v377-first-37/score.json) · [Đối chiếu từng ca và hash snapshot](.harness-runs/local/goal-v377-first-37/comparison.txt)
+
+K34 đạt **3/3**, giữ đủ hai ca đạt ở mốc v211. Ca `s0105` từng 0 ở mốc v211 và tiếp tục đạt 1 như trên 0.360.0. Ba ca dùng 13 request, 254.870 token và 22,99 giây chờ quota, với 0 HTTP 429 và 0 timeout. [Điểm K34](.harness-runs/local/goal-v377-k34/score.json) · [Đối chiếu từng ca](.harness-runs/local/goal-v377-k34/comparison.txt)
+
+### 0.382.0 · Kiểm tra tọa độ cả lô trước khi điền form X11
+
+Ở bước 9 của K17 `s0101`, hai điểm được đề xuất cùng cột. Công cụ xác định được đường viền và dời điểm của ô đầu sang phải. Điểm của ô thứ hai chưa xác định được đường viền và vẫn được bấm tại cột cũ, khiến giá trị có thể rơi vào ô đang giữ focus. 0.382.0 trả ảnh cùng các điểm cần kiểm lại khi một điểm chưa xác định nằm gần cột nhãn của ô đã được dời sang phải hoặc khi hai điểm sau hiệu chỉnh trùng nhau. Công cụ kiểm trước cả lô rồi mới điền. Nếu một lô bị chặn sau khi form đã lưu, agent nhận trạng thái cần sửa tọa độ và chưa ghi nhận thao tác chỉnh form. [Trajectory K17](.harness-runs/local/goal-v377-x11/jobs/public/d4.xem-hop-dong.s0101__a5ynuWJ/agent/trajectory.json)
+
+Kiểm thử dùng một form có ô rộng ở dòng trên và hai ứng viên ở dòng dưới. Lô còn mơ hồ trả ảnh trước khi gọi `xdotool`. Lô có hai điểm xác định được vẫn điền cả hai ô. Kiểm thử agent xác nhận lô bị chặn không kích hoạt nhắc lưu lại. **622 kiểm thử** đạt. Snapshot `46ae28ef078b98f119b82ee4101dd3b942bd6eb7458cd963812d766543647a46` thay lượt 0.381.0 còn chờ, giữ lịch chấm đủ Tài liệu, X11, K02 và K09 sau 0.377.0. Điểm Harbor của 0.382.0 còn chờ. [Kiểm thử công cụ](tests/test_approval_workflows.py) · [Kiểm thử agent](tests/test_agent_runtime.py) · [Snapshot](.harness-runs/local/goal-v382-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v382-documents-x11-after-v377.sh)
+
+### 0.383.0 · Giữ màu gốc và lề quanh dòng họ tên viết tay
+
+K30 `s0102` trên 0.377.0 trả cùng một cách đọc sai ở ảnh toàn phiếu và vùng họ tên, nên phiếu đó không vào lượt đối chiếu tên. Lần cắt trên 0.377.0 dùng tăng tương phản và bắt đầu ở pixel dọc 200. Lượt 0.291.0 từng đạt với vùng màu gốc bắt đầu ở pixel dọc 175. 0.383.0 dùng màu gốc cho vùng kiểm họ tên trên phiếu viết tay, thêm lề theo kích thước đã quan sát và giới hạn lề trong ảnh nguồn. Phát lại tọa độ của 0.377.0 cho vùng bắt đầu ở pixel dọc 172. [Trajectory 0.377.0](.harness-runs/local/goal-v377-documents/jobs/public/d4.hoa-don-viet-tay.s0102__3KwC86J/agent/trajectory.json) · [Trajectory 0.291.0](.harness-runs/local/goal-v291-priority-documents/jobs/public/d4.hoa-don-viet-tay.s0102__Jx2qi75/agent/trajectory.json)
+
+Kiểm thử qua luồng agent xác nhận vùng kiểm họ tên giữ màu gốc, phần lề dừng ở biên ảnh và lượt cắt hẹp để giải quyết cách đọc mâu thuẫn giữ đúng tọa độ yêu cầu. **622 kiểm thử** đạt. Snapshot `32b3b6bb373a8eed2f38cf72e6d08bc7d7afef3196fd0fddbcd27cb78638bcff` thay lượt 0.382.0 còn chờ với cùng lịch chấm Tài liệu, X11, K02 và K09 sau 0.377.0. Tác động đến điểm K30 còn chờ Harbor. [Kiểm thử](tests/test_agent_runtime.py) · [Snapshot](.harness-runs/local/goal-v383-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v383-documents-x11-after-v377.sh)
+
+### 0.377.0 · Operations đạt 16/17, cập nhật giá đạt 3/4
+
+Operations tăng từ **15/17** trên 0.360.0 lên **16/17**, giữ **9/9** ca từng đạt và đưa **1/1** ca từng sai ở mốc v211 lên 1. K36 đạt **2/3** và K37 đạt **4/4**. Cả bảy ca có bằng chứng observer xác nhận cây nguồn giữ nguyên. K36 `s0101` đạt 0 ở báo cáo quyết định và cây cấu hình đích. Job dùng 1.131,80 giây ở `-n 2`, 119 request, 1.295.544 token, 98,70 giây chờ quota, 0 HTTP 429 và 0 timeout. [Điểm Operations](.harness-runs/local/goal-v377-operations/score.json) · [Đối chiếu từng ca và bằng chứng observer](.harness-runs/local/goal-v377-operations/comparison.txt)
+
+K06 giữ **3/4** như 0.360.0, với hai ca đạt ở mốc v211 giữ điểm và `s0117` đạt 1. Ở `s0101`, cả 14 cập nhật cần thiết đều được ghi, kèm một cập nhật giá nhập ngoài phạm vi. Báo cáo JSON và dữ liệu nguồn đều đạt kiểm tra. Nhóm dùng 512,46 giây ở `-n 2`, 57 request, 995.803 token và 447,05 giây chờ quota. [Điểm K06](.harness-runs/local/goal-v377-price-records/score.json) · [Trajectory s0101](.harness-runs/local/goal-v377-price-records/jobs/public/d1.cap-nhat-gia-hang-loat.s0101__2XSPkYg/agent/trajectory.json)
+
+Trên cùng 47 ca của năm job đã chốt, 0.377.0 đạt **41/47**, tăng từ 38/47 trên 0.360.0. Có **27/29** ca từng đạt giữ điểm, **8/11** ca từng sai lên 1 và **6/7** ca observer đạt. Cả 47 ca có điểm. Toàn tập dùng 380 request, 5.020.326 token, 1.543,49 giây chờ quota, 0 HTTP 429 và 0 timeout. Batch tiếp tục chấm Desktop. [Điểm gộp 47 ca](.harness-runs/local/goal-v377-first-47/score.json) · [Đối chiếu từng ca và hash snapshot](.harness-runs/local/goal-v377-first-47/comparison.txt)
+
+### 0.384.0 · Xét quyền theo tệp cấu hình thực sự hiện diện
+
+K36 `s0101` trên 0.377.0 đã đọc tệp tùy chọn trong quy chế và lập chỉ mục đầy đủ. Script cuối vẫn từ chối phiếu vì thiếu quyền trên tệp tùy chọn vắng mặt. Đối chiếu lại quy chế và chỉ mục lưu trong trajectory xác định đúng một tệp tùy chọn vắng mặt. 0.384.0 ghi nhận tập này trong trajectory và đưa trực tiếp vào lời nhắc khi xét từng phiếu và kiểm lại đầu ra. Với lý do thiếu quyền, agent phải chỉ được một tệp bắt buộc thực sự tồn tại. Kiểm thử dùng tên tệp khác, kiểm trường hợp tệp hiện diện hoặc kiểm kê dở và xác nhận cả hai lượt ghi, kiểm lại đều nhận cùng bằng chứng. **622 kiểm thử** đạt. Snapshot `27b72929d822bc1280aff6801edafa763d2d86db14bfcd4816b250c020c49e0e` bổ sung toàn nhóm Operations vào lượt đối chứng. [Trajectory K36 s0101](.harness-runs/local/goal-v377-operations/jobs/public/d3.sua-cau-hinh.s0101__iCQYX7o/agent/trajectory.json) · [Snapshot](.harness-runs/local/goal-v384-candidate-source/personal_harness)
+
+### 0.385.0 · Giới hạn lô ghi giá theo các trường quy chế cho phép đổi
+
+Ca K06 `s0101` trên 0.377.0 điền giá nhập mới cho mọi dòng, kể cả mặt hàng ngừng kinh doanh được yêu cầu giữ nguyên. Lượt `s0101` đã đạt trên 0.340.0 loại mặt hàng đó khỏi lô ghi và vẫn ghi giá nhập của các mặt hàng chỉ phải giữ giá bán. 0.385.0 yêu cầu xác định phạm vi được sửa cho từng giá trước khi tính, giữ cả hai giá gốc nếu quy chế cấm cập nhật mặt hàng và dùng `compare_saved_fields` với dữ liệu trước cập nhật để lấy các mã thực sự cần ghi. Khi đọc lại, công cụ tiếp tục đối chiếu cả hai mức giá cho mọi dòng trong phạm vi, đồng thời dùng riêng giá bán để lập báo cáo. Kiểm thử phân biệt mã giữ cả hai giá, mã chỉ đổi giá nhập và mã đổi cả hai. **622 kiểm thử** đạt. [Trajectory lượt đạt 0.340.0](.harness-runs/local/goal-v340-integrated-inventory/jobs/public/d1.cap-nhat-gia-hang-loat.s0101__7DPT5w5/agent/trajectory.json) · [Kiểm thử](tests/test_web_reader.py)
+
+Snapshot `6eeb999fb8a34c1ff6886b22f3f809eee24ae2cfdf91555b7cb33bd6a08b0122` thay lượt 0.384.0 còn chờ. Hàng đợi chấm Tài liệu, X11, Operations, K02, K09 và cả bốn ca K06 sau 0.377.0 với cùng cấu hình chấm. K36 và K06 chưa có điểm xác nhận Harbor trên snapshot mới. [Snapshot](.harness-runs/local/goal-v385-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v385-regressions-after-v377.sh)
+
+### 0.377.0 · K12 lấy lại điểm, tổng 45/51 trên phần đã chấm
+
+K12 và K13 mỗi nhóm đạt **2/2**. K12 `s0100` từ 0 trên 0.360.0 lên 1, đạt kiểm tra JSON, trạng thái ứng dụng và thao tác desktop sau 325,73 giây, 21 request và 61,92 giây chờ quota. Ba ca còn lại giữ điểm. Trên cùng 51 ca đã chấm, 0.377.0 đạt **45/51**, tăng từ 41/51 trên 0.360.0, giữ **31/33** ca từng đạt và đưa **8/11** ca từng sai lên 1. Nhóm observer đang có **6/7** ca đạt. Tổng 428 request, 5.806.550 token, 1.663,11 giây chờ quota, 0 HTTP 429 và 0 timeout. Desktop còn bốn ca K10–K11. [Điểm gộp 51 ca](.harness-runs/local/goal-v377-first-51/score.json) · [Đối chiếu từng ca](.harness-runs/local/goal-v377-first-51/comparison.txt) · [Trajectory K12 s0100](.harness-runs/local/goal-v377-desktop/jobs/public/d5.cap-nhat-thong-tin-khach.s010__GENySte/agent/trajectory.json)
+
+### 0.386.0 · Giữ CSV đã lưu khi các bản đọc lý do mâu thuẫn
+
+Ở K30 `s0100` trên 0.377.0, ảnh toàn phiếu, vùng cắt màu gốc và lượt xác nhận cho ba bản đọc khác nhau. Model đã lưu một lần sửa và đọc lại CSV. Bước vá cuối vẫn lấy bản đọc đầu để ghi đè trường lý do. 0.386.0 đối chiếu bản màu gốc và bản tăng tương phản của cùng vùng cắt trong lượt xác nhận. Model nhận hai ảnh và chép lại từ nét chữ. Nếu bản đọc vùng cắt vẫn chưa được xác nhận khi khác với bản đầu, bước vá bỏ qua trường đang tranh chấp. Phát lại ba bản chép của ca lỗi xác nhận lần ghi cuối sẽ bỏ qua trường này. [Trajectory K30 s0100](.harness-runs/local/goal-v377-documents/jobs/public/d4.hoa-don-viet-tay.s0100__heMGCQt/agent/trajectory.json)
+
+Kiểm thử xác nhận ảnh xác nhận dùng đúng vùng lý do, không đưa lại các bản chép trước và chỉ cập nhật cột lý do khi hai bản đọc khớp. **622 kiểm thử** đạt. Snapshot `ad4bc48179d21a2ef230bac11029fc322920ab00c8103dc9118c9899bd9f8029` thay lượt 0.385.0 còn chờ, giữ lịch chấm Tài liệu, X11, Operations, K02, K09 và K06 sau batch 0.377.0. Điểm K30 trên 0.386.0 còn chờ Harbor. [Kiểm thử agent](tests/test_agent_runtime.py) · [Kiểm thử vá CSV](tests/test_document_reader.py) · [Snapshot](.harness-runs/local/goal-v386-candidate-source/personal_harness) · [Lệnh chấm](.harness-runs/local/goal-v386-regressions-after-v377.sh)
+
 ## Xử lý cây tệp và dữ liệu vận hành sau rebase
 
 Harness 0.211.0 dùng luồng web, X11 và desktop của `main` tại `da90e11`, kết hợp công cụ Operations 0.76.0 cho bài xử lý tệp. Agent lập chỉ mục nguồn, đối chiếu quy tắc, ghi cây đích cùng báo cáo và đọc lại kết quả. K33 dùng chọn phiên bản và loại trạng thái hết hiệu lực. K34 kiểm độ phủ phân loại, kể cả bằng chứng từ ảnh. K35 xác minh SHA-256 và chuỗi bản sao lưu. K36 đối chiếu thay đổi với cây cấu hình thực tế và các tệp tùy chọn hiện diện. K37 chuẩn hóa log và áp quy chế bảo trì trước khi tổng hợp.

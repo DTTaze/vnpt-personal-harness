@@ -3,10 +3,37 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from personal_harness.web_reader import WEB_READER_PROGRAM
-from personal_harness.web_tenders import TENDER_PROGRAM
+from personal_harness.web_tenders import TENDER_PROGRAM, prepare_tender
+
+
+class TenderPreparationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_preparation_uses_a_recovered_complete_index_before_collecting_mail(self):
+        args = {'path': '/app/documents/', 'max_pages': 6, 'row_layout': True, 'visual_check': True}
+        partial = {'ok': True, 'index_path': '/tmp/partial.json', 'ocr_error': 'Failed to locate OCR',
+                   'documents': [{'file': 'card.pdf', 'unread': [1, 2]}]}
+        clean = {'ok': True, 'index_path': '/tmp/complete.json', 'documents': [{'file': 'card.pdf', 'unread': []}]}
+        prepared = [
+            {'tool': 'read_web', 'result': {'pages': [{'url': 'http://mail.local/inbox'}]}},
+            {'tool': 'index_pdfs', 'arguments': args, 'result': partial},
+        ]
+        trace = Mock()
+        collect = AsyncMock(return_value={'ok': True, 'images': []})
+        retry = AsyncMock(side_effect=[(args, partial), (args, clean)])
+        with patch('personal_harness.web_tenders.run_tool', retry), patch(
+            'personal_harness.web_tenders.run_tenders', collect,
+        ):
+            scope = {'directory': args['path']}
+            batch, _ = await prepare_tender(None, '/tmp/web', scope, prepared, '/app/.session', trace)
+            self.assertIsNone(batch)
+            collect.assert_not_awaited()
+            batch, _ = await prepare_tender(None, '/tmp/web', scope, prepared, '/app/.session', trace)
+        self.assertTrue(batch['ok'])
+        self.assertEqual(json.loads(retry.await_args.args[1].arguments), {**args, 'ocr': True})
+        self.assertEqual(collect.await_args.kwargs['pdf_index'], clean['index_path'])
+        self.assertEqual(prepared[1]['result'], clean)
 
 
 class TenderTests(unittest.TestCase):

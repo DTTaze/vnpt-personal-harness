@@ -9,8 +9,10 @@ from harbor.models.agent.context import AgentContext
 
 from personal_harness.credit_ledger import (
     apply_observed_limit, check_credit_ledger, confirmed_credit_order, credit_decision_request, credit_ledger_inputs,
-    credit_ledger_tool_for, credit_modal_button, credit_queue_return, customer_reference_batch, modal_reason_field,
-    observed_credit_order, observed_credit_readback, observed_order_customer, pending_credit_orders,
+    credit_ledger_tool_for, credit_modal_button, credit_queue_return, credit_readback_report_script, credit_report_decision,
+    customer_reference_batch, modal_reason_field,
+    next_credit_order_link, observed_credit_order, observed_credit_readback, observed_order_customer, pending_credit_orders,
+    pending_customer_link, positioned_credit_decision,
     visible_credit_sources, visible_customer_limit,
 )
 from personal_harness.desktop_progress import document_text_message, remember_document_text
@@ -57,6 +59,18 @@ class CreditLedgerTests(TestCase):
         self.assertIsNone(observed_credit_order(order, 'AC-79'))
         self.assertEqual(visible_customer_limit({'labels': [limit, {
             'text': '7.000.000 đ', 'center': [480, 233]}]}), 7_000_000)
+
+    def test_credit_order_reuses_the_queue_identity_when_detail_ocr_splits_the_customer_code(self):
+        order = {'ok': True, 'labels': [{'text': 'Đơn bán chịu OR-61', 'center': [230, 170]},
+                                        {'text': 'Khách hàng: Cửa hàng B', 'center': [420, 210]},
+                                        {'text': '-94)', 'center': [530, 213]}]}
+        known = {'OR-61': {'customer': 'AC-94'}, 'OR-62': {'customer': 'AC-95'}}
+        self.assertIsNone(observed_credit_order(order, 'AC-94'))
+        self.assertEqual(observed_credit_order(order, 'AC-94', observed_orders=known), 'OR-61')
+        self.assertIsNone(observed_credit_order(order, 'AC-95', observed_orders=known))
+        conflicting = {**order, 'labels': [*order['labels'][:2], {'text': 'AC-95)', 'center': [530, 213]}]}
+        self.assertIsNone(observed_credit_order(conflicting, 'AC-94', observed_orders=known))
+        self.assertIsNone(observed_credit_order({**order, 'ok': False}, 'AC-94', observed_orders=known))
 
     def test_keeps_distinct_pdf_excerpts_and_codes_after_navigation(self):
         notes = {}
@@ -133,10 +147,20 @@ class CreditLedgerTests(TestCase):
             ('13/09/2025 07:33', 550, 340), ('Trả trước', 790, 340), ('2.000.000 đ', 960, 340),
             ('Đã duyệt', 1150, 340),
         ]]
-        screen = {'labels': [*rows, customer, first, second], 'link_labels': [first, second, customer]}
-        self.assertEqual(pending_credit_orders(screen, 'Chờ xét hạn mức'), [
-            {'id': 'OR-53', 'customer': 'AC-78', 'ordered_at': '2025-09-13T07:31', 'amount': 3_140_000, 'prepaid': True},
-        ])
+        screen = {'ok': True, 'labels': [*rows, customer, first, second], 'link_labels': [first, second, customer]}
+        status = 'Chờ xét hạn mức'
+        waiting = {'id': 'OR-53', 'customer': 'AC-78', 'ordered_at': '2025-09-13T07:31',
+                   'amount': 3_140_000, 'prepaid': True}
+        self.assertEqual(pending_credit_orders(screen, status), [waiting])
+        known = {'OR-53': waiting, 'OR-54': {'id': 'OR-54', 'ordered_at': '2025-09-13T07:33'}}
+        self.assertEqual(next_credit_order_link(screen, status, known, {}),
+                         ('OR-53', {'type': 'click', 'x': 120, 'y': 300}))
+        self.assertIsNone(next_credit_order_link(screen, status, known, {'OR-53': 'Đã duyệt'}))
+        self.assertIsNone(next_credit_order_link(screen, status,
+                                                {**known, 'OR-52': {'id': 'OR-52', 'ordered_at': '2025-09-13T07:30'}},
+                                                {}))
+        duplicate = {**screen, 'link_labels': [*screen['link_labels'], {**first, 'center': [122, 300]}]}
+        self.assertIsNone(next_credit_order_link(duplicate, status, known, {}))
 
     def test_decision_matches_live_order_heading_and_visible_control(self):
         order = {'labels': [{'text': 'Đơn bán OR-53', 'center': [230, 165]}],
@@ -147,6 +171,44 @@ class CreditLedgerTests(TestCase):
         navigation = {'actions': [{'type': 'click_link', 'text': 'OR-54'}, *actions['actions']]}
         self.assertIsNone(credit_decision_request(order, navigation, {'OR-53': {}}))
 
+    def test_positioned_decision_uses_current_controls_and_checks_the_neighboring_button(self):
+        approve = {'kind': 'button', 'text': 'Duyệt', 'center': [704, 203]}
+        deny = {'kind': 'button', 'text': 'Khũng duyệt', 'center': [800, 203]}
+        frame = {'ok': True, 'size': [960, 640], 'taskbar_top': 610,
+                 'labels': [{'text': 'Từ chối', 'center': [800, 203]}], 'controls': [approve]}
+        actions = {'actions': [{'type': 'click_control', 'text': 'Từ chối', 'center': [800, 203]}]}
+        expected = {'actions': [{'type': 'click', 'x': 800, 'y': 203}]}
+        self.assertEqual(positioned_credit_decision(frame, actions, False), expected)
+        self.assertIsNone(positioned_credit_decision({**frame, 'controls': []}, actions, False))
+        frame['controls'].append(deny)
+        actions['actions'][0] = {'type': 'click_control', 'text': 'Không duyệt', 'x': 801, 'y': 750}
+        self.assertEqual(positioned_credit_decision(frame, actions, False), expected)
+        actions['actions'][0]['y'] = 243
+        self.assertIsNone(positioned_credit_decision(frame, actions, False))
+
+    def test_report_uses_all_verified_decisions_and_a_unique_policy_reason(self):
+        frame = {'labels': [{'text': 'Mã lý do', 'center': [137, 360]},
+                            {'text': "'OVER_LÍMIT", 'center': [270, 360]}]}
+        policy = 'Mã từ chối theo quy chế OVER_LIMIT, PAST_DUE.'
+        rejection = credit_report_decision(frame, 'Tir chối', policy)
+        self.assertEqual(rejection, ('rejected', 'OVER_LIMIT'))
+        self.assertIsNone(credit_report_decision(frame, 'Tir chối', 'Chỉ có PAST_DUE.'))
+        frame['labels'][1]['text'] += ' hay PAST_DUE'
+        self.assertIsNone(credit_report_decision(frame, 'Từ chối', policy))
+        pending = {'OD-17': {'ordered_at': '2026-03-02T09:40'}, 'OD-82': {'ordered_at': '2026-03-02T07:30'}}
+        approved = credit_report_decision(frame, 'Đã duyệt', policy)
+        self.assertIsNone(credit_readback_report_script('answer.json', pending, {'OD-82': approved}))
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'answer.json'
+            script = credit_readback_report_script(str(path), pending, {'OD-17': rejection, 'OD-82': approved})
+            path.write_text(json.dumps({'da_duyet': [], 'tu_choi': {}}), encoding='utf-8')
+            scope = {}
+            exec(script, scope)
+            self.assertEqual(scope['result'], {'da_duyet': ['OD-82'], 'tu_choi': {'OD-17': 'OVER_LIMIT'}})
+            path.write_text(json.dumps({'da_duyet': ['OD-77'], 'tu_choi': {}}), encoding='utf-8')
+            with self.assertRaises(SystemExit):
+                exec(script, {})
+
     def test_customer_missing_from_queue_can_be_read_at_the_order_heading(self):
         frame = {'ok': True, 'labels': [
             {'text': 'Đơn bán chịu OR-53', 'center': [275, 143]},
@@ -156,6 +218,53 @@ class CreditLedgerTests(TestCase):
         ]}
         self.assertEqual(observed_order_customer(frame), ('OR-53', 'AC-78'))
         self.assertIsNone(observed_order_customer({**frame, 'labels': frame['labels'][1:]}))
+
+    def test_pending_order_customer_link_uses_latest_matching_customer_row(self):
+        customer = {'text': 'Mai Anh (CL-740)', 'center': [484, 244]}
+        other_customer = {'text': 'Khách khác (CL-721)', 'center': [633, 299]}
+        state = {'text': '© Chờ xét hạn mức', 'center': [444, 358]}
+        labels = [customer, other_customer, {'text': 'TrạrẰ thái', 'center': [126, 357]}, state,
+                  {'text': 'Khách hàng', 'center': [134, 246]}, {'text': 'Đơn bán chịu SO-937', 'center': [230, 215]}]
+        frame = {'ok': True, 'labels': labels, 'link_labels': [other_customer, customer]}
+        known = {'SO-937': {}}
+        self.assertEqual(pending_customer_link(frame, 'Chờ xét hạn mức', known, {}),
+                         ('SO-937', 'CL-740', {'type': 'click', 'x': 484, 'y': 244}))
+        self.assertIsNone(pending_customer_link(frame, 'Chờ xét hạn mức', {'SO-937': {'customer': 'CL-721'}}, {}))
+        self.assertIsNone(pending_customer_link(frame, 'Chờ xét hạn mức', known, {'SO-937': 'Đã duyệt'}))
+        self.assertIsNone(pending_customer_link(frame, 'Chờ xét hạn mức', {}, {}))
+        closed = {**frame, 'labels': [{**label, 'text': 'Đã duyệt'} if label is state else label for label in labels]}
+        self.assertIsNone(pending_customer_link(closed, 'Chờ xét hạn mức', known, {}))
+        ambiguous = {**frame, 'link_labels': [customer, {**customer, 'center': [512, 244]}]}
+        self.assertIsNone(pending_customer_link(ambiguous, 'Chờ xét hạn mức', known, {}))
+
+    def test_pending_customer_is_recovered_from_a_merged_queue_row_and_distinct_suffix(self):
+        def label(text, x, y):
+            return {'text': text, 'center': [x, y]}
+
+        state = 'Chờ xét công nợ'
+        link = label('AB-38 Công ty Bình Sơn (ZX-8274)', 510, 278)
+        queue = {'ok': True, 'link_labels': [link], 'labels': [
+            label('Số đơn', 331, 242), label('Khách hàng', 453, 243), link,
+            label('04/07/2026 11:09', 732, 278), label('14.700.000 đ', 942, 278), label(state, 1110, 279),
+        ]}
+        entry, = pending_credit_orders(queue, state)
+        self.assertEqual(entry['customer'], 'ZX-8274')
+        known = {'AB-38': entry}
+        self.assertEqual(next_credit_order_link(queue, state, known, {}),
+                         ('AB-38', {'type': 'click_link', 'text': 'AB-38', 'x': 331, 'y': 278}))
+
+        suffix = label('-8274)', 654, 217)
+        detail = {'ok': True, 'link_labels': [suffix], 'labels': [
+            label('Đơn bán chịu AB-38', 212, 143), label('Khách hàng: Công ty Bình', 326, 219), suffix,
+            label('Tình trạng: Chờ xét công nợ', 342, 291),
+        ]}
+        self.assertEqual(pending_customer_link(detail, state, known, {}),
+                         ('AB-38', 'ZX-8274', {'type': 'click', 'x': 654, 'y': 217}))
+        self.assertIsNone(pending_customer_link(detail, state, {'AB-38': {}}, {}))
+        conflicting = {**detail, 'labels': [*detail['labels'], label('LT-9472)', 622, 219)]}
+        self.assertIsNone(pending_customer_link(conflicting, state, known, {}))
+        ambiguous = {**detail, 'link_labels': [suffix, label('-8274)', 622, 219)]}
+        self.assertIsNone(pending_customer_link(ambiguous, state, known, {}))
 
     def test_post_confirmation_history_returns_to_queue_only_after_a_scoped_final_status(self):
         checkpoint = {'link_label': 'OR-53', 'read_back_ocr': 'Tình trạng: Đã duyệt'}
@@ -175,6 +284,8 @@ class CreditLedgerTests(TestCase):
         self.assertEqual(observed_credit_readback(frame, {'OR-53': {}}), ('OR-53', 'Đã duyệt'))
         rejected = {**frame, 'labels': [*labels[:-1], {**labels[-1], 'text': 'x Từ chối'}]}
         self.assertEqual(observed_credit_readback(rejected, {'OR-53': {}}), ('OR-53', 'x Từ chối'))
+        inline = {**frame, 'labels': [*labels[:2], {**labels[2], 'text': 'Tình trạng: Tir chối'}]}
+        self.assertEqual(observed_credit_readback(inline, {'OR-53': {}}), ('OR-53', 'Tir chối'))
         self.assertIsNone(observed_credit_readback(frame, {'OR-54': {}}))
         other_row = {**frame, 'labels': [*labels[:-1], {'text': 'Đã duyệt', 'center': [309, 378]}]}
         self.assertIsNone(observed_credit_readback(other_row, {'OR-53': {}}))
@@ -198,33 +309,36 @@ class CreditLedgerTests(TestCase):
 
 
 class CreditLedgerRetryTests(IsolatedAsyncioTestCase):
-    async def test_truncated_calculator_call_retries_against_the_same_customer_sources(self):
-        def response(finish, name=None, arguments=None):
-            calls = []
-            if name:
-                function = {'name': name, 'arguments': json.dumps(arguments)}
-                call = MagicMock(id=name, type='function', function=SimpleNamespace(**function))
-                call.model_dump.return_value = {'id': name, 'type': 'function', 'function': function}
-                calls.append(call)
-            return SimpleNamespace(id='response', usage=None, choices=[SimpleNamespace(
-                finish_reason=finish, message=SimpleNamespace(content='', tool_calls=calls),
-            )])
+    @staticmethod
+    def response(finish, name=None, arguments=None):
+        calls = []
+        if name:
+            function = {'name': name, 'arguments': json.dumps(arguments)}
+            call = MagicMock(id=name, type='function', function=SimpleNamespace(**function))
+            call.model_dump.return_value = {'id': name, 'type': 'function', 'function': function}
+            calls.append(call)
+        return SimpleNamespace(id='response', usage=None, choices=[SimpleNamespace(
+            finish_reason=finish, message=SimpleNamespace(content='', tool_calls=calls),
+        )])
 
+    async def test_truncated_calculator_call_retries_against_the_same_customer_sources(self):
         frame = {'ok': True, 'path': '/tmp/desktop.png', 'frame_sha256': 'frame', 'size': [1280, 720],
                  'image_base64': 'example', 'media_type': 'image/png'}
         profile = {**frame, 'labels': [{'text': 'Khách hàng AC-78', 'center': [330, 160]},
-                                       {'text': 'Hạn mức công nợ: 10.000.000 đ', 'center': [400, 220]}],
+                                       {'text': 'Hạn mức công nợ: 0 đ', 'center': [400, 220]}],
                    'link_labels': [{'text': 'Hóa đơn của khách · Khoản thu của khách', 'center': [440, 260]}]}
-        sources = {**frame, 'checkpoints': [{**frame, 'target_label': label}
-                                           for label in ('Hóa đơn của khách', 'Khoản thu của khách')]}
+        sources = {**frame, 'labels': [profile['labels'][0],
+                                        {'text': 'Hạn mức công nợ', 'center': [295, 220]},
+                                        {'text': '10.000.000 đ', 'center': [477, 220]}],
+                   'checkpoints': [{**frame, 'target_label': label} for label in ('Hóa đơn của khách', 'Khoản thu của khách')]}
         observed = {'invoices': [{'id': 'IN-22', 'due': '2025-07-10', 'amount': 4_000_000}], 'allocations': []}
         requested = {'customer': 'AC-78', 'as_of': '2025-07-03', 'overdue_after_days': 0,
                      'invoices': '[{"id":"IN-99"}]', 'allocations': '[]',
                      'orders': json.dumps([{'id': 'OR-53', 'ordered_at': '2025-07-03T07:32', 'amount': 6_000_000,
                                            'prepaid': False}])}
-        calls = [response('tool_calls', 'view_remote_screen', {'actions': [{'type': 'click', 'x': 300, 'y': 200}]}),
-                 response('length'), response('tool_calls', 'check_credit_ledger', requested),
-                 *[response('stop') for _ in range(4)]]
+        calls = [self.response('tool_calls', 'view_remote_screen', {'actions': [{'type': 'click', 'x': 300, 'y': 200}]}),
+                 self.response('length'), self.response('tool_calls', 'check_credit_ledger', requested),
+                 *[self.response('stop') for _ in range(4)]]
         client = MagicMock()
         client.__aenter__.return_value = client
         client.chat.completions.create = AsyncMock(side_effect=calls)
@@ -257,3 +371,58 @@ class CreditLedgerRetryTests(IsolatedAsyncioTestCase):
                         for result in step['observation']['results']]
         self.assertEqual(calculations[0]['invoice_balances'], {'IN-22': 4_000_000})
         self.assertEqual(calculations[0]['orders'][0]['projected_exposure'], 10_000_000)
+        self.assertEqual(calculations[0]['limit'], 10_000_000)
+        self.assertFalse(calculations[0]['orders'][0]['above_limit'])
+
+    async def test_returns_to_verified_queue_after_readback_when_an_order_remains(self):
+        def frame(name, labels=(), **fields):
+            return {'ok': True, 'path': f'/tmp/{name}.png', 'frame_sha256': name, 'size': [1280, 720],
+                    'image_base64': 'example', 'media_type': 'image/png',
+                    'labels': [{'text': label, 'center': [x, y]} for label, x, y in labels], **fields}
+
+        home = frame('home', initial_browser_url='http://app.local:8080/')
+        queue_labels = [('Số đơn', 130, 260)]
+        order_links = []
+        for record, y, clock in [('OR-53', 320, '07:10'), ('OR-61', 360, '08:23')]:
+            order_links.append({'text': record, 'center': [130, y]})
+            queue_labels.extend([(f'03-07-2025 {clock}', 350, y), ('6.000.000 đ', 600, y),
+                                 ('Chờ xét hạn mức', 900, y), ('Khách (AC-78)', 200, y)])
+        queue = frame('queue', queue_labels, link_labels=order_links)
+        saved = frame('saved', [('Đơn bán chịu OR-53', 250, 180), ('Trạng thái: Đã duyệt', 250, 220)])
+        next_order = frame('detail', [('Đơn bán chịu OR-61', 250, 180)])
+        click = {'actions': [{'type': 'click', 'x': 280, 'y': 230}]}
+        client = MagicMock()
+        client.__aenter__.return_value = client
+        client.chat.completions.create = AsyncMock(side_effect=[
+            self.response('tool_calls', 'view_remote_screen', click),
+            self.response('tool_calls', 'view_remote_screen', click),
+            self.response('tool_calls', 'view_remote_screen', click),
+            *[self.response('stop') for _ in range(4)],
+        ])
+        tool = AsyncMock(side_effect=[
+            ({}, dict(home)), ({}, dict(queue)), (click, dict(home)), ({}, dict(queue)),
+            (click, saved), ({}, dict(home)), ({}, dict(queue)), ({}, next_order),
+        ])
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout='[{"path":"/app/output/answer.json","status":"ok"}]',
+        )))
+        with TemporaryDirectory() as directory:
+            agent = SimpleNamespace(max_turns=5, options=MinimalAgent.parse_options(), logs_dir=Path(directory),
+                                    name=lambda: 'agent', version=lambda: 'test', session_id='test',
+                                    model_connection=SimpleNamespace(model_id='vnptai-hackathon-2026/v-flash',
+                                                                     api_key='fixture', resolved_base_url='https://example.invalid'))
+            with (patch.dict('os.environ', {'VNPTAI_MODELS': agent.model_connection.model_id}),
+                  patch('personal_harness.minimal_harness.AsyncOpenAI', return_value=client),
+                  patch('personal_harness.minimal_harness.run_tool', new=tool),
+                  patch('personal_harness.minimal_harness.pending_queue_action',
+                        side_effect=lambda _, screen: click['actions'][0] if screen['frame_sha256'] == 'home' else None)):
+                await MinimalAgent.run(agent, 'Dùng desktop ảo (`http://screen.local`, token ở `/app/.screen_token`). '
+                                       'Đối chiếu hóa đơn và khoản thu. Xét hạn mức các đơn "Chờ xét hạn mức". '
+                                       'Ghi `/app/output/answer.json`.', environment, AgentContext())
+        followup = client.chat.completions.create.await_args_list[2].kwargs
+        self.assertEqual(followup['tool_choice'], {'type': 'function', 'function': {'name': 'view_remote_screen'}})
+        self.assertEqual(json.loads(tool.await_args_list[5].args[1].arguments),
+                         {'actions': [{'type': 'return_to_start'}]})
+        self.assertEqual(json.loads(tool.await_args_list[6].args[1].arguments), click)
+        self.assertEqual(json.loads(tool.await_args_list[7].args[1].arguments),
+                         {'actions': [{'type': 'click', 'x': 130, 'y': 360}]})

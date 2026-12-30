@@ -6,14 +6,16 @@ from unittest.mock import Mock, call, patch
 
 from personal_harness.container_reader import READER_PROGRAM
 from personal_harness.desktop_correspondence import (
-    case_reply_plan, check_compose_draft, closed_ticket_edit, compose_guide, compose_submit_action,
+    case_reply_plan, check_compose_draft, closed_ticket_edit, compose_draft_readback, compose_draft_regions,
+    compose_guide, compose_parent_visible, compose_submit_action,
+    correspondence_report, correspondence_report_tool,
     correspondence_next_action,
     correspondence_ready, correspondence_report_images, correspondence_task,
     loses_address_marks, observed_inbox_rows, observed_support_rows, preview_correspondence_draft,
     remember_correspondence_frames, safe_correspondence_reads, support_close_action, support_row_saved, support_ticket_closed,
     visible_sent_replies,
 )
-from personal_harness.remote_desktop import REMOTE_PROGRAM, physical_actions, valid_action
+from personal_harness.remote_desktop import REMOTE_PROGRAM, normalize_action, physical_actions, valid_action
 
 
 def desktop_program():
@@ -190,6 +192,23 @@ class CorrespondenceTests(TestCase):
         self.assertEqual(preview_correspondence_draft(json.dumps(request), frame),
                          {'actions': [{**request['actions'][0], 'x': 900}]})
 
+    def test_body_can_be_replaced_when_other_fields_are_missing_from_ocr(self):
+        body = 'Kết quả cập nhật: DENY\nMã khách hàng: AC-22\nMã lý do: INVALID\nĐịa chỉ mới: Không'
+        frame = {'size': [1280, 720], 'taskbar_top': 681, 'labels': [
+            {'text': 'Soạn thư', 'center': [57, 462]}, {'text': 'Nội dung:', 'center': [784, 531]},
+        ], 'compose_controls': [
+            {'kind': 'field', 'center': [130, 529], 'bounds': [39, 522, 221, 541]},
+            {'kind': 'field', 'center': [366, 529], 'bounds': [277, 522, 455, 541]},
+            {'kind': 'field', 'center': [925, 521], 'bounds': [825, 501, 1025, 541]},
+        ]}
+        field = {'type': 'fill', 'x': 611, 'y': 531, 'values': [body]}
+        request = json.dumps({'actions': [field, {'type': 'click_control', 'text': 'Gửi'}]})
+        self.assertIsNone(check_compose_draft(request, frame, {}, {}, {}))
+        self.assertEqual(preview_correspondence_draft(request, frame),
+                         {'actions': [{**field, 'x': 925, 'y': 521}]})
+        frame['labels'].append({'text': 'Nội dung', 'center': [181, 531]})
+        self.assertEqual(check_compose_draft(request, frame, {}, {}, {})['error'], 'compose_body_field_unverified')
+
     def test_early_report_waits_for_each_latest_certificate_and_registry(self):
         tickets = {'TK-12': {'customer': 'AC-22', 'registration': None}}
         inbox = {'AC-22': {'record': 'ML-12'}}
@@ -205,7 +224,33 @@ class CorrespondenceTests(TestCase):
                          {'actions': [{'type': 'click', 'x': 1030, 'y': 540}]})
         outside = {**action, 'region': [4, 100, 500, 560]}
         self.assertIsNone(compose_submit_action(json.dumps({'actions': [outside]}), frame))
+        distant = {**action, 'center': [1030, 620]}
+        self.assertIsNone(compose_submit_action(json.dumps({'actions': [distant]}), frame))
         self.assertIsNone(compose_submit_action(json.dumps({'actions': [action]}), {**frame, 'region': [0, 0, 80, 100]}))
+
+    def test_coordinate_submit_resolves_only_the_visible_button_and_current_reply_parent(self):
+        heading = {'text': 'Gửi thư', 'center': [58, 487]}
+        original = {'text': 'Tiêu đề [Kết quả đối soát] | Trả lời thư (mã) [ML-12]', 'center': [470, 557]}
+        body = {'text': 'Nội dung nhắc tới ML-11', 'center': [885, 578]}
+        older = {'text': 'ML-11', 'center': [480, 455]}
+        button = {'kind': 'button', 'text': 'Gửi', 'center': [1048, 557], 'bounds': [1028, 546, 1070, 569]}
+        frame = {'size': [1280, 720], 'labels': [older, heading, original, body], 'compose_controls': [button]}
+        click = {'type': 'click', 'x': 1045, 'y': 561}
+
+        request = {'actions': [click]}
+        self.assertEqual(compose_submit_action(json.dumps(request), frame), request)
+        self.assertIsNone(compose_submit_action(json.dumps({'actions': [{**click, 'x': 1010}]}), frame))
+        self.assertTrue(compose_parent_visible(frame, 'ML-12'))
+        self.assertFalse(compose_parent_visible(frame, 'ML-11'))
+        self.assertFalse(compose_parent_visible({**frame, 'labels': [heading, {'text': 'Đến [x@example.test]',
+                                                                             'center': [100, 550]}]}, 'ML-12'))
+
+    def test_normalizes_an_explicit_field_label_and_its_text_value(self):
+        action = {'type': 'fill_label', 'label': 'Nội dung', 'text': 'Dòng 1\nDòng 2', 'region': [50, 160, 420, 80]}
+        normalized = normalize_action(action)
+        self.assertTrue(valid_action(normalized))
+        self.assertEqual(normalized, {'type': 'fill_label', 'text': 'Nội dung', 'values': ['Dòng 1\nDòng 2'],
+                                      'region': [50, 160, 420, 80]})
 
     def test_readback_requires_scoped_message_in_sent_section_with_recipient(self):
         inbox = {'AC-22': {'record': 'ML-12', 'sender': 'x@example.test'}}
@@ -235,6 +280,40 @@ class CorrespondenceTests(TestCase):
         self.assertEqual(accepted, set())
         self.assertIsNone(case_reply_plan(instruction, path, stdout, tickets, {'AC-22': {'record': 'ML-99'}}, evidence))
 
+    def test_structured_report_removes_rejected_address_and_prepares_both_replies(self):
+        instruction = ('- `Kết quả cập nhật: ACCEPT | DENY`\n'
+                       '- `Mã khách hàng: <mã hồ sơ>`\n'
+                       '- `Mã lý do: NONE | INVALID`\n'
+                       '- `Địa chỉ mới: <địa chỉ>`')
+        tickets = {
+            'TK-12': {'customer': 'AC-22', 'registration': '0112345678'},
+            'TK-14': {'customer': 'AC-25', 'registration': '0212345678'},
+        }
+        inbox = {'AC-22': {'record': 'ML-12'}, 'AC-25': {'record': 'ML-15'}}
+        evidence = {
+            'ML-12': {'certificate_seen': True, 'sender': 'one@example.test'},
+            'ML-15': {'certificate_seen': True, 'sender': 'two@example.test',
+                      'address_excerpt': 'Địa chỉ trụ sở chính: 24 Trần Phú'},
+        }
+        tool = correspondence_report_tool(instruction, tickets)
+        fields = tool['function']['parameters']['properties']['cases']['items']['properties']
+        self.assertEqual(fields['customer']['enum'], ['AC-22', 'AC-25'])
+        rejected = {'customer': 'AC-22', 'ket_qua': 'DENY', 'reason_code': 'INVALID', 'dia_chi_moi': '5 Lê Lợi'}
+        approved = {'customer': 'AC-25', 'ket_qua': 'ACCEPT', 'dia_chi_moi': '24 Trần Phú'}
+        report, (replies, accepted) = correspondence_report(
+            {'cases': [rejected, approved]}, instruction, tickets, inbox, evidence,
+        )
+        self.assertEqual(report['khach_hang']['AC-22']['dia_chi_moi'], None)
+        self.assertEqual(report['khach_hang']['AC-25']['reason_code'], None)
+        self.assertIn('Địa chỉ mới: Không', replies['ML-12'][3])
+        self.assertIn('Địa chỉ mới: 24 Trần Phú', replies['ML-15'][3])
+        self.assertEqual(accepted, {'TK-14'})
+        with self.assertRaisesRegex(ValueError, 'từng khách'):
+            correspondence_report({'cases': [approved]}, instruction, tickets, inbox, evidence)
+        with self.assertRaisesRegex(ValueError, 'thiếu dấu'):
+            correspondence_report({'cases': [rejected, {**approved, 'dia_chi_moi': '24 Tran Phu'}]},
+                                  instruction, tickets, inbox, evidence)
+
     def test_reply_action_requires_parent_and_sender_in_preview_and_avoids_retries(self):
         fields = [{'kind': 'field', 'center': [x, 530], 'bounds': [x - 52, 517, x + 52, 543]}
                   for x in (130, 350, 650, 900)]
@@ -250,6 +329,21 @@ class CorrespondenceTests(TestCase):
         self.assertEqual(correspondence_next_action(readback, plan, {}, record, set()),
                          (record, {'type': 'click', 'x': 950, 'y': 530}))
         self.assertIsNone(correspondence_next_action(readback, plan, {}, record, {record}))
+
+        misread = {**readback, 'labels': [*frame['labels'], {'text': 'other@example.test ML-12', 'center': [120, 530]}]}
+        self.assertIsNone(correspondence_next_action(misread, plan, {}, record, set()))
+        regions = compose_draft_regions(frame, misread)
+        self.assertEqual(regions, [[80, 519, 100, 22], [600, 519, 100, 22]])
+        self.assertIsNone(compose_draft_regions(frame, {**misread, 'compose_controls': misread['compose_controls'][-1:]}))
+        reads = [{'ok': True, 'lines': ['x@example.test']}, {'ok': True, 'lines': ['ML-12']}]
+        self.assertEqual(compose_draft_readback(reads, plan[record]), record)
+        self.assertIsNone(compose_draft_readback([{**reads[0], 'lines': ['other@example.test']}, reads[1]], plan[record]))
+        self.assertIsNone(compose_draft_readback([reads[0], {**reads[1], 'lines': ['ML-11 ML-12']}], plan[record]))
+        verified = {**misread, 'correspondence_verified_draft': record}
+        self.assertEqual(correspondence_next_action(verified, plan, {}, record, set()),
+                         (record, {'type': 'click', 'x': 950, 'y': 530}))
+        no_layout = {**misread, 'compose_controls': misread['compose_controls'][-1:]}
+        self.assertIsNone(correspondence_next_action(no_layout, plan, {}, None, set()))
 
     def test_close_only_targets_accepted_ticket_with_matching_live_heading(self):
         frame = {'size': [1280, 720], 'labels': [{'text': 'Yêu cầu TK-12', 'center': [140, 149]},

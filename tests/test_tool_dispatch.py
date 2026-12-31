@@ -1,0 +1,143 @@
+import json
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock
+
+from personal_harness.agent.run_state import RunState, ToolState, TurnState
+from personal_harness.agent.tool_calls.dispatch import execute_tool
+from personal_harness.agent.tool_calls.request import prepare_tool_request
+from personal_harness.operations.skills import VerifiedPlan
+from personal_harness.tools.context import WebWriteGate
+from personal_harness.tools.runtime import run_tool
+
+REPORT = "/app/output/report.json"
+INBOX = {"result": {"inbox_batch": {"count": 2}}}
+LISTINGS = {"/tmp/pages.json": {"count": 2}}
+
+
+def observed_run(tool_runner):
+    run = RunState(
+        None, "", SimpleNamespace(exec=AsyncMock()), SimpleNamespace(metadata={}), tool_runner, None
+    )
+    run.outputs.expected_outputs = [REPORT]
+    run.outputs.json_outputs = (REPORT,)
+    run.outputs.output_requirements = {}
+    run.outputs.package_output = ()
+    run.outputs.output_check_current = True
+    run.task.remote_desktop = None
+    run.task.remote_json_workflow = False
+    run.task.local_desktop = False
+    run.task.credit_review = False
+    run.task.excluded_tools = set()
+    run.task.document_task = SimpleNamespace(enabled=False, handwritten=False)
+    run.task.web_task = SimpleNamespace(
+        visual_marks=False,
+        attachment_rows=False,
+        delivery_receipts=False,
+        reconcile_xml=False,
+        mail_labels=(),
+        mail_plan_day=None,
+    )
+    run.desktop.x11_decision_panel = None
+    run.desktop.x11_reject_marks = []
+    run.desktop.x11_document_field = None
+    run.stock.write_scope = None
+    run.web.prefetched_inbox = INBOX.copy()
+    run.web.page_batches = LISTINGS.copy()
+    return run
+
+
+def dispatch_turn(*, plan_required=False, report_required=False):
+    turn = TurnState(1)
+    turn.verify_web_report = report_required
+    turn.verified_outputs = False
+    turn.structured_stock_due = False
+    turn.structured_correspondence_tool = None
+    turn.reviewing_expansion = False
+    turn.require_labels = False
+    turn.web_plan_required = plan_required
+    turn.reconciliation_sources = {}
+    turn.review_image_paths = ()
+    turn.local_build = False
+    turn.images = []
+    return turn
+
+
+def model_tool(name, arguments):
+    function = SimpleNamespace(name=name, arguments=json.dumps(arguments))
+    return ToolState(call=SimpleNamespace(id="call-1", function=function), assistant_call={})
+
+
+class ToolDispatchTests(IsolatedAsyncioTestCase):
+    async def test_rejected_tree_write_preserves_saved_web_reads(self):
+        runner = AsyncMock()
+        run = observed_run(runner)
+        run.tree.protected_plan = VerifiedPlan("save_copies", {})
+        turn = dispatch_turn()
+        tool = model_tool("submit_web_json", {"url": "https://example.test/save", "body": {"done": True}})
+
+        prepare_tool_request(run, turn, tool)
+        await execute_tool(run, turn, tool)
+
+        self.assertEqual(tool.result["error"], "verified_plan_protected")
+        self.assertEqual(run.web.prefetched_inbox, INBOX)
+        self.assertEqual(run.web.page_batches, LISTINGS)
+        runner.assert_not_awaited()
+
+    async def test_report_and_plan_gates_preserve_saved_reads(self):
+        for plan_required, report_required, gate in (
+            (False, True, WebWriteGate.REPORT_REQUIRED),
+            (True, False, WebWriteGate.PLAN_REQUIRED),
+            (True, True, WebWriteGate.REPORT_REQUIRED),
+        ):
+            with self.subTest(gate=gate, plan_required=plan_required):
+                run = observed_run(run_tool)
+                turn = dispatch_turn(plan_required=plan_required, report_required=report_required)
+                tool = model_tool("submit_web_json", {"url": "https://example.test/save", "body": {}})
+
+                prepare_tool_request(run, turn, tool)
+                await execute_tool(run, turn, tool)
+
+                self.assertEqual(tool.result["error"], gate.value)
+                self.assertEqual(run.web.prefetched_inbox, INBOX)
+                self.assertEqual(run.web.page_batches, LISTINGS)
+                run.environment.exec.assert_not_awaited()
+
+    async def test_dispatched_web_write_expires_cached_listings_before_execution(self):
+        runner = AsyncMock(return_value=({}, {"ok": False, "error": "timeout"}))
+        run = observed_run(runner)
+        turn = dispatch_turn()
+        tool = model_tool("submit_web_json", {"url": "https://example.test/save", "body": {}})
+
+        prepare_tool_request(run, turn, tool)
+        await execute_tool(run, turn, tool)
+
+        runner.assert_awaited_once()
+        context = runner.await_args.kwargs["tool_context"].web
+        self.assertIsNone(context.prefetched_batch)
+        self.assertEqual(context.observed_batches, {})
+        self.assertIsNone(run.web.prefetched_inbox)
+        self.assertEqual(run.web.page_batches, {})
+
+    async def test_document_batch_counts_images_independently_of_captions(self):
+        for image_count, caption_count in ((3, 6), (4, 0)):
+            with self.subTest(image_count=image_count):
+                runner = AsyncMock(return_value=({}, {"ok": True}))
+                run = observed_run(runner)
+                run.task.document_task.enabled = True
+                turn = dispatch_turn()
+                turn.images = [
+                    *({"type": "image_url"} for _ in range(image_count)),
+                    *({"type": "text"} for _ in range(caption_count)),
+                ]
+                tool = model_tool("view_image", {"path": "/app/input/receipt.png"})
+
+                prepare_tool_request(run, turn, tool)
+                await execute_tool(run, turn, tool)
+
+                if image_count == 4:
+                    self.assertEqual(tool.result["error"], "image_batch_limit")
+                    runner.assert_not_awaited()
+                else:
+                    self.assertTrue(tool.result["ok"])
+                    runner.assert_awaited_once()

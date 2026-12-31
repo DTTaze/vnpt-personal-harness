@@ -261,7 +261,6 @@ class ToolState:
     planned_reply: Any = None
     planned_ticket_row_save: Any = None
     pointer: Any = None
-    proposed: dict | None = field(init=False)
     quotation_inputs: Any = field(init=False)
     rejection: str = field(init=False)
     remote_call: bool = False

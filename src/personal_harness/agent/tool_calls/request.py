@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING
 from personal_harness.desktop.interaction.actions import desktop_action_arguments
 from personal_harness.desktop.workflows.quotations import quotation_report
 from personal_harness.web.evidence.sources import observed_mail_table
-from personal_harness.web.transport.writes import is_web_write_attempt
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, ToolState, TurnState
@@ -19,14 +18,6 @@ OUTPUT_WRITER_TOOLS = {
     "build_reconciliation_report",
     "run_shell",
     "write_outputs",
-    "update_web_state",
-}
-WEB_CACHE_INVALIDATING_TOOLS = {
-    "build_json",
-    "run_shell",
-    "write_outputs",
-    "submit_web_form",
-    "submit_web_json",
     "update_web_state",
 }
 
@@ -66,7 +57,6 @@ def prepare_tool_request(run: RunState, turn: TurnState, tool: ToolState) -> Non
     if not tool.rejection and (name in OUTPUT_WRITER_TOOLS or name == run.tree.plan_writer):
         run.outputs.output_check_current = False
         run.outputs.outputs_changed = True
-    _invalidate_web_observations_on_write(run, turn, tool)
     tool.shell_call = name == "run_shell"
 
 
@@ -112,10 +102,10 @@ def _protect_tree_plan(run: RunState, turn: TurnState, tool: ToolState) -> None:
     name = tool.call.function.name
     if plan := run.tree.protected_plan:
         try:
-            tool.proposed = json.loads(tool.call.function.arguments)
+            proposed = json.loads(tool.call.function.arguments)
         except (ValueError, TypeError):
-            tool.proposed = None
-        tool.rejection = plan.rejection(name, tool.proposed)
+            proposed = None
+        tool.rejection = plan.rejection(name, proposed)
     if (run.tree.partial_labels or turn.require_labels) and name in {"run_shell", "write_outputs"}:
         tool.rejection = "Bổ sung qua classify_tree để giữ nhãn đã có."
 
@@ -136,19 +126,3 @@ def _prepare_quotation_report(run: RunState, tool: ToolState) -> None:
             name="build_json",
             arguments=json.dumps({"script": f"result = {tool.report!r}"}, ensure_ascii=False),
         )
-
-
-def _invalidate_web_observations_on_write(run: RunState, turn: TurnState, tool: ToolState) -> None:
-    web = run.web
-    name = tool.call.function.name
-    if turn.web_plan_required or tool.web_report_required or name not in WEB_CACHE_INVALIDATING_TOOLS:
-        return
-    if not (web.prefetched_inbox or web.page_batches):
-        return
-    try:
-        tool.proposed = json.loads(tool.call.function.arguments)
-    except (TypeError, ValueError):
-        tool.proposed = {}
-    if isinstance(tool.proposed, dict) and is_web_write_attempt(name, tool.proposed):
-        web.prefetched_inbox = None
-        web.page_batches.clear()

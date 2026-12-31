@@ -256,11 +256,6 @@ def receipt_decisions_from_transcriptions(sources, pages):
     return plans, rejected
 
 
-def receipt_plans_from_transcriptions(sources, pages):
-    plans, _ = receipt_decisions_from_transcriptions(sources, pages)
-    return plans
-
-
 def merge_receipt_rejections(report, observed):
     if not isinstance(report, dict) or not isinstance(report.get('chenh_lech'), list):
         return report

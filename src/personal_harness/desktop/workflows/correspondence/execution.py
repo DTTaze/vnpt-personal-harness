@@ -18,9 +18,9 @@ async def write_correspondence_report(run: RunState, turn: TurnState, tool: Tool
     outputs = run.outputs
     tool.arguments = {}
     try:
-        tool.proposed = json.loads(tool.call.function.arguments)
-        if isinstance(tool.proposed, dict):
-            tool.arguments = tool.proposed
+        proposed = json.loads(tool.call.function.arguments)
+        if isinstance(proposed, dict):
+            tool.arguments = proposed
         if run.correspondence.send_attempts:
             raise ValueError("Báo cáo đã dùng để gửi thư. Đọc lại thư đã gửi theo mã gốc.")
         tool.report, tool.verified_correspondence_plan = correspondence_report(

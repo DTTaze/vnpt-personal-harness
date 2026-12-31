@@ -12,17 +12,30 @@ from personal_harness.desktop.workflows.correspondence.execution import (
 from personal_harness.desktop.workflows.credit.execution import execute_credit_ledger
 from personal_harness.desktop.workflows.progress import update_desktop_progress
 from personal_harness.operations.tree.execution import execute_tree_plan
+from personal_harness.web.transport.writes import is_web_write_attempt
 
 from ..settings import REMOTE_NO_CHANGE
 from .context import context_for_tool
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, ToolState, TurnState
+    from personal_harness.tools.runtime import ModelToolCall
+    from personal_harness.web.runtime_state import WebEvidence
+
+
+WEB_CACHE_INVALIDATING_TOOLS = {
+    "build_json",
+    "run_shell",
+    "write_outputs",
+    "submit_web_form",
+    "submit_web_json",
+    "update_web_state",
+}
+DOCUMENT_IMAGES_PER_TURN = 4
 
 
 async def execute_tool(run: RunState, turn: TurnState, tool: ToolState) -> None:
     desktop = run.desktop
-    history = run.history
     task = run.task
     tree = run.tree
     if tool.rejection:
@@ -66,29 +79,55 @@ async def execute_tool(run: RunState, turn: TurnState, tool: ToolState) -> None:
                 "message": "Dùng view_remote_screen cho ứng dụng, ocr_image cho ảnh và build_json cho báo cáo.",
             }
     else:
-        tool.screen_connection = task.remote_desktop
-        if tool.remote_call and desktop.remote_view and desktop.remote_view.get("size"):
-            tool.screen_connection = {**task.remote_desktop, "viewport": desktop.remote_view["size"]}
-            if (panel := desktop.remote_view.get("taskbar_top")) is not None:
-                tool.screen_connection["taskbar_top"] = panel
-        tool.arguments, tool.result = await run.run_tool(
-            run.environment,
-            tool.execution_function
-            if tool.quotation_inputs is not None or turn.reviewing_expansion
-            else tool.call.function,
-            tool_context=context_for_tool(run, turn, tool),
-        )
-        if tool.quotation_inputs is not None:
-            tool.arguments = tool.quotation_inputs
-        history.last_shell_arguments = (
-            tool.call.function.arguments if tool.shell_call and tool.result.get("ok") else None
-        )
+        await _invoke_runtime_tool(run, turn, tool)
+
+
+async def _invoke_runtime_tool(run: RunState, turn: TurnState, tool: ToolState) -> None:
+    tool.screen_connection = run.task.remote_desktop
+    if tool.remote_call and (view := run.desktop.remote_view) and view.get("size"):
+        tool.screen_connection = {**run.task.remote_desktop, "viewport": view["size"]}
+        if (panel := view.get("taskbar_top")) is not None:
+            tool.screen_connection["taskbar_top"] = panel
+    function = (
+        tool.execution_function
+        if tool.quotation_inputs is not None or turn.reviewing_expansion
+        else tool.call.function
+    )
+    if not (turn.web_plan_required or tool.web_report_required):
+        _invalidate_cached_web_reads(run.web, function)
+    tool.arguments, tool.result = await run.run_tool(
+        run.environment, function, tool_context=context_for_tool(run, turn, tool)
+    )
+    if tool.quotation_inputs is not None:
+        tool.arguments = tool.quotation_inputs
+    run.history.last_shell_arguments = (
+        tool.call.function.arguments if tool.shell_call and tool.result.get("ok") else None
+    )
+
+
+def _invalidate_cached_web_reads(web: WebEvidence, function: ModelToolCall) -> None:
+    if function.name not in WEB_CACHE_INVALIDATING_TOOLS or not (web.prefetched_inbox or web.page_batches):
+        return
+    try:
+        arguments = json.loads(function.arguments)
+    except (TypeError, ValueError):
+        return
+    if isinstance(arguments, dict) and is_web_write_attempt(function.name, arguments):
+        web.prefetched_inbox = None
+        web.page_batches.clear()
+
+
+def _document_image_budget_used(run: RunState, turn: TurnState, tool: ToolState) -> bool:
+    return (
+        run.task.document_task.enabled
+        and tool.call.function.name == "view_image"
+        and sum(part["type"] == "image_url" for part in turn.images) >= DOCUMENT_IMAGES_PER_TURN
+    )
 
 
 def reject_or_replay_tool(run: RunState, turn: TurnState, tool: ToolState) -> bool:
     """Resolve a rejected, blocked or replayed call before tool dispatch."""
     history = run.history
-    task = run.task
     if tool.credit_check:
         tool.arguments, tool.result = tool.credit_arguments, tool.credit_check
     elif tool.repeated_confirmation:
@@ -100,7 +139,7 @@ def reject_or_replay_tool(run: RunState, turn: TurnState, tool: ToolState) -> bo
             "error": "observed_crop_required",
             "message": "Chọn region trong một ảnh nguồn đã thấy ở lượt này.",
         }
-    elif task.document_task.enabled and tool.call.function.name == "view_image" and len(turn.images) >= 8:
+    elif _document_image_budget_used(run, turn, tool):
         tool.arguments = {"requested_arguments": tool.call.function.arguments}
         tool.result = {
             "ok": False,

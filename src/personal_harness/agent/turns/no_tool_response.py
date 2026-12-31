@@ -191,15 +191,17 @@ def _resume_stock_readback(run: RunState, turn: TurnState) -> bool:
 
 def _resume_web_readback(run: RunState, turn: TurnState) -> bool:
     web = run.web
-    if not (
+    report_ready_for_readback = (
         turn.verify_web_report
         and not run.outputs.output_issues
         and web.helper
         and web.record_batches
         and has_verified_outputs(run)
-        and run.time.deadline - run.time.clock() > SERVICE_OUTPUT_RESERVE_SECONDS
-        and not web.readback_retry_used
-    ):
+    )
+    if not report_ready_for_readback:
+        return False
+    has_readback_time = run.time.deadline - run.time.clock() > SERVICE_OUTPUT_RESERVE_SECONDS
+    if web.readback_retry_used or not has_readback_time:
         return False
     web.readback_retry_used = True
     web.state_update_requested = False

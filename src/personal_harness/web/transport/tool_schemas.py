@@ -2,6 +2,11 @@
 
 WEB_URL_MAX_LENGTH = 2000
 WEB_OPERATION_KEY_MAX_LENGTH = 160
+WEB_PLAN_MAX_CHANGES = 64
+WEB_PLAN_MAX_NOTES = 16
+WEB_PLAN_NOTE_MAX_LENGTH = 600
+WEB_PLAN_KEY_MAX_LENGTH = 160
+WEB_PLAN_BASIS_MAX_LENGTH = 1200
 
 WEB_PAGINATION = {
     "type": "object",
@@ -278,14 +283,14 @@ WEB_PLAN_TOOL = {
                 "changes": {
                     "type": "array",
                     "minItems": 1,
-                    "maxItems": 64,
+                    "maxItems": WEB_PLAN_MAX_CHANGES,
                     "items": {
                         "type": "object",
                         "properties": {
-                            "source_key": {"type": "string", "maxLength": 160},
-                            "action": {"type": "string", "maxLength": 160},
+                            "source_key": {"type": "string", "maxLength": WEB_PLAN_KEY_MAX_LENGTH},
+                            "action": {"type": "string", "maxLength": WEB_PLAN_KEY_MAX_LENGTH},
                             "values": {"type": "object"},
-                            "basis": {"type": "string", "maxLength": 1200},
+                            "basis": {"type": "string", "maxLength": WEB_PLAN_BASIS_MAX_LENGTH},
                         },
                         "required": ["source_key", "action", "values", "basis"],
                         "additionalProperties": False,
@@ -294,13 +299,13 @@ WEB_PLAN_TOOL = {
                 "checks": {
                     "type": "array",
                     "minItems": 1,
-                    "maxItems": 16,
-                    "items": {"type": "string", "maxLength": 600},
+                    "maxItems": WEB_PLAN_MAX_NOTES,
+                    "items": {"type": "string", "maxLength": WEB_PLAN_NOTE_MAX_LENGTH},
                 },
                 "pending": {
                     "type": "array",
-                    "maxItems": 16,
-                    "items": {"type": "string", "maxLength": 600},
+                    "maxItems": WEB_PLAN_MAX_NOTES,
+                    "items": {"type": "string", "maxLength": WEB_PLAN_NOTE_MAX_LENGTH},
                 },
             },
             "required": ["changes", "checks"],

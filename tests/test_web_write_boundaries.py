@@ -7,6 +7,32 @@ from personal_harness.tools.runtime import run_tool
 
 
 class WebWriteBoundaryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_web_plan_counts_the_utf8_payload_and_only_saves_at_or_below_limit(self):
+        payload = {
+            "changes": [
+                {"source_key": "item", "action": "update", "values": {"note": ""}, "basis": "reviewed"}
+            ],
+            "checks": ["Matched the source."],
+        }
+        available = 40_000 - len(json.dumps(payload, ensure_ascii=False))
+        note = "ả" * (available // 3) + "x" * (available % 3)
+        environment = SimpleNamespace(
+            exec=AsyncMock(
+                return_value=SimpleNamespace(return_code=0, stdout='{"path":"/tmp/plan.json"}', stderr="")
+            )
+        )
+        for text, expected in ((note, True), (note + "x", False)):
+            with self.subTest(expected=expected):
+                payload["changes"][0]["values"]["note"] = text
+                call = SimpleNamespace(name="record_web_plan", arguments=json.dumps(payload))
+                _, result = await run_tool(environment, call)
+                self.assertEqual(result["ok"], expected)
+                if expected:
+                    self.assertEqual(result["path"], "/tmp/plan.json")
+                else:
+                    self.assertEqual(result["error"], "invalid_arguments")
+        environment.exec.assert_awaited_once()
+
     async def test_json_payload_limit_counts_utf8_bytes_after_adding_cookie(self):
         url = "https://inventory.test/records"
         cookie_file = "/tmp/session.txt"

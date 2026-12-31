@@ -136,12 +136,11 @@ class SourceReads:
     detail_images: list = field(init=False)
     directories: Any = field(init=False)
     initial_picture: bool = field(init=False)
-    named_pdfs: Any = field(init=False)
+    named_pdfs: int = field(init=False)
     prepared: list = field(init=False)
-    reads: Any = field(init=False)
-    single_pdf: Any = field(init=False)
+    single_pdf: bool = field(init=False)
     source_images: list = field(init=False)
-    source_names: Any = field(init=False)
+    source_names: set[str] = field(init=False)
 
 
 @dataclass(slots=True, repr=False)

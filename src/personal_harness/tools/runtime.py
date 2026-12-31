@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Protocol
 
 from personal_harness.desktop.remote import run_remote_screen
+from personal_harness.web.transport.plans import save_web_plan
 from personal_harness.web.transport.reads import (
     read_prefetched_web_rows,
     read_task_web,
@@ -15,7 +16,6 @@ from personal_harness.web.transport.reads import (
 )
 from personal_harness.web.transport.writes import (
     is_web_write_attempt,
-    save_web_plan,
     submit_web,
 )
 

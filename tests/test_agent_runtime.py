@@ -2121,7 +2121,7 @@ Ghi báo cáo `{report}`:
             SimpleNamespace(return_code=0, stdout=json.dumps(value), stderr='')
             for value in (initial, [{'path': report, 'status': 'ok'}])
         ]))
-        with patch('personal_harness.agent.source_reads.prefetch_inbox_day', AsyncMock(return_value=fetched)):
+        with patch('personal_harness.web.initial_reads.prefetch_inbox_day', AsyncMock(return_value=fetched)):
             requests, trace = await self.run_agent(
                 [self.response(tool_calls=[call('run_shell', {'command': f'curl -d "amount=1" {url}'})]),
                  self.response(tool_calls=[call('record_web_plan', plan)]), self.response()],
@@ -2680,6 +2680,54 @@ Ghi báo cáo `{report}`:
         reads = [step['extra']['initial_read'] for step in trace['steps'] if 'initial_read' in step.get('extra', {})]
         self.assertEqual([read['arguments'].get('page') for read in reads], [None, 1, 6])
         self.assertNotIn('pdf-frame', json.dumps(trace))
+
+    async def test_initial_purchase_csv_returns_only_after_verified_output(self):
+        source = "/app/files/purchases.pdf"
+        output = "/app/output/selected.csv"
+        task = (
+            f"Đọc bảng trong `{source}`. Lọc các dòng thỏa cả hai điều kiện: "
+            "ngày mua trong tháng 8/2026 và số lượng từ 12 trở lên. "
+            "Ghi mỗi dòng một mặt hàng theo khuôn `ma,ten,gia`, "
+            "`ma` là mã hàng, `ten` là tên hàng, `gia` là số nguyên ở cột thành tiền. "
+            f"Không cần dòng tiêu đề. Ghi vào `{output}`."
+        )
+        document = {
+            "ok": True,
+            "format": "pdf",
+            "path": source,
+            "page": 1,
+            "page_count": 1,
+            "start_line": 1,
+            "start_column": 1,
+            "end_page": 1,
+            "lines": [
+                "Mã Tên hàng Số lượng Ngày mua Thành tiền",
+                "P1 Hộp giấy 12 05/08/2026 1.250 đ",
+                "P2 Túi giấy 11 06/08/2026 400 đ",
+                "P3 Nhãn giấy 30 01/09/2026 500 đ",
+            ],
+        }
+        checks = [{"path": output, "status": "ok"}]
+
+        async def serve_read_or_write(environment, function, **options):
+            arguments = json.loads(function.arguments)
+            if function.name == "read_document":
+                return arguments, document
+            self.assertEqual(function.name, "write_outputs")
+            self.assertEqual(options["expected_outputs"], [output])
+            program = shlex.split(arguments["command"])[-1]
+            self.assertIn(repr([("P1", "Hộp giấy", 1250)]), program)
+            return arguments, {"ok": True, "output_checks": checks}
+
+        with patch("personal_harness.minimal_harness.run_tool", side_effect=serve_read_or_write) as tool:
+            requests, trace = await self.run_agent([], SimpleNamespace(), turns=1, instruction=task)
+
+        self.assertEqual([call.args[1].name for call in tool.await_args_list], ["read_document", "write_outputs"])
+        requests.assert_not_awaited()
+        self.assertEqual(trace["extra"]["run_metadata"]["stop_reason"], "purchase_table_verified")
+        self.assertEqual(trace["extra"]["run_metadata"]["output_checks"], checks)
+        self.assertEqual(trace["steps"][-2]["extra"]["initial_read"]["tool"], "read_document")
+        self.assertEqual(trace["steps"][-1]["extra"]["purchase_rows"], 1)
 
     async def test_handwritten_sources_are_recorded_one_full_image_at_a_time(self):
         first, second = '/app/files/form-a.png', '/app/files/form-b.png'

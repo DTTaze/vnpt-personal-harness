@@ -18,19 +18,8 @@ from personal_harness.web.transport.tool_schemas import STOCK_REPORT_ROWS
 from ..files import valid_field
 from ..shell import DEFAULT_SHELL_TIMEOUT_SECONDS, ShellCapture, run_shell
 from .checks import check_outputs
+from .programs.temporary_json import temporary_json_command
 from .requirements import WORKBOOK_EDIT_RANGES, WORKBOOK_RANGE
-
-SAVE_IMAGE_TEXT = """
-import json
-import sys
-import tempfile
-
-prefix = sys.argv[2] if len(sys.argv) > 2 else 'image-text-'
-with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir='/tmp', prefix=prefix,
-                                 suffix='.json', delete=False) as stream:
-    stream.write(sys.argv[1])
-print(json.dumps({'ok': True, 'path': stream.name}))
-"""
 
 
 def strip_shell_terminator(script):
@@ -106,7 +95,7 @@ async def record_image_text(environment, arguments, observed_image_paths):
                 "paths": unseen,
                 "message": "Dùng view_image mở nguồn này trước khi lưu bản chép.",
             }
-    command = shlex.join(["python3", "-X", "utf8", "-c", SAVE_IMAGE_TEXT, json.dumps(sources)])
+    command = temporary_json_command(json.dumps(sources))
     result = await run_shell(environment, {"command": command, "timeout_sec": 20})
     if result["ok"]:
         try:

@@ -4,8 +4,12 @@ import json
 import re
 import time
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from harbor.models.agent.context import ModelUsage
+
+if TYPE_CHECKING:
+    from .run_state import RunState
 
 SESSION_SECRET = re.compile(r"(?i)(\b(?:session|sessionid)\s*=\s*(?:\\?['\"])?)([A-Za-z0-9._~+/%=-]+)")
 SESSION_MAPPING = re.compile(r"(?i)(\b(?:session|sessionid)\\?['\"]\s*:\s*\\?['\"])([A-Za-z0-9._~+/%=-]+)")
@@ -28,6 +32,12 @@ def add_step(trajectory, source, message, **fields):
     }
     trajectory["steps"].append(step)
     return step
+
+
+def record_source_step(run: "RunState", message: str, evidence: dict) -> None:
+    history = run.history
+    add_step(history.trajectory, "system", message, extra=evidence)
+    write_trajectory(history.path, history.trajectory, run.context, run.gateway.api_key)
 
 
 def redact_secrets(value, api_key):

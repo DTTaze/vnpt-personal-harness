@@ -33,7 +33,7 @@ class ToolContextTests(unittest.IsolatedAsyncioTestCase):
         context = ToolContext(
             web=WebToolContext(sources=sources, writes=WebWriteContext(gate=WebWriteGate.PLAN_REQUIRED))
         )
-        result = {"ok": True, "helper_dir": "/tmp/harness-web-source"}
+        result = {"ok": True, "helper_dir": "/tmp/harness-web-source", "pages": []}
         with patch("personal_harness.web.transport.reads.collect_web_pages", return_value=result) as collect:
             arguments, observation = await run_tool(environment, function, tool_context=context)
 

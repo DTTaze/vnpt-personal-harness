@@ -58,7 +58,7 @@ class InitialWebReadsTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                "personal_harness.web.initial_reads.read_web_rows",
+                "personal_harness.web.initial_reads.read_observed_rows",
                 AsyncMock(side_effect=[saved, failed]),
             ) as read_rows,
             patch("personal_harness.web.initial_reads.record_source_step") as trace,
@@ -66,9 +66,10 @@ class InitialWebReadsTests(unittest.IsolatedAsyncioTestCase):
             await read_initial_reconciliation_details(run, pages)
 
         first_read, second_read = read_rows.await_args_list
-        self.assertEqual(first_read.args[1], {"data_path": index_path, "table_index": 0})
+        request = first_read.args[0]
+        self.assertEqual(request.arguments, {"data_path": index_path, "table_index": 0})
         self.assertEqual(first_read.kwargs["cell_filters"], [])
-        self.assertTrue(first_read.kwargs["inherit_listing_fields"])
+        self.assertTrue(request.context.web.inherit_listing_fields)
         self.assertEqual(second_read.kwargs["cell_filters"], [("tệp kèm", "contains", ".xml")])
         self.assertEqual(
             [call.args[2]["initial_read"]["result"] for call in trace.call_args_list], [saved, failed]

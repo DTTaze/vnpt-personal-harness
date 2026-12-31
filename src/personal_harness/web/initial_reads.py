@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from personal_harness.agent.trajectory import record_source_step
 from personal_harness.agent.turns.history import web_read_pointer
+from personal_harness.tools.context import ToolContext, ToolRequest, WebToolContext
 
 from .evidence.read_observation import (
     prefetch_observed_inbox,
@@ -23,7 +24,7 @@ from .evidence.reconciliation import (
     remember_script_routes,
 )
 from .evidence.sources import named_web_links, remember_web_batch, saved_web_sources
-from .transport.reads import read_web_rows
+from .transport.row_reads import read_observed_rows
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState
@@ -103,14 +104,10 @@ async def read_initial_reconciliation_details(run: RunState, pages: list[dict]) 
         web.reconciliation_pdf_seen and len(outputs.json_outputs) == 1 and isinstance(outputs.shape, dict)
     ):
         return
+    context = ToolContext(web=WebToolContext(sources=web.sources, inherit_listing_fields=True))
     for selection, filters in reconciliation_listing_reads(pages, outputs.shape.get("listing_scope")):
-        details = await read_web_rows(
-            run.environment,
-            selection,
-            web.sources,
-            inherit_listing_fields=True,
-            cell_filters=filters,
-        )
+        request = ToolRequest(run.environment, "read_web_rows", selection, context)
+        details = await read_observed_rows(request, cell_filters=filters)
         record_source_step(
             run,
             "Nạp chi tiết từ bảng nguồn đã đọc.",

@@ -3,8 +3,6 @@
 import re
 from urllib.parse import urlsplit
 
-from personal_harness.web.transport.reads import observed_table_source
-
 from .reconciliation import saved_json_sample
 
 
@@ -45,9 +43,26 @@ def saved_web_sources(pages, cookie_file, previous=None):
     return sources
 
 
+def observed_table_source(path: object, web_sources: dict) -> dict | None:
+    if not isinstance(path, str) or not path:
+        return None
+    for source in web_sources.values():
+        if source.get("data_path") == path:
+            return source
+        if path in source.get("previous_tables", {}):
+            return {
+                **source["previous_tables"][path],
+                "cookie_file": source.get("cookie_file"),
+            }
+    return None
+
+
 def observed_mail_table(arguments, sources):
+    table_index = arguments.get("table_index")
+    if type(table_index) is not int:
+        return False
     source = observed_table_source(arguments.get("data_path"), sources)
-    return bool(source and arguments.get("table_index") in source.get("mail_tables", ()))
+    return bool(source and table_index in source.get("mail_tables", ()))
 
 
 def remember_web_batch(batches, result):

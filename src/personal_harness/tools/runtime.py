@@ -8,12 +8,8 @@ from typing import TYPE_CHECKING, Protocol
 
 from personal_harness.desktop.remote import run_remote_screen
 from personal_harness.web.transport.plans import save_web_plan
-from personal_harness.web.transport.reads import (
-    read_prefetched_web_rows,
-    read_task_web,
-    read_web_rows,
-    selected_mail_evidence,
-)
+from personal_harness.web.transport.reads import read_task_web
+from personal_harness.web.transport.row_reads import read_task_web_rows
 from personal_harness.web.transport.writes import (
     is_web_write_attempt,
     submit_web,
@@ -105,33 +101,6 @@ async def _submit_web(request: ToolRequest) -> ToolResult:
     return request.arguments, await submit_web(request)
 
 
-async def _read_web_rows(request: ToolRequest) -> ToolResult:
-    web = request.context.web
-    arguments = request.arguments
-    if (
-        web.prefetched_batch
-        and (saved := read_prefetched_web_rows(arguments, web.prefetched_batch)) is not None
-    ):
-        if saved.get("ok") and arguments.get("row_indices"):
-            evidence = await selected_mail_evidence(request.environment, saved)
-            if evidence:
-                saved["mail_evidence"] = evidence
-        return arguments, saved
-    path = arguments.get("data_path")
-    if isinstance(path, str) and (batch := (web.observed_batches or {}).get(path)):
-        saved = read_prefetched_web_rows(arguments, batch)
-        if saved is not None:
-            return arguments, saved
-    result = await read_web_rows(
-        request.environment,
-        arguments,
-        web.sources,
-        inherit_listing_fields=web.inherit_listing_fields,
-        receipt_transcriptions=web.receipt_transcriptions,
-    )
-    return arguments, result
-
-
 async def _view_remote_screen(request: ToolRequest) -> ToolResult:
     desktop = request.context.visual.desktop
     if not desktop:
@@ -175,7 +144,7 @@ _HANDLERS: dict[str, ToolHandler] = {
     "run_shell": _run_shell,
     "submit_web_form": _submit_web,
     "submit_web_json": _submit_web,
-    "read_web_rows": _read_web_rows,
+    "read_web_rows": read_task_web_rows,
     "view_remote_screen": _view_remote_screen,
     "inspect_visible_links": _reject_unscoped_visible_links,
     "record_image_text": _record_image_text,

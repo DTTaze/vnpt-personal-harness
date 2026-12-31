@@ -707,7 +707,7 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         args = {'data_path': first_path, 'table_index': 0, 'download_attachments': True}
         self.assertTrue(observed_mail_table(args, updated))
         self.assertFalse(observed_mail_table({**args, 'data_path': '/tmp/unseen/page-1.json'}, updated))
-        read = AsyncMock(return_value={'ok': True})
+        read = AsyncMock(return_value={'ok': True, 'helper_dir': '/tmp/read-details', 'pages': []})
         with patch('personal_harness.web.transport.reads.collect_web_pages', read):
             call = SimpleNamespace(name='read_web_rows', arguments=json.dumps(args))
             _, result = await run_tool(SimpleNamespace(), call, web_sources=updated)

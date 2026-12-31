@@ -7,11 +7,14 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
-from personal_harness.agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
 from personal_harness.agent.trajectory import record_source_step
 from personal_harness.agent.turns.history import web_read_pointer
 
-from .evidence.mail import inbox_day_rows, prefetch_inbox_day, web_pdf_batch
+from .evidence.read_observation import (
+    prefetch_observed_inbox,
+    remember_attachment_batch,
+    remember_fresh_read_batches,
+)
 from .evidence.reconciliation import (
     ledger_reference_rule,
     observed_price_sources,
@@ -27,7 +30,6 @@ if TYPE_CHECKING:
     from personal_harness.agent.source_reads import InitialObservation
 
 STOCK_NAVIGATION_LABELS = ("kho", "tồn kho", "chứng từ kho", "danh sách phiếu kho", "lịch sử kho")
-INBOX_ATTACHMENT_RESERVE_SECONDS = 180
 
 
 @dataclass(slots=True)
@@ -56,22 +58,8 @@ class InitialWebNavigation:
 
 
 async def prefetch_initial_inbox(run: RunState, observation: InitialObservation) -> None:
-    web = run.web
-    if not web.inbox_day or run.task.web_task.sales or not observation.result.get("ok"):
-        return
-    result = observation.result
-    rows = inbox_day_rows(result["pages"], web.inbox_day, attachments=run.task.web_task.attachment_rows)
-    if not rows:
-        return
-    remaining = run.time.deadline - run.time.clock()
-    web.prefetched_inbox = await prefetch_inbox_day(
-        run.environment,
-        result,
-        rows,
-        observation.arguments.get("cookie_file"),
-        index_attachments=remaining >= SERVICE_OUTPUT_RESERVE_SECONDS + INBOX_ATTACHMENT_RESERVE_SECONDS,
-    )
-    web.inbox_day = None
+    if run.web.inbox_day and not run.task.web_task.sales and observation.result.get("ok"):
+        await prefetch_observed_inbox(run, observation.result, observation.arguments.get("cookie_file"))
 
 
 def observe_initial_reconciliation(run: RunState, observation: InitialObservation) -> None:
@@ -104,13 +92,8 @@ def remember_initial_web_page(run: RunState, observation: InitialObservation) ->
             ):
                 outputs.shape["listing_scope"] = scope
     web.sources.update(saved_web_sources(pages, arguments.get("cookie_file"), web.sources))
-    if task.enabled:
-        if task.service_write:
-            remember_web_batch(web.record_batches, result)
-        if (batch_path := result.get("batch_index", {}).get("path")) and "inbox_batch" not in result:
-            web.page_batches[batch_path] = {"arguments": arguments, "result": result}
-    if batch := web_pdf_batch(result):
-        web.pdf_batches[batch["directory"]] = batch
+    remember_fresh_read_batches(run, arguments, result)
+    remember_attachment_batch(run, result)
 
 
 async def read_initial_reconciliation_details(run: RunState, pages: list[dict]) -> None:

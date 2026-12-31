@@ -9,6 +9,7 @@ from personal_harness.desktop.workflows.confirmations import (
 )
 
 APPROVAL_REPORT_EXISTS_MARKER = "HARNESS_APPROVAL_REPORT_EXISTS"
+APPROVAL_REPORT_RESTORED_MARKER = "HARNESS_APPROVAL_SCOPE_RESTORED"
 
 
 def approval_report_department(instruction):
@@ -352,5 +353,5 @@ def approval_report_cleanup_script(path, report):
         '            and current["tu_choi"].keys() == checkpoint["tu_choi"].keys())):\n'
         "    raise SystemExit(0)\n"
         "result = checkpoint\n"
-        'print("HARNESS_APPROVAL_SCOPE_RESTORED")'
+        f'print("{APPROVAL_REPORT_RESTORED_MARKER}")'
     )

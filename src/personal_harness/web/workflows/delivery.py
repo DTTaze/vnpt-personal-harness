@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from personal_harness.agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
 from personal_harness.agent.task_sources import COOKIE_PATH
 
-from ..evidence.receipts import observed_receipt_lookup
+from ..evidence.receipts import observed_receipt_lookup, verified_receipt_confirmation
 from ..evidence.sources import saved_web_sources
 from ..transport.reads import collect_web_pages
 
@@ -18,8 +18,10 @@ if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, ToolState
 
 HTML_RECEIPT_RESERVE_SECONDS = 85
+RECEIPT_CONFIRMATION_RESERVE_SECONDS = 40
 HTML_RECEIPT_SOURCE_TOOLS = frozenset({"read_web", "read_web_rows", "record_image_text"})
 RECEIPT_TRANSCRIPTION_LIMIT = 8
+RECEIPT_WRITE_SAMPLE_LIMIT = 6
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +72,60 @@ API_RECEIPT_BATCH = _ReceiptBatch(
     "Lô nhập API đã có phản hồi ghi. Đọc lại từng đơn và chỉ gửi phiếu còn thiếu, "
     "rồi ghi báo cáo dựa trên các số lượng đã kiểm.",
 )
+
+
+async def observe_delivery_result(run: RunState, tool: ToolState) -> None:
+    if not run.task.web_task.delivery_receipts:
+        return
+    delivery = run.delivery
+    delivery.record_decisions(tool.result)
+    name = tool.call.function.name
+    if name == "submit_web_form" and tool.result.get("ok"):
+        confirmation = tool.result.get("confirmation")
+        if confirmation and _shows_receipt_quantities(confirmation):
+            delivery.preview = confirmation
+            await _confirm_reviewed_receipt(run, tool, confirmation)
+        elif delivery.preview and tool.arguments.get("captured_page") == delivery.preview["captured_page"]:
+            delivery.preview = None
+    if delivery.codes:
+        delivery.record_saved_receipt(name, tool.result)
+
+
+def _shows_receipt_quantities(confirmation: dict) -> bool:
+    return any(
+        len(row) == 2 and row[0].casefold().startswith("số lượng nhập ")
+        for table in confirmation["preview"]
+        for row in table
+    )
+
+
+async def _confirm_reviewed_receipt(run: RunState, tool: ToolState, confirmation: dict) -> None:
+    delivery = run.delivery
+    planned = verified_receipt_confirmation(confirmation, tool.arguments, delivery.plans)
+    if not (
+        planned
+        and run.time.deadline - run.time.clock() > RECEIPT_CONFIRMATION_RESERVE_SECONDS
+        and planned["captured_page"] not in delivery.automatic_receipt_confirmations
+    ):
+        return
+    delivery.automatic_receipt_confirmations.add(planned["captured_page"])
+    confirm_call = SimpleNamespace(name="submit_web_form", arguments=json.dumps(planned))
+    _, confirmed = await run.run_tool(
+        run.environment, confirm_call, web_helper=run.web.helper, web_sources=run.web.sources
+    )
+    tool.result["receipt_confirmation_result"] = confirmed
+    if writes := confirmed.get("http_write_responses"):
+        _record_receipt_confirmation_writes(tool.result, writes)
+    if confirmed.get("ok") and not confirmed.get("confirmation"):
+        delivery.preview = None
+
+
+def _record_receipt_confirmation_writes(result: dict, confirmed: dict) -> None:
+    initial = result.get("http_write_responses", {})
+    result["http_write_responses"] = {
+        "total": initial.get("total", 0) + confirmed["total"],
+        "sample": [*initial.get("sample", ()), *confirmed.get("sample", ())][:RECEIPT_WRITE_SAMPLE_LIMIT],
+    }
 
 
 async def observe_delivery_transcription(run: RunState, tool: ToolState) -> None:

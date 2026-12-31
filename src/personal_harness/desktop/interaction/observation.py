@@ -38,6 +38,35 @@ if TYPE_CHECKING:
 REMOTE_CLICK_ACTIONS = frozenset({"click", "click_label", "click_link", "click_control", "double_click"})
 
 
+def note_undo_checkpoint(tool: ToolState) -> None:
+    if tool.before_undo and tool.result.get("ok"):
+        tool.result["form_readback"] = (
+            "Đã dừng trước điểm bấm Hoàn tác. Kiểm tra trạng thái và mã lý do vừa nhập, "
+            "rồi dùng click_control với nhãn Lưu trên ảnh mới để xác nhận."
+        )
+
+
+def remember_desktop_tool_evidence(run: RunState, tool: ToolState) -> None:
+    result = tool.result
+    desktop = run.desktop
+    name = tool.call.function.name
+    if name == "apply_screen_decisions":
+        desktop.x11_saved_decision |= any(
+            item.get("after_row")
+            and item["after_row"] != item.get("before_row")
+            and not item.get("action_error")
+            for item in result.get("outcomes", ())
+        )
+    if (
+        run.task.remote_desktop
+        and name == "view_image"
+        and result.get("ok")
+        and tool.arguments.get("region")
+        and (path := tool.arguments.get("path"))
+    ):
+        desktop.crop_reads[path] = desktop.crop_reads.get(path, 0) + 1
+
+
 async def observe_desktop_controls(run: RunState, turn: TurnState, tool: ToolState) -> None:
     if tool.remote_call and tool.result.get("frame_sha256"):
         await _observe_remote_screen(run, turn, tool)

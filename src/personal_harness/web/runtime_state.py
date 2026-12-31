@@ -68,3 +68,14 @@ class StockEvidence:
     report_sources: Any = None
     resume_requested: bool = False
     write_scope: dict = field(init=False)
+
+    def record_report_basis(self, path: str, adjustments: dict) -> None:
+        self.basis_path = path
+        self.write_scope = {**self.write_scope, "basis_path": path}
+        self.report_adjustments = adjustments
+
+    def record_saved_adjustments(self, rows: list | None) -> None:
+        if rows and self.write_scope:
+            for warehouse, sku, delta, reference in rows:
+                if warehouse == self.write_scope["warehouse"] and reference == self.write_scope["reference"]:
+                    self.acknowledged_stock_adjustments[sku] = int(delta)

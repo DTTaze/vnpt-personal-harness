@@ -9,8 +9,10 @@ from typing import TYPE_CHECKING
 from ..frames import DesktopTransition, desktop_viewport_connection
 from .approval_reports import (
     APPROVAL_REPORT_EXISTS_MARKER,
+    APPROVAL_REPORT_RESTORED_MARKER,
     approval_checkpoint_report,
     approval_checkpoint_script,
+    approval_report_cleanup_script,
     approval_report_readback,
     attempted_approval_records,
     final_approval_confirmation,
@@ -22,7 +24,7 @@ if TYPE_CHECKING:
 
 APPROVAL_CONFIRMATION_RESERVE_SECONDS = 40
 APPROVAL_REPORT_RESERVE_SECONDS = 8
-APPROVAL_CHECKPOINT_TIMEOUT_SECONDS = 5
+APPROVAL_REPORT_TIMEOUT_SECONDS = 5
 NON_MUTATING_APPROVAL_ERRORS = frozenset({"invalid_arguments", "outside_viewport", "desktop_taskbar"})
 
 
@@ -91,18 +93,10 @@ async def _checkpoint_report(run: RunState, tool: ToolState) -> None:
     tool.report = approval_checkpoint_report(desktop.approval_readbacks)
     if tool.report == desktop.saved_approval_report:
         return
-    outputs = run.outputs
-    script = approval_checkpoint_script(outputs.json_outputs[0], tool.report, desktop.saved_approval_report)
-    writer = SimpleNamespace(
-        name="build_json",
-        arguments=json.dumps({"script": script, "timeout_sec": APPROVAL_CHECKPOINT_TIMEOUT_SECONDS}),
+    script = approval_checkpoint_script(
+        run.outputs.json_outputs[0], tool.report, desktop.saved_approval_report
     )
-    _, written = await run.run_tool(
-        run.environment,
-        writer,
-        json_outputs=outputs.json_outputs,
-        json_requirements=outputs.output_requirements,
-    )
+    written = await _write_report(run, script)
     if not written.get("ok"):
         return
     desktop.saved_approval_report = tool.report
@@ -112,3 +106,40 @@ async def _checkpoint_report(run: RunState, tool: ToolState) -> None:
             "Đã ghi báo cáo tạm từ các quyết định đã đọc lại. "
             "Tiếp tục xử lý mọi phiếu còn chờ đúng phòng ban."
         )
+
+
+async def restore_approval_report_scope(run: RunState, tool: ToolState) -> None:
+    desktop = run.desktop
+    if not (
+        run.task.approval_department
+        and tool.call.function.name == "build_json"
+        and tool.result.get("ok")
+        and desktop.approval_readbacks
+        and desktop.approval_attempted == desktop.approval_readbacks.keys()
+        and run.time.deadline - run.time.clock() > APPROVAL_REPORT_RESERVE_SECONDS
+    ):
+        return
+    tool.report = approval_checkpoint_report(desktop.approval_readbacks)
+    script = approval_report_cleanup_script(run.outputs.json_outputs[0], tool.report)
+    checked = await _write_report(run, script)
+    if checked.get("ok") and APPROVAL_REPORT_RESTORED_MARKER in checked.get("stdout", ""):
+        desktop.saved_approval_report = tool.report
+        tool.result["approval_report_readback"] = tool.report
+        tool.result["approval_report_notice"] = (
+            "Đã ghi lại báo cáo theo các phiếu được xử lý trong phiên này."
+        )
+
+
+async def _write_report(run: RunState, script: str) -> dict:
+    outputs = run.outputs
+    writer = SimpleNamespace(
+        name="build_json",
+        arguments=json.dumps({"script": script, "timeout_sec": APPROVAL_REPORT_TIMEOUT_SECONDS}),
+    )
+    _, result = await run.run_tool(
+        run.environment,
+        writer,
+        json_outputs=outputs.json_outputs,
+        json_requirements=outputs.output_requirements,
+    )
+    return result

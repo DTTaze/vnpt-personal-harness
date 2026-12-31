@@ -2121,7 +2121,7 @@ Ghi báo cáo `{report}`:
             SimpleNamespace(return_code=0, stdout=json.dumps(value), stderr='')
             for value in (initial, [{'path': report, 'status': 'ok'}])
         ]))
-        with patch('personal_harness.web.initial_reads.prefetch_inbox_day', AsyncMock(return_value=fetched)):
+        with patch('personal_harness.web.evidence.read_observation.prefetch_inbox_day', AsyncMock(return_value=fetched)):
             requests, trace = await self.run_agent(
                 [self.response(tool_calls=[call('run_shell', {'command': f'curl -d "amount=1" {url}'})]),
                  self.response(tool_calls=[call('record_web_plan', plan)]), self.response()],

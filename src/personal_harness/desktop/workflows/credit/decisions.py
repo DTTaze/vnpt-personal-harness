@@ -1,6 +1,10 @@
 """Resolve observed credit controls and persisted decisions."""
 
+from __future__ import annotations
+
+import json
 import re
+from typing import TYPE_CHECKING
 
 from personal_harness.desktop.interaction.actions import (
     remote_action_list,
@@ -13,6 +17,9 @@ from personal_harness.desktop.workflows.credit.evidence import (
 )
 from personal_harness.desktop.workflows.credit.ledger import words
 
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState, ToolState, TurnState
+
 CREDIT_DECISIONS = {
     "duyet": True,
     "approve": True,
@@ -22,6 +29,46 @@ CREDIT_DECISIONS = {
     "reject": False,
     "decline": False,
 }
+
+
+def prepare_credit_decision(run: RunState, turn: TurnState, tool: ToolState) -> None:
+    credit = run.credit
+    if not credit.pending_orders:
+        return
+    try:
+        tool.credit_arguments = json.loads(tool.call.function.arguments)
+    except (TypeError, ValueError):
+        return
+    screen = run.desktop.remote_view
+    decision = credit_decision_request(screen, tool.credit_arguments, credit.pending_orders)
+    if decision is None:
+        return
+
+    record, approve = decision
+    order = credit.pending_orders[record]
+    customer = order.get("customer")
+    calculation = credit.calculated_orders.get(record)
+    if calculation is None and customer in credit.sources_read:
+        credit.calculation_for = customer
+        tool.credit_check = {
+            "ok": False,
+            "customer": customer,
+            "order": order,
+            "message": "Tính theo hóa đơn và phân bổ đã ghi nhận trước khi lưu đơn.",
+        }
+    elif calculation and approve == (calculation["overdue"] or calculation["above_limit"]):
+        tool.credit_check = {
+            "ok": False,
+            "calculation": calculation,
+            "message": "Thao tác không khớp kết quả đối chiếu vừa tính. Kiểm lại quy chế và ảnh.",
+        }
+    elif (
+        calculation
+        and record not in credit.order_readbacks
+        and (positioned := positioned_credit_decision(screen, tool.credit_arguments, approve))
+    ):
+        tool.replace_arguments(positioned)
+        turn.step["extra"]["credit_decision_positioned"] = record
 
 
 def credit_decision_request(frame, arguments, observed_orders):

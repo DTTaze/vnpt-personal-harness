@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from harbor.agents.agent_auth_resolution import ResolvedModelConnection
@@ -271,35 +273,43 @@ class ToolState:
     """Track one model tool call through validation, execution and readback."""
 
     assistant_call: dict
-    call: ChatCompletionMessageFunctionToolCall
+    call: ChatCompletionMessageFunctionToolCall | SimpleNamespace
     arguments: dict = field(init=False)
-    before_undo: Any = field(init=False)
-    correspondence_error: Any = field(init=False)
-    credit_arguments: Any = field(init=False)
-    credit_check: dict | None = field(init=False)
-    draft_pending: bool = field(init=False)
+    before_undo: bool = False
+    correspondence_error: dict | None = None
+    credit_arguments: Any = None
+    credit_check: dict | None = None
+    draft_pending: bool = False
     execution_function: Any = field(init=False)
-    manual_reply_submit: Any = field(init=False)
-    planned_reply: Any = field(init=False)
-    planned_ticket_row_save: Any = field(init=False)
-    pointer: Any = field(init=False)
+    manual_reply_submit: Any = None
+    planned_reply: Any = None
+    planned_ticket_row_save: Any = None
+    pointer: Any = None
     proposed: dict | None = field(init=False)
     quotation_inputs: Any = field(init=False)
     rejection: str = field(init=False)
-    remote_call: Any = field(init=False)
-    repeated_confirmation: Any = field(init=False)
-    replay: bool = field(init=False)
+    remote_call: bool = False
+    repeated_confirmation: tuple[dict, dict] | None = None
+    replay: bool = False
     report: Any = field(init=False)
     requested: Any = field(init=False)
     result: dict = field(init=False)
     screen_connection: dict | None = field(init=False)
     shell_call: bool = field(init=False)
-    valid_review_crop: bool = field(init=False)
+    valid_review_crop: bool = True
     verified_correspondence_plan: Any = field(init=False)
     web_report_required: Any = field(init=False)
-    x11_action: Any = field(init=False)
-    x11_call: Any = field(init=False)
-    x11_write_blocked: bool = field(init=False)
+    x11_action: dict | None = None
+    x11_call: bool = False
+    x11_write_blocked: bool = False
+
+    def replace_function(self, name: str, arguments_json: str) -> None:
+        function = {"name": name, "arguments": arguments_json}
+        self.assistant_call["function"] = function
+        self.call = SimpleNamespace(id=self.call.id, function=SimpleNamespace(**function))
+
+    def replace_arguments(self, arguments: dict) -> None:
+        self.replace_function(self.call.function.name, json.dumps(arguments, ensure_ascii=False))
 
 
 @dataclass(slots=True, repr=False)

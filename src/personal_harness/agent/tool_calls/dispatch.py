@@ -5,11 +5,11 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+from personal_harness.desktop.interaction.x11_request import x11_write_rejection
 from personal_harness.desktop.workflows.correspondence.execution import (
     write_correspondence_report,
 )
 from personal_harness.desktop.workflows.credit.execution import execute_credit_ledger
-from personal_harness.desktop.workflows.decisions import invalid_decision_control
 from personal_harness.desktop.workflows.progress import update_desktop_progress
 from personal_harness.operations.tree.execution import execute_tree_plan
 
@@ -87,7 +87,6 @@ async def execute_tool(run: RunState, turn: TurnState, tool: ToolState) -> None:
 
 def reject_or_replay_tool(run: RunState, turn: TurnState, tool: ToolState) -> bool:
     """Resolve a rejected, blocked or replayed call before tool dispatch."""
-    desktop = run.desktop
     history = run.history
     task = run.task
     if tool.credit_check:
@@ -122,68 +121,8 @@ def reject_or_replay_tool(run: RunState, turn: TurnState, tool: ToolState) -> bo
             "error": "repeated_command",
             "message": "Lệnh này đã chạy thành công. Dùng kết quả đã có để tiến tới ghi và kiểm tra đầu ra.",
         }
-    elif (
-        tool.x11_call
-        and turn.x11_form_edited
-        and isinstance(tool.pointer, dict)
-        and tool.pointer.keys() - {"display", "region", "coordinates", "labels", "prepare_ocr"}
-    ):
-        tool.arguments = tool.pointer
-        tool.result = {
-            "ok": False,
-            "error": "form_readback_required",
-            "message": "Xem ảnh các ô vừa điền trước khi tiếp tục thao tác hoặc bấm lưu.",
-        }
-    elif tool.x11_write_blocked:
-        tool.arguments = tool.pointer
-        tool.result = {
-            "ok": False,
-            "error": "use_screen_decisions",
-            "observed_controls": desktop.x11_decision_panel["observed_controls"],
-            "message": "Dùng apply_screen_decisions cho các điều khiển này để xác minh mã hàng "
-            "và lý do trước khi ghi. view_screen vẫn có thể chụp khung điều khiển.",
-        }
-    elif (
-        task.irreversible_menu
-        and tool.call.function.name == "view_screen"
-        and isinstance(tool.pointer, dict)
-        and "option" in tool.pointer
-        and isinstance(tool.pointer.get("clicks"), list)
-        and len(tool.pointer["clicks"]) > 1
-    ):
-        tool.arguments = tool.pointer
-        tool.result = {
-            "ok": False,
-            "error": "separate_menu_selection_required",
-            "message": "Chọn hàng và đọc lại trước. Dùng click cho đúng ô mở menu và option "
-            "cho mã cần chọn. Truyền nút ghi bằng commit_click để kiểm mã trước khi lưu.",
-        }
-    elif (
-        tool.call.function.name == "apply_screen_decisions"
-        and isinstance(tool.pointer, dict)
-        and desktop.x11_running_balance
-        and not tool.pointer.get("balance")
-    ):
-        tool.arguments = tool.pointer
-        tool.result = {
-            "ok": False,
-            "error": "decision_balance_required",
-            "message": "Truyền balance và amount từng hàng để tính số dư trước khi lưu.",
-        }
-    elif (
-        tool.call.function.name == "apply_screen_decisions"
-        and isinstance(tool.pointer, dict)
-        and desktop.x11_decision_panel
-        and (invalid_control := invalid_decision_control(tool.pointer, desktop.x11_decision_panel))
-    ):
-        tool.arguments = tool.pointer
-        tool.result = {
-            "ok": False,
-            "error": "decision_control_unverified",
-            "control": invalid_control,
-            "observed_controls": desktop.x11_decision_panel["observed_controls"],
-            "message": "Đối chiếu lại tọa độ nút trên ảnh toàn màn hình.",
-        }
+    elif rejection := x11_write_rejection(run, turn, tool):
+        tool.arguments, tool.result = tool.pointer, rejection
     elif tool.replay:
         if tool.x11_call:
             tool.arguments = tool.x11_action

@@ -1,19 +1,32 @@
 """Update desktop evidence for subsequent actions and reporting."""
 
+from __future__ import annotations
+
 import json
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
-from ..agent.run_state import RunState, ToolState, TurnState
-from ..agent.settings import REMOTE_NO_CHANGE
-from .remote import (
+from personal_harness.agent.settings import REMOTE_NO_CHANGE
+from personal_harness.desktop.interaction.actions import remote_action_list
+from personal_harness.desktop.interaction.navigation import (
     matching_task_labels,
     pending_queue_action,
-    remote_action_list,
     same_page_controls,
     same_screen,
 )
-from .workflows.correspondence import (
-    case_reply_plan,
+from personal_harness.desktop.workflows.approval_reports import (
+    approval_checkpoint_report,
+    approval_checkpoint_script,
+    approval_report_readback,
+    attempted_approval_records,
+    final_approval_confirmation,
+    remember_approval_detail,
+)
+from personal_harness.desktop.workflows.confirmations import (
+    confirmation_preview_summary,
+    remember_confirmation_readback,
+)
+from personal_harness.desktop.workflows.correspondence.evidence import (
     correspondence_list,
     observed_correspondence_visits,
     observed_inbox_rows,
@@ -24,39 +37,38 @@ from .workflows.correspondence import (
     support_ticket_closed,
     visible_sent_replies,
 )
-from .workflows.credit_ledger import (
+from personal_harness.desktop.workflows.correspondence.reports import case_reply_plan
+from personal_harness.desktop.workflows.credit.decisions import (
     confirmed_credit_order,
-    credit_customer_heading,
     credit_report_decision,
+    observed_credit_readback,
+)
+from personal_harness.desktop.workflows.credit.evidence import (
+    credit_customer_heading,
     customer_reference_batch,
     next_credit_order_link,
     observed_credit_order,
-    observed_credit_readback,
     observed_order_customer,
     pending_credit_orders,
     pending_customer_link,
     visible_credit_sources,
     visible_customer_limit,
 )
-from .workflows.progress import (
-    approval_checkpoint_report,
-    approval_checkpoint_script,
-    approval_report_readback,
-    attempted_approval_records,
-    confirmation_preview_summary,
-    final_approval_confirmation,
-    observed_x11_table_maximum,
-    remember_approval_detail,
-    remember_confirmation_readback,
+from personal_harness.desktop.workflows.decisions import observed_x11_table_maximum
+from personal_harness.desktop.workflows.progress import (
     remember_desktop_checkpoints,
     remember_document_text,
     visible_balance_rows,
 )
+
 from .workflows.quotations import (
     observed_quotation_reply,
     send_quotation_reply,
     supplier_reply,
 )
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState, ToolState, TurnState
 
 
 async def observe_credit_workflow(run: RunState, tool: ToolState) -> None:
@@ -199,10 +211,13 @@ async def observe_credit_workflow(run: RunState, tool: ToolState) -> None:
                 evidence["profile_open"] = profile_open
             if related_result.get("frame_sha256"):
                 heading = credit_customer_heading(related_result)
-                if heading and heading["text"].split()[-1] == customer:
-                    if (returned_limit := visible_customer_limit(related_result)) is not None:
-                        evidence["initial_base_limit"] = evidence["visible_base_limit"]
-                        evidence["visible_base_limit"] = returned_limit
+                if (
+                    heading
+                    and heading["text"].split()[-1] == customer
+                    and (returned_limit := visible_customer_limit(related_result)) is not None
+                ):
+                    evidence["initial_base_limit"] = evidence["visible_base_limit"]
+                    evidence["visible_base_limit"] = returned_limit
                 for frame in related_result.get("checkpoints", ()):
                     if label := frame.get("target_label"):
                         frame["target_label"] = f"{customer} · {label}"
@@ -390,12 +405,12 @@ async def observe_correspondence(run: RunState, turn: TurnState, tool: ToolState
     if (
         tool.remote_call
         and quotations.expected_reply
-        and not quotations.reply_verified
+        and (not quotations.reply_verified)
         and tool.result.get("ok")
+        and (readback := observed_quotation_reply(tool.result, quotations.expected_reply))
     ):
-        if readback := observed_quotation_reply(tool.result, quotations.expected_reply):
-            quotations.reply_verified = True
-            tool.result["quotation_reply_readback"] = readback
+        quotations.reply_verified = True
+        tool.result["quotation_reply_readback"] = readback
     if (
         quotations.evidence
         and tool.call.function.name == "build_json"

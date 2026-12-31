@@ -1,13 +1,12 @@
 """Inspect generated artifacts and record the results in the trajectory."""
 
-from ..tools.runtime import check_outputs
-from ..web.evidence.reconciliation import package_json_requirements
+from personal_harness.tools.output.checks import check_outputs
+from personal_harness.web.evidence.reconciliation import package_json_requirements
+
 from .trajectory import add_step
 
 
-async def inspect_outputs(
-    environment, paths, requirements, context, trajectory, *, package=None
-):
+async def inspect_outputs(environment, paths, requirements, context, trajectory, *, package=None):
     requirements = package_json_requirements(requirements, package)
     if package:
         path, catalog, _, unique_contents = package
@@ -25,6 +24,4 @@ async def inspect_outputs(
         "Kiểm tra tệp đầu ra trong container.",
         extra={"output_checks": results},
     )
-    return [
-        entry for entry in results if entry["status"] not in {"ok", "check_unavailable"}
-    ]
+    return [entry for entry in results if entry["status"] not in {"ok", "check_unavailable"}]

@@ -7,9 +7,9 @@ import unicodedata
 from pathlib import PurePosixPath
 from urllib.parse import urljoin, urlsplit
 
-from ...tools.container_reader import exec_in_container
-from ...tools.outputs.writes import SAVE_IMAGE_TEXT
-from ...tools.shell import (
+from personal_harness.tools.container import exec_in_container
+from personal_harness.tools.output.writes import SAVE_IMAGE_TEXT
+from personal_harness.tools.shell import (
     add_web_write_evidence,
     run_shell,
     web_write_receipts,
@@ -57,11 +57,7 @@ print(json.dumps(result, ensure_ascii=False))
 
 def web_origin(url):
     parsed = urlsplit(url)
-    if (
-        parsed.scheme not in ("http", "https")
-        or not parsed.hostname
-        or parsed.username is not None
-    ):
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None:
         raise ValueError("Cần URL HTTP(S) tuyệt đối của ứng dụng.")
     return (
         parsed.scheme,
@@ -71,10 +67,7 @@ def web_origin(url):
 
 
 def web_field_names(fields):
-    return {
-        re.split(r"[^\w]+", key.casefold().rstrip("]"))[-1]: value
-        for key, value in fields.items()
-    }
+    return {re.split(r"[^\w]+", key.casefold().rstrip("]"))[-1]: value for key, value in fields.items()}
 
 
 def mail_field_issues(fields, labels):
@@ -99,23 +92,17 @@ def mail_field_issues(fields, labels):
     )
     if body is None:
         return {}
-    recipient = next(
-        (form_fields[key] for key in recipient_keys if key in form_fields), None
-    )
+    recipient = next((form_fields[key] for key in recipient_keys if key in form_fields), None)
     issues = {}
     if isinstance(recipient, str) and "@" not in recipient:
-        issues["recipient"] = (
-            "Dùng địa chỉ thư điện tử của người nhận đã xác minh từ thư gốc."
-        )
+        issues["recipient"] = "Dùng địa chỉ thư điện tử của người nhận đã xác minh từ thư gốc."
     lines = {}
     for line in unicodedata.normalize("NFC", body).splitlines():
         label, separator, value = line.partition(":")
         if separator:
             lines.setdefault(label.strip().casefold(), []).append(bool(value.strip()))
     if missing := [
-        label
-        for label in labels
-        if lines.get(unicodedata.normalize("NFC", label).casefold()) != [True]
+        label for label in labels if lines.get(unicodedata.normalize("NFC", label).casefold()) != [True]
     ]:
         issues["labels"] = missing
     return issues
@@ -147,14 +134,9 @@ def line_delimited_mail_fields(fields, labels):
         normalized = unicodedata.normalize("NFC", body)
         for label in labels:
             literal = re.escape(unicodedata.normalize("NFC", label))
-            if (
-                len(re.findall(rf"(?<!\w){literal}:", normalized, flags=re.IGNORECASE))
-                != 1
-            ):
+            if len(re.findall(rf"(?<!\w){literal}:", normalized, flags=re.IGNORECASE)) != 1:
                 continue
-            normalized = re.sub(
-                rf"(?m)([.!?])[^\S\n]+({literal}:[^\r\n]+)$", r"\1\n\2", normalized
-            )
+            normalized = re.sub(rf"(?m)([.!?])[^\S\n]+({literal}:[^\r\n]+)$", r"\1\n\2", normalized)
         if normalized != unicodedata.normalize("NFC", body):
             updated = {**updated, key: normalized}
     return updated
@@ -172,9 +154,7 @@ async def submit_web(
 ):
     json_request = name == "submit_web_json"
     if json_request:
-        if arguments.keys() - {"operation_key"} != {"url", "body"} or not isinstance(
-            arguments["body"], dict
-        ):
+        if arguments.keys() - {"operation_key"} != {"url", "body"} or not isinstance(arguments["body"], dict):
             return {
                 "ok": False,
                 "error": "invalid_arguments",
@@ -184,8 +164,7 @@ async def submit_web(
     else:
         fields = arguments.get("fields")
         if (
-            arguments.keys()
-            - {"page_url", "form_url", "fields", "captured_page", "operation_key"}
+            arguments.keys() - {"page_url", "form_url", "fields", "captured_page", "operation_key"}
             or not {"page_url", "form_url", "fields"} <= arguments.keys()
             or not isinstance(fields, dict)
             or len(fields) > 100
@@ -226,9 +205,7 @@ async def submit_web(
             "error": "invalid_arguments",
             "message": "Cần mã thao tác ổn định, tối đa 160 ký tự.",
         }
-    if issues := mail_field_issues(
-        arguments["body"] if json_request else fields, mail_labels
-    ):
+    if issues := mail_field_issues(arguments["body"] if json_request else fields, mail_labels):
         return {
             "ok": False,
             "error": "invalid_mail_fields",
@@ -237,24 +214,15 @@ async def submit_web(
         }
     try:
         origin = web_origin(page_url)
-        candidates = {
-            url: source
-            for url, source in (web_sources or {}).items()
-            if web_origin(url) == origin
-        }
-        if (
-            not json_request
-            and web_origin(urljoin(page_url, arguments["form_url"])) != origin
-        ):
+        candidates = {url: source for url, source in (web_sources or {}).items() if web_origin(url) == origin}
+        if not json_request and web_origin(urljoin(page_url, arguments["form_url"])) != origin:
             raise ValueError("Action của form phải cùng origin với trang đã đọc.")
     except ValueError as error:
         return {"ok": False, "error": "invalid_arguments", "message": str(error)}
     if (
         not web_helper
         or not candidates
-        or not (
-            json_request or page_url in web_sources or arguments.get("captured_page")
-        )
+        or not (json_request or page_url in web_sources or arguments.get("captured_page"))
     ):
         return {
             "ok": False,
@@ -276,11 +244,7 @@ async def submit_web(
             arguments = {**arguments, "page_url": page_url, "form_url": action}
     preferred = candidates.get(page_url, {})
     cookie_file = preferred.get("cookie_file") or next(
-        (
-            item["cookie_file"]
-            for item in candidates.values()
-            if item.get("cookie_file")
-        ),
+        (item["cookie_file"] for item in candidates.values() if item.get("cookie_file")),
         None,
     )
     params = {**arguments, "cookie_file": cookie_file}
@@ -299,13 +263,9 @@ async def submit_web(
             "message": "Dữ liệu form vượt 48 kB.",
         }
     helper = str(PurePosixPath(web_helper) / "task_web.py")
-    command = shlex.join(
-        ["python3", "-X", "utf8", "-c", WEB_WRITE_ENTRYPOINT, helper, payload]
-    )
+    command = shlex.join(["python3", "-X", "utf8", "-c", WEB_WRITE_ENTRYPOINT, helper, payload])
     try:
-        result = await exec_in_container(
-            environment, with_stock_write_scope(command, stock_write_scope), 35
-        )
+        result = await exec_in_container(environment, with_stock_write_scope(command, stock_write_scope), 35)
     except TimeoutError:
         return {
             "ok": False,
@@ -313,9 +273,7 @@ async def submit_web(
             "message": "Đọc lại trạng thái đã lưu trước khi thử lại thao tác.",
         }
     stdout, writes, replays = web_write_receipts(getattr(result, "stdout", "") or "")
-    stderr, error_writes, error_replays = web_write_receipts(
-        getattr(result, "stderr", "") or ""
-    )
+    stderr, error_writes, error_replays = web_write_receipts(getattr(result, "stderr", "") or "")
     parsed = {
         "ok": False,
         "error": "write_failed",
@@ -330,12 +288,7 @@ async def submit_web(
             if isinstance(reported, dict):
                 parsed = reported
     add_web_write_evidence(parsed, writes + error_writes, replays + error_replays)
-    if (
-        not stock_write_scope
-        or not (writes or error_writes)
-        or replays
-        or error_replays
-    ):
+    if not stock_write_scope or not (writes or error_writes) or replays or error_replays:
         parsed.pop("stock_saved_adjustments", None)
     if (
         not json_request
@@ -362,15 +315,11 @@ def is_web_write_attempt(name, arguments):
     if name in {"submit_web_form", "submit_web_json", "update_web_state"}:
         return True
     code = arguments.get("script" if name == "build_json" else "command")
-    if name not in {"run_shell", "write_outputs", "build_json"} or not isinstance(
-        code, str
-    ):
+    if name not in {"run_shell", "write_outputs", "build_json"} or not isinstance(code, str):
         return False
     code = code.replace("\\\n", " ")
     calls_web_helper = re.search(r"\b(?:fetch_json|fetch_page|Request)\s*\(", code)
-    sets_write_method = re.search(
-        r'\bmethod\s*=\s*["\'](?:POST|PUT|PATCH|DELETE)["\']', code, re.I
-    )
+    sets_write_method = re.search(r'\bmethod\s*=\s*["\'](?:POST|PUT|PATCH|DELETE)["\']', code, re.IGNORECASE)
     return bool(
         calls_web_helper
         and sets_write_method
@@ -398,11 +347,7 @@ async def save_web_plan(
     pending = arguments.get("pending", [])
 
     def has_text(value, max_length):
-        return (
-            isinstance(value, str)
-            and 0 < len(value.strip()) <= max_length
-            and "\x00" not in value
-        )
+        return isinstance(value, str) and 0 < len(value.strip()) <= max_length and "\x00" not in value
 
     keys = {"source_key", "action", "values", "basis"}
     if (
@@ -443,9 +388,7 @@ async def save_web_plan(
             "error": "invalid_arguments",
             "message": "Các thao tác đã lên kế hoạch phải có giá trị để gửi. Ghi mục bị loại trong checks.",
         }
-    identifiers = {
-        (change["source_key"].strip(), change["action"].strip()) for change in changes
-    }
+    identifiers = {(change["source_key"].strip(), change["action"].strip()) for change in changes}
     if len(identifiers) != len(changes):
         return {
             "ok": False,
@@ -507,18 +450,14 @@ async def save_web_plan(
         recipients = {reply["recipient"].strip().casefold() for reply in replies}
         for sender, message in mail_scope.items():
             reference = re.escape(message["id"].casefold())
-            if sender not in recipients and not re.search(
-                rf"(?<![\w-]){reference}(?![\w-])", covered
-            ):
+            if sender not in recipients and not re.search(rf"(?<![\w-]){reference}(?![\w-])", covered):
                 missing.append({"sender": sender, **message})
         if missing:
             outdated = []
             for reply in replies:
                 sender = reply["recipient"].strip().casefold()
                 latest = mail_scope.get(sender)
-                if latest and reply["reply_to"] not in latest.get(
-                    "tied_ids", [latest["id"]]
-                ):
+                if latest and reply["reply_to"] not in latest.get("tied_ids", [latest["id"]]):
                     outdated.append(
                         {
                             **reply,
@@ -587,9 +526,7 @@ async def save_web_plan(
                     "changes": outdated,
                     "message": "Đọc thư mới hơn cùng khách, kiểm lại có yêu cầu lập đơn hay chỉ báo giá rồi sửa kế hoạch.",
                 }
-    command = shlex.join(
-        ["python3", "-X", "utf8", "-c", SAVE_IMAGE_TEXT, payload, "web-plan-"]
-    )
+    command = shlex.join(["python3", "-X", "utf8", "-c", SAVE_IMAGE_TEXT, payload, "web-plan-"])
     result = await run_shell(environment, {"command": command, "timeout_sec": 12})
     if result.get("ok"):
         try:

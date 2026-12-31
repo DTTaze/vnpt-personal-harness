@@ -1,13 +1,18 @@
 """Guide image reads, transcription, and document review."""
 
-import json
+from __future__ import annotations
 
-from ..agent.run_state import RunState, TurnState
-from ..agent.turns.prompts import (
+import json
+from typing import TYPE_CHECKING
+
+from personal_harness.agent.turns.prompts import (
     WEB_RECORD_BATCH_PROMPT,
     WEB_STATE_PROMPT,
     WEB_WORKFLOW_PROMPT,
 )
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState, TurnState
 
 
 def add_visual_guidance(run: RunState, turn: TurnState) -> None:

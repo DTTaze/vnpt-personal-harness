@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from personal_harness.web.transport.reader import WEB_READER_PROGRAM
-from personal_harness.web.workflows.tenders import TENDER_PROGRAM
+from personal_harness.web.workflows.programs.tenders import TENDER_PROGRAM
 
 
 class TenderTests(unittest.TestCase):

@@ -1,14 +1,20 @@
 """Prepare reviewed sales, approvals, and shop batches from observed data."""
 
+from __future__ import annotations
+
 import json
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
-from ..agent.run_state import RunState
-from ..agent.task_sources import COOKIE_PATH
-from ..agent.trajectory import add_step, write_trajectory
+from personal_harness.agent.task_sources import COOKIE_PATH
+from personal_harness.agent.trajectory import add_step, write_trajectory
+
 from .workflows.approval import filing_deadlines, reimbursement_checks, run_approval
 from .workflows.orders import prepare_orders
 from .workflows.tenders import prepare_tender
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState
 
 
 async def prepare_sales_and_approvals(run: RunState, general_sources: list) -> list | dict:

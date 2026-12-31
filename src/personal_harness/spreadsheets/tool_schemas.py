@@ -1,7 +1,7 @@
 """Tool definitions for workbook edits and their scoped plans."""
 
-from ..tools.outputs.requirements import WORKBOOK_EDIT_RANGES
-from ..tools.schemas import SHELL_TOOL
+from personal_harness.tools.output.requirements import WORKBOOK_EDIT_RANGES
+from personal_harness.tools.shell import SHELL_TOOL
 
 WORKBOOK_COLUMN = {"type": "integer", "minimum": 1, "maximum": 16384}
 
@@ -207,11 +207,7 @@ MONTHLY_MAXIMA = {
     "type": "object",
     "properties": MONTHLY_MAXIMA_FIELDS,
     "additionalProperties": False,
-    "required": [
-        key
-        for key in MONTHLY_MAXIMA_FIELDS
-        if key not in {"transfers", "exchange_rates"}
-    ],
+    "required": [key for key in MONTHLY_MAXIMA_FIELDS if key not in {"transfers", "exchange_rates"}],
 }
 
 

@@ -1,38 +1,45 @@
 """Collect filesystem and initial tool evidence before model turns."""
 
+from __future__ import annotations
+
 import json
 import shlex
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
-from ..desktop.workflows.progress import (
+from personal_harness.agent.run_state import LoopAction
+from personal_harness.desktop.workflows.decisions import (
     rejected_document_marks,
     required_document_field,
 )
-from ..documents.receipt_tables import filtered_purchase_table
-from ..tools.runtime import read_web_rows
-from ..web.evidence.mail import (
+from personal_harness.documents.receipt_tables import filtered_purchase_table
+from personal_harness.web.evidence.mail import (
     compact_prefetched_inbox,
     inbox_day_rows,
     prefetch_inbox_day,
     web_pdf_batch,
 )
-from ..web.evidence.reconciliation import (
+from personal_harness.web.evidence.reconciliation import (
     ledger_reference_rule,
     observed_price_sources,
     pending_report_scope,
     reconciliation_listing_reads,
     remember_script_routes,
 )
-from ..web.evidence.sources import (
+from personal_harness.web.evidence.sources import (
     named_web_links,
     remember_web_batch,
     saved_web_sources,
 )
-from .run_state import LoopAction, RunState
+from personal_harness.web.transport.reads import read_web_rows
+
 from .settings import SERVICE_OUTPUT_RESERVE_SECONDS
 from .task_sources import initial_reads
 from .trajectory import add_step, write_trajectory
 from .turns.history import web_read_pointer
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState
 
 
 async def read_initial_sources(run: RunState) -> LoopAction | None:
@@ -209,19 +216,26 @@ async def read_initial_sources(run: RunState) -> LoopAction | None:
             elif task.document_task.review_signer and arguments.get("section") == "content_end":
                 documents_state.document_review_frames[result["path"], frame.get("page"), ()] = frame_parts
         step_data = {"tool": read.name, "arguments": arguments, "result": result}
-        if web.inbox_day and not task.web_task.sales and read.name == "read_web" and result.get("ok"):
-            if scoped_rows := inbox_day_rows(
-                result["pages"], web.inbox_day, attachments=task.web_task.attachment_rows
-            ):
-                web.prefetched_inbox = await prefetch_inbox_day(
-                    run.environment,
-                    result,
-                    scoped_rows,
-                    arguments.get("cookie_file"),
-                    index_attachments=run.time.deadline - run.time.clock()
-                    >= SERVICE_OUTPUT_RESERVE_SECONDS + 180,
+        if (
+            web.inbox_day
+            and (not task.web_task.sales)
+            and (read.name == "read_web")
+            and result.get("ok")
+            and (
+                scoped_rows := inbox_day_rows(
+                    result["pages"], web.inbox_day, attachments=task.web_task.attachment_rows
                 )
-                web.inbox_day = None
+            )
+        ):
+            web.prefetched_inbox = await prefetch_inbox_day(
+                run.environment,
+                result,
+                scoped_rows,
+                arguments.get("cookie_file"),
+                index_attachments=run.time.deadline - run.time.clock()
+                >= SERVICE_OUTPUT_RESERVE_SECONDS + 180,
+            )
+            web.inbox_day = None
         add_step(
             history.trajectory,
             "system",

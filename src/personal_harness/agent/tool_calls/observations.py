@@ -1,34 +1,40 @@
 """Record observed state changes and new source evidence from tools."""
 
+from __future__ import annotations
+
 import json
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
-from ...desktop.workflows.progress import (
+from personal_harness.desktop.workflows.approval_reports import (
     approval_checkpoint_report,
     approval_report_cleanup_script,
 )
-from ...tools.runtime import document_package_catalog
-from ...web.evidence.mail import (
+from personal_harness.tools.output.requirements import document_package_catalog
+from personal_harness.web.evidence.mail import (
     inbox_day_rows,
     link_web_pdf_index,
     prefetch_inbox_day,
     web_pdf_batch,
 )
-from ...web.evidence.receipts import (
+from personal_harness.web.evidence.receipts import (
     remember_receipt_decisions,
     remember_saved_delivery_receipt,
     verified_receipt_confirmation,
 )
-from ...web.evidence.reconciliation import (
+from personal_harness.web.evidence.reconciliation import (
     json_stock_listing,
     pending_report_scope,
     remember_script_routes,
 )
-from ...web.evidence.sources import remember_web_batch, saved_web_sources
-from ...web.evidence.stock import apply_saved_stock_count
-from ..run_state import RunState, ToolState, TurnState
+from personal_harness.web.evidence.sources import remember_web_batch, saved_web_sources
+from personal_harness.web.evidence.stock import apply_saved_stock_count
+
 from ..settings import SERVICE_OUTPUT_RESERVE_SECONDS
 from ..turns.history import JSON_WRITE_TARGET, SAVED_JSON_LINE, WEB_READ_TOOLS
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState, ToolState, TurnState
 
 
 async def observe_tool_result(run: RunState, tool: ToolState) -> None:
@@ -161,29 +167,35 @@ async def observe_source_reads(run: RunState, turn: TurnState, tool: ToolState) 
     if tool.call.function.name in WEB_READ_TOOLS and tool.result.get("ok"):
         web.helper = tool.result["helper_dir"]
         cookie_file = tool.result.get("cookie_file", tool.arguments.get("cookie_file"))
-        if web.inbox_day and tool.call.function.name == "read_web" and timing.deadline - timing.clock() >= 80:
-            if scoped_rows := inbox_day_rows(
-                tool.result["pages"], web.inbox_day, attachments=task.web_task.attachment_rows
-            ):
-                web.prefetched_inbox = await prefetch_inbox_day(
-                    run.environment,
-                    tool.result,
-                    scoped_rows,
-                    cookie_file,
-                    index_attachments=timing.deadline - timing.clock()
-                    >= SERVICE_OUTPUT_RESERVE_SECONDS + 180,
+        if (
+            web.inbox_day
+            and tool.call.function.name == "read_web"
+            and (timing.deadline - timing.clock() >= 80)
+            and (
+                scoped_rows := inbox_day_rows(
+                    tool.result["pages"], web.inbox_day, attachments=task.web_task.attachment_rows
                 )
-                web.inbox_day = None
+            )
+        ):
+            web.prefetched_inbox = await prefetch_inbox_day(
+                run.environment,
+                tool.result,
+                scoped_rows,
+                cookie_file,
+                index_attachments=timing.deadline - timing.clock() >= SERVICE_OUTPUT_RESERVE_SECONDS + 180,
+            )
+            web.inbox_day = None
         web.tables.update(page["url"] for page in tool.result["pages"] if page.get("tables"))
         web.sources.update(saved_web_sources(tool.result["pages"], cookie_file, web.sources))
         if task.web_task.reconcile_xml:
             remember_script_routes(web.reconciliation_routes, tool.result["pages"])
         if task.web_task.reconcile_xml and isinstance(turn.report_shape, dict):
-            if "listing_scope" not in turn.report_shape:
-                if scope := pending_report_scope(run.instruction, turn.report_shape, tool.result["pages"]):
-                    turn.report_shape["listing_scope"] = scope
-                    outputs.output_check_current = False
-                    outputs.outputs_changed = True
+            if "listing_scope" not in turn.report_shape and (
+                scope := pending_report_scope(run.instruction, turn.report_shape, tool.result["pages"])
+            ):
+                turn.report_shape["listing_scope"] = scope
+                outputs.output_check_current = False
+                outputs.outputs_changed = True
             web.reconciliation_stock_listing = (
                 json_stock_listing(tool.result["pages"]) or web.reconciliation_stock_listing
             )
@@ -191,11 +203,11 @@ async def observe_source_reads(run: RunState, turn: TurnState, tool: ToolState) 
             remember_web_batch(web.record_batches, tool.result)
         if (
             task.web_task.enabled
-            and not tool.result.get("reused_prefetch")
-            and "inbox_batch" not in tool.result
+            and (not tool.result.get("reused_prefetch"))
+            and ("inbox_batch" not in tool.result)
+            and (batch_path := tool.result.get("batch_index", {}).get("path"))
         ):
-            if batch_path := tool.result.get("batch_index", {}).get("path"):
-                web.page_batches[batch_path] = {"arguments": tool.arguments, "result": tool.result}
+            web.page_batches[batch_path] = {"arguments": tool.arguments, "result": tool.result}
         if batch := web_pdf_batch(tool.result):
             web.pdf_batches[batch["directory"]] = batch
     if tool.call.function.name == "index_pdfs" and web.pdf_batches:
@@ -272,14 +284,17 @@ async def observe_source_reads(run: RunState, turn: TurnState, tool: ToolState) 
             tool.result["approval_report_notice"] = (
                 "Đã ghi lại báo cáo theo các phiếu được xử lý trong phiên này."
             )
-    if tool.call.function.name in {"build_json", "update_web_state"} and not tool.result.get("ok"):
-        if script_path := tool.result.get("script_path"):
-            run.gateway.pending_reminder = (
-                f"Script vừa chạy được lưu ở {script_path}. Dùng traceback sửa đúng dòng lỗi. "
-                "Nếu đã có phản hồi ghi, GET kiểm trạng thái trước khi chạy phần còn thiếu. "
-                "Có thể dùng lại Python đã sửa trong cùng công cụ bằng "
-                f"exec(compile(open({script_path!r}, encoding='utf-8').read(), {script_path!r}, 'exec'))."
-            )
+    if (
+        tool.call.function.name in {"build_json", "update_web_state"}
+        and (not tool.result.get("ok"))
+        and (script_path := tool.result.get("script_path"))
+    ):
+        run.gateway.pending_reminder = (
+            f"Script vừa chạy được lưu ở {script_path}. Dùng traceback sửa đúng dòng lỗi. "
+            "Nếu đã có phản hồi ghi, GET kiểm trạng thái trước khi chạy phần còn thiếu. "
+            "Có thể dùng lại Python đã sửa trong cùng công cụ bằng "
+            f"exec(compile(open({script_path!r}, encoding='utf-8').read(), {script_path!r}, 'exec'))."
+        )
     if tool.call.function.name == "record_rules" and tool.result.get("ok"):
         outputs.rules_recorded = True
         run.context.metadata["rules_recorded"] = True

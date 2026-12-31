@@ -5,14 +5,14 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from personal_harness.web.transport.reader import WEB_READER_PROGRAM
 from personal_harness.web.workflows.approval import (
-    REVIEW_PROGRAM,
     approval_scope,
     filing_deadlines,
     reimbursement_checks,
     run_approval,
 )
-from personal_harness.web.transport.reader import WEB_READER_PROGRAM
+from personal_harness.web.workflows.programs.approval import REVIEW_PROGRAM
 
 
 class WebApprovalTests(unittest.TestCase):

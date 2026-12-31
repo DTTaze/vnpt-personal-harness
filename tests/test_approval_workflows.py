@@ -10,30 +10,33 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
-from personal_harness.desktop.remote import (
-    REMOTE_PROGRAM,
-    declared_body_enums,
-    declared_desktop,
+from personal_harness.desktop.interaction.actions import (
     desktop_action_arguments,
-    matching_task_labels,
     normalize_action,
-    pending_queue_action,
     physical_actions,
     remote_action_list,
-    run_remote_screen,
-    same_page_controls,
-    stop_before_preview_history,
     valid_action,
+)
+from personal_harness.desktop.interaction.guards import (
+    declared_body_enums,
+    stop_before_preview_history,
+)
+from personal_harness.desktop.interaction.navigation import (
+    matching_task_labels,
+    pending_queue_action,
+    same_page_controls,
     visible_start_url,
     wrapped_record_open,
 )
+from personal_harness.desktop.remote import declared_desktop, run_remote_screen
+from personal_harness.desktop.screen_program.runner import REMOTE_PROGRAM
 from personal_harness.minimal_harness import (
     bounded_messages,
     initial_reads,
     preserve_desktop_frame,
     requires_web_write,
 )
-from personal_harness.tools.container_reader import READER_PROGRAM
+from personal_harness.tools.reader_program.runner import READER_PROGRAM
 
 INSTRUCTION = ('Use token `/app/.desktop_token` as Authorization: Bearer. '
                'GET http://desktop.local/v1/screenshot, POST http://desktop.local/v1/action')

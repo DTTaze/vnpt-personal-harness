@@ -1,20 +1,26 @@
 """Collect images and transcriptions produced by tool calls."""
 
+from __future__ import annotations
+
 import json
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
-from ..agent.run_state import RunState, ToolState, TurnState
-from ..agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
-from ..agent.task_sources import COOKIE_PATH
-from ..desktop.frames import preserve_desktop_frame
-from ..operations.tree.index import config_assignment_candidates
-from ..tools.runtime import collect_web_pages
-from ..web.evidence.receipts import (
+from personal_harness.agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
+from personal_harness.agent.task_sources import COOKIE_PATH
+from personal_harness.desktop.frames import preserve_desktop_frame
+from personal_harness.operations.tree.configuration import config_assignment_candidates
+from personal_harness.web.evidence.receipts import (
     observed_receipt_lookup,
     receipt_api_script,
     remember_receipt_decisions,
 )
-from ..web.evidence.sources import saved_web_sources, web_ocr_visual_source
+from personal_harness.web.evidence.sources import (
+    saved_web_sources,
+    web_ocr_visual_source,
+)
+from personal_harness.web.transport.reads import collect_web_pages
+
 from .receipt_tables import (
     receipt_number_observation,
     receipt_payer_observation,
@@ -23,6 +29,9 @@ from .receipt_tables import (
     receipt_workbook_command,
     receipt_workbook_rows,
 )
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState, ToolState, TurnState
 
 
 async def observe_images(run: RunState, turn: TurnState, tool: ToolState) -> None:

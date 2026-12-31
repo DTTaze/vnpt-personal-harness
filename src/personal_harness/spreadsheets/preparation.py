@@ -1,12 +1,19 @@
 """Prepare or materialize workbook output from initial evidence."""
 
+from __future__ import annotations
+
 import json
 import re
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
-from ..agent.run_state import LoopAction, RunState
-from ..agent.trajectory import add_step, write_trajectory
+from personal_harness.agent.run_state import LoopAction
+from personal_harness.agent.trajectory import add_step, write_trajectory
+
 from .payroll import payroll_workbook_command
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState
 
 
 async def prepare_workbook_sources(run: RunState) -> tuple[list, LoopAction | None]:

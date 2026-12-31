@@ -1,7 +1,6 @@
-"""HTML record readers shared by scoped shop workflows."""
+"""Container program for the web shop workflow."""
 
-
-SHOP_HTML_PROGRAM = r'''
+SHOP_HTML_PROGRAM = r"""
 class ShopPage(PageParser):
     def __init__(self, url):
         super().__init__(url, include_hidden=True)
@@ -168,4 +167,4 @@ def save_shop_report(output, report):
     Path(target.name).replace(output)
     if json.loads(output.read_text(encoding='utf-8')) != report:
         raise ValueError('Không đọc lại được báo cáo.')
-'''
+"""

@@ -1,6 +1,6 @@
 """Prepare model instructions for documents and filesystem outputs."""
 
-from ..agent.turns.prompts import DOCUMENT_PROMPT, HANDWRITTEN_FIELDS
+from personal_harness.agent.turns.prompts import DOCUMENT_PROMPT, HANDWRITTEN_FIELDS
 
 
 def document_system_prompt(
@@ -45,9 +45,7 @@ def document_system_prompt(
             "Mở lại JSON và so danh sách đường dẫn thực với kế hoạch, kiểm hash bản sao và sửa sai lệch."
         )
     if document_workflow:
-        system_prompt = DOCUMENT_PROMPT + (
-            " " + HANDWRITTEN_FIELDS if handwritten else ""
-        )
+        system_prompt = DOCUMENT_PROMPT + (" " + HANDWRITTEN_FIELDS if handwritten else "")
         if standard_csv:
             system_prompt += (
                 " Ghi CSV bằng csv.writer với newline='' để giữ nguyên ranh giới cột khi trường chứa dấu phẩy, "

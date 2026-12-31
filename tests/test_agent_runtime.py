@@ -19,7 +19,7 @@ from personal_harness.agent.trajectory import (
     redact_secrets,
     write_trajectory,
 )
-from personal_harness.desktop.workflows.progress import (
+from personal_harness.desktop.workflows.decisions import (
     decision_panel,
     invalid_decision_control,
     rejected_document_marks,
@@ -49,24 +49,28 @@ from personal_harness.minimal_harness import (
     watch_wall_deadline,
     web_ocr_visual_source,
 )
-from personal_harness.tools.container_reader import exec_in_container
+from personal_harness.tools.container import exec_in_container
 from personal_harness.tools.files import run_file_tool
-from personal_harness.tools.runtime import (
+from personal_harness.tools.output.programs.json_output import (
     BUILD_JSON,
-    CHECK_OUTPUTS,
-    JSON_OUTPUT_CHECK,
-    RECONCILIATION_FACTS,
     UPDATE_WEB_STATE,
+)
+from personal_harness.tools.output.programs.json_validation import JSON_OUTPUT_CHECK
+from personal_harness.tools.output.programs.output_verification import CHECK_OUTPUTS
+from personal_harness.tools.output.programs.web_reconciliation import (
+    RECONCILIATION_FACTS,
+)
+from personal_harness.tools.output.requirements import (
     document_package_catalog,
     json_output_requirements,
-    json_tool_for,
     output_directories,
     output_paths,
     package_output_path,
     package_report_code_fields,
-    run_shell,
-    run_tool,
 )
+from personal_harness.tools.output.tool_schemas import json_tool_for
+from personal_harness.tools.runtime import run_tool
+from personal_harness.tools.shell import run_shell
 
 
 class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):

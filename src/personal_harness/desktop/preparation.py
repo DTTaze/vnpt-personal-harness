@@ -1,29 +1,35 @@
 """Capture the first desktop evidence for model turns."""
 
+from __future__ import annotations
+
 import json
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from ..agent.run_state import RunState
-from ..agent.trajectory import add_step, write_trajectory
-from .frames import preserve_desktop_frame
-from .remote import (
+from personal_harness.agent.trajectory import add_step, write_trajectory
+from personal_harness.desktop.interaction.navigation import (
     matching_task_labels,
     pending_queue_action,
     visible_start_url,
 )
-from .workflows.credit_ledger import pending_credit_orders
-from .workflows.progress import (
+from personal_harness.desktop.workflows.approval_reports import remember_approval_detail
+from personal_harness.desktop.workflows.confirmations import scoped_review_rows
+from personal_harness.desktop.workflows.credit.evidence import pending_credit_orders
+from personal_harness.desktop.workflows.decisions import (
     decision_panel,
     observed_x11_table_maximum,
-    remember_approval_detail,
-    scoped_review_rows,
 )
+
+from .frames import preserve_desktop_frame
 from .workflows.quotations import (
     collect_quotation_evidence,
     quotation_report_tool,
     quotation_source_facts,
 )
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState
 
 
 async def prepare_desktop_sources(run: RunState) -> None:

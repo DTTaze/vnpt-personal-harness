@@ -11,7 +11,6 @@ import unittest
 from pathlib import Path, PurePosixPath
 from unittest.mock import Mock, patch
 
-from personal_harness.operations.tree.table_marks import MARK_PROGRAM
 from personal_harness.operations.tree.classification import (
     CLASSIFY_PROGRAM,
     classification_complete,
@@ -20,19 +19,21 @@ from personal_harness.operations.tree.classification import (
     supplement_labels,
     validate_direct_labels,
 )
-from personal_harness.operations.tree.index import (
+from personal_harness.operations.tree.configuration import (
     CONFIG_DIFF_PROGRAM,
-    COPY_PROGRAM,
-    INDEX_PROGRAM,
-    OVERLAP_PROGRAM,
-    READER_PROGRAM,
     config_review,
     config_root,
+    proxy_review,
+)
+from personal_harness.operations.tree.index import READER_PROGRAM, source_roots
+from personal_harness.operations.tree.index_program.runner import INDEX_PROGRAM
+from personal_harness.operations.tree.materialize import (
+    COPY_PROGRAM,
     copy_command,
     copy_tool,
-    proxy_review,
-    source_roots,
 )
+from personal_harness.operations.tree.overlap import OVERLAP_PROGRAM
+from personal_harness.operations.tree.table_marks import MARK_PROGRAM
 from personal_harness.operations.tree.version_selection import (
     VERSION_PROGRAM,
     forbidden_statuses,

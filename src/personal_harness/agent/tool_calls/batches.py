@@ -1,12 +1,19 @@
 """Apply reviewed approval, order, and shop actions."""
 
-import json
+from __future__ import annotations
 
-from ...web.workflows.approval import run_approval
-from ...web.workflows.orders import run_orders
-from ...web.workflows.promotions import DISCOUNT_CHECKS
-from ..run_state import LoopAction, RunState, ToolState, TurnState
+import json
+from typing import TYPE_CHECKING
+
+from personal_harness.agent.run_state import LoopAction
+from personal_harness.web.workflows.approval import run_approval
+from personal_harness.web.workflows.orders import run_orders
+from personal_harness.web.workflows.promotions import DISCOUNT_CHECKS
+
 from ..trajectory import write_trajectory
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState, ToolState, TurnState
 
 
 async def apply_reviewed_batch(run: RunState, turn: TurnState, tool: ToolState) -> LoopAction | None:

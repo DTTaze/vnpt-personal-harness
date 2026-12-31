@@ -1,4 +1,5 @@
 """A model-configured operation over an indexed collection of dated documents."""
+
 import re
 
 
@@ -9,19 +10,21 @@ def forbidden_statuses(documents):
         r"(?:(?:ghi nhận|có|mang) )?(?:tình trạng|trạng thái)[: ]+"
         r'["“]?([\w-]+(?: [\w-]+){0,11}?)["”]?'
         r"(?: \([^().;]{1,70}\))? (?:tuyệt đối |đều )?không được (?:chọn|lưu|sao chép)\b",
-        re.I,
+        re.IGNORECASE,
     )
-    conditional = re.compile(r"\b(?:nếu|trừ|ngoại lệ|khi có điều kiện|gạch|tích chọn|ô chọn|hoặc)\b", re.I)
+    conditional = re.compile(
+        r"\b(?:nếu|trừ|ngoại lệ|khi có điều kiện|gạch|tích chọn|ô chọn|hoặc)\b", re.IGNORECASE
+    )
     statuses = []
     for text in documents.values():
         for sentence in re.split(r"[.!?;]", " ".join(text.split())):
             for match in pattern.finditer(sentence):
-                if conditional.search(sentence[match.start():]) or re.search(
-                    r"\b(?:nếu|ngoại lệ|trừ khi)\b", sentence[:match.start()], re.I
+                if conditional.search(sentence[match.start() :]) or re.search(
+                    r"\b(?:nếu|ngoại lệ|trừ khi)\b", sentence[: match.start()], re.IGNORECASE
                 ):
                     continue
                 status = match[1]
-                if not re.search(r"\b(?:khi|và|nhưng)\b", status, re.I) and status not in statuses:
+                if not re.search(r"\b(?:khi|và|nhưng)\b", status, re.IGNORECASE) and status not in statuses:
                     statuses.append(status)
     return statuses
 
@@ -35,34 +38,56 @@ def version_tool(folder, keys, group_field=None):
         "duplicates_key": "Khóa báo cáo liệt kê nhóm đường dẫn tương đối giống byte, chuỗi rỗng nếu không cần.",
     }
     props = {name: {"type": "string", "description": desc} for name, desc in fields.items()}
-    props.update({
-        "categories": {"type": "object", "description": "Ánh xạ cụm từ nguyên văn trong tài liệu sang mã loại đích."},
-        "cutoffs": {"type": "object", "description": "Ánh xạ mã nhóm có ngày chốt sang YYYY-MM-DD, {} nếu không có."},
-        "exclude_phrases": {"type": "array", "items": {"type": "string"},
-                            "description": "Liệt kê nguyên văn mọi trạng thái bị loại vô điều kiện kể cả ở phụ lục. "
-                                           "Không điền chữ trên con dấu có thể "
-                                           "bị gạch hoặc có ô chọn, vì OCR vẫn đọc được dấu hết hiệu lực."},
-        "omit": {"type": "array", "items": {"type": "string"}, "uniqueItems": True,
-                 "description": "Mặc định []. Chỉ liệt kê ngoại lệ có bằng chứng trực tiếp khác quy tắc chữ. "
-                 "Với dấu, chỉ thêm khi chính dòng đó được chọn và không bị gạch. "
-                 "Không liệt kê bản cũ hoặc trùng vì công cụ tự chọn phiên bản, không đoán tên tệp."},
-        "report": {"type": "object", "description": f"Báo cáo theo khóa {list(keys)}, công cụ điền duplicates_key."},
-    })
+    props.update(
+        {
+            "categories": {
+                "type": "object",
+                "description": "Ánh xạ cụm từ nguyên văn trong tài liệu sang mã loại đích.",
+            },
+            "cutoffs": {
+                "type": "object",
+                "description": "Ánh xạ mã nhóm có ngày chốt sang YYYY-MM-DD, {} nếu không có.",
+            },
+            "exclude_phrases": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Liệt kê nguyên văn mọi trạng thái bị loại vô điều kiện kể cả ở phụ lục. "
+                "Không điền chữ trên con dấu có thể "
+                "bị gạch hoặc có ô chọn, vì OCR vẫn đọc được dấu hết hiệu lực.",
+            },
+            "omit": {
+                "type": "array",
+                "items": {"type": "string"},
+                "uniqueItems": True,
+                "description": "Mặc định []. Chỉ liệt kê ngoại lệ có bằng chứng trực tiếp khác quy tắc chữ. "
+                "Với dấu, chỉ thêm khi chính dòng đó được chọn và không bị gạch. "
+                "Không liệt kê bản cũ hoặc trùng vì công cụ tự chọn phiên bản, không đoán tên tệp.",
+            },
+            "report": {
+                "type": "object",
+                "description": f"Báo cáo theo khóa {list(keys)}, công cụ điền duplicates_key.",
+            },
+        }
+    )
     if group_field:
         props["duplicates_key"]["enum"] = [group_field]
+        report_example = {key: [] for key in keys}
         props["report"]["description"] = (
-            f"Đối tượng JSON theo mẫu {dict.fromkeys(keys, [])}. Công cụ điền {group_field}. "
+            f"Đối tượng JSON theo mẫu {report_example}. Công cụ điền {group_field}. "
             "Các danh sách khác ghi đúng đường dẫn theo quy định, không dùng tên khóa làm giá trị."
         )
-    return {"type": "function", "function": {
-        "name": "select_versions",
-        "description": f"Chọn bản hợp lệ mới nhất từng nhóm và loại theo ngày có nhãn, sao chép vào {folder} "
-                       "và ghi báo cáo. Áp bộ quy tắc trên toàn bộ nguồn, không liệt kê tay từng bản sao.",
-        "parameters": {"type": "object", "properties": props, "required": list(props)},
-    }}
+    return {
+        "type": "function",
+        "function": {
+            "name": "select_versions",
+            "description": f"Chọn bản hợp lệ mới nhất từng nhóm và loại theo ngày có nhãn, sao chép vào {folder} "
+            "và ghi báo cáo. Áp bộ quy tắc trên toàn bộ nguồn, không liệt kê tay từng bản sao.",
+            "parameters": {"type": "object", "properties": props, "required": list(props)},
+        },
+    }
 
 
-VERSION_PROGRAM = r'''
+VERSION_PROGRAM = r"""
 import re, unicodedata, difflib
 from datetime import date
 
@@ -136,4 +161,4 @@ def select_versions(plan, source_data, folder):
     plan['files'] = [{'source': src, 'target': dest} for _, src, dest in groups.values()]
     print(json.dumps({'review_unparsed': skipped, 'selection': list(groups.values())}, ensure_ascii=False))
     return skipped
-'''
+"""

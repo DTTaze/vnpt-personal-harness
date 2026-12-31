@@ -1,6 +1,5 @@
 """Extract evidence from the rightmost checkbox column of ruled document scans."""
 
-
 MARK_PROGRAM = r'''
 def mark_matrix(rows):
     """Read isolated boxed/circled marks on aligned rows, ignoring the grid itself."""

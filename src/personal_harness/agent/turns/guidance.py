@@ -1,20 +1,26 @@
 """Add evidence and workflow instructions to the current model request."""
 
-import json
+from __future__ import annotations
 
-from ...desktop.workflows.progress import (
+import json
+from typing import TYPE_CHECKING
+
+from personal_harness.desktop.workflows.approval_reports import (
     approval_checkpoint_report,
+)
+from personal_harness.desktop.workflows.progress import (
     desktop_progress_message,
     document_text_message,
 )
-from ...operations.skills import SKILLS
-from ...operations.tree.index import (
+from personal_harness.documents.tool_schema import IMAGE_TEXT_TOOL
+from personal_harness.operations.skills import SKILLS
+from personal_harness.operations.tree.configuration import (
     check_config_assignments,
     check_config_changes,
-    check_report_overlap,
 )
-from ...tools.runtime import IMAGE_TEXT_TOOL, WEB_STATE_TOOL
-from ..run_state import RunState, TurnState
+from personal_harness.operations.tree.overlap import check_report_overlap
+from personal_harness.web.transport.tool_schemas import WEB_STATE_TOOL
+
 from ..settings import SERVICE_OUTPUT_RESERVE_SECONDS
 from ..trajectory import add_step
 from .prompts import (
@@ -22,6 +28,9 @@ from .prompts import (
     OUTPUT_REVIEW,
     WORKBOOK_REVIEW,
 )
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState, TurnState
 
 
 def add_workflow_evidence(run: RunState, turn: TurnState) -> None:

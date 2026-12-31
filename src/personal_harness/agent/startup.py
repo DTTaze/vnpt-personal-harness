@@ -1,52 +1,62 @@
 """Identify workflows and initialize the model conversation and trajectory."""
 
+from __future__ import annotations
+
 import os
 import re
+from typing import TYPE_CHECKING
 
-from ..desktop.remote import (
+from personal_harness.desktop.interaction.guards import declared_body_enums
+from personal_harness.desktop.interaction.tool_schemas import (
     INSPECT_LINKS_TOOL,
     REMOTE_SCREEN_TOOL,
-    declared_body_enums,
-    declared_desktop,
 )
-from ..desktop.workflow_guidance import desktop_system_prompt
-from ..desktop.workflows.correspondence import correspondence_task
-from ..desktop.workflows.credit_ledger import CREDIT_LEDGER_TOOL, quoted_pending_status
-from ..desktop.workflows.progress import (
-    DESKTOP_PROGRESS_TOOL,
+from personal_harness.desktop.remote import declared_desktop
+from personal_harness.desktop.workflow_guidance import desktop_system_prompt
+from personal_harness.desktop.workflows.approval_reports import (
     approval_report_department,
 )
-from ..desktop.workflows.quotations import quotation_task
-from ..documents.guidance import document_system_prompt
-from ..documents.task_profile import analyze_document_task
-from ..operations.tree.index import source_roots
-from ..spreadsheets.task_profile import analyze_workbook, workbook_system_prompt
-from ..tools.files import (
+from personal_harness.desktop.workflows.correspondence.profile import (
+    correspondence_task,
+)
+from personal_harness.desktop.workflows.credit.evidence import quoted_pending_status
+from personal_harness.desktop.workflows.credit.ledger import CREDIT_LEDGER_TOOL
+from personal_harness.desktop.workflows.progress import DESKTOP_PROGRESS_TOOL
+from personal_harness.desktop.workflows.quotations import quotation_task
+from personal_harness.documents.guidance import document_system_prompt
+from personal_harness.documents.task_profile import analyze_document_task
+from personal_harness.documents.tool_schema import IMAGE_TEXT_TOOL
+from personal_harness.operations.tree.index import source_roots
+from personal_harness.spreadsheets.task_profile import (
+    analyze_workbook,
+    workbook_system_prompt,
+)
+from personal_harness.spreadsheets.tool_schemas import output_writer_tool_for
+from personal_harness.tools.catalog import TOOLS
+from personal_harness.tools.files import (
     PDF_INDEX_TOOL,
     PDF_MATCHES_TOOL,
     SCREEN_DECISIONS_TOOL,
     SCREEN_TOOL,
 )
-from ..tools.runtime import (
-    IMAGE_TEXT_TOOL,
-    TOOLS,
+from personal_harness.tools.output.requirements import (
+    json_output_requirements,
+    output_directories,
+    output_paths,
+    package_report_code_fields,
+)
+from personal_harness.tools.output.tool_schemas import json_tool_for, rules_tool_for
+from personal_harness.web.task_profile import analyze_web_task
+from personal_harness.web.transport.tool_schemas import (
     WEB_FORM_TOOL,
     WEB_JSON_TOOL,
     WEB_PLAN_TOOL,
     WEB_ROWS_TOOL,
-    json_output_requirements,
-    json_tool_for,
-    output_directories,
-    output_paths,
-    output_writer_tool_for,
-    package_report_code_fields,
-    rules_tool_for,
 )
-from ..web.task_profile import analyze_web_task
-from ..web.workflow_guidance import web_system_prompt
+from personal_harness.web.workflow_guidance import web_system_prompt
+
 from .gateway.budget import shared_budget
 from .gateway.routing import VNPT_MODELS, select_models
-from .run_state import RunState
 from .task_sources import (
     LOCAL_DISPLAY,
     LOCAL_SOURCE_FILE,
@@ -56,6 +66,9 @@ from .task_sources import (
     requires_web_write,
 )
 from .trajectory import add_step, write_trajectory
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState
 
 
 def configure_task(run: RunState) -> None:
@@ -121,7 +134,7 @@ def configure_task(run: RunState) -> None:
         and re.search(
             r"\b(?:bản|tệp)\s+trùng\s+nội dung[^.\n]{0,100}\bchỉ\s+(?:nộp|sao chép|giữ)\s+một\b",
             run.instruction,
-            re.I,
+            re.IGNORECASE,
         )
     )
     outputs.package_output = (
@@ -134,7 +147,7 @@ def configure_task(run: RunState) -> None:
     if (
         not task.desktop
         and not task.app_write
-        and not re.search(r"https?://", run.instruction, re.I)
+        and not re.search(r"https?://", run.instruction, re.IGNORECASE)
         and len(outputs.json_outputs) == len(outputs.expected_outputs) == 1
     ):
         run.sources.directories = output_directories(run.instruction)

@@ -4,7 +4,8 @@ import re
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-from ..agent.task_sources import SIGNER_REQUEST, initial_reads
+from personal_harness.agent.task_sources import SIGNER_REQUEST, initial_reads
+
 from .receipt_tables import receipt_workbook_scope
 
 
@@ -30,15 +31,13 @@ def analyze_document_task(
     workbook_reads: list[SimpleNamespace],
 ) -> DocumentTask:
     task_text = instruction.casefold()
-    handwritten_input = bool(
-        re.search(r"\b(?:viết tay|chữ tay|handwritten)\b", task_text)
-    )
+    handwritten_input = bool(re.search(r"\b(?:viết tay|chữ tay|handwritten)\b", task_text))
     document_image_limit = 1 if handwritten_input else 4
     document_reads = []
     if (
         not desktop
         and not workbook_reads
-        and not re.search(r"https?://", instruction, re.I)
+        and not re.search(r"https?://", instruction, re.IGNORECASE)
         and (
             expected_outputs
             and all(
@@ -47,9 +46,7 @@ def analyze_document_task(
             )
         )
     ):
-        document_reads = initial_reads(
-            instruction, local_documents=True, image_limit=document_image_limit
-        )
+        document_reads = initial_reads(instruction, local_documents=True, image_limit=document_image_limit)
     document_workflow = bool(document_reads)
     retail_receipts = (
         receipt_workbook_scope(instruction)
@@ -68,17 +65,9 @@ def analyze_document_task(
         )
     )
     handwritten = document_workflow and handwritten_input
-    handwritten_names = handwritten and bool(
-        re.search(r"\bhọ\s+(?:và\s+)?tên\b", task_text)
-    )
-    receipt_columns = (
-        set(re.findall(r"\b[\w]+\b", task_text))
-        if handwritten and standard_csv
-        else set()
-    )
-    receipt_name_review = (
-        handwritten_names and {"so_phieu", "nguoi_nop"} <= receipt_columns
-    )
+    handwritten_names = handwritten and bool(re.search(r"\bhọ\s+(?:và\s+)?tên\b", task_text))
+    receipt_columns = set(re.findall(r"\b[\w]+\b", task_text)) if handwritten and standard_csv else set()
+    receipt_name_review = handwritten_names and {"so_phieu", "nguoi_nop"} <= receipt_columns
     receipt_reason_review = bool(receipt_name_review and "ly_do" in receipt_columns)
     signer_review = document_workflow and bool(SIGNER_REQUEST.search(instruction))
     return DocumentTask(

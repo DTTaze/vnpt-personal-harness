@@ -1,24 +1,28 @@
 """Read and classify task filesystem evidence before the first model turn."""
 
+from __future__ import annotations
+
 import json
 import re
 from pathlib import PurePosixPath
+from typing import TYPE_CHECKING
 
-from ...agent.run_state import RunState
-from ...agent.trajectory import add_step, write_trajectory
+from personal_harness.agent.trajectory import add_step, write_trajectory
+from personal_harness.operations.tree.configuration import config_review, config_root
+from personal_harness.operations.tree.index import prepare_tree, source_roots
+from personal_harness.operations.tree.materialize import (
+    RESTORE_DENIAL_KEYS,
+    copy_tool,
+    temporary_restore_denials,
+)
+
 from ..log_events import explicit_level, log_tool, maintenance_updates
 from ..skills import SKILLS, duplicate_field, tree_intent, tree_writer
 from .classification import classification_tool
-from .index import (
-    RESTORE_DENIAL_KEYS,
-    config_review,
-    config_root,
-    copy_tool,
-    prepare_tree,
-    source_roots,
-    temporary_restore_denials,
-)
 from .version_selection import forbidden_statuses, version_tool
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState
 
 
 async def prepare_tree_sources(run: RunState) -> None:
@@ -214,7 +218,7 @@ async def prepare_tree_sources(run: RunState) -> None:
                         table, rows = next(iter(tables.items()))
                         archive_holds = {}
                         if any(
-                            re.search(r"\b[dđ][iì]nh ch[ỉi]\s+lưu hành\b", doc, re.I)
+                            re.search(r"\b[dđ][iì]nh ch[ỉi]\s+lưu hành\b", doc, re.IGNORECASE)
                             for doc in documents.values()
                         ):
                             names = {row[1] for row in rows}

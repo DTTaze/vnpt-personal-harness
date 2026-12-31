@@ -5,44 +5,51 @@ import re
 import shlex
 from datetime import date
 
-PAYROLL_HEADERS = ('Mã NV', 'Lương theo công', 'Làm thêm', 'Phụ cấp', 'Khấu trừ', 'Thực lĩnh')
-ATTENDANCE_HEADERS = ('Mã NV', 'Chức danh', 'Loại hợp đồng', 'Lương cơ bản', 'Số người phụ thuộc', 'Số lần đi muộn')
-MONEY = r'([0-9]+(?:\.[0-9]{3})*)'
-PERCENT = r'([0-9]+(?:[.,][0-9]+)?)%'
+PAYROLL_HEADERS = ("Mã NV", "Lương theo công", "Làm thêm", "Phụ cấp", "Khấu trừ", "Thực lĩnh")
+ATTENDANCE_HEADERS = (
+    "Mã NV",
+    "Chức danh",
+    "Loại hợp đồng",
+    "Lương cơ bản",
+    "Số người phụ thuộc",
+    "Số lần đi muộn",
+)
+MONEY = r"([0-9]+(?:\.[0-9]{3})*)"
+PERCENT = r"([0-9]+(?:[.,][0-9]+)?)%"
 
 
 def payroll_rules(lines, year, month):
-    text = ' '.join(' '.join(lines).casefold().split())
+    text = " ".join(" ".join(lines).casefold().split())
     clauses = (
-        'số ngày từ thứ hai đến thứ sáu trong tháng, kể cả ngày nghỉ lễ',
-        'lương cơ bản × (ngày công thực tế + ngày nghỉ phép có lương + số ngày nghỉ lễ',
-        'phần tiền làm thêm chịu thuế là đơn giá một giờ × tổng số giờ làm thêm',
-        'phần trả cao hơn so với giờ làm việc bình thường được miễn thuế',
-        'phụ cấp ăn trưa không tính vào thu nhập chịu thuế',
-        'tiền bảo hiểm làm tròn riêng',
-        'chỉ làm tròn số thuế cuối cùng',
-        'từ 0,5 đồng trở lên làm tròn lên',
-        'thu nhập tính thuế = lương theo công + phần tiền làm thêm chịu thuế + phụ cấp trách nhiệm − bảo hiểm',
-        'thực lĩnh = lương theo công + làm thêm + phụ cấp − khấu trừ',
+        "số ngày từ thứ hai đến thứ sáu trong tháng, kể cả ngày nghỉ lễ",
+        "lương cơ bản × (ngày công thực tế + ngày nghỉ phép có lương + số ngày nghỉ lễ",
+        "phần tiền làm thêm chịu thuế là đơn giá một giờ × tổng số giờ làm thêm",
+        "phần trả cao hơn so với giờ làm việc bình thường được miễn thuế",
+        "phụ cấp ăn trưa không tính vào thu nhập chịu thuế",
+        "tiền bảo hiểm làm tròn riêng",
+        "chỉ làm tròn số thuế cuối cùng",
+        "từ 0,5 đồng trở lên làm tròn lên",
+        "thu nhập tính thuế = lương theo công + phần tiền làm thêm chịu thuế + phụ cấp trách nhiệm − bảo hiểm",
+        "thực lĩnh = lương theo công + làm thêm + phụ cấp − khấu trừ",
     )
     if not all(clause in text for clause in clauses):
         return None
     patterns = {
-        'hours_per_day': r'đơn giá một giờ = lương cơ bản / ngày công chuẩn / (\d+)\.',
-        'probation_pay': rf'thử việc hưởng {PERCENT} lương theo công và {PERCENT} tiền làm thêm[^.]+'
-                         r'không hưởng phụ cấp trách nhiệm; không phải đóng bảo hiểm',
-        'overtime': rf'hệ số: ngày thường {PERCENT}, ngày nghỉ hằng tuần \(thứ bảy, chủ nhật\) {PERCENT}, '
-                    rf'ngày nghỉ lễ {PERCENT}',
-        'meal': rf'phụ cấp ăn trưa {MONEY} đồng cho mỗi ngày công thực tế',
-        'lead': rf'trưởng nhóm được phụ cấp trách nhiệm {MONEY} đồng/tháng nếu tổng ngày công thực tế '
-                rf'và ngày nghỉ phép có lương trong tháng đạt ít nhất {PERCENT} ngày công chuẩn',
-        'lateness': rf'đi muộn: (\d+) lần đầu trong tháng được miễn, từ lần tiếp theo mỗi lần trừ {MONEY} đồng',
-        'insurance': rf'bảo hiểm bắt buộc phần người lao động đóng: {PERCENT} lương cơ bản',
-        'probation_tax': rf'nhân viên thử việc: khấu trừ {PERCENT} tổng thu nhập trong tháng '
-                         rf'\(lương theo công \+ làm thêm \+ phụ cấp\) nếu tổng này từ {MONEY} đồng trở lên',
-        'deductions': rf'giảm trừ bản thân {MONEY} đồng − {MONEY} đồng cho mỗi người phụ thuộc',
-        'brackets': r'biểu lũy tiến từng phần theo tháng: ([^.]+)\.',
-        'holidays': rf'ngày nghỉ lễ trong năm {year}: ((?:\d{{1,2}}/\d{{1,2}},\s*)*\d{{1,2}}/\d{{1,2}})\.',
+        "hours_per_day": r"đơn giá một giờ = lương cơ bản / ngày công chuẩn / (\d+)\.",
+        "probation_pay": rf"thử việc hưởng {PERCENT} lương theo công và {PERCENT} tiền làm thêm[^.]+"
+        r"không hưởng phụ cấp trách nhiệm; không phải đóng bảo hiểm",
+        "overtime": rf"hệ số: ngày thường {PERCENT}, ngày nghỉ hằng tuần \(thứ bảy, chủ nhật\) {PERCENT}, "
+        rf"ngày nghỉ lễ {PERCENT}",
+        "meal": rf"phụ cấp ăn trưa {MONEY} đồng cho mỗi ngày công thực tế",
+        "lead": rf"trưởng nhóm được phụ cấp trách nhiệm {MONEY} đồng/tháng nếu tổng ngày công thực tế "
+        rf"và ngày nghỉ phép có lương trong tháng đạt ít nhất {PERCENT} ngày công chuẩn",
+        "lateness": rf"đi muộn: (\d+) lần đầu trong tháng được miễn, từ lần tiếp theo mỗi lần trừ {MONEY} đồng",
+        "insurance": rf"bảo hiểm bắt buộc phần người lao động đóng: {PERCENT} lương cơ bản",
+        "probation_tax": rf"nhân viên thử việc: khấu trừ {PERCENT} tổng thu nhập trong tháng "
+        rf"\(lương theo công \+ làm thêm \+ phụ cấp\) nếu tổng này từ {MONEY} đồng trở lên",
+        "deductions": rf"giảm trừ bản thân {MONEY} đồng − {MONEY} đồng cho mỗi người phụ thuộc",
+        "brackets": r"biểu lũy tiến từng phần theo tháng: ([^.]+)\.",
+        "holidays": rf"ngày nghỉ lễ trong năm {year}: ((?:\d{{1,2}}/\d{{1,2}},\s*)*\d{{1,2}}/\d{{1,2}})\.",
     }
     matches = {field: re.findall(pattern, text) for field, pattern in patterns.items()}
     if any(len(values) != 1 for values in matches.values()):
@@ -50,9 +57,9 @@ def payroll_rules(lines, year, month):
     values = {field: match[0] for field, match in matches.items()}
     brackets = []
     lower = 0
-    for part in values['brackets'].split('; '):
-        band = re.fullmatch(rf'(?:trên (\d+) )?đến (\d+) triệu(?: đồng)? {PERCENT}', part)
-        ceiling = re.fullmatch(rf'trên (\d+) triệu {PERCENT}', part)
+    for part in values["brackets"].split("; "):
+        band = re.fullmatch(rf"(?:trên (\d+) )?đến (\d+) triệu(?: đồng)? {PERCENT}", part)
+        ceiling = re.fullmatch(rf"trên (\d+) triệu {PERCENT}", part)
         if band and (int(band[1] or 0) == lower < int(band[2])):
             lower = int(band[2])
             brackets.append((lower * 1_000_000, band[3]))
@@ -63,50 +70,75 @@ def payroll_rules(lines, year, month):
     if not brackets or brackets[-1][0] is not None or any(limit is None for limit, _ in brackets[:-1]):
         return None
     try:
-        holidays = [date(year, md, day) for day, md in (map(int, part.split('/')) for part in values['holidays'].split(','))]
+        holidays = [
+            date(year, md, day)
+            for day, md in (map(int, part.split("/")) for part in values["holidays"].split(","))
+        ]
     except ValueError:
         return None
-    if len(set(holidays)) != len(holidays) or not int(values['hours_per_day']):
+    if len(set(holidays)) != len(holidays) or not int(values["hours_per_day"]):
         return None
-    return {**values, 'brackets': brackets, 'holidays': [day.day for day in holidays if day.month == month]}
+    return {**values, "brackets": brackets, "holidays": [day.day for day in holidays if day.month == month]}
 
 
 def payroll_workbook_command(instruction, prepared, output):
-    months = set(re.findall(r'\bbảng lương tháng\s+(\d{1,2})/(\d{4})\b', instruction, re.I))
-    headings = r'\s*\|\s*'.join(map(re.escape, PAYROLL_HEADERS))
-    if (len(months) != 1 or not re.search(rf'(?m)^\s*\|\s*{headings}\s*\|[ \t]*$', instruction)
-            or not output.casefold().endswith('.xlsx')):
+    months = set(re.findall(r"\bbảng lương tháng\s+(\d{1,2})/(\d{4})\b", instruction, re.IGNORECASE))
+    headings = r"\s*\|\s*".join(map(re.escape, PAYROLL_HEADERS))
+    if (
+        len(months) != 1
+        or not re.search(rf"(?m)^\s*\|\s*{headings}\s*\|[ \t]*$", instruction)
+        or not output.casefold().endswith(".xlsx")
+    ):
         return None
-    (month, year), = months
+    ((month, year),) = months
     month, year = int(month), int(year)
     if not 1 <= month <= 12 or not 1 <= year <= 9999:
         return None
-    tables = [entry['result'] for entry in prepared if entry['tool'] == 'read_table']
-    documents = [entry['result'] for entry in prepared if entry['tool'] == 'read_document']
+    tables = [entry["result"] for entry in prepared if entry["tool"] == "read_table"]
+    documents = [entry["result"] for entry in prepared if entry["tool"] == "read_document"]
     if len(tables) != 1 or len(documents) != 1:
         return None
-    table, = tables
-    document, = documents
-    if (document.get('format') != 'pdf' or document.get('ocr') or document.get('page') != 1
-            or document.get('end_page') != document.get('page_count')
-            or any(document.get(key) for key in ('next_page', 'next_line', 'next_column', 'truncated_lines'))):
+    (table,) = tables
+    (document,) = documents
+    if (
+        document.get("format") != "pdf"
+        or document.get("ocr")
+        or document.get("page") != 1
+        or document.get("end_page") != document.get("page_count")
+        or any(document.get(key) for key in ("next_page", "next_line", "next_column", "truncated_lines"))
+    ):
         return None
     days = set(range(1, calendar.monthrange(year, month)[1] + 1))
-    metadata = [row['cells_by_column'] for sheet in table.get('overview', ()) for row in sheet.get('sample', ())
-                if row.get('cells_by_column', {}).get('1') == 'Bảng chấm công tháng']
-    if metadata and any(row.get('2') not in {f'{month:02d}/{year}', f'{month}/{year}'} for row in metadata):
+    metadata = [
+        row["cells_by_column"]
+        for sheet in table.get("overview", ())
+        for row in sheet.get("sample", ())
+        if row.get("cells_by_column", {}).get("1") == "Bảng chấm công tháng"
+    ]
+    if metadata and any(row.get("2") not in {f"{month:02d}/{year}", f"{month}/{year}"} for row in metadata):
         return None
-    first_rows = [list(sheet['sample'][0]['cells_by_column'].values()) for sheet in table.get('overview', ())
-                  if sheet.get('sample') and 'cells_by_column' in sheet['sample'][0]]
+    first_rows = [
+        list(sheet["sample"][0]["cells_by_column"].values())
+        for sheet in table.get("overview", ())
+        if sheet.get("sample") and "cells_by_column" in sheet["sample"][0]
+    ]
     attendance = [row for row in first_rows if set(ATTENDANCE_HEADERS) <= set(row) and days <= set(row)]
-    overtime = [row for row in first_rows if 'Mã NV' in row and days <= set(row) and 'Lương cơ bản' not in row]
-    if len(attendance) != 1 or len(overtime) != 1 or not (rules := payroll_rules(document['lines'], year, month)):
+    overtime = [
+        row for row in first_rows if "Mã NV" in row and days <= set(row) and "Lương cơ bản" not in row
+    ]
+    if (
+        len(attendance) != 1
+        or len(overtime) != 1
+        or not (rules := payroll_rules(document["lines"], year, month))
+    ):
         return None
-    arguments = (table['path'], output, year, month, rules, PAYROLL_HEADERS, ATTENDANCE_HEADERS)
-    return shlex.join(['python3', '-X', 'utf8', '-c', PAYROLL_WORKBOOK_PROGRAM + f'\nwrite_payroll(*{arguments!r})'])
+    arguments = (table["path"], output, year, month, rules, PAYROLL_HEADERS, ATTENDANCE_HEADERS)
+    return shlex.join(
+        ["python3", "-X", "utf8", "-c", PAYROLL_WORKBOOK_PROGRAM + f"\nwrite_payroll(*{arguments!r})"]
+    )
 
 
-PAYROLL_WORKBOOK_PROGRAM = r'''
+PAYROLL_WORKBOOK_PROGRAM = r"""
 import calendar
 import tempfile
 from datetime import date
@@ -251,4 +283,4 @@ def write_payroll(source, destination, year, month, rules, headers, attendance_h
             staged.write_bytes(target.read_bytes())
             staged.replace(destination)
         print(f'Đã đọc lại {len(output) - 1} dòng lương tại {destination}.')
-'''
+"""

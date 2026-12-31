@@ -5,8 +5,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from personal_harness.web.workflows.orders import ORDER_PROGRAM, order_scope, order_tool_for
 from personal_harness.web.transport.reader import WEB_READER_PROGRAM
+from personal_harness.web.workflows.orders import order_scope, order_tool_for
+from personal_harness.web.workflows.programs.orders import ORDER_PROGRAM
 
 
 class WebOrderTests(unittest.TestCase):

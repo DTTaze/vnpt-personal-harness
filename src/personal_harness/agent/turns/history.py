@@ -3,7 +3,7 @@
 import json
 import re
 
-from ...tools.runtime import excerpt
+from personal_harness.tools.shell import excerpt
 
 TOOL_CONTEXT_CHARS = 24_000
 
@@ -46,9 +46,7 @@ WEB_SCRIPT_ARGUMENTS = {
 TEMP_JSON_PATH = r"/tmp/(?:[\w-]+/)*[\w.-]+\.json"
 
 
-SAVED_JSON_LINE = re.compile(
-    rf"(?im)^\s*(?:đã (?:lưu|ghi)|saved(?: to)?|wrote)\s+({TEMP_JSON_PATH})(?=\s|$)"
-)
+SAVED_JSON_LINE = re.compile(rf"(?im)^\s*(?:đã (?:lưu|ghi)|saved(?: to)?|wrote)\s+({TEMP_JSON_PATH})(?=\s|$)")
 
 
 JSON_WRITE_TARGET = re.compile(
@@ -77,17 +75,11 @@ def web_read_pointer(content):
             )
             if name in page
         }
-        if forms := [
-            form for form in page.get("forms", ()) if form.get("method") == "POST"
-        ]:
+        if forms := [form for form in page.get("forms", ()) if form.get("method") == "POST"]:
             pointer["forms"] = forms[:6]
         if tables := page.get("tables"):
             pointer["tables"] = [
-                {
-                    key: table[key]
-                    for key in ("index", "heading", "headers", "row_count")
-                    if key in table
-                }
+                {key: table[key] for key in ("index", "heading", "headers", "row_count") if key in table}
                 for table in tables[:6]
             ]
         for key in ("attachments", "script_files"):
@@ -151,9 +143,7 @@ def compact_web_scripts(messages):
             **call,
             "function": {
                 **call["function"],
-                "arguments": json.dumps(
-                    {**arguments, field: summary}, ensure_ascii=False
-                ),
+                "arguments": json.dumps({**arguments, field: summary}, ensure_ascii=False),
             },
         }
         messages[index] = {**messages[index], "tool_calls": calls}
@@ -169,9 +159,7 @@ def bounded_messages(
     web=False,
 ):
     """Shorten older tool results while keeping each tool call and response paired."""
-    indices = [
-        index for index, message in enumerate(messages) if message["role"] == "tool"
-    ]
+    indices = [index for index, message in enumerate(messages) if message["role"] == "tool"]
     size = sum(len(messages[index]["content"]) for index in indices)
     compacted = list(messages)
     images_left = image_limit
@@ -190,9 +178,7 @@ def bounded_messages(
         if len(content) == 1:
             compacted[index]["content"] = content[0]["text"]
         if remote and not any(part["type"] == "image_url" for part in content):
-            compacted[index] = (
-                None  # Older frame paths remain in their paired tool results.
-            )
+            compacted[index] = None  # Older frame paths remain in their paired tool results.
     count = 0
     tool_names = {
         call["id"]: call.get("function", {}).get("name")
@@ -226,17 +212,13 @@ def bounded_messages(
         name = tool_names.get(message["tool_call_id"])
         limit = 7000 if name == "read_document" else 4000
         return index in document_views or (
-            name in {"read_document", "read_text", "record_rules"}
-            and len(message["content"]) <= limit
+            name in {"read_document", "read_text", "record_rules"} and len(message["content"]) <= limit
         )
 
     if remote:
         for index in indices[:-2]:
             message = messages[index]
-            if (
-                index in document_views
-                or tool_names.get(message["tool_call_id"]) != "view_remote_screen"
-            ):
+            if index in document_views or tool_names.get(message["tool_call_id"]) != "view_remote_screen":
                 continue
             try:
                 full = json.loads(message["content"])
@@ -245,18 +227,14 @@ def bounded_messages(
             if not isinstance(full, dict):
                 continue
             brief = {
-                key: full[key]
-                for key in ("path", "actions_applied", "action_error", "error")
-                if key in full
+                key: full[key] for key in ("path", "actions_applied", "action_error", "error") if key in full
             }
             if frames := full.get("checkpoints"):
                 brief["checkpoint_paths"] = [frame["path"] for frame in frames]
             if labels := full.get("labels"):
-                brief["header"] = [
-                    label["text"][:70]
-                    for label in labels
-                    if 82 <= label["center"][1] <= 200
-                ][:3]
+                brief["header"] = [label["text"][:70] for label in labels if 82 <= label["center"][1] <= 200][
+                    :3
+                ]
             summary = json.dumps(brief, ensure_ascii=False)
             if len(summary) < len(message["content"]):
                 compacted[index] = {**message, "content": summary}
@@ -276,9 +254,7 @@ def bounded_messages(
                 count += 1
 
     older = indices[:-3]
-    latest = sorted(
-        indices[-3:], key=lambda index: len(messages[index]["content"]), reverse=True
-    )
+    latest = sorted(indices[-3:], key=lambda index: len(messages[index]["content"]), reverse=True)
     ordered = (
         [index for index in older if not is_reference(index)]
         + [index for index in latest if not is_reference(index)]
@@ -290,11 +266,7 @@ def bounded_messages(
         content = compacted[index]["content"]
         # Leave room for the omission marker added by excerpt().
         recent_minimum = 2000 if remote else 3600
-        limit = (
-            max(recent_minimum, len(content) - (size - tool_char_limit) - 40)
-            if index in latest
-            else 650
-        )
+        limit = max(recent_minimum, len(content) - (size - tool_char_limit) - 40) if index in latest else 650
         if web and tool_names.get(messages[index]["tool_call_id"]) in WEB_READ_TOOLS:
             shortened = web_read_pointer(content)
         else:
@@ -304,9 +276,7 @@ def bounded_messages(
             size -= len(content) - len(shortened)
             count += 1
     if remote or web:
-        for index in sorted(
-            indices, key=lambda item: (is_reference(item), item in latest, item)
-        ):
+        for index in sorted(indices, key=lambda item: (is_reference(item), item in latest, item)):
             if size <= tool_char_limit:
                 break
             content = compacted[index]["content"]

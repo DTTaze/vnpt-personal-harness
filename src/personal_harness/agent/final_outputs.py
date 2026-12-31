@@ -1,14 +1,22 @@
 """Write and verify outstanding reports before the execution deadline."""
 
+from __future__ import annotations
+
 import json
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
-from ..desktop.workflows.credit_ledger import credit_readback_report_script
-from ..documents.receipt_tables import receipt_field_update_command
-from ..web.evidence.receipts import receipt_report_script
+from personal_harness.desktop.workflows.credit.decisions import (
+    credit_readback_report_script,
+)
+from personal_harness.documents.receipt_tables import receipt_field_update_command
+from personal_harness.web.evidence.receipts import receipt_report_script
+
 from .output_review import inspect_outputs
-from .run_state import RunState
 from .trajectory import add_step
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState
 
 
 async def finalize_outputs(run: RunState) -> None:

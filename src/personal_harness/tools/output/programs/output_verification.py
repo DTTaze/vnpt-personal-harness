@@ -1,11 +1,7 @@
-"""Run output validation and return evidence about generated artifacts."""
+"""Read back output artifacts in the task container."""
 
-import json
-import shlex
-
-from ..container_reader import exec_in_container
-from .json_program import JSON_OUTPUT_CHECK
-from ...spreadsheets.container_program import WORKBOOK_OUTPUT_SHAPE
+from personal_harness.spreadsheets.programs.validation import WORKBOOK_OUTPUT_SHAPE
+from personal_harness.tools.output.programs.json_validation import JSON_OUTPUT_CHECK
 
 CHECK_OUTPUTS = (
     JSON_OUTPUT_CHECK
@@ -89,24 +85,3 @@ for name in sys.argv[2:]:
 print(json.dumps(results, ensure_ascii=False))
 """
 )
-
-
-async def check_outputs(environment, paths, requirements=None):
-    try:
-        command = shlex.join(
-            [
-                "python3",
-                "-X",
-                "utf8",
-                "-c",
-                CHECK_OUTPUTS,
-                json.dumps(requirements or {}),
-                *paths,
-            ]
-        )
-        result = await exec_in_container(environment, command, 8)
-        if result.return_code == 0:
-            return json.loads(result.stdout)
-    except (TimeoutError, ValueError):
-        pass
-    return [{"path": path, "status": "check_unavailable"} for path in paths]

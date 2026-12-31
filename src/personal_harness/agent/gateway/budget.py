@@ -12,7 +12,7 @@ from weakref import WeakKeyDictionary
 
 REQUEST_LIMIT = 20
 TOKEN_LIMIT = 200_000
-MODEL_TOKEN_LIMITS = {'v-flash': 80_000, 'v-swift': 66_700, 'v-pro': 53_300}
+MODEL_TOKEN_LIMITS = {"v-flash": 80_000, "v-swift": 66_700, "v-pro": 53_300}
 WINDOW_SECONDS = 60
 _budgets = WeakKeyDictionary()
 
@@ -21,27 +21,27 @@ def estimate_tokens(messages, tools, max_tokens):
     image_tokens = 0
     text_messages = []
     for message in messages:
-        content = message.get('content')
+        content = message.get("content")
         if isinstance(content, list):
             parts = []
             for part in content:
-                if part['type'] != 'image_url':
+                if part["type"] != "image_url":
                     parts.append(part)
                     continue
-                data = part['image_url']['url']
+                data = part["image_url"]["url"]
                 try:
-                    if not data.startswith('data:image/png;base64,'):
-                        raise ValueError('Image dimensions are unavailable.')
-                    prefix = base64.b64decode(data.split(',', 1)[1][:32])
-                    width, height = struct.unpack('!II', prefix[16:24])
+                    if not data.startswith("data:image/png;base64,"):
+                        raise ValueError("Image dimensions are unavailable.")
+                    prefix = base64.b64decode(data.split(",", 1)[1][:32])
+                    width, height = struct.unpack("!II", prefix[16:24])
                     image_tokens += math.ceil(width * height / 1024) + 100
                 except (ValueError, struct.error):
                     image_tokens += 4100
-            text_messages.append({**message, 'content': parts})
+            text_messages.append({**message, "content": parts})
         else:
             text_messages.append(message)
-    request = json.dumps([text_messages, tools], ensure_ascii=False, separators=(',', ':'))
-    return math.ceil(len(request.encode('utf-8')) / 2.5) + 256 + image_tokens + max_tokens
+    request = json.dumps([text_messages, tools], ensure_ascii=False, separators=(",", ":"))
+    return math.ceil(len(request.encode("utf-8")) / 2.5) + 256 + image_tokens + max_tokens
 
 
 @dataclass
@@ -108,7 +108,7 @@ class GatewayBudget:
 
 
 def shared_budget(base_url, api_key, models):
-    identity = (base_url.rstrip('/'), hashlib.sha256(api_key.encode()).digest())
+    identity = (base_url.rstrip("/"), hashlib.sha256(api_key.encode()).digest())
     budgets = _budgets.setdefault(asyncio.get_running_loop(), {})
     if identity not in budgets:
         budgets[identity] = GatewayBudget(models)

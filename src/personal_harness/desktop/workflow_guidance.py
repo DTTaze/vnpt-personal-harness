@@ -1,6 +1,6 @@
 """Prepare model instructions for desktop interactions and reports."""
 
-from ..agent.turns.prompts import X11_FORM_GUIDANCE
+from personal_harness.agent.turns.prompts import X11_FORM_GUIDANCE
 
 
 def desktop_system_prompt(
@@ -66,8 +66,7 @@ def desktop_system_prompt(
                 "Nếu một mục báo lỗi, xem trạng thái hiện tại rồi chỉ tiếp tục với mục còn thiếu. "
                 "Dùng view_screen để điều hướng và quan sát. Khi thấy khu vực có nút quyết định và ô mã, "
                 "dùng apply_screen_decisions cho cả một quyết định đơn lẻ. Kiểm tra dấu và chữ chéo trên ảnh gốc "
-                "hoặc vùng phóng trước khi kết luận một bản ghi hợp lệ. "
-                + system_prompt
+                "hoặc vùng phóng trước khi kết luận một bản ghi hợp lệ. " + system_prompt
             )
     elif local_desktop:
         system_prompt = (

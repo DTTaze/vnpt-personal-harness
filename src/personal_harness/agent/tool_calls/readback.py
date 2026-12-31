@@ -1,18 +1,25 @@
 """Record tool results and read back saved task outputs."""
 
+from __future__ import annotations
+
 import json
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from ...spreadsheets.review import numeric_expansion_review
-from ...web.evidence.mail import compact_prefetched_inbox
-from ...web.evidence.receipts import receipt_html_script
-from ...web.evidence.sources import reconciliation_reply_options
-from ..run_state import LoopAction, RunState, ToolState, TurnState
+from personal_harness.agent.run_state import LoopAction
+from personal_harness.spreadsheets.review import numeric_expansion_review
+from personal_harness.web.evidence.mail import compact_prefetched_inbox
+from personal_harness.web.evidence.receipts import receipt_html_script
+from personal_harness.web.evidence.sources import reconciliation_reply_options
+
 from ..settings import SERVICE_OUTPUT_RESERVE_SECONDS
 from ..task_sources import COOKIE_PATH
 from ..trajectory import add_step, write_trajectory
 from ..turns.history import WEB_READ_TOOLS
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState, ToolState, TurnState
 
 
 async def record_and_verify_tool_result(run: RunState, turn: TurnState, tool: ToolState) -> LoopAction | None:

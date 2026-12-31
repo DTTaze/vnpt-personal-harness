@@ -1,10 +1,18 @@
 """Decide what work fits in the remaining model turns and wall time."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from personal_harness.agent.run_state import LoopAction
+
 from ..deadline import align_wall_deadline
 from ..output_review import inspect_outputs
-from ..run_state import LoopAction, RunState, TurnState
 from ..settings import MAIL_PLAN_RESERVE_SECONDS, SERVICE_OUTPUT_RESERVE_SECONDS
 from ..trajectory import write_trajectory
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState, TurnState
 
 
 async def plan_turn(run: RunState, turn: TurnState) -> LoopAction | None:

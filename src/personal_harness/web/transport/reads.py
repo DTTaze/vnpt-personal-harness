@@ -5,10 +5,13 @@ import shlex
 import zlib
 from base64 import b64encode
 
-from ...tools.container_reader import exec_in_container
-from ...tools.files import valid_field
-from ...tools.outputs.json_program import JSON_RECONCILIATION_READS
-from ...tools.schemas import WEB_PAGINATION
+from personal_harness.tools.container import exec_in_container
+from personal_harness.tools.files import valid_field
+from personal_harness.tools.output.programs.web_reconciliation import (
+    JSON_RECONCILIATION_READS,
+)
+from personal_harness.web.transport.tool_schemas import WEB_PAGINATION
+
 from .reader import WEB_READER_PROGRAM
 from .writes import web_origin
 
@@ -88,9 +91,7 @@ print(json.dumps(result, ensure_ascii=False))
 """
 
 
-async def read_web(
-    environment, arguments, *, listing_sources=(), receipt_transcriptions=()
-):
+async def read_web(environment, arguments, *, listing_sources=(), receipt_transcriptions=()):
     urls = arguments.get("urls")
     template = arguments.get("attachment_template")
     cookie_file = arguments.get("cookie_file", "")
@@ -123,9 +124,7 @@ async def read_web(
             or "\x00" in template
         )
         or type(arguments.get("inspect_scripts", False)) is not bool
-        or any(
-            not isinstance(url, str) or len(url) > 2000 or "\x00" in url for url in urls
-        )
+        or any(not isinstance(url, str) or len(url) > 2000 or "\x00" in url for url in urls)
         or not isinstance(cookie_file, str)
         or len(cookie_file) > 1024
         or "\x00" in cookie_file
@@ -178,12 +177,7 @@ def normalize_web_read(arguments, sources):
         if isinstance(decoded, list):
             arguments = {**arguments, "urls": decoded}
             urls = decoded
-    if (
-        "cookie_file" in arguments
-        or not sources
-        or not isinstance(urls, list)
-        or not 1 <= len(urls) <= 32
-    ):
+    if "cookie_file" in arguments or not sources or not isinstance(urls, list) or not 1 <= len(urls) <= 32:
         return arguments
     if not all(isinstance(url, str) for url in urls):
         return arguments
@@ -237,10 +231,7 @@ async def read_web_rows(
         or not 1 <= len(path) <= 1024
         or "\x00" in path
         or "table_index" not in arguments
-        or any(
-            type(arguments.get(key, 0)) is not int or arguments.get(key, 0) < 0
-            for key in index_keys
-        )
+        or any(type(arguments.get(key, 0)) is not int or arguments.get(key, 0) < 0 for key in index_keys)
         or selection is not None
         and (
             not isinstance(selection, list)
@@ -310,11 +301,7 @@ def read_prefetched_web_rows(arguments, prefetched):
     if not path or arguments.get("data_path") != path:
         return None
     # pages-index.json contains only the pages that were saved successfully.
-    pages = [
-        page
-        for page in result["pages"]
-        if page.get("data_path") or page.get("json_path")
-    ]
+    pages = [page for page in result["pages"] if page.get("data_path") or page.get("json_path")]
 
     def table_sources():
         return [
@@ -322,11 +309,7 @@ def read_prefetched_web_rows(arguments, prefetched):
                 "data_path": page["data_path"],
                 "url": page["url"],
                 "tables": [
-                    {
-                        key: table[key]
-                        for key in ("index", "headers", "row_count")
-                        if key in table
-                    }
+                    {key: table[key] for key in ("index", "headers", "row_count") if key in table}
                     for table in page["tables"][:4]
                 ],
             }
@@ -350,9 +333,7 @@ def read_prefetched_web_rows(arguments, prefetched):
             "message": "Chỉ mục đã nạp dùng table_index=0. Để chọn hàng trong bảng, dùng data_path của trang chứa bảng.",
             "table_sources": table_sources(),
         }
-    if arguments.get("download_attachments") and not prefetched["arguments"].get(
-        "download_attachments"
-    ):
+    if arguments.get("download_attachments") and not prefetched["arguments"].get("download_attachments"):
         return {
             "ok": False,
             "error": "attachments_not_downloaded",
@@ -365,9 +346,7 @@ def read_prefetched_web_rows(arguments, prefetched):
     if (
         not isinstance(indices, list)
         or not 1 <= len(indices) <= 32
-        or any(
-            type(index) is not int or not 0 <= index < len(pages) for index in indices
-        )
+        or any(type(index) is not int or not 0 <= index < len(pages) for index in indices)
     ):
         return {
             "ok": False,
@@ -384,11 +363,7 @@ def read_prefetched_web_rows(arguments, prefetched):
 
 
 async def selected_mail_evidence(environment, result):
-    timeline = (
-        result.get("inbox_batch", {})
-        .get("attachment_index", {})
-        .get("mail_timeline", {})
-    )
+    timeline = result.get("inbox_batch", {}).get("attachment_index", {}).get("mail_timeline", {})
     path = timeline.get("evidence_path")
     pages = result["pages"]
     if not path or not 1 <= len(pages) <= 8:
@@ -425,9 +400,7 @@ async def selected_mail_evidence(environment, result):
     return []
 
 
-WEB_READER_PAYLOAD = b64encode(
-    zlib.compress(WEB_READER_PROGRAM.encode("utf-8"))
-).decode("ascii")
+WEB_READER_PAYLOAD = b64encode(zlib.compress(WEB_READER_PROGRAM.encode("utf-8"))).decode("ascii")
 
 
 async def collect_web_pages(environment, arguments):
@@ -487,9 +460,7 @@ async def prefetch_reconciliation_json(environment, helper, requests, cookie_fil
     return []
 
 
-async def read_task_web(
-    environment, arguments, web_sources, inherit_listing_fields, receipt_transcriptions
-):
+async def read_task_web(environment, arguments, web_sources, inherit_listing_fields, receipt_transcriptions):
     arguments = normalize_web_read(arguments, web_sources)
     listing_sources = [
         source["data_path"]
@@ -503,9 +474,7 @@ async def read_task_web(
         receipt_transcriptions=receipt_transcriptions,
     )
     if result.get("ok") and arguments.get("pagination"):
-        result["python_usage"] = (
-            "Dùng json.load để đọc mảng bản ghi đầy đủ từ pages[0].records.path."
-        )
+        result["python_usage"] = "Dùng json.load để đọc mảng bản ghi đầy đủ từ pages[0].records.path."
     elif result.get("ok") and not arguments.get("download"):
         result["python_usage"] = (
             f"import sys; sys.path.insert(0, {result['helper_dir']!r}); from task_web import fetch_page, fetch_json, fetch_json_pages, load_web_batch, load_web_records, read_pages, submit_form\n"

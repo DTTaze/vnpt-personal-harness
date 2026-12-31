@@ -1,12 +1,18 @@
 """Assemble bounded conversation history and choose a model route."""
 
-from ...desktop.workflows.correspondence import (
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from personal_harness.desktop.workflows.correspondence.evidence import (
     correspondence_ready,
     correspondence_report_images,
+)
+from personal_harness.desktop.workflows.correspondence.reports import (
     correspondence_report_tool,
 )
-from ...desktop.workflows.progress import desktop_checkpoint_message
-from ..run_state import RunState, TurnState
+from personal_harness.desktop.workflows.progress import desktop_checkpoint_message
+
 from .history import (
     REMOTE_TOOL_CONTEXT_CHARS,
     TOOL_CONTEXT_CHARS,
@@ -15,6 +21,9 @@ from .history import (
     bounded_messages,
     solving_messages,
 )
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState, TurnState
 
 
 def prepare_model_context(run: RunState, turn: TurnState) -> None:

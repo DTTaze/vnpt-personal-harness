@@ -3,7 +3,7 @@
 import json
 import re
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from harbor.models.agent.context import ModelUsage
 
@@ -21,7 +21,7 @@ def add_step(trajectory, source, message, **fields):
     """
     step = {
         "step_id": len(trajectory["steps"]) + 1,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "source": source,
         "message": message,
         **fields,
@@ -61,7 +61,9 @@ def write_trajectory(path, trajectory, context, api_key):
     }
     trajectory["extra"] = {"run_metadata": context.metadata}
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(redact_secrets(trajectory, api_key), ensure_ascii=False), encoding="utf-8")
+    temporary.write_text(
+        json.dumps(redact_secrets(trajectory, api_key), ensure_ascii=False), encoding="utf-8"
+    )
     # Windows readers may briefly hold the destination without FILE_SHARE_DELETE.
     for attempt in range(4):
         try:
@@ -70,7 +72,7 @@ def write_trajectory(path, trajectory, context, api_key):
         except PermissionError as exc:
             if getattr(exc, "winerror", None) not in (5, 32) or attempt == 3:
                 raise
-            time.sleep(0.01 * (2 ** attempt))
+            time.sleep(0.01 * (2**attempt))
 
 
 def record_usage(context, model, usage):

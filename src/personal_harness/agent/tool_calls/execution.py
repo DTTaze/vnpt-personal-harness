@@ -1,11 +1,15 @@
 """Execute the model's tool calls and decide when the turn has finished."""
 
-from ...desktop.observations import (
+from personal_harness.desktop.observations import (
     observe_correspondence,
     observe_credit_workflow,
     observe_desktop_controls,
 )
-from ...documents.observations import observe_images, observe_transcription
+from personal_harness.documents.observations import (
+    observe_images,
+    observe_transcription,
+)
+
 from ..run_state import LoopAction, RunState, ToolState, TurnState
 from .batches import apply_reviewed_batch
 from .dispatch import execute_tool

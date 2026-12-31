@@ -1,12 +1,19 @@
 """Review model responses and recover from missing or unusable tool calls."""
 
-import json
+from __future__ import annotations
 
-from ...spreadsheets.review import valid_expansion_review
+import json
+from typing import TYPE_CHECKING
+
+from personal_harness.agent.run_state import LoopAction
+from personal_harness.spreadsheets.review import valid_expansion_review
+
 from ..output_review import inspect_outputs
-from ..run_state import LoopAction, RunState, TurnState
 from ..settings import MODEL_REQUEST_TIMEOUT_SECONDS, SERVICE_OUTPUT_RESERVE_SECONDS
 from ..trajectory import write_trajectory
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState, TurnState
 
 
 async def handle_completion(run: RunState, turn: TurnState) -> LoopAction | None:

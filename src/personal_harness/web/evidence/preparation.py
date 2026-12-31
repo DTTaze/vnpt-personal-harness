@@ -1,16 +1,22 @@
 """Collect stock, pricing and reconciliation evidence from observed task services."""
 
+from __future__ import annotations
+
 import json
 from dataclasses import dataclass
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from ...agent.run_state import RunState
-from ...agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
-from ...agent.task_sources import COOKIE_PATH
-from ...agent.trajectory import add_step, write_trajectory
-from ...agent.turns.history import web_read_pointer
-from ...tools.runtime import collect_web_pages, prefetch_reconciliation_json
+from personal_harness.agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
+from personal_harness.agent.task_sources import COOKIE_PATH
+from personal_harness.agent.trajectory import add_step, write_trajectory
+from personal_harness.agent.turns.history import web_read_pointer
+from personal_harness.web.transport.reads import (
+    collect_web_pages,
+    prefetch_reconciliation_json,
+)
+
 from .reconciliation import (
     json_stock_listing,
     pending_report_scope,
@@ -25,6 +31,9 @@ from .stock import (
     observed_stock_snapshot,
     stock_cutoff_sources,
 )
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState
 
 
 @dataclass(frozen=True, slots=True)

@@ -7,11 +7,15 @@ def validate_direct_labels(plan):
     required = ("root", "selected_key", "path_key", "labels_key")
     if not isinstance(plan.get("excluded_key"), str) or plan.get("path_key") == plan.get("labels_key"):
         raise ValueError("Missing or conflicting classification fields")
-    if plan.get("script") or not all(isinstance(plan.get(key), str) and plan[key].strip() for key in required):
+    if plan.get("script") or not all(
+        isinstance(plan.get(key), str) and plan[key].strip() for key in required
+    ):
         raise ValueError("Missing classification keys or unexpected script")
     labels = plan.get("visual_labels")
     if not isinstance(labels, dict) or not all(
-        isinstance(path, str) and path and isinstance(values, list)
+        isinstance(path, str)
+        and path
+        and isinstance(values, list)
         and all(isinstance(label, str) and label.strip() for label in values)
         for path, values in labels.items()
     ):
@@ -33,10 +37,14 @@ def incomplete_labels(result):
 
 def supplement_labels(previous, proposed):
     if not isinstance(proposed.get("visual_labels"), dict):
-        raise ValueError("Expected visual_labels")
+        raise TypeError("Expected visual_labels")
     if proposed.get("root", previous["root"]) != previous["root"]:
         raise ValueError("Cannot change root during classification")
-    return {**previous, **proposed, "visual_labels": {**previous["visual_labels"], **proposed["visual_labels"]}}
+    return {
+        **previous,
+        **proposed,
+        "visual_labels": {**previous["visual_labels"], **proposed["visual_labels"]},
+    }
 
 
 def classification_complete(index, result):
@@ -49,9 +57,13 @@ def classification_complete(index, result):
         audit = json.loads(result["stdout"].partition("\n")[0])
     except ValueError:
         return False
-    return (isinstance(audit, dict) and audit.get("unclassified") == []
-            and audit.get("unmatched_visual_files") == [] and isinstance(audit.get("report"), dict)
-            and bool(audit["report"]))
+    return (
+        isinstance(audit, dict)
+        and audit.get("unclassified") == []
+        and audit.get("unmatched_visual_files") == []
+        and isinstance(audit.get("report"), dict)
+        and bool(audit["report"])
+    )
 
 
 def classification_tool(folder, keys, *, joins=False, direct=False):
@@ -76,32 +88,48 @@ def classification_tool(folder, keys, *, joins=False, direct=False):
     props = {k: {"type": "string", "description": v} for k, v in fields.items()}
     if joins:
         lookup = {
-            "date": "Cột ngày trên dòng dữ liệu", "value": "Cột giá trị không được rỗng",
-            "start": "Cột ngày bắt đầu trong bảng tra", "end": "Cột ngày kết thúc",
-            "status": "Cột trạng thái", "active": "Giá trị trạng thái có hiệu lực",
-            "label": "Cột nhãn trong bảng tra", "ignore": "Nhãn loại trừ, chuỗi rỗng nếu không có",
+            "date": "Cột ngày trên dòng dữ liệu",
+            "value": "Cột giá trị không được rỗng",
+            "start": "Cột ngày bắt đầu trong bảng tra",
+            "end": "Cột ngày kết thúc",
+            "status": "Cột trạng thái",
+            "active": "Giá trị trạng thái có hiệu lực",
+            "label": "Cột nhãn trong bảng tra",
+            "ignore": "Nhãn loại trừ, chuỗi rỗng nếu không có",
         }
         props["lookup"] = {
-            "type": "object", "description": "Nếu có tra cứu theo ngày ISO, khai báo cột để máy tự tính "
+            "type": "object",
+            "description": "Nếu có tra cứu theo ngày ISO, khai báo cột để máy tự tính "
             "mọi CSV có joins theo khoảng đóng, ưu tiên bắt đầu muộn rồi kết thúc sớm. Nếu không dùng, truyền {}.",
             "properties": {k: {"type": "string", "description": v} for k, v in lookup.items()},
         }
     props["visual_labels"] = {
-        "type": "object", "description": "Gán trực tiếp cho mọi tệp ngoài các bảng đã có lookup. Ánh xạ tên tệp "
+        "type": "object",
+        "description": "Gán trực tiếp cho mọi tệp ngoài các bảng đã có lookup. Ánh xạ tên tệp "
         "duy nhất hoặc đường dẫn tương đối sang list nhãn. Dùng [] cho tệp loại. Ưu tiên hơn classify.",
         "additionalProperties": {"type": "array", "items": {"type": "string"}},
     }
-    props["extra_fields"] = {"type": "object", "description": "Các trường bổ sung theo đề, không lặp khóa đã tính."}
+    props["extra_fields"] = {
+        "type": "object",
+        "description": "Các trường bổ sung theo đề, không lặp khóa đã tính.",
+    }
     if keys:
         props["selected_key"]["enum"] = list(keys)
         props["excluded_key"]["enum"] = ["", *keys]
-        props["extra_fields"].update({"properties": dict.fromkeys(keys, {}), "additionalProperties": False})
-    return {"type": "function", "function": {
-        "name": "classify_tree",
-        "description": f"Phân loại toàn bộ cây, tạo báo cáo theo các khóa {list(keys)}, tự sao chép tệp có nhãn "
-                       f"giữ nguyên đường dẫn tương đối vào {folder}, kiểm tra hash và trả phân loại để rà soát.",
-        "parameters": {"type": "object", "properties": props, "required": [key for key in props if key not in ("script", "extra_fields")]},
-    }}
+        props["extra_fields"].update({"properties": {key: {} for key in keys}, "additionalProperties": False})
+    return {
+        "type": "function",
+        "function": {
+            "name": "classify_tree",
+            "description": f"Phân loại toàn bộ cây, tạo báo cáo theo các khóa {list(keys)}, tự sao chép tệp có nhãn "
+            f"giữ nguyên đường dẫn tương đối vào {folder}, kiểm tra hash và trả phân loại để rà soát.",
+            "parameters": {
+                "type": "object",
+                "properties": props,
+                "required": [key for key in props if key not in ("script", "extra_fields")],
+            },
+        },
+    }
 
 
 CLASSIFY_PROGRAM = r'''

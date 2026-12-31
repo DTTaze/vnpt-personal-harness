@@ -50,9 +50,11 @@ python -m pip install -e .
 
 Harbor nạp agent qua `personal_harness.minimal_harness:MinimalAgent`. [Vòng chạy](src/personal_harness/agent/run_loop.py) chuẩn bị nguồn, điều phối từng lượt model và gọi công cụ trong ngân sách thời gian của Harbor. Mỗi lượt lưu kết quả vào `trajectory.json` trong thư mục log của task.
 
-- [agent](src/personal_harness/agent) chuẩn bị ngữ cảnh, nhận diện nguồn tài liệu và chọn model từ danh sách gateway.
-- [tools](src/personal_harness/tools) định nghĩa công cụ, chạy lệnh trong container và kiểm tra tệp đầu ra.
-- [web](src/personal_harness/web), [desktop](src/personal_harness/desktop) và [operations](src/personal_harness/operations) chứa phần xử lý theo từng loại môi trường. Các chương trình chạy trong container được ghép từ các đoạn mã Python theo đúng thứ tự, rồi gửi qua giao diện Harbor.
+- [agent](src/personal_harness/agent) quản lý vòng đời tác vụ, gateway, lượt model và lời gọi công cụ.
+- [tools](src/personal_harness/tools) thực thi công cụ qua Harbor và kiểm tra tệp đầu ra.
+- [documents](src/personal_harness/documents), [spreadsheets](src/personal_harness/spreadsheets), [web](src/personal_harness/web), [desktop](src/personal_harness/desktop) và [operations](src/personal_harness/operations) chứa quy trình theo từng miền.
+
+[Cấu trúc chi tiết và luồng xử lý](docs/architecture.md)
 
 Báo cáo đánh giá nằm trong [docs/evaluation](docs/evaluation), gồm [baseline](docs/evaluation/BASELINE.md), [lịch sử thử nghiệm](docs/evaluation/EXPERIMENT.md) và [danh mục task public](docs/evaluation/PUBLIC_TASKS.md).
 

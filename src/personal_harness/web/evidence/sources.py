@@ -3,7 +3,8 @@
 import re
 from urllib.parse import urlsplit
 
-from ...tools.runtime import observed_table_source
+from personal_harness.web.transport.reads import observed_table_source
+
 from .reconciliation import saved_json_sample
 
 
@@ -24,9 +25,7 @@ def saved_web_sources(pages, cookie_file, previous=None):
                     for table in page["tables"]
                     if "index" in table
                     and {"người gửi", "tiêu đề"}
-                    <= {
-                        header.strip().casefold() for header in table.get("headers", ())
-                    }
+                    <= {header.strip().casefold() for header in table.get("headers", ())}
                 ]
                 if mail_tables:
                     sources[page["url"]]["mail_tables"] = mail_tables
@@ -38,13 +37,9 @@ def saved_web_sources(pages, cookie_file, previous=None):
             ):
                 old_tables = dict(earlier.get("previous_tables", {}))
                 old_tables[earlier["data_path"]] = {
-                    key: earlier[key]
-                    for key in ("tables", "mail_tables")
-                    if key in earlier
+                    key: earlier[key] for key in ("tables", "mail_tables") if key in earlier
                 }
-                sources[page["url"]]["previous_tables"] = dict(
-                    list(old_tables.items())[-8:]
-                )
+                sources[page["url"]]["previous_tables"] = dict(list(old_tables.items())[-8:])
             elif earlier.get("previous_tables"):
                 sources[page["url"]]["previous_tables"] = earlier["previous_tables"]
     return sources
@@ -52,9 +47,7 @@ def saved_web_sources(pages, cookie_file, previous=None):
 
 def observed_mail_table(arguments, sources):
     source = observed_table_source(arguments.get("data_path"), sources)
-    return bool(
-        source and arguments.get("table_index") in source.get("mail_tables", ())
-    )
+    return bool(source and arguments.get("table_index") in source.get("mail_tables", ()))
 
 
 def remember_web_batch(batches, result):
@@ -75,27 +68,19 @@ def remember_web_batch(batches, result):
         "count": batch["count"],
         "sample_url": page["url"],
         "fields": batch.get("definition_labels", []),
-        "table_headers": [
-            table["headers"] for table in page.get("tables", ()) if table.get("headers")
-        ][:2],
+        "table_headers": [table["headers"] for table in page.get("tables", ()) if table.get("headers")][:2],
         "complete": not any(page.get("error") for page in pages),
     }
     if batch.get("listing_fields"):
         batches[batch["path"]]["listing_fields"] = batch["listing_fields"]
-    if any(
-        asset.get("file_path", "").casefold().endswith(".xml") for asset in attachments
-    ):
+    if any(asset.get("file_path", "").casefold().endswith(".xml") for asset in attachments):
         batches[batch["path"]]["xml_attachments"] = True
     if invoices:
         batches[batch["path"]]["invoices"] = True
-    if any(
-        page.get("json_path") and re.search(r":\s*\[\s*\{", page.get("sample", ""))
-        for page in pages
-    ):
+    if any(page.get("json_path") and re.search(r":\s*\[\s*\{", page.get("sample", "")) for page in pages):
         batches[batch["path"]]["json_records"] = True
     if any(
-        page.get("json_path")
-        and {"id", "type", "orderId", "lines"} <= saved_json_sample(page).keys()
+        page.get("json_path") and {"id", "type", "orderId", "lines"} <= saved_json_sample(page).keys()
         for page in pages
     ):
         batches[batch["path"]]["json_stock"] = True
@@ -107,16 +92,8 @@ def observed_post_forms(sources, *, limit=6):
         for form in source.get("forms", ()):
             if form["method"] != "POST":
                 continue
-            fields = [
-                field["name"]
-                for field in form["fields"]
-                if field.get("type", "").lower() != "hidden"
-            ]
-            signature = tuple(
-                dict.fromkeys(
-                    re.sub(r"\[[^\]]*\d[^\]]*\]", "[]", field) for field in fields
-                )
-            )
+            fields = [field["name"] for field in form["fields"] if field.get("type", "").lower() != "hidden"]
+            signature = tuple(dict.fromkeys(re.sub(r"\[[^\]]*\d[^\]]*\]", "[]", field) for field in fields))
             labels = tuple(form.get("submit_labels", ()))
             hint = {"page_url": page_url, "form_url": form["url"], "fields": fields[:6]}
             if heading := form.get("heading"):
@@ -151,8 +128,7 @@ def named_web_links(instruction, pages, *, limit=3, navigation_labels=(), seen=(
             matched = [
                 term
                 for term in terms
-                if len(term.split()) >= 2
-                and re.search(rf"(?<!\w){re.escape(term)}(?!\w)", task)
+                if len(term.split()) >= 2 and re.search(rf"(?<!\w){re.escape(term)}(?!\w)", task)
             ]
             if not matched and label not in navigation_labels:
                 continue
@@ -187,12 +163,8 @@ def reconciliation_reply_options(instruction, key_prefix):
             by_type.setdefault("record", []).append((label, example))
         elif re.fullmatch(r"<[A-Z][A-Z0-9_]*(?:\s*\|\s*[A-Z][A-Z0-9_]*)+>", example):
             by_type.setdefault("reason", []).append((label, example))
-    if by_type.keys() == {"outcome", "record", "reason"} and all(
-        len(v) == 1 for v in by_type.values()
-    ):
-        return [
-            by_type[role][0][0] for role in ("outcome", "reason", "record")
-        ], by_type["outcome"][0][1]
+    if by_type.keys() == {"outcome", "record", "reason"} and all(len(v) == 1 for v in by_type.values()):
+        return [by_type[role][0][0] for role in ("outcome", "reason", "record")], by_type["outcome"][0][1]
     return None
 
 
@@ -201,9 +173,7 @@ def web_ocr_visual_source(name, arguments, result):
     if not result.get("ok") or not isinstance(path, str):
         return None
     suffix = path.casefold()
-    if name == "ocr_image" and suffix.endswith(
-        (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp")
-    ):
+    if name == "ocr_image" and suffix.endswith((".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp")):
         return {"path": path}
     pdf_ocr = (name == "ocr_image" and suffix.endswith(".pdf")) or (
         name == "read_document" and result.get("ocr")
@@ -213,7 +183,7 @@ def web_ocr_visual_source(name, arguments, result):
     file_rows = [
         line
         for line in result.get("lines", ())
-        if re.search(r"\.\s*(?:pdf|docx|xlsx|csv|png|jpe?g|zip)\b", line, re.I)
+        if re.search(r"\.\s*(?:pdf|docx|xlsx|csv|png|jpe?g|zip)\b", line, re.IGNORECASE)
     ]
     if len(file_rows) >= 2:
         return {"path": path, "page": result["page"]}

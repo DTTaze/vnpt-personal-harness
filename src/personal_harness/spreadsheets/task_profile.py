@@ -5,9 +5,9 @@ import re
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-from ..agent.task_sources import initial_reads
-from ..agent.turns.prompts import SYSTEM_PROMPT, WORKBOOK_PROMPT
-from ..tools.outputs.requirements import workbook_output_requirements
+from personal_harness.agent.task_sources import initial_reads
+from personal_harness.agent.turns.prompts import SYSTEM_PROMPT, WORKBOOK_PROMPT
+from personal_harness.tools.output.requirements import workbook_output_requirements
 
 
 @dataclass(frozen=True)
@@ -37,19 +37,13 @@ def analyze_workbook(
         not desktop
         and not app_write
         and expected_outputs
-        and all(
-            output.lower().endswith((".xlsx", ".xlsm")) for output in expected_outputs
-        )
+        and all(output.lower().endswith((".xlsx", ".xlsm")) for output in expected_outputs)
     ):
         workbook_reads = initial_reads(instruction, spreadsheet=True)
     workbook_sources = [
-        json.loads(read.arguments)["path"]
-        for read in workbook_reads
-        if read.name == "read_table"
+        json.loads(read.arguments)["path"] for read in workbook_reads if read.name == "read_table"
     ]
-    workbook_requirements = workbook_output_requirements(
-        instruction, expected_outputs, workbook_sources
-    )
+    workbook_requirements = workbook_output_requirements(instruction, expected_outputs, workbook_sources)
     workbook_edits = len(expected_outputs) == 1 and any(
         scope["same_sheets"] for scope in workbook_requirements.values()
     )
@@ -63,8 +57,7 @@ def analyze_workbook(
         and re.search(r"\b(?:kỳ kế toán|accounting period)\b", task_text)
         and re.search(r"\b(?:chốt|closing date)\b", task_text)
         and any(
-            scope.get("workbook_edit_ranges_explicit")
-            and len(scope["workbook_edit_ranges"]) == 1
+            scope.get("workbook_edit_ranges_explicit") and len(scope["workbook_edit_ranges"]) == 1
             for scope in workbook_requirements.values()
         )
     )
@@ -85,16 +78,11 @@ def analyze_workbook(
         and re.search(r"\bcùng tháng\b", task_text)
         and re.search(r"\bđiều chỉnh\b", task_text)
         and any(
-            scope.get("workbook_edit_ranges_explicit")
-            and len(scope["workbook_edit_ranges"]) == 1
+            scope.get("workbook_edit_ranges_explicit") and len(scope["workbook_edit_ranges"]) == 1
             for scope in workbook_requirements.values()
         )
     )
-    workbook_steps = (
-        list(re.finditer(r"(?m)^[ \t]*(\d+)[.)][ \t]+", task_text))
-        if workbook_edits
-        else []
-    )
+    workbook_steps = list(re.finditer(r"(?m)^[ \t]*(\d+)[.)][ \t]+", task_text)) if workbook_edits else []
     last_workbook_step = workbook_steps[-1] if workbook_steps else None
     workbook_reviewed_updates = bool(
         last_workbook_step
@@ -113,9 +101,7 @@ def analyze_workbook(
             rf"(?<!\w){re.escape(label.casefold())}(?!\w)",
             task_text[workbook_steps[0].end() : last_workbook_step.start()],
         )
-        for label in re.findall(
-            r"\bcột\s+`([^`\r\n]+)`\s+(?:được\s+)?gộp\s+ô\b", instruction, re.I
-        )
+        for label in re.findall(r"\bcột\s+`([^`\r\n]+)`\s+(?:được\s+)?gộp\s+ô\b", instruction, re.IGNORECASE)
     )
     workbook_plan = (
         "period_ledger"
@@ -142,14 +128,11 @@ def analyze_workbook(
     )
 
 
-def workbook_system_prompt(
-    workbook: WorkbookTask, expected_outputs: list[str], task_text: str
-) -> str:
+def workbook_system_prompt(workbook: WorkbookTask, expected_outputs: list[str], task_text: str) -> str:
     system_prompt = WORKBOOK_PROMPT if workbook.reads else SYSTEM_PROMPT
     if workbook.requirements:
         workbook_copies = {
-            output: scope["workbook_source"]
-            for output, scope in workbook.requirements.items()
+            output: scope["workbook_source"] for output, scope in workbook.requirements.items()
         }
         system_prompt += (
             " Nạp workbook nguồn ở chế độ sửa để lưu bản sao vào đích theo cặp đường dẫn: "
@@ -178,9 +161,7 @@ def workbook_system_prompt(
             None,
         ):
             system_prompt += (
-                " Vùng ghi đã nêu trong đề: "
-                + json.dumps(fixed_ranges, ensure_ascii=False)
-                + "."
+                " Vùng ghi đã nêu trong đề: " + json.dumps(fixed_ranges, ensure_ascii=False) + "."
             )
         if workbook.reviewed_updates:
             system_prompt += (
@@ -206,9 +187,7 @@ def workbook_system_prompt(
                 "và phủ định theo quy định. Dùng read_table bổ sung cột hoặc dòng chưa thấy. "
                 "Sau khi công cụ tính tổng và lưu, kiểm bảng tổng cùng các mã đã loại."
             )
-            if journal_rows := workbook.requirements[expected_outputs[0]].get(
-                "workbook_journal_rows"
-            ):
+            if journal_rows := workbook.requirements[expected_outputs[0]].get("workbook_journal_rows"):
                 system_prompt += (
                     f" Phạm vi dữ liệu nhật ký theo đề là từ dòng {journal_rows[0]} đến dòng {journal_rows[1]}. "
                     "Công cụ đọc đủ phạm vi này. Phân loại cả ghi chú ở các dòng cuối."
@@ -224,9 +203,7 @@ def workbook_system_prompt(
                 "Dùng workbook_record_key(mã) cho cả kiểm trùng và kiểm tập mã đã hủy. Nếu đề hủy cả chứng từ "
                 "gốc, áp dụng tập mã này cho mọi bản nhập trùng trước khi cộng và kiểm kết quả."
             )
-        if re.search(r"\b(?:lớn nhất|cao nhất)\b", task_text) and re.search(
-            r"\bcùng tháng\b", task_text
-        ):
+        if re.search(r"\b(?:lớn nhất|cao nhất)\b", task_text) and re.search(r"\bcùng tháng\b", task_text):
             system_prompt += (
                 " Khi cần giá trị cực đại theo nhóm sau điều chỉnh theo tháng, workbook_script có "
                 "monthly_group_maxima(rows, transfers). Mỗi dòng là (số dòng gốc, nhóm đã chuẩn hóa, "
@@ -242,9 +219,7 @@ def workbook_system_prompt(
                 "Nếu đề có bảng chuyển nhóm và tỷ giá, truyền vị trí dòng dữ liệu đầu tiên cùng các cột tương ứng. "
                 "Công cụ đọc trực tiếp các sheet nguồn, quy đổi, tính lại và xác minh cột đã lưu."
             )
-        if re.search(r"\b(?:ngoặc|parentheses)\b", task_text) and re.search(
-            r"\bmỗi dòng\b", task_text
-        ):
+        if re.search(r"\b(?:ngoặc|parentheses)\b", task_text) and re.search(r"\bmỗi dòng\b", task_text):
             system_prompt += (
                 " Khi tách nhiều mục trong một ô thành từng dòng, workbook_script có "
                 "expand_workbook_items(rows, parse_item, include_notes). rows là các cặp khóa nhóm và ô nguồn "

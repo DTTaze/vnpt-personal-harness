@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
-from ..agent.task_sources import (
+from personal_harness.agent.task_sources import (
     COOKIE_PATH,
     TASK_URL,
     XML_ATTACHMENT,
@@ -14,7 +14,8 @@ from ..agent.task_sources import (
     requested_inbox_day,
     requires_web_write,
 )
-from ..tools.outputs.requirements import package_output_path
+from personal_harness.tools.output.requirements import package_output_path
+
 from .evidence.stock import declared_stock_write_scope, inventory_count_window
 from .workflows.approval import approval_scope
 from .workflows.orders import order_scope
@@ -74,16 +75,11 @@ def analyze_web_task(
 ) -> WebTask:
     task_text = instruction.casefold()
     web_workflow = bool(
-        not desktop
-        and expected_outputs
-        and COOKIE_PATH.search(instruction)
-        and TASK_URL.search(instruction)
+        not desktop and expected_outputs and COOKIE_PATH.search(instruction) and TASK_URL.search(instruction)
     )
     web_visual_marks = web_workflow and "✓" in instruction and "✗" in instruction
     web_attachment_rows = web_workflow and reads_web_attachments(instruction)
-    xml_reconciliation = bool(
-        web_attachment_rows and re.search(XML_ATTACHMENT, instruction, re.I)
-    )
+    xml_reconciliation = bool(web_attachment_rows and re.search(XML_ATTACHMENT, instruction, re.IGNORECASE))
     inbox_day = requested_inbox_day(instruction) if web_workflow else None
     mail_plan_day = (
         inbox_day.isoformat()
@@ -96,11 +92,7 @@ def analyze_web_task(
     )
     mail_labels = declared_mail_labels(instruction) if web_workflow else ()
     package_path = package_output_path(instruction) if web_workflow else None
-    service_write = (
-        app_write
-        or web_workflow
-        and requires_web_write(instruction, include_form_actions=True)
-    )
+    service_write = app_write or web_workflow and requires_web_write(instruction, include_form_actions=True)
     web_record_batch = bool(
         web_workflow
         and service_write
@@ -116,11 +108,7 @@ def analyze_web_task(
     stock_count = web_record_batch and bool(re.search(r"\bkiểm kê\b", task_text))
     stock_count_window = inventory_count_window(instruction) if stock_count else None
     verify_web_plan = web_workflow and service_write and needs_web_plan(instruction)
-    stock_write_scope = (
-        declared_stock_write_scope(instruction, json_outputs)
-        if stock_count_window
-        else None
-    )
+    stock_write_scope = declared_stock_write_scope(instruction, json_outputs) if stock_count_window else None
     approval = (
         approval_scope(instruction, json_outputs[0])
         if verify_web_plan and len(json_outputs) == len(expected_outputs) == 1
@@ -128,17 +116,11 @@ def analyze_web_task(
     )
     sales = (
         order_scope(instruction, inbox_day, json_outputs[0], mail_labels)
-        if web_workflow
-        and service_write
-        and len(json_outputs) == len(expected_outputs) == 1
+        if web_workflow and service_write and len(json_outputs) == len(expected_outputs) == 1
         else None
     )
     shop_transaction = None
-    if (
-        web_workflow
-        and service_write
-        and len(json_outputs) == len(expected_outputs) == 1
-    ):
+    if web_workflow and service_write and len(json_outputs) == len(expected_outputs) == 1:
         entry = TASK_URL.search(instruction)[0].rstrip(".,;)")
         if scope := discount_scope(instruction, json_outputs[0], entry):
             shop_transaction = (
@@ -167,9 +149,7 @@ def analyze_web_task(
                 WARRANTY_TOOL,
                 WARRANTY_PROMPT,
             )
-        elif scope := tender_scope(
-            instruction, json_outputs[0], entry, package_path, mail_labels
-        ):
+        elif scope := tender_scope(instruction, json_outputs[0], entry, package_path, mail_labels):
             shop_transaction = (
                 "tender",
                 scope,

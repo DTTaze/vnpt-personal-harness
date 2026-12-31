@@ -3,12 +3,16 @@
 import asyncio
 from time import time
 
-from ..desktop.preparation import prepare_desktop_sources
-from ..desktop.turn_guidance import add_desktop_guidance
-from ..documents.visual_guidance import add_visual_guidance
-from ..operations.tree.preparation import prepare_tree_sources
-from ..web.preparation import prepare_receipt_reports, prepare_web_sources
-from ..web.turn_guidance import add_web_guidance, prepare_stock_draft
+from personal_harness.desktop.preparation import prepare_desktop_sources
+from personal_harness.desktop.turn_guidance import add_desktop_guidance
+from personal_harness.documents.visual_guidance import add_visual_guidance
+from personal_harness.operations.tree.preparation import prepare_tree_sources
+from personal_harness.web.preparation import (
+    prepare_receipt_reports,
+    prepare_web_sources,
+)
+from personal_harness.web.turn_guidance import add_web_guidance, prepare_stock_draft
+
 from .deadline import watch_wall_deadline
 from .final_outputs import finalize_outputs
 from .gateway.completion import request_completion
@@ -78,10 +82,10 @@ async def run_agent(agent, instruction, environment, context, *, usable_seconds,
             await prepare_tree_sources(run)
             action = await read_initial_sources(run)
             if action is not None:
-                return None
+                return
             action = await prepare_web_sources(run)
             if action is not None:
-                return None
+                return
             await prepare_desktop_sources(run)
             prepare_receipt_reports(run)
             for index in range(1, agent.max_turns + 1):

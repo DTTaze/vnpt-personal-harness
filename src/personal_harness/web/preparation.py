@@ -1,12 +1,16 @@
 """Prepare observed web sources, task plans, and delivery receipt reports."""
 
+from __future__ import annotations
+
 import json
 import re
+from typing import TYPE_CHECKING
 
-from ..agent.run_state import LoopAction, RunState
-from ..agent.turns.prompts import WORKBOOK_TAX_REVIEW
-from ..spreadsheets.preparation import prepare_workbook_sources
-from ..spreadsheets.review import workbook_tax_excerpt
+from personal_harness.agent.run_state import LoopAction
+from personal_harness.agent.turns.prompts import WORKBOOK_TAX_REVIEW
+from personal_harness.spreadsheets.preparation import prepare_workbook_sources
+from personal_harness.spreadsheets.review import workbook_tax_excerpt
+
 from .batch_preparation import prepare_sales_and_approvals, prepare_shop_batch
 from .evidence.preparation import (
     StockSources,
@@ -18,6 +22,9 @@ from .evidence.receipts import (
     receipt_discrepancy_codes,
     receipt_refusal_codes,
 )
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState
 
 
 async def prepare_web_sources(run: RunState) -> LoopAction | None:
@@ -159,5 +166,7 @@ def prepare_receipt_reports(run: RunState) -> None:
             if not item.casefold().endswith(".pdf")
         }
         delivery.sources.update(
-            item for item in sources.source_names if re.search(r"\.(?:png|jpe?g|tiff?|webp|bmp)$", item, re.I)
+            item
+            for item in sources.source_names
+            if re.search(r"\.(?:png|jpe?g|tiff?|webp|bmp)$", item, re.IGNORECASE)
         )

@@ -1,8 +1,11 @@
 """Reserve gateway capacity and submit a bounded model request."""
 
+from __future__ import annotations
+
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from typing import TYPE_CHECKING
 
 from openai import (
     APIConnectionError,
@@ -11,11 +14,15 @@ from openai import (
     RateLimitError,
 )
 
+from personal_harness.agent.run_state import LoopAction
+
 from ..deadline import align_wall_deadline
-from ..run_state import LoopAction, RunState, TurnState
 from ..settings import THINKING_MODELS
 from ..trajectory import add_step, record_usage, write_trajectory
 from .budget import estimate_tokens
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState, TurnState
 
 
 async def request_completion(run: RunState, turn: TurnState) -> LoopAction | None:
@@ -210,7 +217,7 @@ def retry_delay(error):
             return seconds
     except ValueError:
         try:
-            return max(0, (parsedate_to_datetime(header) - datetime.now(timezone.utc)).total_seconds())
+            return max(0, (parsedate_to_datetime(header) - datetime.now(UTC)).total_seconds())
         except (OverflowError, TypeError, ValueError):
             pass
     return default

@@ -12,11 +12,7 @@ def numeric_expansion_review(plan, write_result):
     except (AttributeError, ValueError):
         return None
     if notes:
-        layout = {
-            field: value
-            for field, value in plan.items()
-            if field not in EXPANSION_NOTE_FIELDS
-        }
+        layout = {field: value for field, value in plan.items() if field not in EXPANSION_NOTE_FIELDS}
         return layout, notes
 
 
@@ -30,15 +26,10 @@ def valid_expansion_review(calls, review):
         return False
     layout, notes = review
     if not all(
-        isinstance(group, list) and all(isinstance(note, str) for note in group)
-        for group in (keep, exclude)
+        isinstance(group, list) and all(isinstance(note, str) for note in group) for group in (keep, exclude)
     ):
         return False
-    proposed_layout = {
-        field: value
-        for field, value in plan.items()
-        if field not in EXPANSION_NOTE_FIELDS
-    }
+    proposed_layout = {field: value for field, value in plan.items() if field not in EXPANSION_NOTE_FIELDS}
     return (
         len(keep) + len(exclude) == len(notes)
         and set(keep + exclude) == set(notes)
@@ -56,9 +47,6 @@ def workbook_tax_excerpt(prepared):
         for index, clause in enumerate(clauses):
             if re.search(r"\b(?:miễn thuế|tax[- ]exempt)\b", clause, re.IGNORECASE):
                 context = " ".join(clauses[max(0, index - 1) : index + 2])
-                if (
-                    re.search(r"\b(?:chịu thuế|taxable)\b", context, re.IGNORECASE)
-                    and len(context) <= 1800
-                ):
+                if re.search(r"\b(?:chịu thuế|taxable)\b", context, re.IGNORECASE) and len(context) <= 1800:
                     return {"path": source["arguments"]["path"], "text": context}
     return None

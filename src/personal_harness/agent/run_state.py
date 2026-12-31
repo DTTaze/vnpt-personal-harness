@@ -17,22 +17,23 @@ from harbor.models.agent.context import AgentContext
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageFunctionToolCall
 
-from ..desktop.runtime_state import (
+from personal_harness.desktop.runtime_state import (
     CorrespondenceEvidence,
     CreditEvidence,
     DesktopEvidence,
     QuotationEvidence,
 )
-from ..documents.task_profile import DocumentTask
-from ..operations.runtime_state import TreeEvidence
-from ..spreadsheets.task_profile import WorkbookTask
-from ..web.runtime_state import (
+from personal_harness.documents.task_profile import DocumentTask
+from personal_harness.operations.runtime_state import TreeEvidence
+from personal_harness.spreadsheets.task_profile import WorkbookTask
+from personal_harness.web.runtime_state import (
     DeliveryEvidence,
     ReviewedBatches,
     StockEvidence,
     WebEvidence,
 )
-from ..web.task_profile import WebTask
+from personal_harness.web.task_profile import WebTask
+
 from .gateway.budget import GatewayBudget
 
 

@@ -1,39 +1,50 @@
 """Normalize tool arguments and enforce the observed scope before execution."""
 
+from __future__ import annotations
+
 import json
 import re
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
-from ...desktop.remote import (
+from personal_harness.desktop.interaction.actions import (
     desktop_action_arguments,
     remote_action_list,
+)
+from personal_harness.desktop.interaction.guards import (
     return_to_queue_after_save,
     stop_before_preview_history,
-    wrapped_record_open,
 )
-from ...desktop.workflows.correspondence import (
+from personal_harness.desktop.interaction.navigation import wrapped_record_open
+from personal_harness.desktop.workflows.confirmations import (
+    repeated_desktop_confirmation,
+    stop_before_visible_undo,
+)
+from personal_harness.desktop.workflows.correspondence.compose import (
     check_compose_draft,
-    closed_ticket_edit,
     compose_parent_visible,
     compose_submit_action,
     preview_correspondence_draft,
+)
+from personal_harness.desktop.workflows.correspondence.evidence import (
     safe_correspondence_reads,
 )
-from ...desktop.workflows.credit_ledger import (
+from personal_harness.desktop.workflows.correspondence.support import closed_ticket_edit
+from personal_harness.desktop.workflows.credit.decisions import (
     credit_decision_request,
     positioned_credit_decision,
 )
-from ...desktop.workflows.progress import (
+from personal_harness.desktop.workflows.decisions import (
     fill_visible_reason_first,
     observed_x11_option_commit,
-    repeated_desktop_confirmation,
-    stop_before_visible_undo,
     uses_decision_panel,
 )
-from ...desktop.workflows.quotations import quotation_report
-from ...tools.runtime import is_web_write_attempt
-from ...web.evidence.sources import observed_mail_table
-from ..run_state import RunState, ToolState, TurnState
+from personal_harness.desktop.workflows.quotations import quotation_report
+from personal_harness.web.evidence.sources import observed_mail_table
+from personal_harness.web.transport.writes import is_web_write_attempt
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState, ToolState, TurnState
 
 
 def prepare_tool_request(run: RunState, turn: TurnState, tool: ToolState) -> None:
@@ -123,7 +134,7 @@ def prepare_tool_request(run: RunState, turn: TurnState, tool: ToolState) -> Non
             try:
                 tool.quotation_inputs = json.loads(tool.call.function.arguments)
                 if not isinstance(tool.quotation_inputs, dict):
-                    raise ValueError("Cần dữ kiện của các kho và báo giá dưới dạng đối tượng.")
+                    raise TypeError("Cần dữ kiện của các kho và báo giá dưới dạng đối tượng.")
                 tool.report = quotation_report(tool.quotation_inputs, run.quotations.evidence)
             except (TypeError, ValueError) as error:
                 tool.rejection = str(error)
@@ -430,18 +441,23 @@ def prepare_desktop_action(run: RunState, turn: TurnState, tool: ToolState) -> N
                 normalized = tool.pointer
                 if task.display and "display" not in normalized:
                     normalized = {**normalized, "display": task.display[1]}
-                if task.irreversible_menu and tool.call.function.name == "view_screen":
-                    if menu := observed_x11_option_commit(
-                        normalized, desktop.x11_view, task.x11_reason_codes
-                    ):
-                        normalized = menu
-                        turn.step["extra"]["x11_observed_option"] = menu["option"]
+                if (
+                    task.irreversible_menu
+                    and tool.call.function.name == "view_screen"
+                    and (
+                        menu := observed_x11_option_commit(
+                            normalized, desktop.x11_view, task.x11_reason_codes
+                        )
+                    )
+                ):
+                    normalized = menu
+                    turn.step["extra"]["x11_observed_option"] = menu["option"]
                 label = tool.pointer.get("click_label")
                 if (
                     tool.call.function.name == "view_screen"
                     and tool.pointer.get("fields")
                     and isinstance(label, str)
-                    and re.match(r"^\s*(?:lưu|luu|save|submit)\b", label, re.I)
+                    and re.match(r"^\s*(?:lưu|luu|save|submit)\b", label, re.IGNORECASE)
                     and tool.pointer.keys()
                     <= {
                         "display",

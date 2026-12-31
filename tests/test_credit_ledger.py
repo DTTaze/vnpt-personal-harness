@@ -7,28 +7,32 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from harbor.models.agent.context import AgentContext
 
-from personal_harness.desktop.workflows.credit_ledger import (
-    apply_observed_limit,
-    check_credit_ledger,
+from personal_harness.desktop.interaction.guards import return_to_queue_after_save
+from personal_harness.desktop.workflows.credit.decisions import (
     confirmed_credit_order,
     credit_decision_request,
-    credit_ledger_inputs,
-    credit_ledger_tool_for,
     credit_modal_button,
-    customer_reference_batch,
     modal_reason_field,
-    observed_credit_order,
     observed_credit_readback,
+)
+from personal_harness.desktop.workflows.credit.evidence import (
+    customer_reference_batch,
+    observed_credit_order,
     observed_order_customer,
     pending_credit_orders,
     visible_credit_sources,
     visible_customer_limit,
 )
+from personal_harness.desktop.workflows.credit.ledger import (
+    apply_observed_limit,
+    check_credit_ledger,
+    credit_ledger_inputs,
+    credit_ledger_tool_for,
+)
 from personal_harness.desktop.workflows.progress import (
     document_text_message,
     remember_document_text,
 )
-from personal_harness.desktop.remote import return_to_queue_after_save
 from personal_harness.minimal_harness import MinimalAgent
 
 

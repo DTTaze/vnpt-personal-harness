@@ -6,14 +6,18 @@ import re
 import shlex
 from pathlib import PurePosixPath
 
+from personal_harness.spreadsheets.programs.scoped_edits import WRITE_SCOPED_WORKBOOK
+from personal_harness.spreadsheets.tool_schemas import WORKBOOK_PLANS
+from personal_harness.tools.output.programs.json_output import (
+    BUILD_JSON,
+    UPDATE_WEB_STATE,
+)
+from personal_harness.web.transport.tool_schemas import STOCK_REPORT_ROWS
+
 from ..files import valid_field
-from .json_program import BUILD_JSON, UPDATE_WEB_STATE
+from ..shell import run_shell
 from .checks import check_outputs
 from .requirements import WORKBOOK_EDIT_RANGES, WORKBOOK_RANGE
-from ..schemas import STOCK_REPORT_ROWS
-from ..shell import run_shell
-from ...spreadsheets.container_program import WRITE_SCOPED_WORKBOOK
-from ...spreadsheets.tool_schemas import WORKBOOK_PLANS
 
 SAVE_IMAGE_TEXT = """
 import json
@@ -41,22 +45,14 @@ def strip_shell_terminator(script):
         isinstance(last, ast.Expr)
         and isinstance(last.value, ast.Name)
         and last.value.id == "EOF"
-        and sum(
-            isinstance(node, ast.Name) and node.id == "EOF" for node in ast.walk(tree)
-        )
-        == 1
+        and sum(isinstance(node, ast.Name) and node.id == "EOF" for node in ast.walk(tree)) == 1
     ):
         return body + "\n"
     return script
 
 
 def workbook_python_command(command):
-    if (
-        not isinstance(command, str)
-        or not command.strip()
-        or len(command) > 30_000
-        or "\x00" in command
-    ):
+    if not isinstance(command, str) or not command.strip() or len(command) > 30_000 or "\x00" in command:
         return None
     first, *remaining = command.strip().splitlines()
     # A Bash heredoc with a quoted delimiter can parse as a Python shift expression.
@@ -69,10 +65,7 @@ def workbook_python_command(command):
     except SyntaxError:
         return None
     for node in parsed.body:
-        if (
-            isinstance(node, ast.ImportFrom)
-            and (node.module or "").split(".")[0] == "openpyxl"
-        ):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "openpyxl":
             return shlex.join(["python3", "-X", "utf8", "-c", script])
         if isinstance(node, ast.Import) and any(
             alias.name.split(".")[0] == "openpyxl" for alias in node.names
@@ -104,11 +97,7 @@ async def record_image_text(environment, arguments, observed_image_paths):
             "message": "Cần 1–4 ảnh có đường dẫn và nội dung.",
         }
     if observed_image_paths is not None:
-        unseen = [
-            source["path"]
-            for source in sources
-            if source["path"] not in observed_image_paths
-        ]
+        unseen = [source["path"] for source in sources if source["path"] not in observed_image_paths]
         if unseen:
             return arguments, {
                 "ok": False,
@@ -116,9 +105,7 @@ async def record_image_text(environment, arguments, observed_image_paths):
                 "paths": unseen,
                 "message": "Dùng view_image mở nguồn này trước khi lưu bản chép.",
             }
-    command = shlex.join(
-        ["python3", "-X", "utf8", "-c", SAVE_IMAGE_TEXT, json.dumps(sources)]
-    )
+    command = shlex.join(["python3", "-X", "utf8", "-c", SAVE_IMAGE_TEXT, json.dumps(sources)])
     result = await run_shell(environment, {"command": command, "timeout_sec": 20})
     if result["ok"]:
         try:
@@ -150,11 +137,7 @@ async def write_outputs(
         and shape.get("same_sheets")
         and shape.get("workbook_source")
     ]
-    workbook_target = (
-        scoped_workbooks[0]
-        if len(expected_outputs) == len(scoped_workbooks) == 1
-        else None
-    )
+    workbook_target = scoped_workbooks[0] if len(expected_outputs) == len(scoped_workbooks) == 1 else None
     workbook_plan = next((name for name in WORKBOOK_PLANS if name in arguments), None)
     reviewed_updates = workbook_plan == "reviewed_updates"
     if workbook_plan:
@@ -187,11 +170,7 @@ async def write_outputs(
                     "message": "Cần workbook_script và sheet phiếu riêng với cột giá trị ở sheet đích.",
                 }
         elif workbook_plan == "numeric_expansion":
-            if (
-                not scope["protected_sheets"]
-                or areas
-                or plan["target_sheet"] in scope["protected_sheets"]
-            ):
+            if not scope["protected_sheets"] or areas or plan["target_sheet"] in scope["protected_sheets"]:
                 return arguments, {
                     "ok": False,
                     "error": "invalid_arguments",
@@ -248,9 +227,7 @@ async def write_outputs(
             shape["protected_sheets"] = list(
                 dict.fromkeys([*shape["protected_sheets"], plan["source_sheet"]])
             )
-        if "workbook_edit_ranges" in arguments and not shape.get(
-            "workbook_edit_ranges_explicit"
-        ):
+        if "workbook_edit_ranges" in arguments and not shape.get("workbook_edit_ranges_explicit"):
             shape["workbook_edit_ranges"] = edits
         command_args = [
             "python3",
@@ -286,16 +263,10 @@ async def write_outputs(
                     message="Sửa phạm vi hoặc nội dung workbook rồi chạy lại script.",
                 )
         return arguments, result
-    if "workbook_edit_ranges" in arguments and not workbook_target[1].get(
-        "workbook_edit_ranges_explicit"
-    ):
+    if "workbook_edit_ranges" in arguments and not workbook_target[1].get("workbook_edit_ranges_explicit"):
         workbook_target[1]["workbook_edit_ranges"] = edits
-    command_options = {
-        key: value for key, value in arguments.items() if key != "workbook_edit_ranges"
-    }
-    if workbook_target and (
-        python_command := workbook_python_command(command_options.get("command"))
-    ):
+    command_options = {key: value for key, value in arguments.items() if key != "workbook_edit_ranges"}
+    if workbook_target and (python_command := workbook_python_command(command_options.get("command"))):
         command_options["command"] = python_command
     result = await run_shell(
         environment,
@@ -305,9 +276,7 @@ async def write_outputs(
         stock_write_scope=stock_write_scope,
     )
     if result["ok"]:
-        output_checks = await check_outputs(
-            environment, expected_outputs, json_requirements
-        )
+        output_checks = await check_outputs(environment, expected_outputs, json_requirements)
         result["output_checks"] = output_checks
         if any(entry["status"] != "ok" for entry in output_checks):
             result.update(
@@ -322,19 +291,14 @@ def record_output_rules(arguments, json_outputs, json_requirements):
     keys = (json_requirements or {}).get(json_outputs[0], ())
     if isinstance(keys, dict):
         keys = ()
-    normalized = {
-        key: [rules] if isinstance(rules, str) else rules
-        for key, rules in arguments.items()
-    }
+    normalized = {key: [rules] if isinstance(rules, str) else rules for key, rules in arguments.items()}
     if (
         keys
         and set(arguments) == set(keys)
         and all(
             isinstance(rules, list)
             and 1 <= len(rules) <= 8
-            and all(
-                isinstance(rule, str) and 0 < len(rule.strip()) <= 700 for rule in rules
-            )
+            and all(isinstance(rule, str) and 0 < len(rule.strip()) <= 700 for rule in rules)
             for rules in normalized.values()
         )
     ):
@@ -365,18 +329,14 @@ async def run_json_output(
     using_rules = name == "build_reconciliation_report"
     stock_basis = None
     if name == "build_json" and stock_report_sources and "rows" in arguments:
-        if arguments.keys() != {"rows"} or not valid_field(
-            arguments["rows"], STOCK_REPORT_ROWS
-        ):
+        if arguments.keys() != {"rows"} or not valid_field(arguments["rows"], STOCK_REPORT_ROWS):
             return arguments, {
                 "ok": False,
                 "error": "invalid_arguments",
                 "message": "Chép mỗi dòng với số thứ tự, mã, số đếm và có giữ hộ hay không.",
             }
         stock_basis = str(
-            PurePosixPath(stock_report_sources["cutoff_path"]).with_name(
-                "stock-report-plan.json"
-            )
+            PurePosixPath(stock_report_sources["cutoff_path"]).with_name("stock-report-plan.json")
         )
         stock_script = (
             "import json\nimport tempfile\nfrom pathlib import Path\nfrom task_web import build_stock_count_report\n"
@@ -399,10 +359,7 @@ async def run_json_output(
             or any(
                 not isinstance(rule, dict)
                 or rule.keys() != {"condition", "code"}
-                or any(
-                    not isinstance(value, str) or not 1 <= len(value) <= 80
-                    for value in rule.values()
-                )
+                or any(not isinstance(value, str) or not 1 <= len(value) <= 80 for value in rule.values())
                 for rule in rules
             )
         ):
@@ -426,16 +383,11 @@ async def run_json_output(
                 "message": "Chép các dòng có dấu ✓ cho đúng các PDF được yêu cầu.",
                 "visual_order_files": sorted(visual_orders),
             }
-        visual_rows = {
-            name: rows for name, rows in submitted_rows.items() if name in visual_orders
-        }
+        visual_rows = {name: rows for name, rows in submitted_rows.items() if name in visual_orders}
         if any(
             not isinstance(rows, list)
             or not 1 <= len(rows) <= 32
-            or any(
-                not isinstance(row, str) or not 1 <= len(row.strip()) <= 240
-                for row in rows
-            )
+            or any(not isinstance(row, str) or not 1 <= len(row.strip()) <= 240 for row in rows)
             for rows in visual_rows.values()
         ):
             return arguments, {
@@ -477,9 +429,7 @@ async def run_json_output(
         or len(script) > 30_000
         or "\x00" in script
         or not using_rules
-        and set(arguments)
-        - ({"rows"} if stock_basis else set())
-        - {"path", "script", "timeout_sec"}
+        and set(arguments) - ({"rows"} if stock_basis else set()) - {"path", "script", "timeout_sec"}
     ):
         return arguments, {
             "ok": False,
@@ -535,7 +485,7 @@ async def run_json_output(
             if match := re.search(
                 r"^HARNESS_STOCK_ADJUSTMENTS=(\{[^\n]*\})$",
                 result.get("stdout", ""),
-                re.M,
+                re.MULTILINE,
             ):
                 result["stock_adjustments"] = json.loads(match[1])
     if removed_terminator:
@@ -545,7 +495,7 @@ async def run_json_output(
         and result.get("ok")
         and (
             match := re.search(
-                r"^HARNESS_VERIFIED_RECORDS=([1-9]\d*)$", result.get("stdout", ""), re.M
+                r"^HARNESS_VERIFIED_RECORDS=([1-9]\d*)$", result.get("stdout", ""), re.MULTILINE
             )
         )
     ):

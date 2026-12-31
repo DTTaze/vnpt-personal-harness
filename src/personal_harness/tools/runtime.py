@@ -2,95 +2,27 @@
 
 import json
 
-from ..desktop.remote import run_remote_screen
-from ..spreadsheets.tool_schemas import output_writer_tool_for
-from ..web.transport.reads import (
-    collect_web_pages,
-    observed_table_source,
-    prefetch_reconciliation_json,
+from personal_harness.desktop.remote import run_remote_screen
+from personal_harness.web.transport.reads import (
     read_prefetched_web_rows,
     read_task_web,
     read_web_rows,
     selected_mail_evidence,
 )
-from ..web.transport.writes import is_web_write_attempt, save_web_plan, submit_web
-from .container_reader import exec_in_container
+from personal_harness.web.transport.writes import (
+    is_web_write_attempt,
+    save_web_plan,
+    submit_web,
+)
+
 from .files import FILE_TOOL_PARAMETERS, run_file_tool
-from .outputs.checks import CHECK_OUTPUTS, check_outputs
-from .outputs.json_program import (
-    BUILD_JSON,
-    JSON_OUTPUT_CHECK,
-    RECONCILIATION_FACTS,
-    UPDATE_WEB_STATE,
-)
-from .outputs.requirements import (
-    document_package_catalog,
-    json_output_requirements,
-    output_directories,
-    output_paths,
-    package_output_path,
-    package_report_code_fields,
-    workbook_output_requirements,
-)
-from .outputs.writes import (
+from .output.writes import (
     record_image_text,
     record_output_rules,
     run_json_output,
     write_outputs,
 )
-from .schemas import (
-    IMAGE_TEXT_TOOL,
-    SHELL_TOOL,
-    STOCK_REPORT_TOOL,
-    TOOLS,
-    WEB_FORM_TOOL,
-    WEB_JSON_TOOL,
-    WEB_PLAN_TOOL,
-    WEB_ROWS_TOOL,
-    WEB_STATE_TOOL,
-    json_tool_for,
-    reconciliation_rules_tool,
-    rules_tool_for,
-)
-from .shell import excerpt, run_shell
-
-__all__ = [
-    "BUILD_JSON",
-    "CHECK_OUTPUTS",
-    "IMAGE_TEXT_TOOL",
-    "JSON_OUTPUT_CHECK",
-    "RECONCILIATION_FACTS",
-    "SHELL_TOOL",
-    "STOCK_REPORT_TOOL",
-    "TOOLS",
-    "UPDATE_WEB_STATE",
-    "WEB_FORM_TOOL",
-    "WEB_JSON_TOOL",
-    "WEB_PLAN_TOOL",
-    "WEB_ROWS_TOOL",
-    "WEB_STATE_TOOL",
-    "check_outputs",
-    "collect_web_pages",
-    "document_package_catalog",
-    "excerpt",
-    "exec_in_container",
-    "is_web_write_attempt",
-    "json_output_requirements",
-    "json_tool_for",
-    "observed_table_source",
-    "output_directories",
-    "output_paths",
-    "output_writer_tool_for",
-    "package_output_path",
-    "package_report_code_fields",
-    "prefetch_reconciliation_json",
-    "read_web_rows",
-    "reconciliation_rules_tool",
-    "rules_tool_for",
-    "run_shell",
-    "run_tool",
-    "workbook_output_requirements",
-]
+from .shell import run_shell
 
 
 async def run_tool(
@@ -149,9 +81,7 @@ async def run_tool(
     if function.name == "record_web_plan":
         batch = (prefetched_web_batch or {}).get("result", {}).get("inbox_batch", {})
         mail_scope = (
-            batch.get("attachment_index", {})
-            .get("mail_timeline", {})
-            .get("latest_by_sender")
+            batch.get("attachment_index", {}).get("mail_timeline", {}).get("latest_by_sender")
             if mail_plan_day
             else None
         )
@@ -184,12 +114,14 @@ async def run_tool(
     if function.name == "read_web_rows":
         if (
             prefetched_web_batch
-            and (saved := read_prefetched_web_rows(arguments, prefetched_web_batch))
-            is not None
+            and (saved := read_prefetched_web_rows(arguments, prefetched_web_batch)) is not None
         ):
-            if saved.get("ok") and arguments.get("row_indices"):
-                if evidence := await selected_mail_evidence(environment, saved):
-                    saved["mail_evidence"] = evidence
+            if (
+                saved.get("ok")
+                and arguments.get("row_indices")
+                and (evidence := (await selected_mail_evidence(environment, saved)))
+            ):
+                saved["mail_evidence"] = evidence
             return arguments, saved
         path = arguments.get("data_path")
         if isinstance(path, str) and (batch := (observed_web_batches or {}).get(path)):
@@ -204,9 +136,7 @@ async def run_tool(
             receipt_transcriptions=receipt_transcriptions,
         )
     if function.name == "view_remote_screen" and remote_desktop:
-        return arguments, await run_remote_screen(
-            environment, remote_desktop, arguments
-        )
+        return arguments, await run_remote_screen(environment, remote_desktop, arguments)
     if function.name == "inspect_visible_links" and remote_desktop:
         return arguments, {
             "ok": False,

@@ -14,9 +14,7 @@ def observed_receipt_lookup(pages, sources):
     listings = [
         source["data_path"]
         for url, source in sources.items()
-        if urlsplit(url)[:2] == site
-        and source.get("data_path")
-        and source.get("tables")
+        if urlsplit(url)[:2] == site and source.get("data_path") and source.get("tables")
     ]
     routes = {}
     remember_script_routes(routes, pages)
@@ -35,9 +33,7 @@ def observed_receipt_lookup(pages, sources):
     return {
         "entry_url": entry,
         "listing_paths": list(dict.fromkeys(listings))[-12:],
-        "detail_template": urljoin(entry, details[0] + "/{id}")
-        if len(details) == 1
-        else None,
+        "detail_template": urljoin(entry, details[0] + "/{id}") if len(details) == 1 else None,
     }
 
 
@@ -50,7 +46,7 @@ def invalid_receipt_order_code(prepared):
         for match in re.finditer(
             r"\bđơn mua\b[^.:]{0,140}\bđã h[ủu][yỷ]\b\s+hoặc\s+đã đóng\s*:\s*mã\s+([A-Z]+(?:_[A-Z]+)+)\b",
             policy,
-            re.I,
+            re.IGNORECASE,
         ):
             codes.add(match[1])
     return codes.pop() if len(codes) == 1 else None
@@ -65,7 +61,7 @@ def receipt_refusal_codes(prepared):
                 re.findall(
                     r"nhà cung cấp ghi trên phiếu giao\b[^.]{0,250}\bkhác nhà cung cấp\b[^.]{0,180}?\bmã\s+([A-Z]+(?:_[A-Z]+)+)\b",
                     policy,
-                    re.I,
+                    re.IGNORECASE,
                 )
             )
     return {
@@ -85,13 +81,9 @@ def receipt_discrepancy_codes(prepared):
         if source.get("tool") != "read_document":
             continue
         policy = "\n".join(source["result"].get("lines", ()))
-        entries = re.findall(r"^\s*([A-Z][A-Z_]+):\s*([^.;]+)", policy, re.M)
+        entries = re.findall(r"^\s*([A-Z][A-Z_]+):\s*([^.;]+)", policy, re.MULTILINE)
         codes = {
-            kind: {
-                code
-                for code, label in entries
-                if re.search(meaning, " ".join(label.casefold().split()))
-            }
+            kind: {code for code, label in entries if re.search(meaning, " ".join(label.casefold().split()))}
             for kind, meaning in meanings.items()
         }
         if all(len(values) == 1 for values in codes.values()):
@@ -114,22 +106,17 @@ def remember_receipt_decisions(observed, plans, rejected):
 
 def saved_receipt_observation(result, plans):
     saved = result.get("receipt_confirmation_result", result)
-    if (
-        not saved.get("ok")
-        or not saved.get("captured_page")
-        or saved.get("confirmation")
-    ):
+    if not saved.get("ok") or not saved.get("captured_page") or saved.get("confirmation"):
         return None
     if not any(
-        form.get("method") == "POST"
-        and "Hủy phiếu nhập" in form.get("submit_labels", ())
+        form.get("method") == "POST" and "Hủy phiếu nhập" in form.get("submit_labels", ())
         for form in saved.get("forms", ())
     ):
         return None
     body = saved.get("text", "")
-    reference = re.search(r"\b(?:Phiếu|Chứng từ) gốc:\s*([\w/-]+)", body, re.I)
-    order = re.search(r"\bĐơn mua:\s*([\w/-]+)", body, re.I)
-    if not reference or not order or not re.search(r"\bLoại:\s*Nhập kho\b", body, re.I):
+    reference = re.search(r"\b(?:Phiếu|Chứng từ) gốc:\s*([\w/-]+)", body, re.IGNORECASE)
+    order = re.search(r"\bĐơn mua:\s*([\w/-]+)", body, re.IGNORECASE)
+    if not reference or not order or not re.search(r"\bLoại:\s*Nhập kho\b", body, re.IGNORECASE):
         return None
     key = order[1], reference[1]
     plan = plans.get(key)
@@ -138,11 +125,7 @@ def saved_receipt_observation(result, plans):
     positions = []
     for table in saved.get("tables", ()):
         headers = [name.casefold().strip() for name in table["headers"]]
-        sku = [
-            index
-            for index, name in enumerate(headers)
-            if name in {"sku", "mã hàng", "mã vật tư"}
-        ]
+        sku = [index for index, name in enumerate(headers) if name in {"sku", "mã hàng", "mã vật tư"}]
         if len(sku) == 1 and headers.count("số lượng") == 1:
             positions.append((table, sku[0], headers.index("số lượng")))
     if len(positions) != 1:
@@ -161,11 +144,7 @@ def saved_receipt_observation(result, plans):
         ):
             return None
         quantities[row[sku]] = int(row[quantity])
-    expected = {
-        sku: line["to_receive"]
-        for sku, line in plan["lines"].items()
-        if line["to_receive"]
-    }
+    expected = {sku: line["to_receive"] for sku, line in plan["lines"].items() if line["to_receive"]}
     if quantities == expected:
         return key, (saved["url"], quantities)
     return None
@@ -183,9 +162,9 @@ def remember_saved_delivery_receipt(tool, result, plans, saved):
     if tool == "submit_web_form" and result.get("ok") and writes["total"] == 1:
         if result.get("confirmation"):
             return
-        if any(
-            plan["page_url"] == result.get("url") for plan in plans.values()
-        ) and re.search(r"\bTrạng thái:\s*Đã đóng\b", result.get("text", ""), re.I):
+        if any(plan["page_url"] == result.get("url") for plan in plans.values()) and re.search(
+            r"\bTrạng thái:\s*Đã đóng\b", result.get("text", ""), re.IGNORECASE
+        ):
             return
     saved.clear()
 
@@ -216,10 +195,7 @@ def receipt_report_script(sources, plans, rejected, saved, codes, refusal_codes)
         (delivery, order): {"lines": plan["lines"], "total_value": plan["total_value"]}
         for (order, delivery), plan in plans.items()
     }
-    observed = {
-        (delivery, order): quantities
-        for (order, delivery), (_, quantities) in saved.items()
-    }
+    observed = {(delivery, order): quantities for (order, delivery), (_, quantities) in saved.items()}
     return (
         "from task_web import checked_delivery_report\n"
         f"result = checked_delivery_report({audit_plans!r}, {observed!r}, {codes!r}, {refusals!r})"
@@ -247,8 +223,7 @@ def receipt_api_routes(pages):
                     if (
                         match
                         and write["method"] == "POST"
-                        and set(write.get("body_fields", ()))
-                        == required_fields | {"lines"}
+                        and set(write.get("body_fields", ())) == required_fields | {"lines"}
                     ):
                         routes.add((urljoin(page["url"], match[1]), match[2]))
     return routes
@@ -274,14 +249,12 @@ def receipt_api_script(sources, plans, rejected, codes, refusal_codes, routes, c
     )
 
 
-def receipt_html_script(
-    sources, plans, rejected, codes, refusal_codes, cookie, prepared
-):
+def receipt_html_script(sources, plans, rejected, codes, refusal_codes, cookie, prepared):
     no_close_without_note = any(
         re.search(
             r"không ghi gì về phần còn thiếu\s*,?\s*thì không đóng\b",
             " ".join(source["result"].get("lines", ())),
-            re.I,
+            re.IGNORECASE,
         )
         for source in prepared
         if source.get("tool") == "read_document"
@@ -292,10 +265,7 @@ def receipt_html_script(
         or refusals is None
         or not 1 <= len(plans) <= 4
         or not cookie
-        or any(
-            not plan.get("html_order") or not plan.get("form_arguments")
-            for plan in plans.values()
-        )
+        or any(not plan.get("html_order") or not plan.get("form_arguments") for plan in plans.values())
     ):
         return None
     return (
@@ -305,14 +275,9 @@ def receipt_html_script(
 
 
 def verified_receipt_confirmation(confirmation, submitted, plans):
-    if not isinstance(confirmation, dict) or not isinstance(
-        submitted.get("fields"), dict
-    ):
+    if not isinstance(confirmation, dict) or not isinstance(submitted.get("fields"), dict):
         return None
-    if not all(
-        isinstance(confirmation.get(key), str)
-        for key in ("page_url", "form_url", "captured_page")
-    ):
+    if not all(isinstance(confirmation.get(key), str) for key in ("page_url", "form_url", "captured_page")):
         return None
     tables = confirmation.get("preview", ())
     rows = [row for table in tables for row in table]
@@ -323,16 +288,13 @@ def verified_receipt_confirmation(confirmation, submitted, plans):
         return None
     key = preview.get("Số chứng từ"), preview.get("Số phiếu giao hàng")
     plan = plans.get(key, {})
-    if not (suggested := plan.get("form_arguments")) or not confirmation.get(
-        "captured_page"
-    ):
+    if not (suggested := plan.get("form_arguments")) or not confirmation.get("captured_page"):
         return None
     action = suggested["form_url"]
     if (
         confirmation["page_url"] != action
         or confirmation["form_url"] != action
-        or urljoin(submitted.get("page_url", ""), submitted.get("form_url", ""))
-        != action
+        or urljoin(submitted.get("page_url", ""), submitted.get("form_url", "")) != action
     ):
         return None
     fields = suggested["fields"]
@@ -352,13 +314,8 @@ def verified_receipt_confirmation(confirmation, submitted, plans):
     }
     if "Ghi chú" in preview:
         expected["Ghi chú"] = " ".join(
-            submitted["fields"]
-            .get("ghi_chu", submitted["fields"].get("note", ""))
-            .split()
+            submitted["fields"].get("ghi_chu", submitted["fields"].get("note", "")).split()
         )
     if preview != expected or not isinstance(confirmation.get("fields"), dict):
         return None
-    return {
-        field: confirmation[field]
-        for field in ("page_url", "form_url", "captured_page", "fields")
-    }
+    return {field: confirmation[field] for field in ("page_url", "form_url", "captured_page", "fields")}

@@ -1,9 +1,11 @@
 from unittest import TestCase
 
+from personal_harness.desktop.workflows.confirmations import (
+    remember_confirmation_readback,
+)
 from personal_harness.desktop.workflows.progress import (
     desktop_checkpoint_message,
     desktop_progress_message,
-    remember_confirmation_readback,
     remember_desktop_checkpoints,
     update_desktop_progress,
     visible_balance_rows,

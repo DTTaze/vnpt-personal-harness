@@ -1,21 +1,13 @@
-"""Self-contained reader sent to Harbor's Linux container through environment.exec."""
+"""Execute bounded commands through the Harbor task environment."""
 
 import base64
 import errno
+from contextlib import suppress
 from uuid import uuid4
 
-from .reader_program import (
-    common,
-    dispatch,
-    images,
-    pdf_index,
-    pdf_text,
-    screen_labels,
-    tables,
-    x11_actions,
-)
-
 EXCEL_DEPENDENCIES = "/tmp/vnpt-file-tools"
+
+
 _WIN_CMD_CHUNK = 16_000
 
 
@@ -24,7 +16,7 @@ async def _exec_chunked(environment, command, timeout_sec):
     staging = f"/tmp/.vnpt-cmd-{uuid4().hex}.b64"
     try:
         for offset in range(0, len(encoded), _WIN_CMD_CHUNK):
-            chunk = encoded[offset:offset + _WIN_CMD_CHUNK]
+            chunk = encoded[offset : offset + _WIN_CMD_CHUNK]
             op = ">" if offset == 0 else ">>"
             result = await environment.exec(f"printf '%s' '{chunk}' {op} {staging}", timeout_sec=15)
             if result.return_code != 0:
@@ -36,10 +28,9 @@ async def _exec_chunked(environment, command, timeout_sec):
         )
         return await environment.exec(runner, timeout_sec=timeout_sec)
     except Exception:
-        try:
+        # Cleanup is best-effort so the original container error reaches Harbor.
+        with suppress(Exception):
             await environment.exec(f"rm -f {staging}", timeout_sec=5)
-        except Exception:
-            pass
         raise
 
 
@@ -56,15 +47,3 @@ async def exec_in_container(environment, command, timeout_sec):
         if message.startswith("Command timed out after ") and message.endswith(" seconds"):
             raise TimeoutError(message) from error
         raise
-
-
-READER_PROGRAM = (
-    common.SOURCE
-    + tables.SOURCE
-    + images.SOURCE
-    + screen_labels.SOURCE
-    + x11_actions.SOURCE
-    + pdf_text.SOURCE
-    + pdf_index.SOURCE
-    + dispatch.SOURCE
-).replace('__EXCEL_DEPENDENCIES__', EXCEL_DEPENDENCIES)

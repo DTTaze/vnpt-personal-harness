@@ -1,42 +1,90 @@
 """Select the tools and response options for the current model request."""
 
+from __future__ import annotations
+
 import json
 import re
+from typing import TYPE_CHECKING
 
-from ...desktop.workflows.correspondence import (
+from personal_harness.desktop.workflows.correspondence.compose import (
     compose_guide,
     correspondence_next_action,
+)
+from personal_harness.desktop.workflows.correspondence.support import (
     support_close_action,
 )
-from ...desktop.workflows.credit_ledger import credit_ledger_tool_for
-from ...spreadsheets.review import EXPANSION_NOTE_FIELDS
-from ...tools.runtime import (
-    IMAGE_TEXT_TOOL,
+from personal_harness.desktop.workflows.credit.ledger import credit_ledger_tool_for
+from personal_harness.documents.tool_schema import IMAGE_TEXT_TOOL
+from personal_harness.spreadsheets.review import EXPANSION_NOTE_FIELDS
+from personal_harness.spreadsheets.tool_schemas import output_writer_tool_for
+from personal_harness.web.transport.tool_schemas import (
     STOCK_REPORT_TOOL,
-    output_writer_tool_for,
     reconciliation_rules_tool,
 )
-from ...web.workflows.approval import APPROVAL_TOOL
-from ...web.workflows.orders import ORDER_PROMPT, order_tool_for
-from ..run_state import RunState, TurnState
+from personal_harness.web.workflows.approval import APPROVAL_TOOL
+from personal_harness.web.workflows.orders import ORDER_PROMPT, order_tool_for
+
 from ..settings import MODEL_REQUEST_TIMEOUT_SECONDS, RECOVERY_REQUEST_TIMEOUT_SECONDS
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState, TurnState
 
 
 def select_turn_tools(run: RunState, turn: TurnState) -> None:
-    batches = run.batches
-    correspondence = run.correspondence
-    credit = run.credit
-    desktop = run.desktop
-    documents = run.documents
-    outputs = run.outputs
-    quotations = run.quotations
-    task = run.task
     turn.request_timeout = (
         RECOVERY_REQUEST_TIMEOUT_SECONDS if run.gateway.recovering_timeout else MODEL_REQUEST_TIMEOUT_SECONDS
     )
     if turn.service_report_due and turn.seconds_left <= 75:
         turn.request_timeout = min(turn.request_timeout, 22)
     turn.completion_options = {"timeout": min(turn.request_timeout, max(1, turn.seconds_left - 15))}
+    plan_desktop_followups(run, turn)
+    if not choose_priority_tools(run, turn) and not choose_evidence_tools(run, turn):
+        choose_output_tools(run, turn)
+    finalize_tool_options(run, turn)
+
+
+def finalize_tool_options(run: RunState, turn: TurnState) -> None:
+    batches = run.batches
+    quotations = run.quotations
+    task = run.task
+    if quotations.structured_quotation_tool:
+        turn.request_tools = [
+            quotations.structured_quotation_tool if tool["function"]["name"] == "build_json" else tool
+            for tool in turn.request_tools
+        ]
+    if turn.structured_correspondence_tool:
+        turn.request_tools = [
+            turn.structured_correspondence_tool if tool["function"]["name"] == "build_json" else tool
+            for tool in turn.request_tools
+        ]
+    if turn.structured_stock_due or run.stock.basis_path:
+        turn.request_tools = [
+            STOCK_REPORT_TOOL if tool["function"]["name"] == "build_json" else tool
+            for tool in turn.request_tools
+        ]
+    choice_option = turn.completion_options.get("tool_choice")
+    turn.required_tool = choice_option["function"]["name"] if isinstance(choice_option, dict) else None
+    if turn.required_tool and not any(
+        tool["function"]["name"] == turn.required_tool for tool in turn.request_tools
+    ):
+        turn.required_tool = None
+        if turn.request_tools:
+            turn.completion_options["tool_choice"] = "required"
+        else:
+            turn.completion_options.pop("tool_choice")
+    turn.max_tokens = (
+        4096
+        if batches.approval_batch or batches.order_batch or batches.shop_batch or turn.reviewing_expansion
+        else (8192 if turn.thinking_allowed or turn.execution_request else 4096)
+    )
+    if task.remote_desktop and turn.phase == "work" and not turn.recovering_response:
+        turn.max_tokens = min(turn.max_tokens, 4096)
+
+
+def plan_desktop_followups(run: RunState, turn: TurnState) -> None:
+    correspondence = run.correspondence
+    desktop = run.desktop
+    task = run.task
     turn.credit_request_for = None
     turn.correspondence_action = (
         correspondence_next_action(
@@ -98,6 +146,14 @@ def select_turn_tools(run: RunState, turn: TurnState) -> None:
             for note in x11_planned_records
         )
     )
+
+
+def choose_priority_tools(run: RunState, turn: TurnState) -> bool:
+    batches = run.batches
+    credit = run.credit
+    desktop = run.desktop
+    outputs = run.outputs
+    task = run.task
     if turn.reviewing_expansion:
         _, notes = outputs.expansion_review
         writer = output_writer_tool_for(outputs.expected_outputs, workbook_plan="numeric_expansion")
@@ -175,12 +231,9 @@ def select_turn_tools(run: RunState, turn: TurnState) -> None:
                 "Công cụ cộng từng khoản, lập báo cáo, lưu quyết định và đọc lại trạng thái."
             ),
         }
-    elif task.remote_desktop and turn.index == 1 and run.sources.initial_picture:
-        turn.completion_options["tool_choice"] = {
-            "type": "function",
-            "function": {"name": "view_remote_screen"},
-        }
-    elif turn.credit_queue_departure:
+    elif (
+        task.remote_desktop and turn.index == 1 and run.sources.initial_picture or turn.credit_queue_departure
+    ):
         turn.completion_options["tool_choice"] = {
             "type": "function",
             "function": {"name": "view_remote_screen"},
@@ -208,7 +261,18 @@ def select_turn_tools(run: RunState, turn: TurnState) -> None:
         desktop.x11_report_only_recovery |= turn.verified_outputs
     elif desktop.x11_require_action or task.screen_decisions and not turn.verified_outputs:
         turn.completion_options["tool_choice"] = "required"
-    elif (
+    else:
+        return False
+    return True
+
+
+def choose_evidence_tools(run: RunState, turn: TurnState) -> bool:
+    correspondence = run.correspondence
+    documents = run.documents
+    outputs = run.outputs
+    quotations = run.quotations
+    task = run.task
+    if (
         task.workbook.monthly_maxima
         and outputs.maxima_notes_complete
         and turn.index == 1
@@ -352,15 +416,21 @@ def select_turn_tools(run: RunState, turn: TurnState) -> None:
                 ),
             }
         )
-    elif (
+    else:
+        return False
+    return True
+
+
+def choose_output_tools(run: RunState, turn: TurnState) -> bool:
+    outputs = run.outputs
+    task = run.task
+    if (
         turn.build_now
         or turn.web_record_build_due
         or turn.planned_web_build
         or turn.reconciliation_repair
         or turn.stock_draft_due
-    ):
-        turn.completion_options["tool_choice"] = {"type": "function", "function": {"name": "build_json"}}
-    elif turn.web_json_due:
+    ) or turn.web_json_due:
         turn.completion_options["tool_choice"] = {"type": "function", "function": {"name": "build_json"}}
     elif turn.web_state_update and not run.web.state_update_requested and task.web_task.stock_count:
         turn.completion_options["tool_choice"] = {
@@ -387,35 +457,6 @@ def select_turn_tools(run: RunState, turn: TurnState) -> None:
     elif turn.remaining == 0 and outputs.output_issues:
         output_tool = "build_json" if task.remote_json_workflow or task.x11_ui_report else "run_shell"
         turn.completion_options["tool_choice"] = {"type": "function", "function": {"name": output_tool}}
-    if quotations.structured_quotation_tool:
-        turn.request_tools = [
-            quotations.structured_quotation_tool if tool["function"]["name"] == "build_json" else tool
-            for tool in turn.request_tools
-        ]
-    if turn.structured_correspondence_tool:
-        turn.request_tools = [
-            turn.structured_correspondence_tool if tool["function"]["name"] == "build_json" else tool
-            for tool in turn.request_tools
-        ]
-    if turn.structured_stock_due or run.stock.basis_path:
-        turn.request_tools = [
-            STOCK_REPORT_TOOL if tool["function"]["name"] == "build_json" else tool
-            for tool in turn.request_tools
-        ]
-    choice_option = turn.completion_options.get("tool_choice")
-    turn.required_tool = choice_option["function"]["name"] if isinstance(choice_option, dict) else None
-    if turn.required_tool and not any(
-        tool["function"]["name"] == turn.required_tool for tool in turn.request_tools
-    ):
-        turn.required_tool = None
-        if turn.request_tools:
-            turn.completion_options["tool_choice"] = "required"
-        else:
-            turn.completion_options.pop("tool_choice")
-    turn.max_tokens = (
-        4096
-        if batches.approval_batch or batches.order_batch or batches.shop_batch or turn.reviewing_expansion
-        else (8192 if turn.thinking_allowed or turn.execution_request else 4096)
-    )
-    if task.remote_desktop and turn.phase == "work" and not turn.recovering_response:
-        turn.max_tokens = min(turn.max_tokens, 4096)
+    else:
+        return False
+    return True

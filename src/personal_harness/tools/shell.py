@@ -4,7 +4,7 @@ import json
 import re
 import shlex
 
-from .container_reader import EXCEL_DEPENDENCIES, exec_in_container
+from personal_harness.tools.container import EXCEL_DEPENDENCIES, exec_in_container
 
 
 def excerpt(value, limit):
@@ -41,7 +41,9 @@ def add_web_write_evidence(result, writes, replays):
 
 def with_stock_write_scope(command, scope):
     if scope:
-        return f"export VNPT_HARNESS_STOCK_SCOPE={shlex.quote(json.dumps(scope, ensure_ascii=False))}\n{command}"
+        return (
+            f"export VNPT_HARNESS_STOCK_SCOPE={shlex.quote(json.dumps(scope, ensure_ascii=False))}\n{command}"
+        )
     return command
 
 
@@ -88,9 +90,7 @@ async def run_shell(
         f"fi\n{command}"
     )
     if re.fullmatch(r"/tmp/harness-web-[a-zA-Z0-9_-]+", web_helper):
-        command = (
-            f'export PYTHONPATH="{web_helper}${{PYTHONPATH:+:$PYTHONPATH}}"\n{command}'
-        )
+        command = f'export PYTHONPATH="{web_helper}${{PYTHONPATH:+:$PYTHONPATH}}"\n{command}'
     try:
         result = await exec_in_container(
             environment, with_stock_write_scope(command, stock_write_scope), timeout_sec
@@ -107,29 +107,21 @@ async def run_shell(
     truncated = []
     writes, replays = [], []
     for field, limit in (("stdout", 4000), ("stderr", 1600)):
-        value, field_writes, field_replays = web_write_receipts(
-            getattr(result, field) or ""
-        )
+        value, field_writes, field_replays = web_write_receipts(getattr(result, field) or "")
         writes.extend(field_writes)
         replays.extend(field_replays)
         if save_script and field == "stdout":
             marker, separator, rest = value.partition("\n")
-            if separator and re.fullmatch(
-                r"HARNESS_SCRIPT=/tmp/harness-write-[a-zA-Z0-9]+\.sh", marker
-            ):
+            if separator and re.fullmatch(r"HARNESS_SCRIPT=/tmp/harness-write-[a-zA-Z0-9]+\.sh", marker):
                 output["script_path"] = marker.split("=", 1)[1]
                 value = rest
         if python_source and field == "stdout":
             marker, separator, rest = value.partition("\n")
-            if separator and re.fullmatch(
-                r"HARNESS_PYTHON_SCRIPT=/tmp/harness-python-[\w-]+\.py", marker
-            ):
+            if separator and re.fullmatch(r"HARNESS_PYTHON_SCRIPT=/tmp/harness-python-[\w-]+\.py", marker):
                 output["script_path"] = marker.split("=", 1)[1]
                 value = rest
         if workbook_output and field == "stdout":
-            stdout, separator, record = value.rstrip().rpartition(
-                "\nHARNESS_WORKBOOK_CHECK="
-            )
+            stdout, separator, record = value.rstrip().rpartition("\nHARNESS_WORKBOOK_CHECK=")
             if separator:
                 try:
                     output["workbook_check"] = json.loads(record)
@@ -147,3 +139,26 @@ async def run_shell(
             "Parse trong container và chỉ in các trường cần dùng. Với HTML một dòng, head theo dòng vẫn trả cả bảng."
         )
     return output
+
+
+SHELL_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "run_shell",
+        "description": (
+            "Chạy Bash hoặc script nhiều dòng (ví dụ Python qua heredoc) trong container. "
+            "Với HTML, JSON hoặc bảng lớn, lưu dữ liệu thô ở /tmp hoặc parse ngay trong script. "
+            "Chỉ in tên cột, số bản ghi, vài mẫu ngắn hoặc kết quả đối soát. "
+            "Có thể lọc, tổng hợp, ghi tệp đích và mở lại kiểm tra trong một lần gọi."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "command": {"type": "string"},
+                "timeout_sec": {"type": "integer", "minimum": 1, "maximum": 120},
+            },
+            "required": ["command"],
+            "additionalProperties": False,
+        },
+    },
+}

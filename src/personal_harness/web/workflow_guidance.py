@@ -2,19 +2,18 @@
 
 import re
 
-from ..agent.turns.prompts import (
+from personal_harness.agent.turns.prompts import (
     WEB_RECORD_BATCH_GUIDANCE,
     WEB_RECORD_BATCH_PROMPT,
     WEB_WORKFLOW_PROMPT,
 )
+
 from .task_profile import WebTask
 
 
 def web_system_prompt(system_prompt: str, web_task: WebTask, task_text: str) -> str:
     if web_task.enabled:
-        system_prompt = (
-            WEB_RECORD_BATCH_PROMPT if web_task.record_batch else WEB_WORKFLOW_PROMPT
-        )
+        system_prompt = WEB_RECORD_BATCH_PROMPT if web_task.record_batch else WEB_WORKFLOW_PROMPT
         if web_task.service_write and web_task.reconcile_xml:
             system_prompt = (
                 "Dùng tệp và giao diện dịch vụ do đề cung cấp. Giữ nguyên tệp nguồn. Không truy cập bộ chấm hoặc lời giải mẫu. "
@@ -189,9 +188,7 @@ def web_system_prompt(system_prompt: str, web_task: WebTask, task_text: str) -> 
             )
             if re.search(r"<số (?:tiền|nguyên)>\s+đ\b", task_text):
                 system_prompt += " Dòng số tiền dùng chữ số liền nhau, theo sau là một dấu cách và đơn vị đ."
-        if re.search(
-            r"\b(?:tháng dương lịch|tháng [^.\n]{0,35}theo lịch)\b", task_text
-        ):
+        if re.search(r"\b(?:tháng dương lịch|tháng [^.\n]{0,35}theo lịch)\b", task_text):
             system_prompt += (
                 " Khi tính số tháng theo lịch, dùng from task_web import add_calendar_months, parse_calendar_date. "
                 "Hàm nhận ngày dạng chuỗi hoặc date và trả date. Đọc bảng thời hạn và bảng lịch sử nguồn trước khi tính."

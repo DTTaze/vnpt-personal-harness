@@ -1,10 +1,18 @@
 """Add observed desktop controls and decisions to the next model request."""
 
-import json
+from __future__ import annotations
 
-from ..agent.run_state import RunState, TurnState
-from .workflows.correspondence import compose_guide
-from .workflows.credit_ledger import credit_modal_button, modal_reason_field
+import json
+from typing import TYPE_CHECKING
+
+from personal_harness.desktop.workflows.correspondence.compose import compose_guide
+from personal_harness.desktop.workflows.credit.decisions import (
+    credit_modal_button,
+    modal_reason_field,
+)
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState, TurnState
 
 
 def add_desktop_guidance(run: RunState, turn: TurnState) -> None:

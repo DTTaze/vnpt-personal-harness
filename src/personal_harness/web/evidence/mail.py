@@ -6,7 +6,8 @@ import re
 import shlex
 from types import SimpleNamespace
 
-from ...tools.runtime import run_tool
+from personal_harness.tools.runtime import run_tool
+
 from .sources import saved_web_sources
 
 
@@ -16,9 +17,7 @@ def inbox_day_rows(pages, day, *, attachments):
         if not page.get("data_path"):
             continue
         for table in page.get("tables", []):
-            headers = [
-                " ".join(value.casefold().split()) for value in table.get("headers", ())
-            ]
+            headers = [" ".join(value.casefold().split()) for value in table.get("headers", ())]
             if not {"người gửi", "tiêu đề"} <= set(headers):
                 continue
             for column, header in enumerate(headers):
@@ -33,9 +32,7 @@ def inbox_day_rows(pages, day, *, attachments):
                     (r"\d{4}-\d{2}-\d{2}", "%Y-%m-%d"),
                     (r"\d{2}/\d{2}/\d{4}", "%d/%m/%Y"),
                 ):
-                    if examples and all(
-                        re.fullmatch(pattern, value) for value in examples
-                    ):
+                    if examples and all(re.fullmatch(pattern, value) for value in examples):
                         candidates.append(
                             {
                                 "data_path": page["data_path"],
@@ -58,14 +55,10 @@ def web_pdf_batch(result):
                 for page in result["pages"]
                 for attachment in page.get("attachments", ())
                 if (path := attachment.get("file_path"))
-                and path.casefold().endswith(
-                    (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp")
-                )
+                and path.casefold().endswith((".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"))
             )
         )[:4]
-        single_page = (
-            result["pages"][0].get("data_path") if len(result["pages"]) == 1 else None
-        )
+        single_page = result["pages"][0].get("data_path") if len(result["pages"]) == 1 else None
         return {
             **batch,
             "helper_dir": result["helper_dir"],
@@ -76,15 +69,8 @@ def web_pdf_batch(result):
     return None
 
 
-async def link_web_pdf_index(
-    environment, batch, indexed, *, recognize_images=False, mail_list_path=None
-):
-    if not (
-        batch
-        and batch["count"]
-        and batch.get("batch_index")
-        and indexed.get("index_path")
-    ):
+async def link_web_pdf_index(environment, batch, indexed, *, recognize_images=False, mail_list_path=None):
+    if not (batch and batch["count"] and batch.get("batch_index") and indexed.get("index_path")):
         return {}
     image_records = {}
     if recognize_images and batch["images"] and not indexed.get("ocr_error"):
@@ -97,9 +83,7 @@ async def link_web_pdf_index(
         ]
         try:
             async with asyncio.timeout(12):
-                results = await asyncio.gather(
-                    *(run_tool(environment, read) for read in reads)
-                )
+                results = await asyncio.gather(*(run_tool(environment, read) for read in reads))
         except TimeoutError:
             pass
         else:
@@ -108,9 +92,7 @@ async def link_web_pdf_index(
                     continue
                 record = {"source": "ocr", "text": "\n".join(result["lines"])[:1800]}
                 if marked := result.get("marked_rows"):
-                    record["marked_rows"] = [
-                        {**row, "text": row["text"][:200]} for row in marked[:10]
-                    ]
+                    record["marked_rows"] = [{**row, "text": row["text"][:200]} for row in marked[:10]]
                 image_records[args["path"]] = record
     command = shlex.join(
         [
@@ -118,9 +100,11 @@ async def link_web_pdf_index(
             "-X",
             "utf8",
             "-c",
-            "import json,sys; sys.path.insert(0,sys.argv[1]); "
-            "from task_web import save_web_attachment_index; "
-            "print(json.dumps(save_web_attachment_index(*sys.argv[2:4], json.loads(sys.argv[4]), sys.argv[5]), ensure_ascii=False))",
+            (
+                "import json,sys; sys.path.insert(0,sys.argv[1]); "
+                "from task_web import save_web_attachment_index; "
+                "print(json.dumps(save_web_attachment_index(*sys.argv[2:4], json.loads(sys.argv[4]), sys.argv[5]), ensure_ascii=False))"
+            ),
             batch["helper_dir"],
             batch["batch_index"]["path"],
             indexed["index_path"],
@@ -128,9 +112,7 @@ async def link_web_pdf_index(
             mail_list_path or batch["possible_mail_listing"] or "",
         ]
     )
-    join = SimpleNamespace(
-        name="run_shell", arguments=json.dumps({"command": command, "timeout_sec": 12})
-    )
+    join = SimpleNamespace(name="run_shell", arguments=json.dumps({"command": command, "timeout_sec": 12}))
     _, combined = await run_tool(environment, join)
     if combined.get("ok"):
         try:
@@ -143,13 +125,9 @@ async def link_web_pdf_index(
     return {}
 
 
-async def prefetch_inbox_day(
-    environment, result, arguments, cookie_file, *, index_attachments=False
-):
+async def prefetch_inbox_day(environment, result, arguments, cookie_file, *, index_attachments=False):
     call = SimpleNamespace(name="read_web_rows", arguments=json.dumps(arguments))
-    _, batch = await run_tool(
-        environment, call, web_sources=saved_web_sources(result["pages"], cookie_file)
-    )
+    _, batch = await run_tool(environment, call, web_sources=saved_web_sources(result["pages"], cookie_file))
     report = {"ok": batch.get("ok"), "arguments": arguments}
     if batch.get("ok"):
         result["pages"].extend(batch["pages"])
@@ -217,10 +195,7 @@ def compact_prefetched_inbox(result):
     pages = result.get("pages", ())
     index = batch.get("batch_index", {})
     if not (
-        batch.get("ok")
-        and 8 < count <= len(pages)
-        and index.get("path")
-        and index.get("count") == count
+        batch.get("ok") and 8 < count <= len(pages) and index.get("path") and index.get("count") == count
     ):
         return result
     details = pages[-count:]

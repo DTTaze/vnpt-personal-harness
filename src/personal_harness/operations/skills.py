@@ -1,4 +1,5 @@
 """Reusable review rules. Only the current trial supplies evidence and state."""
+
 import json
 import re
 from copy import deepcopy
@@ -12,11 +13,15 @@ def tree_intent(instruction):
     text = " ".join(re.sub(r"/app/[^ `\n]+", "", instruction).casefold().split())
     if re.search(r"\b(?:khôi phục|phục hồi|dựng lại|restore|reconstruct)\b", text):
         return "restore_layers"
-    if re.search(r"\b(?:cập nhật|sửa|thay đổi|update|edit) (?:tệp |file )?(?:cấu hình|config(?:uration)?)\b", text):
+    if re.search(
+        r"\b(?:cập nhật|sửa|thay đổi|update|edit) (?:tệp |file )?(?:cấu hình|config(?:uration)?)\b", text
+    ):
         return None
     if re.search(r"\b(?:phiên bản|bản cũ|mới nhất|bản gần nhất|latest|newest|versions?)\b", text):
         return "select_versions"
-    if re.search(r"\b(?:phân loại|gắn nhãn|gán nhãn|phân nhóm|đánh nhãn|classify|categorize|tag files)\b", text):
+    if re.search(
+        r"\b(?:phân loại|gắn nhãn|gán nhãn|phân nhóm|đánh nhãn|classify|categorize|tag files)\b", text
+    ):
         return "classify_tree"
     if re.search(r"\b(?:sao chép|copy|chép sang|lưu (?:các )?bản)\b", text):
         return "save_copies"
@@ -56,7 +61,8 @@ SKILLS = {
         "Đối chiếu từng mục omit với ảnh. Nếu dấu bị gạch hoặc dòng khác được chọn, bỏ đường dẫn "
         "khỏi cả omit và danh sách giữ lại, bỏ cụm từ loại dựa trên dấu đó rồi gọi lại select_versions. "
         "Kiểm ngày chọn, mốc chốt, dấu còn hiệu lực và ngoại lệ. Không thay bản đã chọn bằng "
-        "tệp sau mốc hoặc dùng ngày đầu tiên tìm thấy."),
+        "tệp sau mốc hoặc dùng ngày đầu tiên tìm thấy.",
+    ),
     "classify_tree": Skill(
         "Với từng nhãn phải có ít nhất một giá trị còn hiệu lực. So nguyên giá trị đã chuẩn hóa "
         "với bảng loại trừ, kiểm dòng bị gạch và tên trường. Không suy nhãn từ riêng tiền tố.",
@@ -66,22 +72,25 @@ SKILLS = {
         "Dòng ✗ không hủy dòng ✓ khác. Kiểm tra resolved_paths nếu có. "
         "Không gán nhãn điện thoại chỉ vì có chuỗi số trong mã dài hơn, "
         "mã số thuế hoặc dòng đã hủy. So lại ngày tra cứu và danh sách miễn trừ. "
-        "Không chép giá trị nhạy cảm vào báo cáo."),
+        "Không chép giá trị nhạy cảm vào báo cáo.",
+    ),
     "restore_layers": Skill(
         "Tách hiệu lực của bản cha và bản con. Chỉ nối một chuỗi hợp lệ. "
         "Tại mốc yêu cầu, bắt đầu từ quyền gốc, áp dụng phụ lục theo thứ tự hiệu lực. "
         "Cấp thêm là phép hợp, thu hồi chỉ loại phạm vi được nêu. Chỉ thay toàn bộ khi có lệnh thay thế. "
         "Đối chiếu từng thư mục được yêu cầu với tập quyền cuối trước khi ghi.",
-        "Kiểm ngày, bản bị chặn, danh sách sai checksum và quyền gốc còn hiệu lực sau cấp bổ sung."),
+        "Kiểm ngày, bản bị chặn, danh sách sai checksum và quyền gốc còn hiệu lực sau cấp bổ sung.",
+    ),
     "summarize_logs": Skill(
         "So ánh xạ theo giờ địa phương với lịch bàn giao, gia hạn và hủy.",
-        "Kiểm bí danh và lịch miễn trừ. Giờ trống thô trong audit chưa trừ miễn trừ."),
+        "Kiểm bí danh và lịch miễn trừ. Giờ trống thô trong audit chưa trừ miễn trừ.",
+    ),
 }
 
 
 def duplicate_field(instruction, keys):
     """A unique nested path array in a duplicate report specifies the group field."""
-    if not re.search(r"trùng|duplicat", instruction, re.I):
+    if not re.search(r"trùng|duplicat", instruction, re.IGNORECASE):
         return None
     groups = [k for k in keys if re.search(r'"' + re.escape(k) + r'"\s*:\s*\[\s*\[\s*"', instruction)]
     return groups[0] if len(groups) == 1 else None
@@ -120,7 +129,8 @@ class VerifiedPlan:
                 tool = deepcopy(tool)
                 schema = tool["function"]["parameters"]
                 schema["properties"]["revision_evidence"] = {
-                    "type": "string", "description": "Nguồn, sai lệch cụ thể và tham số cần sửa."
+                    "type": "string",
+                    "description": "Nguồn, sai lệch cụ thể và tham số cần sửa.",
                 }
                 schema["required"] = [*schema.get("required", []), "revision_evidence"]
                 result.append(tool)
@@ -141,6 +151,8 @@ class VerifiedPlan:
             return "Không chạy script hoặc chuyển loại thao tác trên kết quả đã kiểm."
         if self.writer == "select_versions":
             old, new = self.arguments.get("cutoffs", {}), args.get("cutoffs")
-            if not isinstance(new, dict) or any(k not in new or str(new[k]) > str(day) for k, day in old.items()):
+            if not isinstance(new, dict) or any(
+                k not in new or str(new[k]) > str(day) for k, day in old.items()
+            ):
                 return "Không bỏ hoặc nới mốc chốt đã áp dụng."
         return ""

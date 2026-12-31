@@ -1,10 +1,16 @@
 """Guide the model through observed web sources and scoped writes."""
 
-import json
+from __future__ import annotations
 
-from ..agent.run_state import RunState, TurnState
-from ..agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
+import json
+from typing import TYPE_CHECKING
+
+from personal_harness.agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
+
 from .evidence.sources import observed_post_forms
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState, TurnState
 
 
 def add_web_guidance(run: RunState, turn: TurnState) -> None:

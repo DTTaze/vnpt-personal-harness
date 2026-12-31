@@ -7,7 +7,8 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qsl, urljoin, urlsplit
 
-from ...tools.runtime import run_tool
+from personal_harness.tools.runtime import run_tool
+
 from .reconciliation import remember_script_routes
 
 
@@ -16,16 +17,12 @@ def inventory_count_window(instruction):
     labels = (r"(?:cuối ngày|ngày chốt(?: kiểm kê)?(?: là)?)", r"hôm nay(?: là)?")
     days = []
     for label in labels:
-        values = set(re.findall(rf"\b{label}\s+({date_token})\b", instruction, re.I))
+        values = set(re.findall(rf"\b{label}\s+({date_token})\b", instruction, re.IGNORECASE))
         if len(values) != 1:
             return None
         value = values.pop().replace(".", "/")
         try:
-            days.append(
-                datetime.strptime(
-                    value, "%d/%m/%Y" if "/" in value else "%Y-%m-%d"
-                ).date()
-            )
+            days.append(datetime.strptime(value, "%d/%m/%Y" if "/" in value else "%Y-%m-%d").date())
         except ValueError:
             return None
     if days[0] < days[1]:
@@ -35,9 +32,7 @@ def inventory_count_window(instruction):
 
 def named_stock_warehouse(instruction):
     warehouses = set(
-        re.findall(
-            r"\bkho\s+[^()\r\n]{1,80}\(([A-Z0-9]+(?:-[A-Z0-9]+)+)\)", instruction, re.I
-        )
+        re.findall(r"\bkho\s+[^()\r\n]{1,80}\(([A-Z0-9]+(?:-[A-Z0-9]+)+)\)", instruction, re.IGNORECASE)
     )
     return next(iter(warehouses)) if len(warehouses) == 1 else None
 
@@ -54,7 +49,7 @@ def declared_stock_write_scope(instruction, outputs):
         for value in re.findall(
             r"\bbiên bản(?: kiểm kê)?\s+số\s*[:`]?\s*([A-Z0-9]+(?:[-./][A-Z0-9]+)+)\b",
             instruction,
-            re.I,
+            re.IGNORECASE,
         )
     }
     if len(references) == 1:
@@ -71,8 +66,7 @@ def observed_page_fields(page):
     return {
         name
         for link in page.get("links", ())
-        if re.fullmatch(r"[1-9][0-9]*", link.get("text", ""))
-        and urlsplit(link["url"])[:3] == parsed[:3]
+        if re.fullmatch(r"[1-9][0-9]*", link.get("text", "")) and urlsplit(link["url"])[:3] == parsed[:3]
         for name, value in parse_qsl(urlsplit(link["url"]).query)
         if value == link["text"]
     }
@@ -95,9 +89,7 @@ def documented_stock_query(page, warehouse, window):
         return None
     return {
         locations.pop(): warehouse,
-        start: (datetime.fromisoformat(window[0]) + timedelta(days=1))
-        .date()
-        .isoformat(),
+        start: (datetime.fromisoformat(window[0]) + timedelta(days=1)).date().isoformat(),
         end: window[1],
     }
 
@@ -114,11 +106,7 @@ def observed_stock_history(instruction, window, pages):
             if form.get("method") == "GET"
             and urlsplit(form["url"])[:2] == urlsplit(page["url"])[:2]
             and {"kho", "tu", "den"}
-            <= {
-                field["name"]
-                for field in form.get("fields", ())
-                if field["type"] != "hidden"
-            }
+            <= {field["name"] for field in form.get("fields", ()) if field["type"] != "hidden"}
         ]
         if len(forms) > 1 or len(page_fields := observed_page_fields(page)) > 1:
             continue
@@ -145,9 +133,7 @@ def observed_stock_history(instruction, window, pages):
                 if query := documented_stock_query(page, warehouse, window):
                     candidates.append({**specification, "documented_query": query})
                 elif page.get("data_path"):
-                    saved_candidates.append(
-                        {**specification, "saved_page": page["data_path"]}
-                    )
+                    saved_candidates.append({**specification, "saved_page": page["data_path"]})
                 continue
             day_column = headers.index(names["ngày"])
             sample = table.get("sample_rows", ())
@@ -159,10 +145,7 @@ def observed_stock_history(instruction, window, pages):
                     (r"[0-9]{4}-[0-9]{2}-[0-9]{2}", "%Y-%m-%d"),
                 )
                 if sample
-                and all(
-                    len(row) > day_column and re.fullmatch(regex, row[day_column])
-                    for row in sample
-                )
+                and all(len(row) > day_column and re.fullmatch(regex, row[day_column]) for row in sample)
             ]
             if len(date_formats) != 1:
                 continue
@@ -197,14 +180,8 @@ def observed_stock_api(instruction, window, pages):
     remember_script_routes(routes_by_origin, pages)
     candidates = []
     for (scheme, netloc), routes in routes_by_origin.items():
-        inventory = [
-            route for route in routes if re.fullmatch(r"/(?:[\w-]+/)*inventory", route)
-        ]
-        documents = [
-            route
-            for route in routes
-            if re.fullmatch(r"/(?:[\w-]+/)*stock-documents", route)
-        ]
+        inventory = [route for route in routes if re.fullmatch(r"/(?:[\w-]+/)*inventory", route)]
+        documents = [route for route in routes if re.fullmatch(r"/(?:[\w-]+/)*stock-documents", route)]
         if len(inventory) != 1 or len(documents) != 1:
             continue
         detail = re.escape(documents[0]) + r"/\$\{encodeURIComponent\([\w.]+\)\}"
@@ -229,23 +206,17 @@ def observed_stock_snapshot(instruction, pages):
     if not (warehouse := named_stock_warehouse(instruction)):
         return None
     candidates, saved_candidates = [], []
-    warehouse_heading = re.compile(
-        rf"^{re.escape(warehouse)}(?=\s*(?:[·:|–—]|$))", re.I
-    )
+    warehouse_heading = re.compile(rf"^{re.escape(warehouse)}(?=\s*(?:[·:|–—]|$))", re.IGNORECASE)
     for page in pages:
         filters = [
             (form, field["name"])
             for form in page.get("forms", ())
-            if form.get("method") == "GET"
-            and urlsplit(form["url"])[:2] == urlsplit(page["url"])[:2]
+            if form.get("method") == "GET" and urlsplit(form["url"])[:2] == urlsplit(page["url"])[:2]
             for field in form.get("fields", ())
             if field.get("type") != "hidden"
             and (
                 field["name"] == "kho"
-                or any(
-                    option.get("value") == warehouse
-                    for option in field.get("options", ())
-                )
+                or any(option.get("value") == warehouse for option in field.get("options", ()))
             )
         ]
         if len(filters) > 1 or len(page_fields := observed_page_fields(page)) > 1:
@@ -295,7 +266,7 @@ def stock_cutoff_sources(prepared, history, snapshot, specification, window):
     formula = re.compile(
         r"\btồn hiện tại[^.=]{0,160}(?:−|-|trừ) tổng số lượng các phiếu nhập kho\s*"
         r"(?:\+|cộng)\s*tổng số lượng các phiếu xuất kho của chính kho đó có ngày sau ngày kiểm kê\b",
-        re.I,
+        re.IGNORECASE,
     )
     if not any(
         formula.search(" ".join(" ".join(source["result"].get("lines", ())).split()))
@@ -304,9 +275,7 @@ def stock_cutoff_sources(prepared, history, snapshot, specification, window):
     ):
         return None
     warehouse = specification["warehouse"]
-    if len(history["documents"]) != history["count"] or (
-        history["count"] and "batch_index" not in history
-    ):
+    if len(history["documents"]) != history["count"] or (history["count"] and "batch_index" not in history):
         return None
     kinds = {"nhập kho": 1, "xuất kho": -1}
     documents = {}
@@ -346,9 +315,7 @@ def observed_stock_report_sources(instruction, prepared, snapshot):
         return None
     report_exclusions = '"loai_khoi_bien_ban"' in instruction
     report_total = '"tong_gia_tri_chenh_lech"' in instruction
-    if report_exclusions and any(
-        f'"{field}"' not in instruction for field in ("dong", "ma_ly_do")
-    ):
+    if report_exclusions and any(f'"{field}"' not in instruction for field in ("dong", "ma_ly_do")):
         return None
     records = snapshot["records"]
     fields = {field.casefold().strip(): field for field in records["fields"]}
@@ -361,13 +328,11 @@ def observed_stock_report_sources(instruction, prepared, snapshot):
             continue
         lines = source["result"].get("lines", ())
         text = " ".join(" ".join(lines).split())
-        table = re.search(
-            r"nhóm hàng định mức hao hụt (.+?) mức hao hụt cho phép", text, re.I
-        )
+        table = re.search(r"nhóm hàng định mức hao hụt (.+?) mức hao hụt cho phép", text, re.IGNORECASE)
         if (
             not table
             or "làm tròn xuống" not in text.casefold()
-            or not re.search(r"đơn vị kg", text, re.I)
+            or not re.search(r"đơn vị kg", text, re.IGNORECASE)
         ):
             continue
         bindings = {
@@ -391,8 +356,7 @@ def observed_stock_report_sources(instruction, prepared, snapshot):
                 "cost_field": fields["giá vốn"] if report_total else None,
                 "report_exclusions": report_exclusions,
                 "rates": {
-                    " ".join(group.casefold().split()): rate.replace(",", ".")
-                    for group, rate in rates
+                    " ".join(group.casefold().split()): rate.replace(",", ".") for group, rate in rates
                 },
                 "codes": codes,
             }
@@ -410,7 +374,7 @@ def observed_stock_adjustment_page(pages, listing_url):
         and re.fullmatch(
             r"(?:lập (?:chứng từ|phiếu) )?điều chỉnh kiểm kê",
             link["text"].strip(),
-            re.I,
+            re.IGNORECASE,
         )
     }
     return candidates.pop() if len(candidates) == 1 else None
@@ -430,9 +394,7 @@ async def apply_saved_stock_count(environment, web_helper, scope, inputs):
             }
         ),
     )
-    _, result = await run_tool(
-        environment, operation, web_helper=web_helper, stock_write_scope=scope
-    )
+    _, result = await run_tool(environment, operation, web_helper=web_helper, stock_write_scope=scope)
     if result.get("ok") and result.get("stdout"):
         try:
             result["read_back"] = json.loads(result["stdout"])

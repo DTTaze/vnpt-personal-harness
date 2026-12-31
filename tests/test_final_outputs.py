@@ -1,0 +1,119 @@
+import json
+import shlex
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+from personal_harness.agent.final_outputs import finalize_outputs
+from personal_harness.agent.run_state import OutputProgress
+from personal_harness.desktop.workflows.credit.decisions import (
+    CREDIT_REPORT_REVIEW_MARKER,
+)
+
+REPORT = "/app/output/report.json"
+RECEIPTS = "/app/output/receipts.csv"
+STOCK_BASIS = "/tmp/deltas.json"
+
+
+def finalization_run(seconds):
+    outputs = OutputProgress()
+    outputs.expected_outputs = [RECEIPTS, REPORT]
+    outputs.json_outputs = (REPORT,)
+    outputs.json_requirements = {REPORT: ("records",)}
+    outputs.output_requirements = {REPORT: {"root_keys": ("records",)}}
+    outputs.package_output = ()
+    outputs.output_check_current = True
+    return SimpleNamespace(
+        delivery=SimpleNamespace(
+            report_script=Mock(return_value="result = {}"), saved_delivery_receipts={"receipt": 1}
+        ),
+        history=SimpleNamespace(trajectory={"steps": []}),
+        outputs=outputs,
+        time=SimpleNamespace(deadline=seconds, clock=lambda: 0),
+        stock=SimpleNamespace(basis_path=STOCK_BASIS),
+        context=SimpleNamespace(metadata={}),
+        task=SimpleNamespace(web_task=SimpleNamespace(delivery_receipts=True), verified_credit_report=True),
+        web=SimpleNamespace(helper="/tmp/web"),
+        credit=SimpleNamespace(
+            pending_orders={"ORD-01": {"ordered_at": "2026-08-01T12:00"}},
+            saved_decisions={"ORD-01": ("approved", None)},
+        ),
+        documents=SimpleNamespace(
+            receipt_source_numbers={"first": "1"}, receipt_reasons={"first": {"Đã đối chiếu"}}
+        ),
+        environment=object(),
+        run_tool=AsyncMock(return_value=({}, {"ok": True})),
+    )
+
+
+class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
+    async def test_final_checks_follow_all_writes_and_use_the_declared_output_contract(self):
+        run = finalization_run(30)
+        run.documents.receipt_source_numbers.update(second="2", second_copy="2", third="3")
+        run.documents.receipt_reasons.update(second={"Bản trùng"}, third={"Lý do 1", "Lý do 2"})
+        run.run_tool.side_effect = [
+            ({}, {"ok": True}),
+            ({}, {"ok": False, "error": "write_failed"}),
+            ({}, {"ok": True, "stdout": CREDIT_REPORT_REVIEW_MARKER}),
+            ({}, {"ok": True}),
+        ]
+
+        async def inspect(environment, paths, requirements, context, trajectory, *, package):
+            self.assertIs(environment, run.environment)
+            self.assertEqual(paths, run.outputs.expected_outputs)
+            self.assertIs(requirements, run.outputs.output_requirements)
+            self.assertEqual(run.run_tool.await_count, 4)
+            self.assertFalse(run.outputs.output_check_current)
+
+        with patch("personal_harness.agent.final_outputs.inspect_outputs", side_effect=inspect) as check:
+            await finalize_outputs(run)
+
+        calls = run.run_tool.await_args_list
+        self.assertEqual(
+            [call.args[1].name for call in calls], ["build_json", "build_json", "build_json", "write_outputs"]
+        )
+        self.assertEqual([json.loads(call.args[1].arguments)["timeout_sec"] for call in calls], [3, 6, 5, 10])
+        self.assertEqual(calls[1].kwargs["web_helper"], "/tmp/web")
+        for call in calls[:3]:
+            self.assertIs(call.kwargs["json_requirements"], run.outputs.output_requirements)
+        csv_call = calls[-1]
+        self.assertIs(csv_call.kwargs["json_requirements"], run.outputs.json_requirements)
+        writer = shlex.split(json.loads(csv_call.args[1].arguments)["command"])
+        self.assertEqual(json.loads(writer[-1]), {"1": "Đã đối chiếu"})
+        stock, receipt, credit, correction = [step["extra"] for step in run.history.trajectory["steps"]]
+        self.assertEqual(stock["stock_report_basis"], STOCK_BASIS)
+        self.assertFalse(receipt["receipt_report"]["ok"])
+        self.assertFalse(credit["credit_report_readback"]["written"])
+        self.assertEqual(correction["receipt_reason_readback"]["numbers"], ["1"])
+        check.assert_awaited_once()
+
+    async def test_finalization_respects_each_remaining_time_threshold(self):
+        for seconds, expected, checks in (
+            (4, 0, 0),
+            (8, 1, 0),
+            (9, 3, 1),
+            (15, 3, 1),
+            (16, 4, 1),
+        ):
+            with self.subTest(seconds=seconds):
+                run = finalization_run(seconds)
+                with patch(
+                    "personal_harness.agent.final_outputs.inspect_outputs", new_callable=AsyncMock
+                ) as check:
+                    await finalize_outputs(run)
+
+                self.assertEqual(run.run_tool.await_count, expected)
+                self.assertEqual(check.await_count, checks)
+
+    async def test_a_verified_stock_count_and_incomplete_credit_scope_are_not_rewritten(self):
+        run = finalization_run(90)
+        run.context.metadata["stop_reason"] = "stock_count_verified"
+        run.task.web_task.delivery_receipts = False
+        run.credit.saved_decisions.clear()
+        run.documents.receipt_reasons.clear()
+        with patch("personal_harness.agent.final_outputs.inspect_outputs", new_callable=AsyncMock) as check:
+            await finalize_outputs(run)
+
+        run.run_tool.assert_not_awaited()
+        check.assert_not_awaited()
+        self.assertEqual(run.history.trajectory["steps"], [])

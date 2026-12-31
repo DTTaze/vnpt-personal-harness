@@ -58,8 +58,8 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 | G27 | Thể hiện quy tắc bằng cấu trúc | Đã cải thiện. Deadline là phần bắt buộc của `RunState`. `TreeDestination` kiểm tra cả hai đường dẫn khi khởi tạo. `ArchiveManifest` dùng trường có tên và chỉ chuyển sang mảng khi dựng lệnh cho container. |
 | G28 | Đặt tên cho điều kiện nghiệp vụ | Đã cải thiện với `is_web_write_attempt`, `has_single_json_report`, điều kiện kiểm đầu ra và điều kiện đã có đủ bằng chứng để đối soát. Còn các biểu thức dài ở cấp thực thi công cụ. |
 | G29 | Ưu tiên biểu đạt điều kiện thuận | Còn mở. Rà các biểu thức phủ định lồng nhau ở điều kiện ghi web, vận hành cây tệp và thoát sớm trong lượt model. |
-| G30 | Mỗi hàm có một trách nhiệm rõ | Đã cải thiện. Desktop tách ảnh đầu phiên, hàng đợi và nguồn báo giá. Luồng tài liệu tách lập kế hoạch đọc ảnh, chọn bằng chứng và dựng yêu cầu. Các nhánh hoàn tất báo cáo trong `finalize_outputs` còn nằm chung. |
-| G31 | Thể hiện thứ tự qua phụ thuộc dữ liệu | Đã cải thiện. Luồng cây tệp cần `PreparedTreeWrite` trước khi ghi. Công cụ web cần kế hoạch hợp lệ trước khi lưu. Luồng lượt model cập nhật tập hóa đơn trước khi kiểm đầu ra và chỉ dừng vì gần hết giờ khi đầu ra đã xác minh. Các bước trong `run_agent` vẫn truyền trạng thái qua thay đổi trên `RunState`. |
+| G30 | Mỗi hàm có một trách nhiệm rõ | Đã cải thiện. Desktop tách ảnh đầu phiên, hàng đợi và nguồn báo giá. Luồng tài liệu tách lập kế hoạch đọc ảnh, chọn bằng chứng và dựng yêu cầu. `finalize_outputs` điều phối từng loại báo cáo. Các module quan sát và cập nhật trạng thái sau gọi công cụ còn nhiều trách nhiệm. |
+| G31 | Thể hiện thứ tự qua phụ thuộc dữ liệu | Đã cải thiện. Luồng cây tệp cần `PreparedTreeWrite` trước khi ghi. Luồng lượt model cập nhật tập hóa đơn trước khi kiểm đầu ra. Luồng hoàn tất đánh dấu kết quả kiểm cũ hết hiệu lực sau khi thử ghi và kiểm tra lại khi còn thời gian. Các bước trong `run_agent` vẫn truyền trạng thái qua thay đổi trên `RunState`. |
 | G32 | Giữ mỗi cấu trúc có mục đích riêng | Đã cải thiện. Ngữ cảnh đầu ra, trực quan và web tách dữ liệu theo trách nhiệm. Cần rà các dataclass giữ nhiều trạng thái thay đổi cùng lúc. |
 | G33 | Tập trung quyết định ở ranh giới | Đã cải thiện. Lệnh submit web kiểm origin trước khi gọi Harbor. Chặn ghi X11 tập trung cạnh bước chuẩn bị thao tác X11. Kiểm vùng ảnh tài liệu nằm trong miền tài liệu. Cần đối chiếu các công cụ đọc và kiểm tệp riêng. |
 | G34 | Sắp hàm từ mục tiêu đến chi tiết phục vụ | Đã cải thiện. Thứ tự hàm trong runtime bắt đầu từ điểm vào, sau đó đến xử lý cụ thể. Các tệp chương trình dài vẫn cần review thứ tự. |
@@ -90,14 +90,14 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 
 | Mục | Tiêu chí | Tình trạng và bằng chứng |
 | --- | --- | --- |
-| T1 | Bao phủ hành vi có nguy cơ sai | Đã cải thiện. Thêm sáu ca cho ngữ cảnh và chính sách gọi công cụ. Còn nhiều nhánh chưa chạy qua. |
+| T1 | Bao phủ hành vi có nguy cơ sai | Đã cải thiện bằng ca hồi quy về phạm vi ghi, chọn ảnh, kiểm tra công nợ và hoàn tất báo cáo. Luồng cập nhật trạng thái sau thao tác desktop vẫn có nhiều nhánh chưa chạy qua. |
 | T2 | Dùng công cụ đo bao phủ | Đã kiểm. `--coverage` đo câu lệnh và nhánh Python phía host. Nội dung thực thi từ chuỗi trong container được kiểm bằng ca riêng và cần cơ chế đo riêng. |
 | T3 | Kiểm cả trường hợp đơn giản | Đã kiểm cho JSON sai kiểu, tên tùy chọn sai và lỗi đưa hai cách cấu hình cùng lúc. |
 | T4 | Để test thể hiện hành vi chưa rõ | Còn mở. Cần xác định hợp đồng trước khi mã hóa kỳ vọng tại các nhánh khôi phục hoặc gửi lại chưa có ca. |
 | T5 | Kiểm điều kiện sát biên | Đã cải thiện. Các ca hiện tại kiểm giới hạn gateway, ghi web khi thiếu kế hoạch, ngưỡng byte của POST và đường dẫn tệp. Cần kiểm thêm các chương trình nhúng. |
 | T6 | Kiểm các trường hợp gần lỗi vừa phát hiện | Đã kiểm cho cổng ghi có đồng thời hai yêu cầu, cho phép đọc khi cổng đóng, và thứ tự yêu cầu đọc lại trước khi kiểm phạm vi nút X11. |
 | T7 | Dùng mẫu lỗi để chọn ca bổ sung | Đã cải thiện qua các ca timeout, gửi lại và kế hoạch thiếu bằng chứng. Cần tiếp tục phân nhóm lỗi theo dấu hiệu chung trong test cục bộ. |
-| T8 | Dùng mức bao phủ để tìm đường ít được kiểm | Đã cải thiện. Báo cáo dẫn đến việc bổ sung ca chứng từ giao hàng, xuất CSV khi đọc PDF và nạp chi tiết đối soát. Ca đối soát kiểm lô thành công, lỗi và cách chuyển bằng chứng sang model. Còn các nhánh nhận và xác nhận form. |
+| T8 | Dùng mức bao phủ để tìm đường ít được kiểm | Đã cải thiện. Báo cáo dẫn đến các ca bổ sung cho giao hàng, xuất CSV, nạp chi tiết đối soát, quay về hàng đợi và hoàn tất báo cáo. Còn các nhánh nhận và xác nhận form. |
 | T9 | Giữ vòng lặp kiểm thử nhanh | Đã cải thiện với một lệnh, cả hai bộ chạy bằng fixture và môi trường mô phỏng. Bộ đánh giá local có các ca sinh tiến trình riêng cần đo riêng nếu chậm thêm. |
 
 ## Các chương ngoài danh mục
@@ -115,7 +115,7 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 ## Kết quả đã đo
 
 - Số hàm phía host có hơn ba tham số có tên giảm từ 61 xuống 44, tính cả tham số chỉ truyền theo tên và bỏ `self`, `cls`.
-- `python scripts/verify_harness.py --coverage` chạy đạt 493 ca harness và 58 ca đánh giá local. Mức bao phủ kết hợp câu lệnh và nhánh phía host đạt 71%. Module chuẩn bị desktop và lập kế hoạch đọc ảnh tài liệu đạt lần lượt 84% và 98%.
+- `python scripts/verify_harness.py --coverage` chạy đạt 496 ca harness và 58 ca đánh giá local. Mức bao phủ kết hợp câu lệnh và nhánh phía host đạt 71%. Module chuẩn bị desktop, lập kế hoạch đọc ảnh và hoàn tất đầu ra đạt lần lượt 84%, 98% và 96%.
 - So sánh với bản trước refactor cho thấy 27 schema công cụ và 36 chương trình gửi đến container giống nhau. Prompt cũng khớp trong 32 tổ hợp tài liệu và cây tệp, cùng 8.192 tổ hợp tùy chọn desktop.
 - So sánh với bản trước khi tách luồng giao hàng và cây tệp cho kết quả giống nhau trong 384 ca dựng lệnh giao hàng và 32 ca dựng lệnh cây tệp.
 - So sánh với bản trước khi tách luồng gửi web cho kết quả, bằng chứng lưu trong phiên và lệnh gửi Harbor giống nhau trong 480 ca form và JSON mô phỏng.
@@ -124,6 +124,7 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 - So sánh 128 ca chuẩn bị cây tệp và 9 schema công cụ ghi cho cùng kết quả với bản trước. Hàm điều phối `prepare_tree_sources` giảm từ 330 xuống 8 dòng.
 - So sánh 3.600 ca lập kế hoạch lượt cho cùng quyết định, số lần đọc đồng hồ và thứ tự kiểm tra đầu ra. Hàm `plan_turn` giảm từ 284 xuống 36 dòng.
 - Đối chiếu 48 ca khởi tạo desktop và 1.296 ca lập kế hoạch đọc ảnh cho kết quả giống bản trước. Các hàm điều phối `prepare_desktop_sources` và `plan_visual_review` giảm lần lượt từ 273 xuống 10 dòng và từ 110 xuống 17 dòng.
+- Đối chiếu 224 ca hoàn tất báo cáo cho cùng lệnh ghi, mốc thời gian, kiểm tra đầu ra và dữ liệu trajectory.
 - Wheel chứa đủ 206 module Python và nạp được `personal_harness.minimal_harness:MinimalAgent` trực tiếp từ gói.
 
 Các mục còn mở cần được xác minh trước khi kết luận toàn bộ phạm vi đã tuân thủ. Điểm benchmark không nằm trong phép đo thay đổi cấu trúc lần này.

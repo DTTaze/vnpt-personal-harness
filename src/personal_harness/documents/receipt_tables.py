@@ -4,6 +4,7 @@ import json
 import re
 import shlex
 import unicodedata
+from collections import Counter
 from datetime import date
 
 from personal_harness.tools.reader_program.runner import READER_PROGRAM
@@ -285,6 +286,18 @@ with TemporaryDirectory(dir=path.parent, prefix='.harness-payer-') as directory:
 
 def receipt_payer_update_command(output, names):
     return receipt_field_update_command(output, "nguoi_nop", names)
+
+
+def unambiguous_receipt_reasons(
+    source_numbers: dict[str, str], observed_reasons: dict[str, set[str]]
+) -> dict[str, str]:
+    number_counts = Counter(source_numbers.values())
+    corrections = {}
+    for source, reasons in observed_reasons.items():
+        if len(reasons) == 1 and number_counts[number := source_numbers[source]] == 1:
+            (reason,) = reasons
+            corrections[number] = reason
+    return corrections
 
 
 def receipt_field_update_command(output, field, values):

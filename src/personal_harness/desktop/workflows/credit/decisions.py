@@ -227,6 +227,9 @@ def credit_report_decision(frame, status, policy):
     return None
 
 
+CREDIT_REPORT_REVIEW_MARKER = "HARNESS_PENDING_CREDIT_REPORT_REVIEW"
+
+
 def credit_readback_report_script(path, pending, saved):
     if not pending or saved.keys() != pending.keys():
         return None
@@ -248,7 +251,7 @@ def credit_readback_report_script(path, pending, saved):
         '        approved, rejected = current.get("da_duyet"), current.get("tu_choi")\n'
         "        if (isinstance(approved, list) and any(row not in known for row in approved)\n"
         "                or isinstance(rejected, dict) and rejected.keys() - set(known)):\n"
-        '            print("HARNESS_PENDING_CREDIT_REPORT_REVIEW")\n'
+        f'            print("{CREDIT_REPORT_REVIEW_MARKER}")\n'
         "            raise SystemExit(0)\n"
         f"result = {report!r}"
     )

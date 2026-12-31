@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from personal_harness.agent.run_state import LoopAction
+from personal_harness.operations.tree.turn_policy import tree_write_due
 from personal_harness.web.turn_planning import (
     plan_stock_reporting,
     plan_web_output_review,
@@ -13,13 +14,12 @@ from personal_harness.web.turn_planning import (
 )
 
 from ..output_review import has_verified_outputs, inspect_run_outputs
-from ..settings import SERVICE_OUTPUT_RESERVE_SECONDS
+from ..settings import OUTPUT_AUDIT_TURN, SERVICE_OUTPUT_RESERVE_SECONDS
 from ..trajectory import write_trajectory
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, TurnState
 
-OUTPUT_AUDIT_TURN = 10
 OUTPUT_AUDIT_REMAINING_TURNS = 4
 VERIFIED_OUTPUT_STOP_RESERVE_SECONDS = 15
 DOCUMENT_WRITE_RESERVE_SECONDS = 90
@@ -56,7 +56,7 @@ async def plan_turn(run: RunState, turn: TurnState) -> LoopAction | None:
     plan_web_writes(run, turn)
     turn.write_due = (
         turn.service_report_due
-        or _tree_write_due(run, turn, write_reserve_started)
+        or tree_write_due(run, turn, write_reserve_started)
         or _local_output_write_due(run, turn)
     )
     return None
@@ -118,38 +118,6 @@ def _plan_output_build(run: RunState, turn: TurnState) -> None:
         and not run.documents.image_observed
         and not task.web_task.service_write
         and not task.desktop
-    )
-
-
-def _tree_write_due(run: RunState, turn: TurnState, write_reserve_started: bool) -> bool:
-    tree = run.tree
-    writer = tree.plan_writer
-    if not tree.plan_saved:
-        if writer == "restore_layers" and turn.review_now:
-            return True
-        if (tree.archive_manifest is not None or tree.version_groups) and turn.index in (3, 5):
-            return True
-        if writer == "summarize_logs" and turn.index in (2, 4):
-            return True
-    if (
-        writer == "classify_tree"
-        and (turn.index == 1 or run.gateway.recovering_length and turn.index <= 3)
-        and tree.contact_sheets
-    ):
-        return True
-    return (
-        run.task.tree_workflow
-        and bool(run.outputs.output_issues)
-        and not turn.repeated_root
-        and (
-            turn.index == OUTPUT_AUDIT_TURN
-            or writer in ("select_versions", "classify_tree")
-            and turn.index == 5
-            or tree.copy_index
-            and turn.index in (14, 18)
-            or turn.remaining <= 2
-            or write_reserve_started
-        )
     )
 
 

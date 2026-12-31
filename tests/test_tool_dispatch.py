@@ -7,6 +7,7 @@ from personal_harness.agent.run_state import RunState, ToolState, TurnState
 from personal_harness.agent.tool_calls.dispatch import execute_tool
 from personal_harness.agent.tool_calls.request import prepare_tool_request
 from personal_harness.operations.skills import VerifiedPlan
+from personal_harness.operations.tree.archive_manifest import ArchiveManifest
 from personal_harness.tools.context import WebWriteGate
 from personal_harness.tools.runtime import run_tool
 
@@ -54,7 +55,6 @@ def dispatch_turn(*, plan_required=False, report_required=False):
     turn.structured_stock_due = False
     turn.structured_correspondence_tool = None
     turn.reviewing_expansion = False
-    turn.require_labels = False
     turn.web_plan_required = plan_required
     turn.reconciliation_sources = {}
     turn.review_image_paths = ()
@@ -69,6 +69,36 @@ def model_tool(name, arguments):
 
 
 class ToolDispatchTests(IsolatedAsyncioTestCase):
+    async def test_tree_writer_restrictions_match_the_current_review_window(self):
+        for writer, index, saved, allowed in (
+            ("select_versions", 5, False, False),
+            ("select_versions", 6, False, True),
+            ("restore_layers", 6, False, True),
+            ("restore_layers", 6, True, False),
+        ):
+            with self.subTest(writer=writer, index=index, saved=saved):
+                runner = AsyncMock(return_value=({}, {"ok": True}))
+                run = observed_run(runner)
+                run.tree.plan_writer = writer
+                run.tree.plan_saved = saved
+                if writer == "restore_layers":
+                    run.tree.archive_manifest = ArchiveManifest("/app/source/manifest.csv", [], [], {})
+                else:
+                    run.tree.version_groups = "duplicates"
+                turn = dispatch_turn()
+                turn.index = index
+                tool = model_tool("run_shell", {"command": "echo diagnostic"})
+
+                prepare_tool_request(run, turn, tool)
+                await execute_tool(run, turn, tool)
+
+                self.assertEqual(tool.result["ok"], allowed)
+                if allowed:
+                    runner.assert_awaited_once()
+                else:
+                    runner.assert_not_awaited()
+                    self.assertIn(writer, tool.result["message"])
+
     async def test_rejected_tree_write_preserves_saved_web_reads(self):
         runner = AsyncMock()
         run = observed_run(runner)

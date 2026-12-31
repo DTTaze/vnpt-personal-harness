@@ -211,7 +211,6 @@ class TurnState:
     request_model: Any = field(init=False)
     request_timeout: int = field(init=False)
     request_tools: list[dict] = field(init=False)
-    require_labels: Any = field(init=False)
     required_tool: str | None = field(init=False)
     resolve_payers: bool = field(init=False)
     review_image_paths: tuple = field(init=False)
@@ -231,6 +230,7 @@ class TurnState:
     thinking_allowed: Any = field(init=False)
     tool_chars: Any = field(init=False)
     transcribe_now: Any = field(init=False)
+    tree_writer_required: str | None = None
     unread_handwritten: Any = field(init=False)
     verified_outputs: Any = field(init=False)
     verify_web_report: Any = field(init=False)

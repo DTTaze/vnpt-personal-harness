@@ -3372,7 +3372,7 @@ Ghi báo cáo `{report}`:
         result = {"ok": True, "stdout": '{"review_unparsed": [], "selection": [["date","a","b"]]}'}
         with patch("personal_harness.operations.tree.preparation.prepare_tree", return_value={"index": "/tmp/index"}), patch(
             "personal_harness.minimal_harness.run_tool", return_value=({}, result)
-        ) as run, patch("personal_harness.agent.turns.guidance.check_report_overlap", return_value=""):
+        ) as run, patch("personal_harness.operations.tree.turn_guidance.check_report_overlap", return_value=""):
             requests, trace = await self.run_agent(
                 [self.response(tool_calls=calls), self.response()],
                 SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(return_code=0, stdout="[]"))),

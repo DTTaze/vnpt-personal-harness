@@ -10,6 +10,7 @@ from personal_harness.documents.visual_guidance import (
 )
 from personal_harness.documents.visual_review import plan_visual_review
 from personal_harness.operations.tree.preparation import prepare_tree_sources
+from personal_harness.operations.tree.turn_guidance import add_tree_guidance
 from personal_harness.web.preparation import (
     prepare_receipt_reports,
     prepare_web_sources,
@@ -27,7 +28,6 @@ from .trajectory import write_trajectory
 from .turns.context import prepare_model_context
 from .turns.guidance import (
     add_output_guidance,
-    add_tree_guidance,
     add_workflow_evidence,
     install_turn_system_prompt,
 )

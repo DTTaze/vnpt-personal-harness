@@ -399,12 +399,13 @@ def _choose_output_tools(run: RunState, turn: TurnState) -> None:
     elif turn.write_due:
         if not task.workbook.reads and not task.document_task.enabled and not task.tree_workflow:
             turn.request_tools = [*turn.request_tools, output_writer_tool_for(outputs.expected_outputs)]
-        writer = run.tree.plan_writer or "write_outputs"
+        writer = turn.tree_writer_required or run.tree.plan_writer or "write_outputs"
         _require_tool(turn, writer)
     elif turn.web_write_review:
         turn.completion_options["tool_choice"] = "required"
     elif turn.review_now and task.workbook.reads:
         _require_tool(turn, "run_shell")
     elif turn.remaining == 0 and outputs.output_issues:
-        output_tool = "build_json" if task.remote_json_workflow or task.x11_ui_report else "run_shell"
+        default_writer = "build_json" if task.remote_json_workflow or task.x11_ui_report else "run_shell"
+        output_tool = turn.tree_writer_required or default_writer
         _require_tool(turn, output_tool)

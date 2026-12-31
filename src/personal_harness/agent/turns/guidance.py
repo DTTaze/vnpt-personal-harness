@@ -13,17 +13,10 @@ from personal_harness.desktop.workflows.progress import (
     document_text_message,
 )
 from personal_harness.documents.tool_schema import IMAGE_TEXT_TOOL
-from personal_harness.operations.skills import SKILLS
-from personal_harness.operations.tree.configuration import (
-    check_config_assignments,
-    check_config_changes,
-)
-from personal_harness.operations.tree.overlap import check_report_overlap
 from personal_harness.web.transport.tool_schemas import WEB_STATE_TOOL
 from personal_harness.web.turn_guidance import pending_web_update_prompt
 
 from ..settings import SERVICE_OUTPUT_RESERVE_SECONDS
-from ..trajectory import add_step
 from .prompts import (
     DOCUMENT_REVIEW,
     OUTPUT_REVIEW,
@@ -39,7 +32,6 @@ def add_workflow_evidence(run: RunState, turn: TurnState) -> None:
     credit = run.credit
     desktop = run.desktop
     task = run.task
-    tree = run.tree
     if run.quotations.evidence:
         turn.request_messages.insert(
             2,
@@ -174,132 +166,6 @@ def add_workflow_evidence(run: RunState, turn: TurnState) -> None:
                 f"Hạn mức đọc trên hồ sơ khách là {base_limit} đồng. "
                 "Dùng mức đã đọc hoặc trích điều khoản cho phép điều chỉnh."
             )
-    if (tree.version_groups and turn.index <= 5) or (
-        tree.archive_manifest and (tree.plan_saved or turn.index <= 5)
-    ):
-        turn.request_tools = [
-            tool
-            for tool in turn.request_tools
-            if tool["function"]["name"] not in ("run_shell", "write_outputs")
-        ]
-    if tree.archive_manifest and tree.plan_saved and turn.verified_outputs:
-        turn.reminders.append(
-            "Đã kiểm hash toàn cây sau khi khôi phục. Đối chiếu cutoff, blocked, "
-            "directories và report. Nếu đúng thì kết thúc, chỉ gọi lại restore_layers "
-            "khi có bằng chứng tham số sai."
-        )
-    if tree.plan_writer == "summarize_logs" and tree.plan_saved and turn.verified_outputs:
-        turn.request_tools = [
-            tool for tool in run.history.available_tools if tool["function"]["name"] == tree.plan_writer
-        ]
-        turn.reminders.append(
-            "Công cụ đã đối chiếu JSON trên đĩa. Kiểm lại tham số với tài liệu, audit liệt kê "
-            "giờ trống thô trước miễn trừ. Nếu đúng thì kết thúc, chỉ gọi lại khi có bằng chứng "
-            "cần đổi quy tắc. Không chạy parser khác."
-        )
-
-
-async def add_tree_guidance(run: RunState, turn: TurnState) -> None:
-    tree = run.tree
-    if turn.repeated_root:
-        turn.reminders.append(
-            "Chỉ có một thư mục con trùng tên thư mục đích. Kiểm tra ngay bằng run_shell. "
-            "Nếu lồng thừa một cấp, chuyển nội dung lên đúng cấp và bỏ thư mục con rỗng, "
-            "giữ nguyên các bản đã chọn."
-        )
-    if (
-        run.task.tree_workflow
-        and turn.index in (4, 7)
-        and not turn.verified_outputs
-        and not (tree.protected_plan or ((tree.version_groups or tree.archive_manifest) and turn.index <= 5))
-    ):
-        turn.reminders.append(
-            "Nếu còn nhiều tệp cùng mẫu, xử lý cả nhóm bằng một script Python lưu ở /tmp. "
-            "Ghi ngay phần đã xác minh vào đích, in số lượng theo định dạng và danh sách "
-            "chưa xử lý để bổ sung. Dành lượt xem ảnh cho dấu và dòng không đọc chắc."
-        )
-    turn.require_labels = (
-        tree.direct_labels and not tree.protected_plan and not tree.plan_saved and turn.index <= 5
-    )
-    if tree.partial_labels or turn.require_labels:
-        turn.request_tools = [
-            t for t in turn.request_tools if t["function"]["name"] not in ("run_shell", "write_outputs")
-        ]
-    if tree.partial_labels:
-        turn.reminders.append(
-            "Bổ sung visual_labels cho các tệp chưa xét bằng classify_tree. "
-            "Nhãn trước được giữ tự động, dùng [] cho tệp đã xét cần loại."
-        )
-    if tree.protected_plan:
-        turn.request_tools = tree.protected_plan.tools(turn.request_tools)
-        turn.reminders.append(
-            "Đã đọc lại và xác minh đầu ra trên đĩa. "
-            + SKILLS[tree.plan_writer].review
-            + " Nếu đúng thì kết thúc. Chỉ sửa qua "
-            + tree.plan_writer
-            + " khi có revision_evidence nêu nguồn, sai lệch và thay đổi. Không viết lại bằng script."
-        )
-    turn.general_review = (
-        turn.review_now
-        and not tree.protected_plan
-        and tree.plan_writer != "summarize_logs"
-        and not tree.archive_manifest
-    )
-    if (
-        run.task.tree_workflow
-        and turn.review_now
-        and tree.plan_writer == "select_versions"
-        and turn.seconds_left > 45
-    ):
-        overlap = await check_report_overlap(
-            run.environment,
-            tree.copy_index,
-            tree.roots,
-            run.sources.directories[0],
-            run.outputs.json_outputs[0],
-        )
-        if overlap:
-            turn.reminders.append(overlap)
-            add_step(run.history.trajectory, "system", overlap)
-    if (
-        run.task.tree_workflow
-        and tree.config_note
-        and (turn.general_review or (turn.config_written and turn.verified_outputs))
-    ):
-        if tree.config_source and turn.seconds_left > 45:
-            diff = await check_config_changes(
-                run.environment, tree.config_source, run.sources.directories[0], tree.inventory["text_files"]
-            )
-            if diff and diff != tree.last_config_diff:
-                turn.reminders.append(diff)
-                add_step(run.history.trajectory, "system", diff)
-            tree.last_config_diff = diff
-            if tree.config_candidates:
-                pending = await check_config_assignments(
-                    run.environment, run.sources.directories[0], tree.config_candidates
-                )
-                if pending is not None:
-                    tree.config_pending = pending
-                    add_step(
-                        run.history.trajectory,
-                        "system",
-                        "Đối chiếu khóa và giá trị từ phụ lục với cấu hình đích.",
-                        extra={"config_assignment_pending": pending},
-                    )
-        if turn.general_review:
-            turn.reminders.append(tree.config_note)
-    if tree.config_pending or (tree.config_candidates and not turn.verified_outputs):
-        turn.reminders.append(
-            "Đối chiếu các ứng viên cập nhật có dấu tích dưới đây. Xác minh quyền người ký, "
-            "hiệu lực và quy tắc an toàn, rồi ghi đúng khóa và giá trị khi đủ điều kiện. "
-            "Nếu đã lưu cây đích, danh sách chỉ gồm các hàng chưa khớp đọc lại. "
-            + json.dumps(tree.config_pending or tree.config_candidates, ensure_ascii=False)
-        )
-    if run.task.tree_workflow and turn.general_review:
-        turn.reminders.append(
-            "Kiểm tra độc lập trên đĩa: so tập đường dẫn thực với kế hoạch theo cả hai chiều, "
-            "đối soát số liệu trong JSON với từng nguồn và kiểm tra các ngoại lệ theo phụ lục."
-        )
 
 
 def add_output_guidance(run: RunState, turn: TurnState) -> None:
@@ -344,9 +210,7 @@ def add_output_guidance(run: RunState, turn: TurnState) -> None:
         and (turn.index in {4, max(2, run.agent.max_turns // 2)} or turn.local_build and turn.index >= 6)
     ):
         turn.reminders.append(
-            "Tệp đích cần tạo: " + ", ".join(run.outputs.expected_outputs) + ". "
-            "Nếu đã có dữ liệu và quy tắc, chuyển sang script thực thi ngay. Script phải ghi tệp, "
-            "mở lại để kiểm tra và in số liệu đối soát. Với nguồn còn thiếu, lấy các nguồn còn lại cùng lượt."
+            _output_creation_reminder(run.outputs.expected_outputs, turn.tree_writer_required)
         )
     if (
         task.remote_json_workflow
@@ -446,6 +310,18 @@ def add_output_guidance(run: RunState, turn: TurnState) -> None:
             "Nếu khớp, xác nhận bằng submit_web_form ngay và đọc lại phiếu đã lưu. "
             + json.dumps(delivery.preview, ensure_ascii=False)
         )
+
+
+def _output_creation_reminder(paths: list[str], writer: str | None) -> str:
+    remaining_sources = "Với nguồn còn thiếu, lấy các nguồn còn lại cùng lượt."
+    if writer:
+        instruction = f"Nếu đã có dữ liệu và quy tắc, dùng {writer} để ghi đầu ra rồi đối chiếu kết quả. "
+    else:
+        instruction = (
+            "Nếu đã có dữ liệu và quy tắc, chuyển sang script thực thi ngay. Script phải ghi tệp, "
+            "mở lại để kiểm tra và in số liệu đối soát. "
+        )
+    return "Tệp đích cần tạo: " + ", ".join(paths) + ". " + instruction + remaining_sources
 
 
 def install_turn_system_prompt(run: RunState, turn: TurnState) -> None:

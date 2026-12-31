@@ -8,6 +8,10 @@ from typing import TYPE_CHECKING
 
 from personal_harness.desktop.interaction.actions import desktop_action_arguments
 from personal_harness.desktop.workflows.quotations import quotation_report
+from personal_harness.operations.tree.turn_policy import (
+    GENERIC_TREE_WRITERS,
+    required_tree_writer,
+)
 from personal_harness.web.evidence.sources import observed_mail_table
 
 if TYPE_CHECKING:
@@ -106,8 +110,13 @@ def _protect_tree_plan(run: RunState, turn: TurnState, tool: ToolState) -> None:
         except (ValueError, TypeError):
             proposed = None
         tool.rejection = plan.rejection(name, proposed)
-    if (run.tree.partial_labels or turn.require_labels) and name in {"run_shell", "write_outputs"}:
+    if tool.rejection or name not in GENERIC_TREE_WRITERS:
+        return
+    writer = required_tree_writer(run.tree, turn) or turn.tree_writer_required
+    if writer == "classify_tree":
         tool.rejection = "Bổ sung qua classify_tree để giữ nhãn đã có."
+    elif writer:
+        tool.rejection = f"Dùng {writer} để ghi cây và báo cáo trong phạm vi đã đối chiếu."
 
 
 def _prepare_quotation_report(run: RunState, tool: ToolState) -> None:

@@ -1,0 +1,19 @@
+"""Runtime policies shared by model turns and tool execution."""
+
+MODEL_REQUEST_TIMEOUT_SECONDS = 60
+
+RECOVERY_REQUEST_TIMEOUT_SECONDS = 40
+
+SERVICE_OUTPUT_RESERVE_SECONDS = 130
+
+MAIL_PLAN_RESERVE_SECONDS = 225
+
+REMOTE_NO_CHANGE = (
+    "Ảnh sau thao tác vẫn ở cùng màn hình. Kiểm tra lại địa chỉ, tiêu đề và đúng vị trí điều khiển. "
+    'Nếu vừa đọc xong tệp mở trong cùng tab, dùng {"type":"back"} để trở lại trang trước. '
+    "Nếu tệp mở ở tab riêng, dùng switch_tab để về tab ứng dụng đã thấy. "
+    "Nếu bấm vào vùng không tác dụng, thử click_label với nhãn duy nhất hoặc phóng to vùng cần tìm. "
+    "Đọc lại kết quả trước khi gửi hoặc lưu thêm lần nữa."
+)
+
+THINKING_MODELS = {"v-flash", "v-swift"}

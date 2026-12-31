@@ -48,7 +48,7 @@ python -m pip install -e .
 
 ## Cấu trúc mã nguồn
 
-Harbor nạp agent qua `personal_harness.minimal_harness:MinimalAgent`. Phương thức `run` điều phối từng lượt gọi model và ghi `trajectory.json` trong thư mục log mà Harbor cung cấp.
+Harbor nạp agent qua `personal_harness.minimal_harness:MinimalAgent`. [Vòng chạy](src/personal_harness/agent/run_loop.py) chuẩn bị nguồn, điều phối từng lượt model và gọi công cụ trong ngân sách thời gian của Harbor. Mỗi lượt lưu kết quả vào `trajectory.json` trong thư mục log của task.
 
 - [agent](src/personal_harness/agent) chuẩn bị ngữ cảnh, nhận diện nguồn tài liệu và chọn model từ danh sách gateway.
 - [tools](src/personal_harness/tools) định nghĩa công cụ, chạy lệnh trong container và kiểm tra tệp đầu ra.

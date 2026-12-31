@@ -262,9 +262,9 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(TimeoutError):
             async with timeout:
                 original = timeout.when()
-                with patch('personal_harness.minimal_harness.time', return_value=70):
+                with patch('personal_harness.agent.deadline.time', return_value=70):
                     self.assertEqual(align_wall_deadline(timeout, 100), original)
-                with patch('personal_harness.minimal_harness.time', return_value=101):
+                with patch('personal_harness.agent.deadline.time', return_value=101):
                     watcher = asyncio.create_task(watch_wall_deadline(timeout, 100))
                     try:
                         await asyncio.sleep(4)
@@ -1767,8 +1767,8 @@ Ghi `{report}` theo mẫu.
         function = {'name': 'apply_order_batch', 'arguments': json.dumps(args)}
         call = MagicMock(id='submit-order-batch', type='function', function=SimpleNamespace(**function))
         call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
-        with patch('personal_harness.minimal_harness.prepare_orders', AsyncMock(return_value=(batch, []))), patch(
-            'personal_harness.minimal_harness.run_orders', AsyncMock(return_value=reply),
+        with patch('personal_harness.web.batch_preparation.prepare_orders', AsyncMock(return_value=(batch, []))), patch(
+            'personal_harness.agent.tool_batches.run_orders', AsyncMock(return_value=reply),
         ) as apply_orders:
             requests, trace = await self.run_agent([self.response(tool_calls=[call])], environment, turns=8,
                                                    instruction=instruction)
@@ -1927,7 +1927,7 @@ Ghi báo cáo `{report}`:
         call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
         with (
             patch('personal_harness.minimal_harness.run_tool', side_effect=read_tool),
-            patch('personal_harness.minimal_harness.prepare_tender', AsyncMock(return_value=(batch, []))) as prepare,
+            patch('personal_harness.web.batch_preparation.prepare_tender', AsyncMock(return_value=(batch, []))) as prepare,
             patch('personal_harness.web.task_profile.run_tenders', AsyncMock(return_value=applied)) as apply,
         ):
             requests, trace = await self.run_agent([self.response(tool_calls=[call])], environment, turns=8,
@@ -2117,7 +2117,7 @@ Ghi báo cáo `{report}`:
             SimpleNamespace(return_code=0, stdout=json.dumps(value), stderr='')
             for value in (initial, [{'path': report, 'status': 'ok'}])
         ]))
-        with patch('personal_harness.minimal_harness.prefetch_inbox_day', AsyncMock(return_value=fetched)):
+        with patch('personal_harness.agent.source_reads.prefetch_inbox_day', AsyncMock(return_value=fetched)):
             requests, trace = await self.run_agent(
                 [self.response(tool_calls=[call('run_shell', {'command': f'curl -d "amount=1" {url}'})]),
                  self.response(tool_calls=[call('record_web_plan', plan)]), self.response()],
@@ -2556,7 +2556,7 @@ Ghi báo cáo `{report}`:
 
     async def test_indexed_sources_reach_model_and_trace(self):
         check = SimpleNamespace(return_code=0, stdout='[]')
-        with patch("personal_harness.minimal_harness.prepare_tree",
+        with patch("personal_harness.operations.preparation.prepare_tree",
                    return_value={"index": "/tmp/table.json"}) as prepare:
             requests, trace = await self.run_agent(
                 [self.response()], SimpleNamespace(exec=AsyncMock(return_value=check)), turns=1,
@@ -2571,7 +2571,7 @@ Ghi báo cáo `{report}`:
 
     async def test_copy_workflow_requests_a_structured_plan(self):
         check = SimpleNamespace(return_code=0, stdout='[{"path":"/app/output/data/","status":"missing_directory"}]')
-        with patch("personal_harness.minimal_harness.prepare_tree", return_value={"index": "/tmp/data.json"}):
+        with patch("personal_harness.operations.preparation.prepare_tree", return_value={"index": "/tmp/data.json"}):
             requests, _ = await self.run_agent(
                 [self.response()], SimpleNamespace(exec=AsyncMock(return_value=check)), turns=1,
                 instruction="Sao chép từ `/app/source/` vào `/app/output/data/`, ghi `/app/output/result.json`.",
@@ -2584,7 +2584,7 @@ Ghi báo cáo `{report}`:
         sheet = {"path": "/tmp/board.png", "top_to_bottom": [["/app/files/a.pdf", 3]]}
         picture = {"ok": True, "path": sheet["path"], "image_base64": "QUJD", "media_type": "image/png"}
         check = SimpleNamespace(return_code=0, stdout='[]')
-        with patch("personal_harness.minimal_harness.prepare_tree",
+        with patch("personal_harness.operations.preparation.prepare_tree",
                    return_value={"index": "/tmp/index.json", "sheets": [sheet]}), patch(
                 "personal_harness.minimal_harness.run_tool", return_value=({"path": sheet["path"]}, picture)):
             requests, trace = await self.run_agent(
@@ -3318,9 +3318,9 @@ Ghi báo cáo `{report}`:
         instruction = ('Sao chép bản mới nhất từ `/app/source/` tới `/app/output/data/`, ghi nhóm trùng '
                        'vào `/app/output/result.json`.\n\n```json\n{"groups":[["a", "b"]], "hold":[]}\n```')
         result = {"ok": True, "stdout": '{"review_unparsed": [], "selection": [["date","a","b"]]}'}
-        with patch("personal_harness.minimal_harness.prepare_tree", return_value={"index": "/tmp/index"}), patch(
+        with patch("personal_harness.operations.preparation.prepare_tree", return_value={"index": "/tmp/index"}), patch(
             "personal_harness.minimal_harness.run_tool", return_value=({}, result)
-        ) as run, patch("personal_harness.minimal_harness.check_report_overlap", return_value=""):
+        ) as run, patch("personal_harness.agent.turn_guidance.check_report_overlap", return_value=""):
             requests, trace = await self.run_agent(
                 [self.response(tool_calls=calls), self.response()],
                 SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(return_code=0, stdout="[]"))),
@@ -3352,7 +3352,7 @@ Ghi báo cáo `{report}`:
         environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
             return_code=0, stdout=json.dumps([{"path": path, "status": "missing_file"}]),
         )))
-        with patch("personal_harness.minimal_harness.retry_delay", return_value=0):
+        with patch("personal_harness.agent.model_gateway.retry_delay", return_value=0):
             requests, trace = await self.run_agent(
                 [error, self.response(), self.response()], environment, turns=3,
                 instruction=f"Ghi `{path}`.", model="vnptai-hackathon-2026/v-pro",
@@ -3401,7 +3401,7 @@ Ghi báo cáo `{report}`:
 
     async def test_timeout_recovery_uses_the_other_configured_model(self):
         error = APITimeoutError(request=httpx.Request("POST", "https://example.invalid"))
-        with patch("personal_harness.minimal_harness.retry_delay", return_value=0):
+        with patch("personal_harness.agent.model_gateway.retry_delay", return_value=0):
             requests, trace = await self.run_agent(
                 [error, error, self.response()], SimpleNamespace(), turns=3, instruction="Đọc dữ liệu.",
                 model="vnptai-hackathon-2026/v-swift", specialist="vnptai-hackathon-2026/v-pro",
@@ -3424,7 +3424,7 @@ Ghi báo cáo `{report}`:
         environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
             return_code=0, stdout=json.dumps([{"path": path, "status": "ok"}]),
         )))
-        with patch("personal_harness.minimal_harness.retry_delay", return_value=1000):
+        with patch("personal_harness.agent.model_gateway.retry_delay", return_value=1000):
             _, trace = await self.run_agent(
                 [self.response(), error], environment, turns=6, instruction=f"Ghi `{path}`.",
             )

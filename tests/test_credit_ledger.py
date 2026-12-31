@@ -256,7 +256,7 @@ class CreditLedgerRetryTests(IsolatedAsyncioTestCase):
                   patch('personal_harness.minimal_harness.run_tool', new=AsyncMock(side_effect=[
                       ({}, frame), ({}, profile), ({}, sources),
                   ])),
-                  patch('personal_harness.minimal_harness.visible_credit_sources', return_value=observed)):
+                  patch('personal_harness.agent.desktop_observations.visible_credit_sources', return_value=observed)):
                 await MinimalAgent.run(agent, 'Dùng màn hình desktop ảo (`http://screen.local`, token ở `/app/.screen_token`). '
                                        'Đối chiếu hóa đơn, khoản thu và hạn mức. Ghi `/app/output/answer.json`.',
                                        environment, AgentContext())

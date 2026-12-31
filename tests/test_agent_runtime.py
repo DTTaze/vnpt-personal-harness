@@ -3404,7 +3404,7 @@ Ghi báo cáo `{report}`:
         environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
             return_code=0, stdout=json.dumps([{"path": path, "status": "missing_file"}]),
         )))
-        with patch("personal_harness.agent.gateway.completion.retry_delay", return_value=0):
+        with patch("personal_harness.agent.gateway.retry.retry_delay", return_value=0):
             requests, trace = await self.run_agent(
                 [error, self.response(), self.response()], environment, turns=3,
                 instruction=f"Ghi `{path}`.", model="vnptai-hackathon-2026/v-pro",
@@ -3453,7 +3453,7 @@ Ghi báo cáo `{report}`:
 
     async def test_timeout_recovery_uses_the_other_configured_model(self):
         error = APITimeoutError(request=httpx.Request("POST", "https://example.invalid"))
-        with patch("personal_harness.agent.gateway.completion.retry_delay", return_value=0):
+        with patch("personal_harness.agent.gateway.retry.retry_delay", return_value=0):
             requests, trace = await self.run_agent(
                 [error, error, self.response()], SimpleNamespace(), turns=3, instruction="Đọc dữ liệu.",
                 model="vnptai-hackathon-2026/v-swift", specialist="vnptai-hackathon-2026/v-pro",
@@ -3476,7 +3476,7 @@ Ghi báo cáo `{report}`:
         environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
             return_code=0, stdout=json.dumps([{"path": path, "status": "ok"}]),
         )))
-        with patch("personal_harness.agent.gateway.completion.retry_delay", return_value=1000):
+        with patch("personal_harness.agent.gateway.retry.retry_delay", return_value=1000):
             _, trace = await self.run_agent(
                 [self.response(), error], environment, turns=6, instruction=f"Ghi `{path}`.",
             )

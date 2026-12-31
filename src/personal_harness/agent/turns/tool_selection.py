@@ -24,7 +24,11 @@ from personal_harness.web.transport.tool_schemas import (
 from personal_harness.web.workflows.approval import APPROVAL_TOOL
 from personal_harness.web.workflows.orders import ORDER_PROMPT, order_tool_for
 
-from ..settings import MODEL_REQUEST_TIMEOUT_SECONDS, RECOVERY_REQUEST_TIMEOUT_SECONDS
+from ..settings import (
+    MODEL_REQUEST_TIMEOUT_SECONDS,
+    RECOVERY_REQUEST_TIMEOUT_SECONDS,
+    REQUEST_COMPLETION_RESERVE_SECONDS,
+)
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, TurnState
@@ -36,7 +40,9 @@ def select_turn_tools(run: RunState, turn: TurnState) -> None:
     )
     if turn.service_report_due and turn.seconds_left <= 75:
         turn.request_timeout = min(turn.request_timeout, 22)
-    turn.completion_options = {"timeout": min(turn.request_timeout, max(1, turn.seconds_left - 15))}
+    turn.completion_options = {
+        "timeout": min(turn.request_timeout, max(1, turn.seconds_left - REQUEST_COMPLETION_RESERVE_SECONDS))
+    }
     plan_desktop_followups(run, turn)
     if not choose_priority_tools(run, turn) and not choose_evidence_tools(run, turn):
         choose_output_tools(run, turn)

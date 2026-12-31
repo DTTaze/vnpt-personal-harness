@@ -1,12 +1,16 @@
 import json
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 from unittest.mock import patch
 
-from personal_harness.web_promotions import DISCOUNT_CHECKS, DISCOUNT_PROGRAM, discount_policy, discount_scope
-from personal_harness.web_reader import WEB_READER_PROGRAM
-
+from personal_harness.web.promotions import (
+    DISCOUNT_CHECKS,
+    DISCOUNT_PROGRAM,
+    discount_policy,
+    discount_scope,
+)
+from personal_harness.web.reader import WEB_READER_PROGRAM
 
 ORIGIN = 'http://shop.test'
 CODES = ['BAD_CODE', 'TOO_EARLY', 'TOO_LATE', 'NO_USES', 'NO_ITEMS', 'MIN_NOT_MET', 'NO_STACK']

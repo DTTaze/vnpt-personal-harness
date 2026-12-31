@@ -3,7 +3,7 @@
 import re
 from urllib.parse import urlsplit
 
-from ..tool_runtime import observed_table_source
+from ..tools.runtime import observed_table_source
 from .reconciliation_evidence import saved_json_sample
 
 

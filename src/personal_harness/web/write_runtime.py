@@ -7,7 +7,7 @@ import unicodedata
 from pathlib import PurePosixPath
 from urllib.parse import urljoin, urlsplit
 
-from ..container_reader import exec_in_container
+from ..tools.container_reader import exec_in_container
 from ..tools.output_writes import SAVE_IMAGE_TEXT
 from ..tools.shell import (
     add_web_write_evidence,

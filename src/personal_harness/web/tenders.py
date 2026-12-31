@@ -5,9 +5,9 @@ import re
 import shlex
 from types import SimpleNamespace
 
-from .container_reader import READER_PROGRAM, exec_in_container
-from .tool_runtime import run_tool
-from .web_shop import SHOP_HTML_PROGRAM
+from ..tools.container_reader import READER_PROGRAM, exec_in_container
+from ..tools.runtime import run_tool
+from .shop import SHOP_HTML_PROGRAM
 
 
 def tender_scope(instruction, output, entry, package, labels):

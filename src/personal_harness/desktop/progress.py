@@ -4,8 +4,7 @@ import json
 import re
 import unicodedata
 
-from .remote_desktop import remote_action_list, valid_action
-
+from .remote import remote_action_list, valid_action
 
 _TEXT = {"type": "string", "minLength": 1, "maxLength": 360}
 _ID = {"type": "string", "minLength": 1, "maxLength": 100}

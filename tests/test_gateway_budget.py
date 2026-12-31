@@ -1,8 +1,11 @@
-from types import SimpleNamespace
 import unittest
+from types import SimpleNamespace
 
-from personal_harness.gateway_budget import GatewayBudget, estimate_tokens, shared_budget
-
+from personal_harness.agent.gateway_budget import (
+    GatewayBudget,
+    estimate_tokens,
+    shared_budget,
+)
 
 MODELS = {'v-flash', 'v-swift', 'v-pro'}
 

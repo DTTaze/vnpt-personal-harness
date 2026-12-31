@@ -6,14 +6,14 @@ import re
 import shlex
 from datetime import date
 
-from .container_reader import READER_PROGRAM, exec_in_container
-from .log_events import LOG_PROGRAM
-from .operations.index_program import (
+from ..tools.container_reader import READER_PROGRAM, exec_in_container
+from .index_program import (
     inventory,
     label_evidence,
     sources,
     summary,
 )
+from .log_events import LOG_PROGRAM
 from .table_marks import MARK_PROGRAM
 from .tree_classification import CLASSIFY_PROGRAM
 from .version_selection import VERSION_PROGRAM

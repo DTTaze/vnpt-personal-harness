@@ -4,9 +4,8 @@ import json
 import re
 import shlex
 
-from .tool_runtime import exec_in_container
-from .web_shop import SHOP_HTML_PROGRAM
-
+from ..tools.runtime import exec_in_container
+from .shop import SHOP_HTML_PROGRAM
 
 DISCOUNT_CHECKS = (
     'unknown_code', 'before_start', 'after_end', 'usage_limit',

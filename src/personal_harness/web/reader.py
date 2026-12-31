@@ -1,6 +1,6 @@
 """Standard-library HTML reader installed in a temporary task-container directory."""
 
-from .web.reader_program import (
+from .reader_program import (
     attachments,
     calendar_dates,
     forms,

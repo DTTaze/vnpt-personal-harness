@@ -1,12 +1,12 @@
-from datetime import date
 import json
+import unittest
+from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 from unittest.mock import patch
 
-from personal_harness.web_orders import ORDER_PROGRAM, order_scope, order_tool_for
-from personal_harness.web_reader import WEB_READER_PROGRAM
+from personal_harness.web.orders import ORDER_PROGRAM, order_scope, order_tool_for
+from personal_harness.web.reader import WEB_READER_PROGRAM
 
 
 class WebOrderTests(unittest.TestCase):

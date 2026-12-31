@@ -1,19 +1,36 @@
-from types import SimpleNamespace
 import json
 from subprocess import TimeoutExpired
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, call, patch
 
-from personal_harness.container_reader import READER_PROGRAM
-from personal_harness.desktop_correspondence import (
-    case_reply_plan, check_compose_draft, closed_ticket_edit, compose_guide, compose_submit_action,
+from personal_harness.desktop.correspondence import (
+    case_reply_plan,
+    check_compose_draft,
+    closed_ticket_edit,
+    compose_guide,
+    compose_submit_action,
     correspondence_next_action,
-    correspondence_ready, correspondence_report_images, correspondence_task,
-    loses_address_marks, observed_inbox_rows, observed_support_rows, preview_correspondence_draft,
-    remember_correspondence_frames, safe_correspondence_reads, support_close_action, support_row_saved, support_ticket_closed,
+    correspondence_ready,
+    correspondence_report_images,
+    correspondence_task,
+    loses_address_marks,
+    observed_inbox_rows,
+    observed_support_rows,
+    preview_correspondence_draft,
+    remember_correspondence_frames,
+    safe_correspondence_reads,
+    support_close_action,
+    support_row_saved,
+    support_ticket_closed,
     visible_sent_replies,
 )
-from personal_harness.remote_desktop import REMOTE_PROGRAM, physical_actions, valid_action
+from personal_harness.desktop.remote import (
+    REMOTE_PROGRAM,
+    physical_actions,
+    valid_action,
+)
+from personal_harness.tools.container_reader import READER_PROGRAM
 
 
 def desktop_program():

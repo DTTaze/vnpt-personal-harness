@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from personal_harness.container_reader import READER_PROGRAM
+from personal_harness.tools.container_reader import READER_PROGRAM
 
 
 class TextReaderTests(unittest.TestCase):

@@ -8,7 +8,6 @@ from datetime import date
 
 from .container_reader import READER_PROGRAM
 
-
 PURCHASE_HEADER = re.compile(r'mã\s+tên hàng\s+số lượng\s+ngày mua\s+thành tiền(?:\s*\(đ\))?', re.I)
 PURCHASE_ROW = re.compile(
     r'(?P<code>[\w.-]+)\s+(?P<name>\S.*?)\s+(?P<quantity>[0-9]+)\s+'

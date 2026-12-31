@@ -1,8 +1,14 @@
 import json
 import unittest
 
-from personal_harness.operation_skills import VerifiedPlan, complete_plan, duplicate_field, tree_intent, tree_writer
-from personal_harness.version_selection import version_tool
+from personal_harness.operations.skills import (
+    VerifiedPlan,
+    complete_plan,
+    duplicate_field,
+    tree_intent,
+    tree_writer,
+)
+from personal_harness.operations.version_selection import version_tool
 
 
 class OperationSkillTests(unittest.TestCase):

@@ -1,6 +1,6 @@
 """Tool definitions sent to the model for container operations."""
 
-from ..file_tools import FILE_TOOLS
+from .files import FILE_TOOLS
 
 SHELL_TOOL = {
     "type": "function",

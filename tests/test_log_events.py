@@ -1,8 +1,14 @@
 import unittest
 from pathlib import Path
 
-from personal_harness.log_events import (LOG_PROGRAM, apply_maintenance, explicit_level, log_command,
-                                         log_tool, maintenance_updates)
+from personal_harness.operations.log_events import (
+    LOG_PROGRAM,
+    apply_maintenance,
+    explicit_level,
+    log_command,
+    log_tool,
+    maintenance_updates,
+)
 
 
 class LogTests(unittest.TestCase):

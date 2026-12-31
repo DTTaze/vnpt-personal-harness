@@ -4,9 +4,8 @@ import json
 import re
 import shlex
 
-from .container_reader import READER_PROGRAM, exec_in_container
-from .web_shop import SHOP_HTML_PROGRAM
-
+from ..tools.container_reader import READER_PROGRAM, exec_in_container
+from .shop import SHOP_HTML_PROGRAM
 
 WARRANTY_PROMPT = (
     'Chép nguyên văn serial của từng tem được liệt kê trong serials_to_read. '

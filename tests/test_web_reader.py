@@ -1,15 +1,15 @@
-from datetime import date, datetime
+import json
 import unittest
+from datetime import date, datetime
 from email.message import Message
 from io import BytesIO
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
-from unittest.mock import MagicMock, patch
 
-from personal_harness.web_reader import WEB_READER_PROGRAM
+from personal_harness.web.reader import WEB_READER_PROGRAM
 
 
 class WebReaderTests(unittest.TestCase):

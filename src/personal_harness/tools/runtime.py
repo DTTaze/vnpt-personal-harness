@@ -2,17 +2,27 @@
 
 import json
 
+from ..desktop.remote import run_remote_screen
+from ..web.read_runtime import (
+    collect_web_pages,
+    observed_table_source,
+    prefetch_reconciliation_json,
+    read_prefetched_web_rows,
+    read_task_web,
+    read_web_rows,
+    selected_mail_evidence,
+)
+from ..web.write_runtime import is_web_write_attempt, save_web_plan, submit_web
 from .container_reader import exec_in_container
-from .file_tools import FILE_TOOL_PARAMETERS, run_file_tool
-from .remote_desktop import run_remote_screen
-from .tools.json_program import (
+from .files import FILE_TOOL_PARAMETERS, run_file_tool
+from .json_program import (
     BUILD_JSON,
     JSON_OUTPUT_CHECK,
     RECONCILIATION_FACTS,
     UPDATE_WEB_STATE,
 )
-from .tools.output_checks import CHECK_OUTPUTS, check_outputs
-from .tools.output_requirements import (
+from .output_checks import CHECK_OUTPUTS, check_outputs
+from .output_requirements import (
     document_package_catalog,
     json_output_requirements,
     output_directories,
@@ -21,13 +31,13 @@ from .tools.output_requirements import (
     package_report_code_fields,
     workbook_output_requirements,
 )
-from .tools.output_writes import (
+from .output_writes import (
     record_image_text,
     record_output_rules,
     run_json_output,
     write_outputs,
 )
-from .tools.schemas import (
+from .schemas import (
     IMAGE_TEXT_TOOL,
     SHELL_TOOL,
     STOCK_REPORT_TOOL,
@@ -41,18 +51,8 @@ from .tools.schemas import (
     reconciliation_rules_tool,
     rules_tool_for,
 )
-from .tools.shell import excerpt, run_shell
-from .tools.workbook_schemas import output_writer_tool_for
-from .web.read_runtime import (
-    collect_web_pages,
-    observed_table_source,
-    prefetch_reconciliation_json,
-    read_prefetched_web_rows,
-    read_task_web,
-    read_web_rows,
-    selected_mail_evidence,
-)
-from .web.write_runtime import is_web_write_attempt, save_web_plan, submit_web
+from .shell import excerpt, run_shell
+from .workbook_schemas import output_writer_tool_for
 
 __all__ = [
     "BUILD_JSON",

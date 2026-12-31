@@ -22,7 +22,7 @@ D4 được chạy lại riêng và hoàn tất với **0,0000** điểm, **12**
 
 ## Cấu hình để so sánh
 
-- Agent `personal_harness.minimal_harness:MinimalAgent` dùng một công cụ `run_shell` và tối đa 12 lượt gọi model mỗi example. [Mã nguồn](src/personal_harness/minimal_harness.py)
+- Agent `personal_harness.minimal_harness:MinimalAgent` dùng một công cụ `run_shell` và tối đa 12 lượt gọi model mỗi example. [Mã nguồn](../../src/personal_harness/minimal_harness.py)
 - Model `vnptai-hackathon-2026/v-swift`. Job toàn bộ chạy tối đa 2 lượt song song. Job D4 chỉ chạy một lượt.
 - SHA-256 của `minimal_harness.py` là `3f085f61c34b3a63d2720de41b74dd1330f6917a8cd09bb5262075ebb6a6b283`. SHA-256 của `trajectory.py` là `336f629c76a6897e8e1a7e20c430597bed2c56d6dc77b8c9247249362cc8f465`.
 
@@ -45,9 +45,9 @@ Harbor giới hạn pha agent ở 600 giây mỗi task. Harness dừng vòng g�
 | 16 | 0,205550 | 86 | 656.697 | 86,5 giây | 119,5 giây |
 | 20 | 0,205550 | 106 | 1.177.922 | 199,6 giây | 235,3 giây |
 
-Ở ngưỡng 16, D6 tăng từ 0,1167 lên 0,2333, còn năm task kia giữ nguyên điểm. Harbor tự thử lại D1 sau lỗi giới hạn tốc độ. [Kết quả ngưỡng 16](kit/jobs/minimal-turns-16/result.json)
+Ở ngưỡng 16, D6 tăng từ 0,1167 lên 0,2333, còn năm task kia giữ nguyên điểm. Harbor tự thử lại D1 sau lỗi giới hạn tốc độ. [Kết quả ngưỡng 16](../../kit/jobs/minimal-turns-16/result.json)
 
-Ở ngưỡng 20, cả sáu task giữ nguyên điểm của ngưỡng 16. Bảng dùng bốn lượt hợp lệ từ job chính và hai lượt chạy lại của D1 và D5 sau lỗi 429 và lỗi timeout từ gateway. Lần chạy lại chờ ít nhất 60 giây sau lỗi 429 và 5 giây sau timeout trước khi gửi lại cùng yêu cầu. Bảng tính token và thời lượng của sáu lượt hợp lệ ở mỗi ngưỡng. [Job chính ngưỡng 20](kit/jobs/minimal-turns-20/result.json), [job chạy lại D1 và D5](kit/jobs/minimal-turns-20-retry/result.json)
+Ở ngưỡng 20, cả sáu task giữ nguyên điểm của ngưỡng 16. Bảng dùng bốn lượt hợp lệ từ job chính và hai lượt chạy lại của D1 và D5 sau lỗi 429 và lỗi timeout từ gateway. Lần chạy lại chờ ít nhất 60 giây sau lỗi 429 và 5 giây sau timeout trước khi gửi lại cùng yêu cầu. Bảng tính token và thời lượng của sáu lượt hợp lệ ở mỗi ngưỡng. [Job chính ngưỡng 20](../../kit/jobs/minimal-turns-20/result.json), [job chạy lại D1 và D5](../../kit/jobs/minimal-turns-20-retry/result.json)
 
 Dừng ở ngưỡng 20 và đặt mặc định `MAX_TURNS = 16`. Mốc 16 đạt cùng điểm với mốc 20 và dùng ít hơn 521.225 token trên sáu example.
 
@@ -67,4 +67,4 @@ Hai cấu hình dùng model `vnptai-hackathon-2026/v-swift`, tối đa 16 lượ
 
 Bảng dùng một lượt chấm hợp lệ cho mỗi task và cấu hình. D1 của harness mới lấy từ job chạy riêng sau khi job chính gặp timeout gateway. Trong các lượt hợp lệ mới, pha agent dài nhất là 75,5 giây và trial dài nhất là 104,5 giây. Tổng token đầu vào và đầu ra tăng từ 656.697 lên 772.311, khoảng 17,6%.
 
-Tính cả các lượt thử lại, job cũ mất 10 phút 26 giây. Job mới cùng job chạy lại D1 mất tổng cộng 12 phút 51 giây. [Job cũ](kit/jobs/minimal-turns-16/result.json), [job mới](kit/jobs/file-tools-turns-16/result.json), [job chạy lại D1](kit/jobs/file-tools-turns-16-retry-d1/result.json)
+Tính cả các lượt thử lại, job cũ mất 10 phút 26 giây. Job mới cùng job chạy lại D1 mất tổng cộng 12 phút 51 giây. [Job cũ](../../kit/jobs/minimal-turns-16/result.json), [job mới](../../kit/jobs/file-tools-turns-16/result.json), [job chạy lại D1](../../kit/jobs/file-tools-turns-16-retry-d1/result.json)

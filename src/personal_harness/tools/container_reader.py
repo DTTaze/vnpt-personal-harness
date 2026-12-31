@@ -4,7 +4,7 @@ import base64
 import errno
 from uuid import uuid4
 
-from .tools.reader_program import (
+from .reader_program import (
     common,
     dispatch,
     images,

@@ -1,13 +1,13 @@
 # Prompt cải thiện Track 2 theo nhóm kỹ năng
 
-Mỗi Goal mới chỉ cần thay dòng đầu bằng mã nhóm, dải mã hoặc tên mục trong [`PUBLIC_TASKS.md`](../PUBLIC_TASKS.md). Ví dụ `Goal — K10` chọn 2 task, còn `Goal — K10–K13` chọn cả mục Thao tác qua desktop ảo.
+Mỗi Goal mới chỉ cần thay dòng đầu bằng mã nhóm, dải mã hoặc tên mục trong [`docs/evaluation/PUBLIC_TASKS.md`](evaluation/PUBLIC_TASKS.md). Ví dụ `Goal — K10` chọn 2 task, còn `Goal — K10–K13` chọn cả mục Thao tác qua desktop ảo.
 
 ```text
-Goal — <mã nhóm, dải mã hoặc tên mục trong PUBLIC_TASKS.md>
+Goal — <mã nhóm, dải mã hoặc tên mục trong docs/evaluation/PUBLIC_TASKS.md>
 
 Trực tiếp cải thiện track2 và harness trong vnpt-personal-harness cho phạm vi ghi ở dòng Goal. Mục tiêu là mọi task thuộc phạm vi đó đạt 1 điểm local theo ground truth trên cùng phiên bản harness cuối. Hoàn tất và báo cáo Goal này để tôi mở Goal tiếp theo.
 
-1. Đọc AGENTS.md, thể lệ Track 2, tài liệu LLM API nếu đụng điều phối model, README.md, BASELINE.md, EXPERIMENT.md và local_eval/README.md. Tra PUBLIC_TASKS.md để lấy đủ task ID và số lượng task của Goal. Kiểm tra yêu cầu, dữ liệu, đầu ra, ground truth và kết quả đã có. Tôn trọng các thay đổi đang có trong workspace.
+1. Đọc AGENTS.md, thể lệ Track 2, tài liệu LLM API nếu đụng điều phối model, README.md, docs/evaluation/BASELINE.md, docs/evaluation/EXPERIMENT.md và local_eval/README.md. Tra docs/evaluation/PUBLIC_TASKS.md để lấy đủ task ID và số lượng task của Goal. Kiểm tra yêu cầu, dữ liệu, đầu ra, ground truth và kết quả đã có. Tôn trọng các thay đổi đang có trong workspace.
 
 2. Tái sử dụng track2 local và lặp --task để chọn đúng tập đang làm. Nếu task chưa được hỗ trợ, bổ sung bộ chấm trên host cho phạm vi này trước khi sửa harness. Kiểm thử đầu ra đúng, sai, tương đương theo đề và bị thiếu. Chỉ chấm 1 khi đủ bằng chứng về đầu ra, trạng thái và các ràng buộc liên quan. Dùng cùng ground truth và rubric cho baseline và final. Nếu phải sửa rubric, chấm lại cả hai bằng bản đã sửa.
 
@@ -24,5 +24,5 @@ Trực tiếp cải thiện track2 và harness trong vnpt-personal-harness cho p
 
 7. Chốt khi 100% task trong Goal đạt 1 trên cùng mã nguồn, cấu hình model, tùy chọn agent, ground truth và rubric. Nếu gộp các lượt retry cùng cấu hình, giữ lịch sử lần thử và dùng track2 local score --latest-completed. Tiếp tục Evaluate → Analyze → Improve → Regression Test đến khi đạt mục tiêu hoặc xác định được trở ngại cụ thể kèm bằng chứng.
 
-Ghi vào EXPERIMENT.md bảng điểm baseline/final từng task, tỷ lệ đạt, cải tiến và bằng chứng, kiểm tra hồi quy đã thực hiện, số liệu model/API/thời gian/concurrency, file đã đổi, lệnh tái lập và đường dẫn score.json. Nêu rõ phần tác động còn chưa xác minh và lý do nếu dùng lại kết quả đối chứng model. Thực hiện trọn vòng đánh giá ngay trong Goal này.
+Ghi vào docs/evaluation/EXPERIMENT.md bảng điểm baseline/final từng task, tỷ lệ đạt, cải tiến và bằng chứng, kiểm tra hồi quy đã thực hiện, số liệu model/API/thời gian/concurrency, file đã đổi, lệnh tái lập và đường dẫn score.json. Nêu rõ phần tác động còn chưa xác minh và lý do nếu dùng lại kết quả đối chứng model. Thực hiện trọn vòng đánh giá ngay trong Goal này.
 ```

@@ -6,7 +6,6 @@ import shlex
 
 from .container_reader import READER_PROGRAM, exec_in_container
 
-
 PATH = {"type": "string", "minLength": 1, "maxLength": 1024,
         "description": "Đường dẫn tuyệt đối trong /app hoặc /tmp của container."}
 LINES = {

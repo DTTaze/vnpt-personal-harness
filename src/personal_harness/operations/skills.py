@@ -1,8 +1,8 @@
 """Reusable review rules. Only the current trial supplies evidence and state."""
-from copy import deepcopy
-from dataclasses import dataclass
 import json
 import re
+from copy import deepcopy
+from dataclasses import dataclass
 
 from .tree_classification import classification_complete
 

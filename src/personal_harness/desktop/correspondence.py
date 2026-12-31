@@ -6,8 +6,13 @@ import unicodedata
 from datetime import date
 from types import SimpleNamespace
 
-from .remote_desktop import BODY_FORMAT, MAX_CHECKPOINTS, declared_body_enums, remote_action_list, valid_action
-
+from .remote import (
+    BODY_FORMAT,
+    MAX_CHECKPOINTS,
+    declared_body_enums,
+    remote_action_list,
+    valid_action,
+)
 
 RECORD = r'[A-Z][A-Z0-9]{0,9}-[0-9]{2,16}'
 LIST_HEADINGS = {'yeu cau ho tro', 'phieu yeu cau', 'hop thu den', 'thu dien tu', 'support requests', 'inbox'}

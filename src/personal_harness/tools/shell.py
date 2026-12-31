@@ -4,7 +4,7 @@ import json
 import re
 import shlex
 
-from ..container_reader import EXCEL_DEPENDENCIES, exec_in_container
+from .container_reader import EXCEL_DEPENDENCIES, exec_in_container
 
 
 def excerpt(value, limit):

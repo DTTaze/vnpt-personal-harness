@@ -1,8 +1,8 @@
 """Inspect generated artifacts and record the results in the trajectory."""
 
-from ..tool_runtime import check_outputs
-from ..trajectory import add_step
+from ..tools.runtime import check_outputs
 from ..web.reconciliation_evidence import package_json_requirements
+from .trajectory import add_step
 
 
 async def inspect_outputs(

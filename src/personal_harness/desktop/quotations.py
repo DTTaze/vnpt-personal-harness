@@ -5,8 +5,14 @@ import re
 from datetime import date
 from decimal import Decimal
 
-from .desktop_correspondence import ADDRESS, RECORD, compose_heading, compose_layout, fold, visible_sent_replies
-
+from .correspondence import (
+    ADDRESS,
+    RECORD,
+    compose_heading,
+    compose_layout,
+    fold,
+    visible_sent_replies,
+)
 
 REPLY_LABELS = ('Nhà cung cấp đề xuất', 'Tổng giá trị', 'Báo giá bị loại')
 ATTACHMENT = re.compile(r'([\w-]+\.(pdf|jpe?g|png|webp))\b', re.I)

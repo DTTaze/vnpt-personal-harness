@@ -1,14 +1,12 @@
 """Calculate exposures from the invoices, allocations and order rows observed on screen."""
 
-from datetime import date, datetime
 import json
 import re
 import unicodedata
+from datetime import date, datetime
 
-from .file_tools import valid_field
-from .remote_desktop import remote_action_list, valid_action
-from .remote_desktop import return_to_queue_after_save as credit_queue_return
-
+from ..tools.files import valid_field
+from .remote import remote_action_list, valid_action
 
 AMOUNT = {'type': 'integer', 'minimum': 0, 'maximum': 10**15}
 CODE = {'type': 'string', 'minLength': 1, 'maxLength': 64}

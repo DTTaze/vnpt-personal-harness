@@ -3,7 +3,7 @@
 import json
 import re
 
-from ..tool_runtime import excerpt
+from ..tools.runtime import excerpt
 
 TOOL_CONTEXT_CHARS = 24_000
 

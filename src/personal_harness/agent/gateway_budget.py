@@ -10,7 +10,6 @@ from collections import deque
 from dataclasses import dataclass
 from weakref import WeakKeyDictionary
 
-
 REQUEST_LIMIT = 20
 TOKEN_LIMIT = 200_000
 MODEL_TOKEN_LIMITS = {'v-flash': 80_000, 'v-swift': 66_700, 'v-pro': 53_300}

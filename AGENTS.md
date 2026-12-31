@@ -11,8 +11,8 @@ Tệp điều hướng cho AI coding agent làm việc trong repository `vnpt-pe
 | [docs/VNPT-AI-Hackathon-2026_Track-2-Rules.md](docs/VNPT-AI-Hackathon-2026_Track-2-Rules.md) | **Luôn đọc** khi sửa prompt, tool, điều phối, luồng mạng, đóng gói hoặc quy trình chấm/nộp bài (thể lệ, phạm vi công nghệ, giới hạn 10 phút, vòng 1/2, hành vi bị loại). |
 | [docs/VNPT-AI-Hackathon-2026_LLM-API-Integration_v1.2.md](docs/VNPT-AI-Hackathon-2026_LLM-API-Integration_v1.2.md) | Khi chạm tới lời gọi LLM, chọn model, `reasoning_effort` / `enable_thinking`, gửi ảnh, tool calling, xử lý mã lỗi, quota hoặc timeout/retry. |
 | [README.md](README.md) | Khi cần tổng quan các công cụ hiện có, cách cài đặt và lệnh chạy `track2`. |
-| [BASELINE.md](BASELINE.md) | Khi đối chiếu mốc điểm baseline trên 6 task example và cấu hình `max_turns`. |
-| [EXPERIMENT.md](EXPERIMENT.md) | Khi phân tích kết quả thử nghiệm và trajectory các lượt trước. |
+| [BASELINE.md](docs/evaluation/BASELINE.md) | Khi đối chiếu mốc điểm baseline trên 6 task example và cấu hình `max_turns`. |
+| [EXPERIMENT.md](docs/evaluation/EXPERIMENT.md) | Khi phân tích kết quả thử nghiệm và trajectory các lượt trước. |
 | [pyproject.toml](pyproject.toml) | Khi kiểm tra phiên bản Python (`>=3.12`) và dependencies (`harbor==0.27.0`, `openai==3.74.1`). |
 
 ## 2. Nguyên tắc bắt buộc (tóm tắt kiểm tra nhanh)

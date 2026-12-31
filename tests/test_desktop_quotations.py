@@ -2,9 +2,15 @@ import json
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock
 
-from personal_harness.desktop_quotations import (
-    attachment_action, collect_quotation_evidence, mailbox_quotations, modal_body_center, observed_quote,
-    quotation_task, send_quotation_reply, supplier_reply,
+from personal_harness.desktop.quotations import (
+    attachment_action,
+    collect_quotation_evidence,
+    mailbox_quotations,
+    modal_body_center,
+    observed_quote,
+    quotation_task,
+    send_quotation_reply,
+    supplier_reply,
 )
 
 

@@ -6,7 +6,7 @@ import re
 import shlex
 from pathlib import PurePosixPath
 
-from ..file_tools import valid_field
+from .files import valid_field
 from .json_program import BUILD_JSON, UPDATE_WEB_STATE
 from .output_checks import check_outputs
 from .output_requirements import WORKBOOK_EDIT_RANGES, WORKBOOK_RANGE

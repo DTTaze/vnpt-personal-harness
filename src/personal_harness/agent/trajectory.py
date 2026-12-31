@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 
 from harbor.models.agent.context import ModelUsage
 
-
 SESSION_SECRET = re.compile(r"(?i)(\b(?:session|sessionid)\s*=\s*(?:\\?['\"])?)([A-Za-z0-9._~+/%=-]+)")
 SESSION_MAPPING = re.compile(r"(?i)(\b(?:session|sessionid)\\?['\"]\s*:\s*\\?['\"])([A-Za-z0-9._~+/%=-]+)")
 BEARER_SECRET = re.compile(r"(?i)(\bBearer[ \t]+)([A-Za-z0-9._~+/%=-]+)")

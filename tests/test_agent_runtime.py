@@ -14,15 +14,18 @@ import httpx
 from harbor.models.agent.context import AgentContext
 from openai import APITimeoutError, RateLimitError
 
-from personal_harness.container_reader import exec_in_container
-from personal_harness.desktop_progress import (
+from personal_harness.agent.trajectory import (
+    record_usage,
+    redact_secrets,
+    write_trajectory,
+)
+from personal_harness.desktop.progress import (
     decision_panel,
     invalid_decision_control,
     rejected_document_marks,
     required_document_field,
     uses_decision_panel,
 )
-from personal_harness.file_tools import run_file_tool
 from personal_harness.minimal_harness import (
     MinimalAgent,
     align_wall_deadline,
@@ -46,7 +49,9 @@ from personal_harness.minimal_harness import (
     watch_wall_deadline,
     web_ocr_visual_source,
 )
-from personal_harness.tool_runtime import (
+from personal_harness.tools.container_reader import exec_in_container
+from personal_harness.tools.files import run_file_tool
+from personal_harness.tools.runtime import (
     BUILD_JSON,
     CHECK_OUTPUTS,
     JSON_OUTPUT_CHECK,
@@ -62,7 +67,6 @@ from personal_harness.tool_runtime import (
     run_shell,
     run_tool,
 )
-from personal_harness.trajectory import record_usage, redact_secrets, write_trajectory
 
 
 class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
@@ -72,7 +76,7 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         locked = PermissionError("busy")
         locked.winerror = 5
         replace.side_effect = [locked, None]
-        with patch("personal_harness.trajectory.time.sleep") as sleep:
+        with patch("personal_harness.agent.trajectory.time.sleep") as sleep:
             write_trajectory(path, {"steps": []}, AgentContext(), "secret")
         self.assertEqual(replace.call_count, 2)
         sleep.assert_called_once_with(0.01)

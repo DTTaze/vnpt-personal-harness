@@ -15,30 +15,30 @@ from ..agent.task_sources import (
     requires_web_write,
 )
 from ..tools.output_requirements import package_output_path
-from ..web_approval import approval_scope
-from ..web_orders import order_scope
-from ..web_promotions import (
+from .approval import approval_scope
+from .orders import order_scope
+from .promotions import (
     DISCOUNT_PROMPT,
     DISCOUNT_TOOL,
     discount_policy,
     discount_scope,
     run_discounts,
 )
-from ..web_refunds import (
+from .refunds import (
     REFUND_PROMPT,
     REFUND_TOOL,
     refund_policy,
     refund_scope,
     run_refunds,
 )
-from ..web_tenders import TENDER_PROMPT, TENDER_TOOL, run_tenders, tender_scope
-from ..web_warranties import (
+from .stock_evidence import declared_stock_write_scope, inventory_count_window
+from .tenders import TENDER_PROMPT, TENDER_TOOL, run_tenders, tender_scope
+from .warranties import (
     WARRANTY_PROMPT,
     WARRANTY_TOOL,
     run_warranties,
     warranty_scope,
 )
-from .stock_evidence import declared_stock_write_scope, inventory_count_window
 
 
 @dataclass(frozen=True)

@@ -8,14 +8,14 @@ import unicodedata
 import zlib
 from urllib.parse import parse_qsl, urlsplit
 
-from .container_reader import READER_PROGRAM, exec_in_container
-from .desktop.screen_program import (
+from ..tools.container_reader import READER_PROGRAM, exec_in_container
+from ..tools.files import REGION, valid_field
+from .screen_program import (
     actions,
     browser_labels,
     capture,
     controls,
 )
-from .file_tools import REGION, valid_field
 
 ORIGIN = r"https?://[\w.-]+\.local(?::[0-9]{1,5})?"
 SCREEN_ENDPOINT = re.compile(rf"({ORIGIN})/v1/(screenshot|action)(?=[\s`'\")<>.,]|$)")

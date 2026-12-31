@@ -3,7 +3,7 @@
 import json
 import shlex
 
-from ..container_reader import exec_in_container
+from .container_reader import exec_in_container
 from .json_program import JSON_OUTPUT_CHECK
 from .workbook_program import WORKBOOK_OUTPUT_SHAPE
 

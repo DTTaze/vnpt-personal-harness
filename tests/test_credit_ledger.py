@@ -7,13 +7,28 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from harbor.models.agent.context import AgentContext
 
-from personal_harness.credit_ledger import (
-    apply_observed_limit, check_credit_ledger, confirmed_credit_order, credit_decision_request, credit_ledger_inputs,
-    credit_ledger_tool_for, credit_modal_button, credit_queue_return, customer_reference_batch, modal_reason_field,
-    observed_credit_order, observed_credit_readback, observed_order_customer, pending_credit_orders,
-    visible_credit_sources, visible_customer_limit,
+from personal_harness.desktop.credit_ledger import (
+    apply_observed_limit,
+    check_credit_ledger,
+    confirmed_credit_order,
+    credit_decision_request,
+    credit_ledger_inputs,
+    credit_ledger_tool_for,
+    credit_modal_button,
+    customer_reference_batch,
+    modal_reason_field,
+    observed_credit_order,
+    observed_credit_readback,
+    observed_order_customer,
+    pending_credit_orders,
+    visible_credit_sources,
+    visible_customer_limit,
 )
-from personal_harness.desktop_progress import document_text_message, remember_document_text
+from personal_harness.desktop.progress import (
+    document_text_message,
+    remember_document_text,
+)
+from personal_harness.desktop.remote import return_to_queue_after_save
 from personal_harness.minimal_harness import MinimalAgent
 
 
@@ -165,8 +180,8 @@ class CreditLedgerTests(TestCase):
         self.assertIsNone(confirmed_credit_order(pending, {'OR-53': {}}))
         for back in ({'type': 'back'}, {'type': 'key', 'keys': ['alt', 'left']}, {'type': 'click', 'x': 23, 'y': 64}):
             batch = {'actions': [back, {'type': 'click', 'x': 310, 'y': 244}], 'delay_ms': 400}
-            self.assertEqual(credit_queue_return(batch), {'actions': [{'type': 'return_to_start'}], 'delay_ms': 400})
-        self.assertIsNone(credit_queue_return({'actions': [{'type': 'click', 'x': 23, 'y': 270}]}))
+            self.assertEqual(return_to_queue_after_save(batch), {'actions': [{'type': 'return_to_start'}], 'delay_ms': 400})
+        self.assertIsNone(return_to_queue_after_save({'actions': [{'type': 'click', 'x': 23, 'y': 270}]}))
 
     def test_direct_save_readback_uses_the_split_heading_and_matching_status_row(self):
         labels = [{'text': 'Đơn bán chịu', 'center': [200, 203]}, {'text': 'OR-53', 'center': [324, 201]},

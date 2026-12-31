@@ -1,23 +1,42 @@
-import tempfile
+import errno
 import gzip
 import hashlib
-import errno
-import os
-import json
 import io
+import json
+import os
 import tarfile
+import tempfile
 import time
 import unittest
 from pathlib import Path, PurePosixPath
 from unittest.mock import Mock, patch
 
-from personal_harness.tree_index import COPY_PROGRAM, INDEX_PROGRAM, READER_PROGRAM, copy_command, source_roots
-from personal_harness.version_selection import VERSION_PROGRAM, forbidden_statuses
-from personal_harness.tree_classification import CLASSIFY_PROGRAM, classification_complete, classification_tool
-from personal_harness.tree_classification import incomplete_labels, supplement_labels, validate_direct_labels
-from personal_harness.tree_index import proxy_review
-from personal_harness.tree_index import CONFIG_DIFF_PROGRAM, OVERLAP_PROGRAM, config_review, config_root, copy_tool
-from personal_harness.table_marks import MARK_PROGRAM
+from personal_harness.operations.table_marks import MARK_PROGRAM
+from personal_harness.operations.tree_classification import (
+    CLASSIFY_PROGRAM,
+    classification_complete,
+    classification_tool,
+    incomplete_labels,
+    supplement_labels,
+    validate_direct_labels,
+)
+from personal_harness.operations.tree_index import (
+    CONFIG_DIFF_PROGRAM,
+    COPY_PROGRAM,
+    INDEX_PROGRAM,
+    OVERLAP_PROGRAM,
+    READER_PROGRAM,
+    config_review,
+    config_root,
+    copy_command,
+    copy_tool,
+    proxy_review,
+    source_roots,
+)
+from personal_harness.operations.version_selection import (
+    VERSION_PROGRAM,
+    forbidden_statuses,
+)
 
 
 class TreeIndexTests(unittest.TestCase):

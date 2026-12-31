@@ -1,5 +1,5 @@
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from shlex import split
 from struct import pack
@@ -10,15 +10,30 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
-from personal_harness.container_reader import READER_PROGRAM
-from personal_harness.minimal_harness import bounded_messages, initial_reads, preserve_desktop_frame, requires_web_write
-from personal_harness.remote_desktop import (
-    REMOTE_PROGRAM, declared_body_enums, declared_desktop, desktop_action_arguments, matching_task_labels,
-    normalize_action, pending_queue_action, physical_actions, remote_action_list, run_remote_screen, same_page_controls,
-    stop_before_preview_history, valid_action,
-    visible_start_url, wrapped_record_open,
+from personal_harness.desktop.remote import (
+    REMOTE_PROGRAM,
+    declared_body_enums,
+    declared_desktop,
+    desktop_action_arguments,
+    matching_task_labels,
+    normalize_action,
+    pending_queue_action,
+    physical_actions,
+    remote_action_list,
+    run_remote_screen,
+    same_page_controls,
+    stop_before_preview_history,
+    valid_action,
+    visible_start_url,
+    wrapped_record_open,
 )
-
+from personal_harness.minimal_harness import (
+    bounded_messages,
+    initial_reads,
+    preserve_desktop_frame,
+    requires_web_write,
+)
+from personal_harness.tools.container_reader import READER_PROGRAM
 
 INSTRUCTION = ('Use token `/app/.desktop_token` as Authorization: Bearer. '
                'GET http://desktop.local/v1/screenshot, POST http://desktop.local/v1/action')
@@ -150,7 +165,7 @@ class DesktopToolTests(IsolatedAsyncioTestCase):
         reply = SimpleNamespace(return_code=0, stdout='{"ok":true,"actions_applied":1}')
         endpoint = declared_desktop(INSTRUCTION)
         for history in ({'type': 'back'}, {'type': 'key', 'keys': ['Alt', 'Left']}):
-            with patch('personal_harness.remote_desktop.exec_in_container', new_callable=AsyncMock,
+            with patch('personal_harness.desktop.remote.exec_in_container', new_callable=AsyncMock,
                        return_value=reply) as execute:
                 result = await run_remote_screen(environment, endpoint, {'actions': [save, history]})
                 outgoing.append(json.loads(split(execute.call_args.args[1])[-1])['actions'])

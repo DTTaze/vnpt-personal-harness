@@ -5,8 +5,8 @@ import re
 import shlex
 from types import SimpleNamespace
 
-from .container_reader import exec_in_container
-from .tool_runtime import run_tool
+from ..tools.container_reader import exec_in_container
+from ..tools.runtime import run_tool
 
 
 def order_scope(instruction, day, output, labels):

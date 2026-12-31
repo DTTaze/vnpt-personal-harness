@@ -5,7 +5,6 @@ import re
 import shlex
 from datetime import date
 
-
 PAYROLL_HEADERS = ('Mã NV', 'Lương theo công', 'Làm thêm', 'Phụ cấp', 'Khấu trừ', 'Thực lĩnh')
 ATTENDANCE_HEADERS = ('Mã NV', 'Chức danh', 'Loại hợp đồng', 'Lương cơ bản', 'Số người phụ thuộc', 'Số lần đi muộn')
 MONEY = r'([0-9]+(?:\.[0-9]{3})*)'

@@ -1,6 +1,6 @@
 """Container scripts for scoped workbook writes and workbook validation."""
 
-from ..container_reader import EXCEL_DEPENDENCIES
+from .container_reader import EXCEL_DEPENDENCIES
 
 WORKBOOK_OUTPUT_SHAPE = """
 import sys

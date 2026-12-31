@@ -1,7 +1,10 @@
 from unittest import TestCase
 
-from personal_harness.desktop_progress import (
-    desktop_checkpoint_message, desktop_progress_message, remember_confirmation_readback, remember_desktop_checkpoints,
+from personal_harness.desktop.progress import (
+    desktop_checkpoint_message,
+    desktop_progress_message,
+    remember_confirmation_readback,
+    remember_desktop_checkpoints,
     update_desktop_progress,
     visible_balance_rows,
 )

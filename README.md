@@ -1,6 +1,6 @@
 # VNPT Personal Harness
 
-**Public Test đạt 63,7/100** trên bộ 100 task với harness `0.66.0`. [Chi tiết batch nộp](EXPERIMENT.md#public-test-100-task)
+**Public Test đạt 63,7/100** trên bộ 100 task với harness `0.66.0`. [Chi tiết batch nộp](docs/evaluation/EXPERIMENT.md#public-test-100-task)
 
 Harness cá nhân cho VNPT AI Hackathon 2026 Track 2. `MinimalAgent` đọc dữ liệu, thực thi script và kiểm tra đầu ra trong container của task. Mỗi task mặc định có tối đa 16 lượt gọi model. Pha agent có giới hạn 10 phút, gồm 5 giây dự phòng để đóng kết nối.
 
@@ -32,7 +32,7 @@ Harness cá nhân cho VNPT AI Hackathon 2026 Track 2. `MinimalAgent` đọc dữ
 
 Với bài xử lý nhiều tệp, agent có thể lập chỉ mục tạm trong container và bật công cụ phù hợp với yêu cầu đầu ra. Khi chạy thử bằng [track2 local](local_eval/README.md), CLI mặc định truyền `max_turns=24` và dùng V Pro bổ trợ. Giới hạn 600 giây vẫn áp dụng cho mỗi task.
 
-Từ 0.66.0, [thư viện kỹ năng vận hành](src/personal_harness/operation_skills.py) tập hợp quy tắc rút từ các lỗi đã quan sát. Mỗi kỹ năng gắn với một công cụ, có hướng dẫn trước khi ghi và tiêu chí rà soát sau khi ghi. Khi bổ sung kinh nghiệm, dùng dữ liệu giả trong test để mô tả lỗi, xác định điều kiện kiểm tra được rồi cập nhật kỹ năng tương ứng. Agent không đọc job cũ hoặc học tự động từ điểm.
+Từ 0.66.0, [thư viện kỹ năng vận hành](src/personal_harness/operations/skills.py) tập hợp quy tắc rút từ các lỗi đã quan sát. Mỗi kỹ năng gắn với một công cụ, có hướng dẫn trước khi ghi và tiêu chí rà soát sau khi ghi. Khi bổ sung kinh nghiệm, dùng dữ liệu giả trong test để mô tả lỗi, xác định điều kiện kiểm tra được rồi cập nhật kỹ năng tương ứng. Agent không đọc job cũ hoặc học tự động từ điểm.
 
 Với `select_versions`, `classify_tree`, `restore_layers` và `summarize_logs`, khi chỉ mục đầy đủ và công cụ ghi thành công, agent kiểm tra điều kiện riêng của thao tác. Ví dụ, chọn phiên bản phải có kết quả và không còn tài liệu chưa phân tích. Trajectory ghi `verified_plan` khi đủ điều kiện. Từ đó, kể cả trong cùng phản hồi, agent chỉ cho phép đọc hoặc sửa có lý do qua công cụ đã dùng. Trường `revision_evidence` phải có nội dung và kế hoạch phải thay đổi. Harness kiểm tra được cấu trúc và một số ràng buộc như mốc ngày. Độ chính xác của lý do, OCR và nhãn vẫn phụ thuộc model.
 
@@ -54,6 +54,8 @@ Harbor nạp agent qua `personal_harness.minimal_harness:MinimalAgent`. Phương
 - [tools](src/personal_harness/tools) định nghĩa công cụ, chạy lệnh trong container và kiểm tra tệp đầu ra.
 - [web](src/personal_harness/web), [desktop](src/personal_harness/desktop) và [operations](src/personal_harness/operations) chứa phần xử lý theo từng loại môi trường. Các chương trình chạy trong container được ghép từ các đoạn mã Python theo đúng thứ tự, rồi gửi qua giao diện Harbor.
 
+Báo cáo đánh giá nằm trong [docs/evaluation](docs/evaluation), gồm [baseline](docs/evaluation/BASELINE.md), [lịch sử thử nghiệm](docs/evaluation/EXPERIMENT.md) và [danh mục task public](docs/evaluation/PUBLIC_TASKS.md).
+
 Chạy kiểm thử trên Linux hoặc WSL sau khi cài package. Các ca kiểm thử mô phỏng lượt gọi gateway và thao tác của Harbor.
 
 ```bash
@@ -71,7 +73,7 @@ LITELLM_LOCAL_MODEL_COST_MAP=True track2 run -p tasks/examples \
   --ak max_turns=24 --ak specialist_model=vnptai-hackathon-2026/v-pro
 ```
 
-Agent mặc định có 16 lượt gọi nếu bỏ `--ak max_turns`. Harbor dựng container và chạy verifier ở các pha riêng. [Kết quả các lần thử](EXPERIMENT.md)
+Agent mặc định có 16 lượt gọi nếu bỏ `--ak max_turns`. Harbor dựng container và chạy verifier ở các pha riêng. [Kết quả các lần thử](docs/evaluation/EXPERIMENT.md)
 
 Agent dùng cấu hình gateway do Harbor cung cấp và danh sách model trong `VNPTAI_MODELS`. Harbor lưu điểm trong `jobs/<tên job>/result.json` và ghi `agent/trajectory.json` trong thư mục của mỗi lượt chạy.
 

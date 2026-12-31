@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-from ..document_tables import receipt_workbook_scope
+from ..tools.document_tables import receipt_workbook_scope
 from .task_sources import SIGNER_REQUEST, initial_reads
 
 

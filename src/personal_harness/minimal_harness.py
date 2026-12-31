@@ -28,6 +28,7 @@ from pydantic import Field
 
 from .agent.document_guidance import document_system_prompt
 from .agent.document_task import analyze_document_task
+from .agent.gateway_budget import estimate_tokens, shared_budget
 from .agent.message_history import (
     JSON_WRITE_TARGET,
     REMOTE_TOOL_CONTEXT_CHARS,
@@ -68,6 +69,7 @@ from .agent.task_sources import (
     requested_inbox_day,
     requires_web_write,
 )
+from .agent.trajectory import add_step, record_usage, write_trajectory
 from .agent.workbook_review import (
     EXPANSION_NOTE_FIELDS,
     numeric_expansion_review,
@@ -75,34 +77,7 @@ from .agent.workbook_review import (
     workbook_tax_excerpt,
 )
 from .agent.workbook_task import analyze_workbook, workbook_system_prompt
-from .credit_ledger import (
-    CREDIT_LEDGER_TOOL,
-    apply_observed_limit,
-    check_credit_ledger,
-    confirmed_credit_order,
-    credit_customer_heading,
-    credit_decision_request,
-    credit_ledger_inputs,
-    credit_ledger_tool_for,
-    credit_modal_button,
-    credit_readback_report_script,
-    credit_report_decision,
-    customer_reference_batch,
-    matches_observed_order,
-    modal_reason_field,
-    next_credit_order_link,
-    observed_credit_order,
-    observed_credit_readback,
-    observed_order_customer,
-    pending_credit_orders,
-    pending_customer_link,
-    positioned_credit_decision,
-    quoted_pending_status,
-    visible_credit_sources,
-    visible_customer_limit,
-)
-from .desktop.workflow_guidance import desktop_system_prompt
-from .desktop_correspondence import (
+from .desktop.correspondence import (
     case_reply_plan,
     check_compose_draft,
     closed_ticket_edit,
@@ -128,7 +103,33 @@ from .desktop_correspondence import (
     support_ticket_closed,
     visible_sent_replies,
 )
-from .desktop_progress import (
+from .desktop.credit_ledger import (
+    CREDIT_LEDGER_TOOL,
+    apply_observed_limit,
+    check_credit_ledger,
+    confirmed_credit_order,
+    credit_customer_heading,
+    credit_decision_request,
+    credit_ledger_inputs,
+    credit_ledger_tool_for,
+    credit_modal_button,
+    credit_readback_report_script,
+    credit_report_decision,
+    customer_reference_batch,
+    matches_observed_order,
+    modal_reason_field,
+    next_credit_order_link,
+    observed_credit_order,
+    observed_credit_readback,
+    observed_order_customer,
+    pending_credit_orders,
+    pending_customer_link,
+    positioned_credit_decision,
+    quoted_pending_status,
+    visible_credit_sources,
+    visible_customer_limit,
+)
+from .desktop.progress import (
     DESKTOP_PROGRESS_TOOL,
     approval_checkpoint_report,
     approval_checkpoint_script,
@@ -159,7 +160,7 @@ from .desktop_progress import (
     uses_decision_panel,
     visible_balance_rows,
 )
-from .desktop_quotations import (
+from .desktop.quotations import (
     collect_quotation_evidence,
     observed_quotation_reply,
     quotation_report,
@@ -169,41 +170,7 @@ from .desktop_quotations import (
     send_quotation_reply,
     supplier_reply,
 )
-from .document_tables import (
-    filtered_purchase_table,
-    receipt_field_update_command,
-    receipt_number_observation,
-    receipt_payer_observation,
-    receipt_payer_update_command,
-    receipt_reason_observation,
-    receipt_workbook_command,
-    receipt_workbook_rows,
-)
-from .file_tools import (
-    PDF_INDEX_TOOL,
-    PDF_MATCHES_TOOL,
-    SCREEN_DECISIONS_TOOL,
-    SCREEN_TOOL,
-)
-from .gateway_budget import estimate_tokens, shared_budget
-from .log_events import (
-    apply_maintenance,
-    apply_transcribed_aliases,
-    explicit_level,
-    log_command,
-    log_tool,
-    maintenance_updates,
-)
-from .operation_skills import (
-    SKILLS,
-    VerifiedPlan,
-    complete_plan,
-    duplicate_field,
-    tree_intent,
-    tree_writer,
-)
-from .payroll import payroll_workbook_command
-from .remote_desktop import (
+from .desktop.remote import (
     INSPECT_LINKS_TOOL,
     REMOTE_SCREEN_TOOL,
     declared_body_enums,
@@ -219,7 +186,62 @@ from .remote_desktop import (
     visible_start_url,
     wrapped_record_open,
 )
-from .tool_runtime import (
+from .desktop.workflow_guidance import desktop_system_prompt
+from .operations.log_events import (
+    apply_maintenance,
+    apply_transcribed_aliases,
+    explicit_level,
+    log_command,
+    log_tool,
+    maintenance_updates,
+)
+from .operations.skills import (
+    SKILLS,
+    VerifiedPlan,
+    complete_plan,
+    duplicate_field,
+    tree_intent,
+    tree_writer,
+)
+from .operations.tree_classification import (
+    classification_tool,
+    incomplete_labels,
+    supplement_labels,
+    validate_direct_labels,
+)
+from .operations.tree_index import (
+    RESTORE_DENIAL_KEYS,
+    check_config_assignments,
+    check_config_changes,
+    check_report_overlap,
+    config_assignment_candidates,
+    config_review,
+    config_root,
+    copy_command,
+    copy_tool,
+    prepare_tree,
+    source_roots,
+    temporary_restore_denials,
+)
+from .operations.version_selection import forbidden_statuses, version_tool
+from .tools.document_tables import (
+    filtered_purchase_table,
+    receipt_field_update_command,
+    receipt_number_observation,
+    receipt_payer_observation,
+    receipt_payer_update_command,
+    receipt_reason_observation,
+    receipt_workbook_command,
+    receipt_workbook_rows,
+)
+from .tools.files import (
+    PDF_INDEX_TOOL,
+    PDF_MATCHES_TOOL,
+    SCREEN_DECISIONS_TOOL,
+    SCREEN_TOOL,
+)
+from .tools.payroll import payroll_workbook_command
+from .tools.runtime import (
     IMAGE_TEXT_TOOL,
     STOCK_REPORT_TOOL,
     TOOLS,
@@ -243,28 +265,12 @@ from .tool_runtime import (
     rules_tool_for,
     run_tool,
 )
-from .trajectory import add_step, record_usage, write_trajectory
-from .tree_classification import (
-    classification_tool,
-    incomplete_labels,
-    supplement_labels,
-    validate_direct_labels,
+from .web.approval import (
+    APPROVAL_TOOL,
+    filing_deadlines,
+    reimbursement_checks,
+    run_approval,
 )
-from .tree_index import (
-    RESTORE_DENIAL_KEYS,
-    check_config_assignments,
-    check_config_changes,
-    check_report_overlap,
-    config_assignment_candidates,
-    config_review,
-    config_root,
-    copy_command,
-    copy_tool,
-    prepare_tree,
-    source_roots,
-    temporary_restore_denials,
-)
-from .version_selection import forbidden_statuses, version_tool
 from .web.evidence import (
     named_web_links,
     observed_mail_table,
@@ -280,6 +286,15 @@ from .web.mail_evidence import (
     link_web_pdf_index,
     prefetch_inbox_day,
     web_pdf_batch,
+)
+from .web.orders import (
+    ORDER_PROMPT,
+    order_tool_for,
+    prepare_orders,
+    run_orders,
+)
+from .web.promotions import (
+    DISCOUNT_CHECKS,
 )
 from .web.receipt_evidence import (
     observed_receipt_lookup,
@@ -313,25 +328,10 @@ from .web.stock_evidence import (
     stock_cutoff_sources,
 )
 from .web.task_profile import analyze_web_task
-from .web.workflow_guidance import web_system_prompt
-from .web_approval import (
-    APPROVAL_TOOL,
-    filing_deadlines,
-    reimbursement_checks,
-    run_approval,
-)
-from .web_orders import (
-    ORDER_PROMPT,
-    order_tool_for,
-    prepare_orders,
-    run_orders,
-)
-from .web_promotions import (
-    DISCOUNT_CHECKS,
-)
-from .web_tenders import (
+from .web.tenders import (
     prepare_tender,
 )
+from .web.workflow_guidance import web_system_prompt
 
 __all__ = [
     "MAX_TURNS",

@@ -5,11 +5,11 @@ import shlex
 import zlib
 from base64 import b64encode
 
-from ..container_reader import exec_in_container
-from ..file_tools import valid_field
+from ..tools.container_reader import exec_in_container
+from ..tools.files import valid_field
 from ..tools.json_program import JSON_RECONCILIATION_READS
 from ..tools.schemas import WEB_PAGINATION
-from ..web_reader import WEB_READER_PROGRAM
+from .reader import WEB_READER_PROGRAM
 from .write_runtime import web_origin
 
 WEB_ENTRYPOINT = """

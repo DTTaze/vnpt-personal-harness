@@ -1,12 +1,11 @@
 import json
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 from unittest.mock import Mock, patch
 
-from personal_harness.web_reader import WEB_READER_PROGRAM
-from personal_harness.web_warranties import WARRANTY_PROGRAM, warranty_scope
-
+from personal_harness.web.reader import WEB_READER_PROGRAM
+from personal_harness.web.warranties import WARRANTY_PROGRAM, warranty_scope
 
 URL = 'http://shop.test/admin'
 POLICY = {

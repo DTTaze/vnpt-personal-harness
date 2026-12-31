@@ -27,6 +27,7 @@ from .tool_schemas import (
     WEB_PLAN_MAX_NOTES,
     WEB_PLAN_NOTE_MAX_LENGTH,
 )
+from .write_programs import MAIL_REVIEW_SOURCE
 
 if TYPE_CHECKING:
     from harbor.environments.base import BaseEnvironment
@@ -158,9 +159,6 @@ def _require_mail_coverage(checks: list[str], replies: list[dict], latest_by_sen
         reference = re.escape(message["id"].casefold())
         if sender not in recipients and not re.search(rf"(?<![\w-]){reference}(?![\w-])", covered):
             missing.append({"sender": sender, **message})
-    if not missing:
-        return
-
     outdated = []
     for reply in replies:
         sender = reply["recipient"].strip().casefold()
@@ -168,13 +166,16 @@ def _require_mail_coverage(checks: list[str], replies: list[dict], latest_by_sen
             latest_ids = latest.get("tied_ids", [latest["id"]])
             if reply["reply_to"] not in latest_ids:
                 outdated.append({**reply, "later_messages": latest_ids})
-    raise WebWriteRejected(
-        "Mở các thư còn thiếu và các thư mới hơn trong outdated_replies. "
-        "Thêm phản hồi cho trường hợp cần gửi, hoặc nêu mã thư mới nhất và lý do bỏ qua trong checks. "
-        "Kiểm cả yêu cầu có dữ liệu ngay trong thân thư.",
-        code="mail_scope_incomplete",
-        details={"missing": missing, "outdated_replies": outdated},
-    )
+    if missing:
+        raise WebWriteRejected(
+            "Mở các thư còn thiếu và các thư mới hơn trong outdated_replies. "
+            "Thêm phản hồi cho trường hợp cần gửi, hoặc nêu mã thư mới nhất và lý do bỏ qua trong checks. "
+            "Kiểm cả yêu cầu có dữ liệu ngay trong thân thư.",
+            code="mail_scope_incomplete",
+            details={"missing": missing, "outdated_replies": outdated},
+        )
+    if outdated:
+        raise _outdated_mail_reply(outdated)
 
 
 def _mail_review_command(web: WebToolContext, replies: list[dict]) -> str:
@@ -187,13 +188,8 @@ def _mail_review_command(web: WebToolContext, replies: list[dict]) -> str:
         )
     )[-MAIL_REVIEW_MAX_SOURCES:]
     helper = str(PurePosixPath(web.helper) / "task_web.py")
-    program = (
-        "import json,runpy,sys\n"
-        "check = runpy.run_path(sys.argv[1])['recent_reply_issues']\n"
-        "print(json.dumps(check(*json.loads(sys.argv[2]))[:8], ensure_ascii=False))"
-    )
     arguments = json.dumps([web.writes.mail_day, paths, replies])
-    return shlex.join(["python3", "-X", "utf8", "-c", program, helper, arguments])
+    return shlex.join(["python3", "-X", "utf8", "-c", MAIL_REVIEW_SOURCE, helper, arguments])
 
 
 async def _review_recent_mail(environment: BaseEnvironment, command: str) -> None:
@@ -205,11 +201,15 @@ async def _review_recent_mail(environment: BaseEnvironment, command: str) -> Non
     except (KeyError, ValueError):
         return
     if outdated:
-        raise WebWriteRejected(
-            "Đọc thư mới hơn cùng khách, kiểm lại có yêu cầu lập đơn hay chỉ báo giá rồi sửa kế hoạch.",
-            code="outdated_mail_reply",
-            details={"changes": outdated},
-        )
+        raise _outdated_mail_reply(outdated)
+
+
+def _outdated_mail_reply(changes: list[dict]) -> WebWriteRejected:
+    return WebWriteRejected(
+        "Đọc thư mới hơn cùng khách, kiểm lại có yêu cầu lập đơn hay chỉ báo giá rồi sửa kế hoạch.",
+        code="outdated_mail_reply",
+        details={"changes": changes},
+    )
 
 
 async def _write_web_plan(environment: BaseEnvironment, plan: WebPlan) -> dict:

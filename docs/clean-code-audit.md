@@ -29,12 +29,12 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 
 | Mục | Tiêu chí | Tình trạng và bằng chứng |
 | --- | --- | --- |
-| G1 | Giảm trộn nhiều ngôn ngữ trong cùng tệp | Đã cải thiện. Mã dựng báo cáo tồn kho, đối soát và bổ sung lý do từ chối phiếu nằm cùng chương trình JSON chạy trong container. `web/transport/writes.py` vẫn chứa cả mã host và mã Python gửi đi. |
+| G1 | Giảm trộn nhiều ngôn ngữ trong cùng tệp | Đã cải thiện. Chương trình dựng báo cáo JSON, nộp form web và kiểm thư trước khi lưu kế hoạch nằm trong các module dành cho mã chạy trong container. Cần rà các chuỗi lệnh ghép tại thời điểm chạy. |
 | G2 | Đáp ứng hành vi người gọi có thể dự đoán | Đã kiểm cho các ca ngữ cảnh công cụ, gồm đối số sai, chặn ghi và đọc khi đang chờ kế hoạch. Cần kiểm thêm các nhánh thất bại trong từng công cụ. |
 | G3 | Kiểm thử đúng tại ranh giới | Đã cải thiện. Có ca dữ liệu sai trước khi thực thi container, giới hạn lượt gateway, duyệt file và chống gửi lại. Báo cáo coverage chỉ ra nhánh còn thiếu. |
 | G4 | Giữ kiểm tra an toàn có hiệu lực | Đã kiểm cho thứ tự chặn ghi web và ngân sách deadline. Rà thêm các nhánh dự phòng khi công cụ thiếu dữ liệu hoặc gateway gặp lỗi. |
 | G5 | Gom phần lặp có cùng trách nhiệm | Đã cải thiện. Đọc web lúc khởi tạo và trong lượt model dùng chung cách giới hạn tải hộp thư và ghi các lô đã đọc. Hai lượt ghi báo cáo duyệt dùng chung hàm thực thi với cùng yêu cầu đầu ra. |
-| G6 | Đặt mã ở đúng mức trừu tượng | Đã cải thiện. Vòng chạy dùng `RunDeadline`, dispatcher dùng ngữ cảnh công cụ. Script kiểm tra địa chỉ thư trong `save_web_plan` vẫn đặt cùng luồng điều phối. |
+| G6 | Đặt mã ở đúng mức trừu tượng | Đã cải thiện. Vòng chạy dùng `RunDeadline`, dispatcher dùng ngữ cảnh công cụ. Transport lưu kế hoạch và nộp form qua các chương trình container riêng. |
 | G7 | Giữ lớp cơ sở độc lập với lớp triển khai | Đã kiểm tại ranh giới Harbor. `MinimalAgent` hiện thực `BaseAgent`, còn điều phối nhận factory và môi trường qua tham số. |
 | G8 | Chỉ công khai dữ liệu cần thiết | Đã cải thiện ở ngữ cảnh theo miền. Cần giảm số trường nghiệp vụ mà `RunState` phơi cho nhiều bước đọc ghi. |
 | G9 | Loại bỏ đường mã không thể chạy | Đã cải thiện. Bỏ kiểm tra lặp `screen_decisions` bên trong nhánh đã xác nhận giá trị đó. Cần so khớp thêm luồng động với coverage. |
@@ -93,9 +93,9 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 | T1 | Bao phủ hành vi có nguy cơ sai | Đã cải thiện bằng ca hồi quy về phạm vi ghi, chọn ảnh, kiểm tra công nợ và hoàn tất báo cáo. Ca chọn công cụ kiểm thứ tự khi nhiều nhánh cùng đủ điều kiện, mức dự phòng cuối lượt, tính hợp lệ của công cụ bắt buộc và dấu vết thao tác desktop. |
 | T2 | Dùng công cụ đo bao phủ | Đã kiểm. `--coverage` đo câu lệnh và nhánh Python phía host. Nội dung thực thi từ chuỗi trong container được kiểm bằng ca riêng và cần cơ chế đo riêng. |
 | T3 | Kiểm cả trường hợp đơn giản | Đã kiểm cho JSON sai kiểu, tên tùy chọn sai và lỗi đưa hai cách cấu hình cùng lúc. |
-| T4 | Để test thể hiện hành vi chưa rõ | Còn mở. Cần xác định hợp đồng trước khi mã hóa kỳ vọng tại các nhánh khôi phục hoặc gửi lại chưa có ca. |
+| T4 | Để test thể hiện hành vi chưa rõ | Đã rà các lệnh bỏ qua hoặc đánh dấu lỗi kỳ vọng trong hai bộ kiểm thử. Điều kiện duy nhất được tìm thấy yêu cầu `openpyxl` để chạy ca tạo workbook thật. Hai ca này đã chạy trong bộ kiểm thử WSL. Cần xác định tiếp hợp đồng ở các nhánh khôi phục hoặc gửi lại chưa có ca. |
 | T5 | Kiểm điều kiện sát biên | Đã cải thiện. Ca gateway kiểm từ chối cấp hạn mức, mức suy luận tại mốc 100 giây, thử lại sát deadline và các dạng `Retry-After`. Cần kiểm thêm các chương trình nhúng. |
-| T6 | Kiểm các trường hợp gần lỗi vừa phát hiện | Đã kiểm cho cổng ghi có đồng thời hai yêu cầu, cho phép đọc khi cổng đóng, và thứ tự yêu cầu đọc lại trước khi kiểm phạm vi nút X11. |
+| T6 | Kiểm các trường hợp gần lỗi vừa phát hiện | Đã kiểm cho cổng ghi có đồng thời hai yêu cầu, cho phép đọc khi cổng đóng và thứ tự yêu cầu đọc lại trước khi kiểm phạm vi nút X11. Khi mọi người gửi đã được tính đến, ca kế hoạch thư loại tham chiếu cũ và vẫn chấp nhận mã nằm trong nhóm thư có cùng thời điểm mới nhất. |
 | T7 | Dùng mẫu lỗi để chọn ca bổ sung | Đã cải thiện qua các ca timeout, gửi lại và kế hoạch thiếu bằng chứng. Cần tiếp tục phân nhóm lỗi theo dấu hiệu chung trong test cục bộ. |
 | T8 | Dùng mức bao phủ để tìm đường ít được kiểm | Đã cải thiện. Báo cáo dẫn đến các ca kiểm thêm cho điều phối gateway, lựa chọn công cụ, kế hoạch workbook, xử lý bảng lương và đối soát kho. Đã đo riêng chương trình nhúng đọc bảng kê, khôi phục archive và kiểm chi tiết phiếu kho. Cần rà tiếp prompt báo cáo chuyên biệt và các chương trình tính toán nhúng khác. |
 | T9 | Giữ vòng lặp kiểm thử nhanh | Đã cải thiện với một lệnh, cả hai bộ chạy bằng fixture và môi trường mô phỏng. Bộ đánh giá local có các ca sinh tiến trình riêng cần đo riêng nếu chậm thêm. |
@@ -115,7 +115,7 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 ## Kết quả đã đo
 
 - Phía host hiện có 48 hàm nhận hơn ba tham số có tên, so với 61 ở mốc ban đầu. Phép đo AST tính cả hàm lồng nhau, tham số chỉ truyền theo vị trí và tham số chỉ truyền theo tên, đồng thời bỏ `self` và `cls`.
-- `python scripts/verify_harness.py --coverage` chạy đạt 609 ca harness và 58 ca đánh giá local. Mức bao phủ kết hợp câu lệnh và nhánh phía host đạt 80%. Luồng chuẩn bị bằng chứng kho đạt 82%. Chương trình bảng lương chạy trong tiến trình riêng được kiểm bằng workbook thật trên dữ liệu tổng hợp.
+- `python scripts/verify_harness.py --coverage` chạy đạt 610 ca harness và 58 ca đánh giá local. Mức bao phủ kết hợp câu lệnh và nhánh phía host đạt 80%. Luồng chuẩn bị bằng chứng kho đạt 82% và lưu kế hoạch web đạt 91%. Chương trình bảng lương chạy trong tiến trình riêng được kiểm bằng workbook thật trên dữ liệu tổng hợp.
 - Đối chiếu với bản trước refactor xác nhận 27 schema công cụ và 31 mục chương trình giống nhau. Đã kiểm riêng các chương trình bảng lương, lập chỉ mục cây, ghi cây và chương trình đọc web kèm bản nén. Prompt khớp trong 32 tổ hợp tài liệu và cây tệp, cùng 8.192 tổ hợp tùy chọn desktop.
 - So sánh với bản trước khi tách luồng giao hàng và cây tệp cho kết quả giống nhau trong 384 ca dựng lệnh giao hàng và 32 ca dựng lệnh cây tệp.
 - So sánh với bản trước khi tách luồng gửi web cho kết quả, bằng chứng lưu trong phiên và lệnh gửi Harbor giống nhau trong 480 ca form và JSON mô phỏng.
@@ -138,6 +138,7 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 - Đối chiếu 384 cấu hình gọi bảng lương và 48 workbook đã lưu cho cùng quyết định, tham số và giá trị ô. Ba ca hồi quy tái hiện việc chấp nhận quy chế thiếu số trang, kết thúc sớm khi chưa có kiểm tra đích và mã văn bản bắt đầu bằng dấu bằng bị diễn giải thành công thức.
 - Đối chiếu 288 bảng kê và 768 yêu cầu chọn chuỗi cho cùng kết quả với bản trước trên dữ liệu hợp lệ. Các ca riêng kiểm việc loại bảng kê thiếu hoặc trùng dữ liệu và nhận đuôi archive viết hoa. Ca ghi tệp TAR xác nhận báo cáo và cây đầu ra đã kiểm vẫn giữ nguyên khi gặp nhánh cạnh tranh. Phép đo riêng trên bảy ca archive đạt 93% cho phần đọc bảng kê và 73% cho phần chọn, áp lớp.
 - Đối chiếu 128 luồng thu thập dữ liệu kho cho cùng lệnh, thứ tự đọc đồng hồ, các bước trajectory và trạng thái lưu. Kết quả lưu của 24 ca quy ngược tồn khớp từng byte. Các ca hồi quy kiểm phiếu sai loại có số lượng âm hoặc bằng không, số tồn thay đổi trước khi gửi, bản xem trước sai mức điều chỉnh và việc đọc lại sau khi gửi. Phép đo riêng trên chín ca kho đạt 72% cho phần kiểm chi tiết và 47% cho phần xác nhận điều chỉnh.
-- Wheel chứa đủ 233 module Python, nạp được `personal_harness.minimal_harness:MinimalAgent` và biên dịch được chương trình đọc web từ gói.
+- Đối chiếu 192 cấu hình kế hoạch thư cho 174 quyết định giống bản trước và 18 cấu hình bị từ chối vì trỏ đến thư cũ. Lệnh kiểm thư đã đọc và chương trình nộp form web khớp từng byte với bản trước.
+- Wheel chứa đủ 234 module Python, nạp được `personal_harness.minimal_harness:MinimalAgent` và biên dịch được chương trình nộp form và kiểm thư từ gói.
 
 Các mục còn mở cần được xác minh trước khi kết luận toàn bộ phạm vi đã tuân thủ. Điểm benchmark không nằm trong phép đo thay đổi cấu trúc lần này.

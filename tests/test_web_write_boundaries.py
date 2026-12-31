@@ -66,6 +66,49 @@ class WebWriteBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["error"], "invalid_arguments")
         environment.exec.assert_not_awaited()
 
+    async def test_web_plan_checks_reply_freshness_when_every_sender_is_covered(self):
+        sender = "buyer@example.test"
+        latest = {"id": "M-43", "tied_ids": ["M-43", "M-42"]}
+        inbox = {"attachment_index": {"mail_timeline": {"latest_by_sender": {sender: latest}}}}
+        batch = {"result": {"inbox_batch": inbox}}
+        environment = SimpleNamespace(
+            exec=AsyncMock(
+                return_value=SimpleNamespace(return_code=0, stdout='{"path":"/tmp/plan.json"}', stderr="")
+            )
+        )
+        for reply_to, expected in (("M-41", False), ("M-42", True)):
+            with self.subTest(reply_to=reply_to):
+                change = {
+                    "source_key": "order-8",
+                    "action": "reply",
+                    "values": {"to": sender, "in_reply_to": reply_to, "body": "Total: 2000"},
+                    "basis": "The customer requested a total.",
+                }
+                arguments = {"changes": [change], "checks": ["Checked the thread for M-43."]}
+                call = SimpleNamespace(name="record_web_plan", arguments=json.dumps(arguments))
+                _, result = await run_tool(
+                    environment, call, mail_plan_day="2026-06-05", prefetched_web_batch=batch
+                )
+
+                self.assertIs(result["ok"], expected)
+                if expected:
+                    self.assertEqual(result["path"], "/tmp/plan.json")
+                else:
+                    self.assertEqual(result["error"], "outdated_mail_reply")
+                    self.assertEqual(
+                        result["changes"],
+                        [
+                            {
+                                "source_key": "order-8",
+                                "recipient": sender,
+                                "reply_to": "M-41",
+                                "later_messages": ["M-43", "M-42"],
+                            }
+                        ],
+                    )
+                    environment.exec.assert_not_awaited()
+        environment.exec.assert_awaited_once()
+
     async def test_replayed_form_does_not_supply_a_new_form_or_stock_evidence(self):
         observed_url = "https://inventory.test/records"
         response_url = f"{observed_url}/next"

@@ -46,6 +46,21 @@ Dùng Python 3.12 trở lên. Từ thư mục repo, cài package vào cùng môi
 python -m pip install -e .
 ```
 
+## Cấu trúc mã nguồn
+
+Harbor nạp agent qua `personal_harness.minimal_harness:MinimalAgent`. Phương thức `run` điều phối từng lượt gọi model và ghi `trajectory.json` trong thư mục log mà Harbor cung cấp.
+
+- [agent](src/personal_harness/agent) chuẩn bị ngữ cảnh, nhận diện nguồn tài liệu và chọn model từ danh sách gateway.
+- [tools](src/personal_harness/tools) định nghĩa công cụ, chạy lệnh trong container và kiểm tra tệp đầu ra.
+- [web](src/personal_harness/web), [desktop](src/personal_harness/desktop) và [operations](src/personal_harness/operations) chứa phần xử lý theo từng loại môi trường. Các chương trình chạy trong container được ghép từ các đoạn mã Python theo đúng thứ tự, rồi gửi qua giao diện Harbor.
+
+Chạy kiểm thử trên Linux hoặc WSL sau khi cài package. Các ca kiểm thử mô phỏng lượt gọi gateway và thao tác của Harbor.
+
+```bash
+python -m unittest discover -s tests
+python -m unittest discover -s local_eval
+```
+
 ## Chạy toàn bộ example
 
 Từ thư mục gốc của starter kit, cấu hình gateway theo hướng dẫn của ban tổ chức, đặt V Swift đứng đầu `VNPTAI_MODELS` và thêm V Pro vào danh sách. Chạy toàn bộ `tasks/examples` tuần tự với cấu hình xác minh.

@@ -16,21 +16,52 @@ from openai import APITimeoutError, RateLimitError
 
 from personal_harness.container_reader import exec_in_container
 from personal_harness.desktop_progress import (
-    decision_panel, invalid_decision_control, rejected_document_marks, required_document_field, uses_decision_panel,
+    decision_panel,
+    invalid_decision_control,
+    rejected_document_marks,
+    required_document_field,
+    uses_decision_panel,
 )
 from personal_harness.file_tools import run_file_tool
-from personal_harness.minimal_harness import (MinimalAgent, align_wall_deadline, bounded_messages, compact_prefetched_inbox,
-                                              declared_mail_labels, initial_reads, ledger_reference_rule, named_web_links,
-                                              needs_web_plan, observed_post_forms, pending_report_scope,
-                                              observed_mail_table, reads_web_attachments, reconciliation_api_reads,
-                                              reconciliation_listing_reads,
-                                              remember_web_batch, requested_inbox_day,
-                                              saved_web_sources, solving_messages,
-                                              watch_wall_deadline, web_ocr_visual_source)
-from personal_harness.tool_runtime import (BUILD_JSON, CHECK_OUTPUTS, JSON_OUTPUT_CHECK, RECONCILIATION_FACTS, UPDATE_WEB_STATE,
-                                           document_package_catalog, json_output_requirements,
-                                           json_tool_for, output_directories, output_paths, package_output_path, package_report_code_fields,
-                                           run_shell, run_tool)
+from personal_harness.minimal_harness import (
+    MinimalAgent,
+    align_wall_deadline,
+    bounded_messages,
+    compact_prefetched_inbox,
+    declared_mail_labels,
+    initial_reads,
+    ledger_reference_rule,
+    named_web_links,
+    needs_web_plan,
+    observed_mail_table,
+    observed_post_forms,
+    pending_report_scope,
+    reads_web_attachments,
+    reconciliation_api_reads,
+    reconciliation_listing_reads,
+    remember_web_batch,
+    requested_inbox_day,
+    saved_web_sources,
+    solving_messages,
+    watch_wall_deadline,
+    web_ocr_visual_source,
+)
+from personal_harness.tool_runtime import (
+    BUILD_JSON,
+    CHECK_OUTPUTS,
+    JSON_OUTPUT_CHECK,
+    RECONCILIATION_FACTS,
+    UPDATE_WEB_STATE,
+    document_package_catalog,
+    json_output_requirements,
+    json_tool_for,
+    output_directories,
+    output_paths,
+    package_output_path,
+    package_report_code_fields,
+    run_shell,
+    run_tool,
+)
 from personal_harness.trajectory import record_usage, redact_secrets, write_trajectory
 
 
@@ -669,7 +700,7 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(observed_mail_table(args, updated))
         self.assertFalse(observed_mail_table({**args, 'data_path': '/tmp/unseen/page-1.json'}, updated))
         read = AsyncMock(return_value={'ok': True})
-        with patch('personal_harness.tool_runtime.collect_web_pages', read):
+        with patch('personal_harness.web.read_runtime.collect_web_pages', read):
             call = SimpleNamespace(name='read_web_rows', arguments=json.dumps(args))
             _, result = await run_tool(SimpleNamespace(), call, web_sources=updated)
         self.assertTrue(result['ok'])
@@ -1805,8 +1836,8 @@ Ghi `{report}` theo mẫu {{"status": "DONE", "refund_vnd": 0, "reason_code": nu
         function = {'name': 'apply_refund_batch', 'arguments': json.dumps(args)}
         call = MagicMock(id='refund-batch', type='function', function=SimpleNamespace(**function))
         call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
-        with patch('personal_harness.minimal_harness.refund_policy', return_value=rules), patch(
-            'personal_harness.minimal_harness.run_refunds', AsyncMock(side_effect=[batch, applied]),
+        with patch('personal_harness.web.task_profile.refund_policy', return_value=rules), patch(
+            'personal_harness.web.task_profile.run_refunds', AsyncMock(side_effect=[batch, applied]),
         ) as refunds:
             requests, trace = await self.run_agent([self.response(tool_calls=[call])], environment, turns=8,
                                                    instruction=instruction)
@@ -1844,7 +1875,7 @@ Ghi `{report}` theo mẫu {{"yeu_cau": {{"REQ-...": {{"trang_thai": "", "han_bao
         function = {'name': 'apply_warranty_batch', 'arguments': json.dumps(args)}
         call = MagicMock(id='warranty-batch', type='function', function=SimpleNamespace(**function))
         call.model_dump.return_value = {'id': call.id, 'type': 'function', 'function': function}
-        with patch('personal_harness.minimal_harness.run_warranties', AsyncMock(side_effect=[batch, applied])) as runner:
+        with patch('personal_harness.web.task_profile.run_warranties', AsyncMock(side_effect=[batch, applied])) as runner:
             requests, trace = await self.run_agent([self.response(tool_calls=[call])], environment, turns=8,
                                                    instruction=instruction)
         self.assertEqual(requests.await_count, 1)
@@ -1893,7 +1924,7 @@ Ghi báo cáo `{report}`:
         with (
             patch('personal_harness.minimal_harness.run_tool', side_effect=read_tool),
             patch('personal_harness.minimal_harness.prepare_tender', AsyncMock(return_value=(batch, []))) as prepare,
-            patch('personal_harness.minimal_harness.run_tenders', AsyncMock(return_value=applied)) as apply,
+            patch('personal_harness.web.task_profile.run_tenders', AsyncMock(return_value=applied)) as apply,
         ):
             requests, trace = await self.run_agent([self.response(tool_calls=[call])], environment, turns=8,
                                                    instruction=instruction)

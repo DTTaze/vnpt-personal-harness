@@ -31,6 +31,13 @@ class DesktopSample:
         ]
 
 
+@dataclass(frozen=True, slots=True)
+class DesktopTransition:
+    before: dict | None
+    after: dict
+    actions: list[dict]
+
+
 def preserve_desktop_frame(logs_dir, frame, encoded, *, name):
     extension = {"image/png": "png", "image/jpeg": "jpg"}.get(frame.get("media_type"))
     if extension is None or len(encoded) > 2_800_000:

@@ -8,6 +8,8 @@ from personal_harness.desktop.workflows.confirmations import (
     confirmation_preview_summary,
 )
 
+APPROVAL_REPORT_EXISTS_MARKER = "HARNESS_APPROVAL_REPORT_EXISTS"
+
 
 def approval_report_department(instruction):
     names = {
@@ -327,7 +329,7 @@ def approval_checkpoint_script(path, report, previous):
         "    except (OSError, ValueError):\n"
         "        current = None\n"
         f"    if current is not None and current != {previous!r}:\n"
-        '        print("HARNESS_APPROVAL_REPORT_EXISTS")\n'
+        f'        print("{APPROVAL_REPORT_EXISTS_MARKER}")\n'
         "        raise SystemExit(0)\n"
         f"result = {report!r}"
     )

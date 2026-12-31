@@ -1,10 +1,10 @@
 """Execute the model's tool calls and decide when the turn has finished."""
 
+from personal_harness.desktop.interaction.observation import observe_desktop_controls
 from personal_harness.desktop.interaction.preparation import prepare_desktop_action
 from personal_harness.desktop.observations import (
     observe_correspondence,
     observe_credit_workflow,
-    observe_desktop_controls,
 )
 from personal_harness.documents.observations import (
     observe_images,

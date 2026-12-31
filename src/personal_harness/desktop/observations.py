@@ -6,59 +6,29 @@ import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
-from personal_harness.agent.settings import REMOTE_NO_CHANGE
 from personal_harness.desktop.interaction.actions import remote_action_list
 from personal_harness.desktop.interaction.navigation import (
-    matching_task_labels,
     pending_queue_action,
-    same_page_controls,
-    same_screen,
-)
-from personal_harness.desktop.workflows.approval_reports import (
-    approval_checkpoint_report,
-    approval_checkpoint_script,
-    approval_report_readback,
-    attempted_approval_records,
-    final_approval_confirmation,
-    remember_approval_detail,
-)
-from personal_harness.desktop.workflows.confirmations import (
-    confirmation_preview_summary,
-    remember_confirmation_readback,
 )
 from personal_harness.desktop.workflows.correspondence.evidence import (
     correspondence_list,
     observed_correspondence_visits,
     observed_inbox_rows,
     observed_support_rows,
-    remember_correspondence_frames,
     support_row_saved,
     support_status_codes,
     support_ticket_closed,
     visible_sent_replies,
 )
 from personal_harness.desktop.workflows.correspondence.reports import case_reply_plan
-from personal_harness.desktop.workflows.credit.decisions import (
-    confirmed_credit_order,
-    credit_report_decision,
-    observed_credit_readback,
-)
 from personal_harness.desktop.workflows.credit.evidence import (
     credit_customer_heading,
     customer_reference_batch,
     next_credit_order_link,
     observed_credit_order,
-    observed_order_customer,
-    pending_credit_orders,
     pending_customer_link,
     visible_credit_sources,
     visible_customer_limit,
-)
-from personal_harness.desktop.workflows.decisions import observed_x11_table_maximum
-from personal_harness.desktop.workflows.progress import (
-    remember_desktop_checkpoints,
-    remember_document_text,
-    visible_balance_rows,
 )
 
 from .workflows.quotations import (
@@ -454,218 +424,3 @@ async def observe_correspondence(run: RunState, turn: TurnState, tool: ToolState
             tool.result["quotation_report_issue"] = (
                 "Đối chiếu mã nhà cung cấp nguyên văn và các mã lý do trong quy chế. Thư chưa gửi."
             )
-
-
-async def observe_desktop_controls(run: RunState, turn: TurnState, tool: ToolState) -> None:
-    credit = run.credit
-    desktop = run.desktop
-    task = run.task
-    if tool.remote_call and tool.result.get("frame_sha256"):
-        before_action = desktop.remote_view
-        if task.credit_pending_status:
-            for entry in pending_credit_orders(tool.result, task.credit_pending_status):
-                record = credit.pending_orders.get(entry["id"], {})
-                credit.pending_orders[entry["id"]] = {**record, **entry}
-            if identity := observed_order_customer(tool.result):
-                record, customer = identity
-                pending_order = credit.pending_orders.get(record)
-                if pending_order and "customer" not in pending_order:
-                    pending_order["customer"] = customer
-                    if customer in credit.sources_read and record not in credit.calculated_orders:
-                        credit.calculation_for = customer
-        actions = remote_action_list(tool.arguments.get("actions", [])) or []
-        if (
-            task.approval_department
-            and turn.remaining <= 1
-            and run.time.deadline - run.time.clock() > 40
-            and (
-                confirm := final_approval_confirmation(
-                    tool.result, actions, desktop.approval_details, desktop.confirmed
-                )
-            )
-        ):
-            preview_frame = tool.result
-            confirm_call = SimpleNamespace(
-                name="view_remote_screen", arguments=json.dumps({"actions": [confirm]})
-            )
-            run.gateway.connection = {
-                **task.remote_desktop,
-                "viewport": tool.result.get("size"),
-                "taskbar_top": tool.result.get("taskbar_top"),
-            }
-            _, confirmed_frame = await run.run_tool(
-                run.environment, confirm_call, remote_desktop=run.gateway.connection
-            )
-            if confirmed_frame.get("frame_sha256"):
-                before_action, tool.result, actions = preview_frame, confirmed_frame, [confirm]
-                preview_frame.pop("image_base64", None)
-            tool.result["last_turn_confirmation"] = {
-                "action": confirm,
-                "before": preview_frame.get("path"),
-                "ok": confirmed_frame.get("ok"),
-            }
-        unchanged = same_screen(desktop.remote_view, tool.result)
-        if task.remote_json_workflow:
-            for frame in [*tool.result.get("checkpoints", []), tool.result]:
-                if balances := visible_balance_rows(frame.get("labels", ())):
-                    frame["balance_rows"] = balances
-                remember_document_text(desktop.policy_text, frame, policy_only=not task.credit_review)
-                if task.customer_correspondence:
-                    remember_correspondence_frames(run.correspondence.frames, frame)
-            remember_desktop_checkpoints(desktop.checkpoints, tool.result)
-            if preview := confirmation_preview_summary(tool.result, desktop.confirmed):
-                tool.result["decision_preview"] = preview
-            if remember_confirmation_readback(
-                desktop.checkpoints, before_action, tool.result, actions, confirmed=desktop.confirmed
-            ):
-                saved_record = next(reversed(desktop.checkpoints))
-                if desktop.checkpoints[saved_record].get("decision_verified"):
-                    tool.result["confirmed_desktop_record"] = saved_record
-                tool.result["screen_notice"] = (
-                    "Đã ghi nhớ ảnh xem trước và trạng thái của bản ghi sau xác nhận. "
-                    "Đọc lại trạng thái rồi cập nhật báo cáo đang làm."
-                )
-                if task.credit_review:
-                    checkpoint = next(reversed(desktop.checkpoints.values()))
-                    if saved := confirmed_credit_order(checkpoint, credit.pending_orders):
-                        tool.result["confirmed_credit_order"] = saved
-                        credit.order_readbacks[saved] = checkpoint["read_back_ocr"].partition(":")[2].strip()
-            if task.credit_review and (
-                readback := observed_credit_readback(tool.result, credit.pending_orders)
-            ):
-                saved, status = readback
-                tool.result["confirmed_credit_order"] = saved
-                tool.result["credit_order_status"] = status
-                credit.order_readbacks[saved] = status
-                desktop.checkpoints.setdefault(
-                    saved, {"link_label": saved, "path": tool.result["path"], "read_back_ocr": status}
-                )
-            if task.verified_credit_report and (record := tool.result.get("confirmed_credit_order")):
-                policy = "\n".join(entry["text"] for parts in desktop.policy_text.values() for entry in parts)
-                if saved_decision := credit_report_decision(
-                    tool.result, credit.order_readbacks[record], policy
-                ):
-                    credit.saved_decisions[record] = saved_decision
-        if (
-            tool.result.get("region")
-            and desktop.remote_view
-            and (panel := desktop.remote_view.get("taskbar_top")) is not None
-        ):
-            tool.result["taskbar_top"] = panel
-        desktop.observed_desktop_documents.update(
-            frame["document_label"]
-            for frame in [*tool.result.get("checkpoints", []), tool.result]
-            if frame.get("document_label")
-        )
-        clicked = any(
-            action["type"] in {"click", "click_label", "click_link", "click_control", "double_click"}
-            for action in actions
-        )
-        if clicked and (unchanged or same_page_controls(desktop.remote_view, tool.result)):
-            desktop.unchanged_clicks += 1
-        elif not unchanged:
-            desktop.unchanged_clicks = 0
-        if matches := matching_task_labels(
-            run.instruction, tool.result.get("labels", []), tool.result.get("link_labels", ())
-        ):
-            tool.result["task_label_matches"] = matches
-        if task.approval_department:
-            remember_approval_detail(desktop.approval_details, tool.result, task.approval_department)
-            if desktop.approval_attempted is not None:
-                attempted = attempted_approval_records(
-                    desktop.approval_details, before_action, tool.result, actions
-                )
-                if attempted is None:
-                    desktop.approval_attempted = None
-                else:
-                    desktop.approval_attempted.update(attempted)
-            approval_report_readback(
-                desktop.approval_details,
-                desktop.approval_readbacks,
-                before_action,
-                tool.result,
-                actions,
-                desktop.confirmed,
-            )
-            if desktop.approval_readbacks and run.time.deadline - run.time.clock() > 8:
-                tool.report = approval_checkpoint_report(desktop.approval_readbacks)
-                if tool.report != desktop.saved_approval_report:
-                    script = approval_checkpoint_script(
-                        run.outputs.json_outputs[0], tool.report, desktop.saved_approval_report
-                    )
-                    writer = SimpleNamespace(
-                        name="build_json",
-                        arguments=json.dumps(
-                            {
-                                "script": script,
-                                "timeout_sec": 5,
-                            }
-                        ),
-                    )
-                    _, written = await run.run_tool(
-                        run.environment,
-                        writer,
-                        json_outputs=run.outputs.json_outputs,
-                        json_requirements=run.outputs.output_requirements,
-                    )
-                    if written.get("ok"):
-                        desktop.saved_approval_report = tool.report
-                        if "HARNESS_APPROVAL_REPORT_EXISTS" not in written.get("stdout", ""):
-                            tool.result["approval_report_readback"] = tool.report
-                            tool.result["approval_report_notice"] = (
-                                "Đã ghi báo cáo tạm từ các quyết định đã đọc lại. "
-                                "Tiếp tục xử lý mọi phiếu còn chờ đúng phòng ban."
-                            )
-        if (
-            unchanged
-            and (
-                tool.result.get("steps_applied", tool.result.get("actions_applied"))
-                or tool.result.get("action_error")
-            )
-            and not tool.result.get("checkpoints")
-            and any(action.get("type") != "wait" for action in actions)
-        ):
-            desktop.unchanged_remote_actions = actions
-            tool.result["screen_notice"] = REMOTE_NO_CHANGE
-        elif not unchanged:
-            desktop.unchanged_remote_actions = None
-        desktop.remote_view = tool.result
-    elif (
-        task.approval_department
-        and tool.remote_call
-        and tool.result.get("error")
-        not in {
-            "invalid_arguments",
-            "outside_viewport",
-            "desktop_taskbar",
-        }
-    ):
-        desktop.approval_attempted = None
-    if task.approval_department and tool.call.function.name in {"run_shell", "write_outputs"}:
-        desktop.approval_attempted = None
-    if tool.x11_call and tool.result.get("form_readback"):
-        turn.x11_form_edited = True
-    if tool.x11_call and tool.result.get("frame_sha256"):
-        unchanged = desktop.x11_view and desktop.x11_view.get("frame_sha256") == tool.result["frame_sha256"]
-        if not unchanged and (table := observed_x11_table_maximum(tool.result, run.instruction)):
-            if table not in desktop.x11_table_maxima:
-                desktop.x11_table_maxima = [*desktop.x11_table_maxima[-2:], table]
-            tool.result["visible_table_maximum"] = table
-        if (
-            tool.x11_action
-            and unchanged
-            and not tool.result.get("action_error")
-            and (
-                tool.result.get("form_readback")
-                or desktop.x11_view.get("region") == tool.result.get("region")
-            )
-        ):
-            desktop.x11_unchanged_action = tool.x11_action
-            tool.result["screen_notice"] = (
-                "Các ô chưa đổi trên ảnh. Kiểm giá trị hiện tại và chọn lại điểm bên trong ô nếu cần."
-                if tool.result.get("form_readback")
-                else "Nội dung chưa đổi. Kiểm tra lại mục và tọa độ trước khi bấm tiếp."
-            )
-        elif not unchanged:
-            desktop.x11_unchanged_action = None
-        desktop.x11_view = tool.result

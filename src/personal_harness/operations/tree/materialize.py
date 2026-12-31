@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
-import re
 import shlex
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
+from personal_harness.operations.tree.archive_manifest import (
+    RESTORE_DENIAL_KEYS,
+    ArchiveManifest,
+)
 from personal_harness.operations.tree.classification import CLASSIFY_PROGRAM
 from personal_harness.operations.tree.version_selection import VERSION_PROGRAM
 
@@ -18,128 +20,7 @@ if TYPE_CHECKING:
     from personal_harness.operations.skills import VerifiedPlan
 
 
-def temporary_restore_denials(documents):
-    requests = set()
-    date_text = r"\d{4}-\d{2}-\d{2}"
-    for text in documents.values():
-        requester = re.search(r"^\s*người yêu cầu:\s*([^\r\n]+)", text, re.IGNORECASE | re.MULTILINE)
-        cutoff = re.search(
-            rf"^\s*mốc (?:thời gian )?khôi phục:\s*({date_text})\s*$", text, re.IGNORECASE | re.MULTILINE
-        )
-        folders = re.search(
-            r"^\s*thư mục (?:yêu cầu(?: khôi phục)?|cần khôi phục):\s*([^\r\n]+)",
-            text,
-            re.IGNORECASE | re.MULTILINE,
-        )
-        if requester and cutoff and folders:
-            names = tuple(sorted(name.strip() for name in re.split("[,;]", folders[1]) if name.strip()))
-            requests.add((" ".join(requester[1].casefold().split()), cutoff[1], names))
-    if len(requests) != 1:
-        return []
-    requester, cutoff, requested = requests.pop()
-    try:
-        target_day = date.fromisoformat(cutoff)
-    except ValueError:
-        return []
-    affected = set()
-    competing_grants = set()
-    revocation = re.compile(
-        rf"\btạm (?:khóa|thu hồi) quyền khôi phục thư mục ([\w -]{{1,110}}?) của ([\w ]{{1,90}}?) "
-        rf"từ (?:ngày )?({date_text}) đến (?:hết )?(?:ngày )?({date_text})",
-        re.IGNORECASE,
-    )
-    grant = re.compile(
-        r"\b(?:cấp(?: lại| bổ sung)?|gia hạn|khôi phục) quyền (?:khôi phục )?thư mục ([\w -]{1,110}?) "
-        r"cho ([\w ]{1,90}?)(?= (?:từ|đến|kể từ)\b|[.;]|$)",
-        re.IGNORECASE,
-    )
-    for text in documents.values():
-        if not re.search(r"^\s*(?:phụ lục\s+)?điều chỉnh quyền\b", text, re.IGNORECASE | re.MULTILINE):
-            continue
-        policy = " ".join(text.split())
-        competing_grants.update(
-            re.sub(r"[\s_]+", "_", folder.casefold())
-            for folder, person in grant.findall(policy)
-            if person.casefold() == requester
-        )
-        for folder, person, start, end in revocation.findall(policy):
-            if person.casefold() != requester:
-                continue
-            try:
-                if not date.fromisoformat(start) <= target_day <= date.fromisoformat(end):
-                    continue
-            except ValueError:
-                continue
-            affected.add(re.sub(r"[\s_]+", "_", folder.casefold()))
-    confirmed = affected - competing_grants
-    canonical = [re.sub(r"[\s_]+", "_", name.casefold()) for name in requested]
-    return [
-        name
-        for name, normalized in zip(requested, canonical)
-        if normalized in confirmed and canonical.count(normalized) == 1
-    ]
-
-
-def copy_tool(folder, report, keys, *, archive=False, manifest=False):
-    if archive:
-        names = {"type": "array", "items": {"type": "string"}}
-        if manifest:
-            fields = {
-                "cutoff": {
-                    "type": "string",
-                    "description": "Mốc khôi phục trên phiếu, YYYY-MM-DD, tính hết ngày.",
-                },
-                "blocked": {
-                    **names,
-                    "description": "Tên các gói bị đình chỉ (✗ hoặc x ở cột lưu hành), không gồm cha của chúng.",
-                },
-                "directories": {
-                    **names,
-                    "description": "Tên thư mục vừa được yêu cầu vừa được phép sau điều chỉnh.",
-                },
-                "exclude_suffixes": {**names, "description": "Đuôi tệp tạm bỏ qua theo quy định."},
-                "checksum_key": {
-                    "type": "string",
-                    **({"enum": ["", *keys]} if keys else {}),
-                    "description": "Tên khóa JSON trong report chứa danh sách tệp sai SHA-256. "
-                    "Không truyền tên tệp. Để rỗng nếu báo cáo không yêu cầu danh sách này.",
-                },
-                "report": {
-                    "type": "object",
-                    "description": f"Báo cáo theo {list(keys)} gồm mọi từ chối. Công cụ điền danh sách vào khóa đã chọn.",
-                },
-            }
-            return {
-                "type": "function",
-                "function": {
-                    "name": "restore_layers",
-                    "description": f"Khôi phục {folder} và ghi {report}. Tự chọn bản đầy đủ mới nhất rồi theo liên kết "
-                    "cha con tới mốc, bỏ nhánh bị đình chỉ hoặc lỗi SHA-256, kiểm tra đầu ra.",
-                    "parameters": {"type": "object", "properties": fields, "required": list(fields)},
-                },
-            }
-        return {
-            "type": "function",
-            "function": {
-                "name": "restore_layers",
-                "description": (
-                    f"Ghi {report} theo khóa {list(keys)} và dựng lại {folder} từ MỘT bản TAR toàn phần "
-                    "và các TAR tăng dần thuộc đúng chuỗi đó. Dùng đường dẫn tuyệt đối. Chỉ truyền gói đã "
-                    "kiểm checksum, quyền, hiệu lực. Tự xử lý .wh. trong cùng thư mục và kiểm hash sau ghi."
-                ),
-                "parameters": {
-                    "type": "object",
-                    "required": ["base", "increments", "directories", "exclude_suffixes", "report"],
-                    "properties": {
-                        "base": {"type": "string", "description": "Bản đầy đủ hợp lệ mới nhất tại mốc."},
-                        "increments": {**names, "description": "Lớp con theo thứ tự cha trước con sau."},
-                        "directories": {**names, "description": "Tên các thư mục cấp đầu được phép xuất."},
-                        "exclude_suffixes": {**names, "description": "Các đuôi tệp bỏ qua theo tài liệu."},
-                        "report": {"type": "object", "description": "Báo cáo JSON hoàn chỉnh theo đề."},
-                    },
-                },
-            },
-        }
+def copy_tool(folder: str, report: str, keys: Sequence[str]) -> dict:
     return {
         "type": "function",
         "function": {
@@ -168,7 +49,68 @@ def copy_tool(folder, report, keys, *, archive=False, manifest=False):
     }
 
 
-RESTORE_DENIAL_KEYS = ("tu_choi", "từ_chối", "denied", "rejected", "excluded_directories")
+def restore_layers_tool(folder: str, report: str, keys: Sequence[str]) -> dict:
+    names = {"type": "array", "items": {"type": "string"}}
+    return {
+        "type": "function",
+        "function": {
+            "name": "restore_layers",
+            "description": (
+                f"Ghi {report} theo khóa {list(keys)} và dựng lại {folder} từ MỘT bản TAR toàn phần "
+                "và các TAR tăng dần thuộc đúng chuỗi đó. Dùng đường dẫn tuyệt đối. Chỉ truyền gói đã "
+                "kiểm checksum, quyền, hiệu lực. Tự xử lý .wh. trong cùng thư mục và kiểm hash sau ghi."
+            ),
+            "parameters": {
+                "type": "object",
+                "required": ["base", "increments", "directories", "exclude_suffixes", "report"],
+                "properties": {
+                    "base": {"type": "string", "description": "Bản đầy đủ hợp lệ mới nhất tại mốc."},
+                    "increments": {**names, "description": "Lớp con theo thứ tự cha trước con sau."},
+                    "directories": {**names, "description": "Tên các thư mục cấp đầu được phép xuất."},
+                    "exclude_suffixes": {**names, "description": "Các đuôi tệp bỏ qua theo tài liệu."},
+                    "report": {"type": "object", "description": "Báo cáo JSON hoàn chỉnh theo đề."},
+                },
+            },
+        },
+    }
+
+
+def restore_manifest_tool(folder: str, report: str, keys: Sequence[str]) -> dict:
+    names = {"type": "array", "items": {"type": "string"}}
+    fields = {
+        "cutoff": {
+            "type": "string",
+            "description": "Mốc khôi phục trên phiếu, YYYY-MM-DD, tính hết ngày.",
+        },
+        "blocked": {
+            **names,
+            "description": "Tên các gói bị đình chỉ (✗ hoặc x ở cột lưu hành), không gồm cha của chúng.",
+        },
+        "directories": {
+            **names,
+            "description": "Tên thư mục vừa được yêu cầu vừa được phép sau điều chỉnh.",
+        },
+        "exclude_suffixes": {**names, "description": "Đuôi tệp tạm bỏ qua theo quy định."},
+        "checksum_key": {
+            "type": "string",
+            **({"enum": ["", *keys]} if keys else {}),
+            "description": "Tên khóa JSON trong report chứa danh sách tệp sai SHA-256. "
+            "Không truyền tên tệp. Để rỗng nếu báo cáo không yêu cầu danh sách này.",
+        },
+        "report": {
+            "type": "object",
+            "description": f"Báo cáo theo {list(keys)} gồm mọi từ chối. Công cụ điền danh sách vào khóa đã chọn.",
+        },
+    }
+    return {
+        "type": "function",
+        "function": {
+            "name": "restore_layers",
+            "description": f"Khôi phục {folder} và ghi {report}. Tự chọn bản đầy đủ mới nhất rồi theo liên kết "
+            "cha con tới mốc, bỏ nhánh bị đình chỉ hoặc lỗi SHA-256, kiểm tra đầu ra.",
+            "parameters": {"type": "object", "properties": fields, "required": list(fields)},
+        },
+    }
 
 
 COPY_PROGRAM = (
@@ -374,7 +316,7 @@ class TreeDestination:
 @dataclass(frozen=True, slots=True, kw_only=True)
 class IndexedTree:
     index_path: str
-    archive_manifest: list | None = None
+    archive_manifest: ArchiveManifest | None = None
     denied_directories: Sequence[str] = ()
 
 
@@ -387,6 +329,7 @@ class TreeWritePlan:
 
 def copy_command(destination: TreeDestination, source: IndexedTree, plan: TreeWritePlan) -> str:
     program = {"select_versions": VERSION_PROGRAM, "classify_tree": CLASSIFY_PROGRAM}.get(plan.operation, "")
+    manifest = source.archive_manifest
     payload = json.dumps(
         [
             source.index_path,
@@ -395,7 +338,7 @@ def copy_command(destination: TreeDestination, source: IndexedTree, plan: TreeWr
             plan.arguments,
             destination.report_keys,
             plan.operation,
-            source.archive_manifest,
+            manifest.container_arguments() if manifest is not None else None,
             plan.revision_of is not None,
             source.denied_directories,
         ],

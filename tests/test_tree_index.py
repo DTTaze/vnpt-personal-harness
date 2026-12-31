@@ -30,7 +30,7 @@ from personal_harness.operations.tree.index_program.runner import INDEX_PROGRAM
 from personal_harness.operations.tree.materialize import (
     COPY_PROGRAM,
     TreeDestination,
-    copy_tool,
+    restore_manifest_tool,
 )
 from personal_harness.operations.tree.overlap import OVERLAP_PROGRAM
 from personal_harness.operations.tree.table_marks import MARK_PROGRAM
@@ -231,7 +231,7 @@ class TreeIndexTests(unittest.TestCase):
 
     def test_checksum_field_is_a_report_key_when_schema_is_known(self):
         for keys in (["bad", "denied"], []):
-            tool = copy_tool("out", "report", keys, archive=True, manifest=True)
+            tool = restore_manifest_tool("out", "report", keys)
             field = tool["function"]["parameters"]["properties"]["checksum_key"]
             self.assertEqual(field.get("enum"), ["", *keys] if keys else None)
 

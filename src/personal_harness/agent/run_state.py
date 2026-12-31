@@ -115,12 +115,12 @@ class Conversation:
 
 @dataclass(slots=True, repr=False)
 class OutputProgress:
-    expansion_review: Any = field(init=False)
+    expansion_review: Any = None
     expected_outputs: list[str] = field(init=False)
     json_builder_succeeded: bool = False
     json_outputs: tuple[str, ...] = field(init=False)
     json_requirements: Any = field(init=False)
-    maxima_notes_complete: bool = field(init=False)
+    maxima_notes_complete: bool = False
     output_check_current: bool = False
     output_issues: list = field(default_factory=list)
     output_repair_used: bool = False
@@ -135,11 +135,11 @@ class OutputProgress:
 
 @dataclass(slots=True, repr=False)
 class SourceReads:
-    detail_images: list = field(init=False)
-    directories: Any = field(init=False)
+    detail_images: list[str] = field(default_factory=list)
+    directories: list[str] = field(init=False)
     initial_picture: bool = field(init=False)
     named_pdfs: int = field(init=False)
-    prepared: list = field(init=False)
+    prepared: list[dict] = field(default_factory=list)
     single_pdf: bool = field(init=False)
     source_images: list = field(init=False)
     source_names: set[str] = field(init=False)

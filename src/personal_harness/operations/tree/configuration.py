@@ -7,6 +7,8 @@ import shlex
 
 from personal_harness.tools.container import exec_in_container
 
+CONFIG_PATH_INDEX_LIMIT = 80
+
 
 def config_root(roots, paths, folder):
     candidates = [r for r in roots if any(p.startswith(r.rstrip("/") + "/") for p in paths)]
@@ -18,7 +20,7 @@ def config_root(roots, paths, folder):
 
 def config_review(index, documents):
     paths = index.get("text_files", [])
-    if not paths or index.get("partial") or index.get("errors") or len(paths) >= 80:
+    if not paths or index.get("partial") or index.get("errors") or len(paths) >= CONFIG_PATH_INDEX_LIMIT:
         return ""
     # OCR often inserts spaces around a dot. Treat these as candidates only.
     refs = {

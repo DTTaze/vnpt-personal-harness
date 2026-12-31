@@ -28,10 +28,8 @@ from personal_harness.documents.task_profile import analyze_document_task
 from personal_harness.documents.tool_schema import IMAGE_TEXT_TOOL
 from personal_harness.operations.tree.guidance import tree_system_prompt
 from personal_harness.operations.tree.index import source_roots
-from personal_harness.spreadsheets.task_profile import (
-    analyze_workbook,
-    workbook_system_prompt,
-)
+from personal_harness.spreadsheets.guidance import workbook_system_prompt
+from personal_harness.spreadsheets.task_profile import analyze_workbook
 from personal_harness.spreadsheets.tool_schemas import output_writer_tool_for
 from personal_harness.tools.catalog import TOOLS
 from personal_harness.tools.files import (

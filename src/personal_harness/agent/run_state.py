@@ -24,6 +24,7 @@ from personal_harness.desktop.runtime_state import (
     DesktopEvidence,
     QuotationEvidence,
 )
+from personal_harness.documents.runtime_state import DocumentEvidence
 from personal_harness.documents.task_profile import DocumentTask
 from personal_harness.operations.runtime_state import TreeEvidence
 from personal_harness.spreadsheets.task_profile import WorkbookTask
@@ -147,35 +148,6 @@ class SourceReads:
     single_pdf: bool = field(init=False)
     source_images: list = field(init=False)
     source_names: set[str] = field(init=False)
-
-
-@dataclass(slots=True, repr=False)
-class DocumentEvidence:
-    disputed_payers: dict = field(default_factory=dict)
-    document_crop_rounds: int = 0
-    document_name_crops: dict = field(default_factory=dict)
-    document_name_crops_before_request: int = 0
-    document_review_frames: dict = field(default_factory=dict)
-    document_review_used: bool = False
-    image_observed: bool = False
-    image_text_paths: list = field(default_factory=list)
-    last_image_turn: int = 0
-    listed_handwritten_images: set = field(default_factory=set)
-    opened_handwritten_images: set = field(default_factory=set)
-    read_retail_images: set = field(default_factory=set)
-    receipt_payer_sources: dict = field(default_factory=dict)
-    receipt_reason_attempted: set = field(default_factory=set)
-    receipt_reason_crop_attempted: set = field(default_factory=set)
-    receipt_reason_crops: dict = field(default_factory=dict)
-    receipt_reasons: dict = field(default_factory=dict)
-    receipt_refined_crops: dict = field(default_factory=dict)
-    receipt_refinement_attempted: set = field(default_factory=set)
-    receipt_review_attempted: set = field(default_factory=set)
-    receipt_review_written: set = field(default_factory=set)
-    receipt_source_numbers: dict = field(default_factory=dict)
-    retail_images: set = field(default_factory=set)
-    retail_transcriptions: dict = field(default_factory=dict)
-    transcription_requested: bool = False
 
 
 @dataclass(slots=True, repr=False)

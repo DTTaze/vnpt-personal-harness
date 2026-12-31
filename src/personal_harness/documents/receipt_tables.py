@@ -218,10 +218,17 @@ def receipt_payer_observation(text):
 
 
 def receipt_number_observation(text):
-    identifiers = set(
-        re.findall(r"\b(?:số phiếu|so_phieu|(?<!quyển )số)\s*:\s*(\d{2,16})\b", text, re.IGNORECASE)
-    )
+    identifiers = _observed_receipt_numbers(text)
     return identifiers.pop() if len(identifiers) == 1 else None
+
+
+def receipt_number_matches(text: str, expected: str) -> bool:
+    identifiers = _observed_receipt_numbers(text)
+    return not identifiers or identifiers == {expected}
+
+
+def _observed_receipt_numbers(text: str) -> set[str]:
+    return set(re.findall(r"\b(?:số phiếu|so_phieu|(?<!quyển )số)\s*:\s*(\d{2,16})\b", text, re.IGNORECASE))
 
 
 def receipt_reason_observation(text):

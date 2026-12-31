@@ -11,11 +11,13 @@ from personal_harness.desktop.workflows.credit.observation import (
 from personal_harness.desktop.workflows.quotation_observation import (
     observe_quotation_report,
 )
-from personal_harness.documents.observations import (
-    observe_images,
-    observe_transcription,
-)
 from personal_harness.documents.review_scope import valid_review_crop
+from personal_harness.documents.transcription import observe_transcription
+from personal_harness.documents.visual_observation import (
+    capture_web_ocr_preview,
+    observe_images,
+)
+from personal_harness.web.evidence.write_observation import observe_service_writes
 from personal_harness.web.workflows.delivery import apply_html_receipt_batch
 
 from ..run_state import LoopAction, RunState, ToolState, TurnState
@@ -83,7 +85,10 @@ async def process_tool(run: RunState, turn: TurnState, tool: ToolState) -> LoopA
     await observe_correspondence(run, tool)
     await observe_quotation_report(run, turn, tool)
     await observe_desktop_controls(run, turn, tool)
-    await observe_images(run, turn, tool)
+    await capture_web_ocr_preview(run, turn, tool)
+    tool.result["duration_ms"] = round((run.time.clock() - turn.started) * 1000)
+    observe_service_writes(run, tool)
+    observe_images(run, turn, tool)
     await observe_source_reads(run, turn, tool)
     await observe_transcription(run, turn, tool)
     await apply_html_receipt_batch(run, tool)

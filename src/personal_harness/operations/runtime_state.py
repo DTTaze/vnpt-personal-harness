@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from .tree.configuration import config_assignment_candidates
+
 if TYPE_CHECKING:
     from .skills import VerifiedPlan
     from .tree.archive_manifest import ArchiveManifest
@@ -36,3 +38,24 @@ class TreeEvidence:
     tree_transcriptions: dict = field(default_factory=dict)
     version_groups: str | None = None
     writer_choices: set[str] = field(default_factory=set)
+
+    @property
+    def uses_visual_sources(self) -> bool:
+        return self.plan_writer == "summarize_logs" or bool(self.config_source)
+
+    def remember_image_source(self, path: str) -> None:
+        if self.uses_visual_sources:
+            self.observed_tree_sources.add(path)
+            self.observed_tree_sources.update(name for name, _ in self.contact_sheets.get(path, ()))
+
+    def remember_transcriptions(self, sources: list[dict]) -> None:
+        if self.uses_visual_sources:
+            self.tree_transcriptions.update(
+                (entry["path"], entry["text"])
+                for entry in sources
+                if entry["path"] in self.observed_tree_sources
+            )
+        if self.config_source and self.config_note:
+            self.config_candidates = config_assignment_candidates(
+                self.tree_transcriptions, self.config_source, self.inventory["text_files"]
+            )

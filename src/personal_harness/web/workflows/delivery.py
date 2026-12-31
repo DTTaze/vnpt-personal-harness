@@ -7,13 +7,19 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
+from personal_harness.agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
 from personal_harness.agent.task_sources import COOKIE_PATH
+
+from ..evidence.receipts import observed_receipt_lookup
+from ..evidence.sources import saved_web_sources
+from ..transport.reads import collect_web_pages
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, ToolState
 
 HTML_RECEIPT_RESERVE_SECONDS = 85
 HTML_RECEIPT_SOURCE_TOOLS = frozenset({"read_web", "read_web_rows", "record_image_text"})
+RECEIPT_TRANSCRIPTION_LIMIT = 8
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +70,42 @@ API_RECEIPT_BATCH = _ReceiptBatch(
     "Lô nhập API đã có phản hồi ghi. Đọc lại từng đơn và chỉ gửi phiếu còn thiếu, "
     "rồi ghi báo cáo dựa trên các số lượng đã kiểm.",
 )
+
+
+async def observe_delivery_transcription(run: RunState, tool: ToolState) -> None:
+    if not (
+        run.task.web_task.delivery_receipts
+        and not run.context.metadata.get("service_write_responses")
+        and run.time.deadline - run.time.clock() > SERVICE_OUTPUT_RESERVE_SECONDS
+    ):
+        return
+    await _read_transcribed_receipts(run, tool)
+    await apply_api_receipt_batch(run, tool)
+
+
+async def _read_transcribed_receipts(run: RunState, tool: ToolState) -> None:
+    web = run.web
+    observed_pages = [
+        page
+        for entry in run.sources.prepared
+        if entry["tool"] == "read_web"
+        for page in entry["result"].get("pages", ())
+    ]
+    if not (lookup := observed_receipt_lookup(observed_pages, web.sources)):
+        return
+    cookie = COOKIE_PATH.search(run.instruction)[1]
+    loaded = await collect_web_pages(
+        run.environment,
+        {
+            "receipt_lookup": lookup,
+            "receipt_transcriptions": run.documents.image_text_paths[-RECEIPT_TRANSCRIPTION_LIMIT:],
+            "cookie_file": cookie,
+        },
+    )
+    if loaded.get("ok") and loaded.get("pages"):
+        web.sources.update(saved_web_sources(loaded["pages"], cookie, web.sources))
+        run.delivery.record_decisions(loaded)
+        tool.result["receipt_order_read"] = loaded
 
 
 async def apply_html_receipt_batch(run: RunState, tool: ToolState) -> None:

@@ -1,9 +1,10 @@
 import unittest
 from types import SimpleNamespace
 
-from personal_harness.agent.run_state import DocumentEvidence, TurnState
+from personal_harness.agent.run_state import TurnState
 from personal_harness.agent.turns.guidance import install_turn_system_prompt
 from personal_harness.agent.turns.planning import select_turn_phase
+from personal_harness.documents.runtime_state import DocumentEvidence
 from personal_harness.documents.visual_guidance import (
     add_document_reminders,
     apply_visual_review_prompt,

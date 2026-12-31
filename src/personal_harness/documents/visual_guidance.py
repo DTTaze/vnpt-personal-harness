@@ -6,7 +6,9 @@ import json
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from personal_harness.agent.run_state import DocumentEvidence, RunState, TurnState
+    from personal_harness.agent.run_state import RunState, TurnState
+
+    from .runtime_state import DocumentEvidence
 
 
 def add_document_reminders(run: RunState, turn: TurnState) -> None:

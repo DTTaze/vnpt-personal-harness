@@ -140,9 +140,7 @@ def _record_initial_frames(run: RunState, observation: InitialObservation) -> No
             continue
         path = result["path"]
         panels = tree.contact_sheets.get(path)
-        if tree.plan_writer == "summarize_logs" or tree.config_source:
-            tree.observed_tree_sources.add(path)
-            tree.observed_tree_sources.update(name for name, _ in tree.contact_sheets.get(path, ()))
+        tree.remember_image_source(path)
         if frame is result:
             if task.web_task.enabled:
                 run.web.image_paths.add((path, result.get("page")))

@@ -1,6 +1,34 @@
 """Preserve diagnostic frames from the task desktop."""
 
+from __future__ import annotations
+
 import base64
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class DesktopSample:
+    arguments: dict
+    result: dict
+    image_data: str | None
+
+    @classmethod
+    def detach_image(cls, arguments: dict, result: dict) -> DesktopSample:
+        return cls(arguments, result, result.pop("image_base64", None))
+
+    def evidence(self) -> dict:
+        return {"arguments": self.arguments, "result": self.result}
+
+    def image_parts(self, description: str) -> list[dict]:
+        if not self.image_data:
+            return []
+        return [
+            {"type": "text", "text": description},
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:{self.result['media_type']};base64,{self.image_data}"},
+            },
+        ]
 
 
 def preserve_desktop_frame(logs_dir, frame, encoded, *, name):

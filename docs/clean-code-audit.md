@@ -58,7 +58,7 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 | G27 | Thể hiện quy tắc bằng cấu trúc | Đã cải thiện. Deadline là phần bắt buộc của `RunState`. `TreeDestination` kiểm tra cả hai đường dẫn khi khởi tạo. `ArchiveManifest` dùng trường có tên và chỉ chuyển sang mảng khi dựng lệnh cho container. |
 | G28 | Đặt tên cho điều kiện nghiệp vụ | Đã cải thiện với `is_web_write_attempt`, `has_single_json_report`, điều kiện kiểm đầu ra và điều kiện đã có đủ bằng chứng để đối soát. Còn các biểu thức dài ở cấp thực thi công cụ. |
 | G29 | Ưu tiên biểu đạt điều kiện thuận | Còn mở. Rà các biểu thức phủ định lồng nhau ở điều kiện ghi web, vận hành cây tệp và thoát sớm trong lượt model. |
-| G30 | Mỗi hàm có một trách nhiệm rõ | Đã cải thiện. Luồng cây tệp tách lập chỉ mục, công bố bằng chứng, rà cấu hình và chọn công cụ. Lập kế hoạch lượt tách kiểm đầu ra, quyết định dừng, kế hoạch web và quyết định ghi. `prepare_desktop_sources`, `add_visual_guidance` và `plan_visual_review` còn kết hợp nhiều công việc. |
+| G30 | Mỗi hàm có một trách nhiệm rõ | Đã cải thiện. Desktop tách ảnh đầu phiên, hàng đợi và nguồn báo giá. Luồng tài liệu tách lập kế hoạch đọc ảnh, chọn bằng chứng và dựng yêu cầu. Các nhánh hoàn tất báo cáo trong `finalize_outputs` còn nằm chung. |
 | G31 | Thể hiện thứ tự qua phụ thuộc dữ liệu | Đã cải thiện. Luồng cây tệp cần `PreparedTreeWrite` trước khi ghi. Công cụ web cần kế hoạch hợp lệ trước khi lưu. Luồng lượt model cập nhật tập hóa đơn trước khi kiểm đầu ra và chỉ dừng vì gần hết giờ khi đầu ra đã xác minh. Các bước trong `run_agent` vẫn truyền trạng thái qua thay đổi trên `RunState`. |
 | G32 | Giữ mỗi cấu trúc có mục đích riêng | Đã cải thiện. Ngữ cảnh đầu ra, trực quan và web tách dữ liệu theo trách nhiệm. Cần rà các dataclass giữ nhiều trạng thái thay đổi cùng lúc. |
 | G33 | Tập trung quyết định ở ranh giới | Đã cải thiện. Lệnh submit web kiểm origin trước khi gọi Harbor. Chặn ghi X11 tập trung cạnh bước chuẩn bị thao tác X11. Kiểm vùng ảnh tài liệu nằm trong miền tài liệu. Cần đối chiếu các công cụ đọc và kiểm tệp riêng. |
@@ -114,8 +114,8 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 
 ## Kết quả đã đo
 
-- Số hàm phía host có hơn ba tham số có tên giảm từ 61 xuống 45, tính cả tham số chỉ truyền theo tên và bỏ `self`, `cls`.
-- `python scripts/verify_harness.py --coverage` chạy đạt 488 ca harness và 58 ca đánh giá local. Mức bao phủ kết hợp câu lệnh và nhánh phía host đạt 70%. Module lập kế hoạch web đạt 94%.
+- Số hàm phía host có hơn ba tham số có tên giảm từ 61 xuống 44, tính cả tham số chỉ truyền theo tên và bỏ `self`, `cls`.
+- `python scripts/verify_harness.py --coverage` chạy đạt 493 ca harness và 58 ca đánh giá local. Mức bao phủ kết hợp câu lệnh và nhánh phía host đạt 71%. Module chuẩn bị desktop và lập kế hoạch đọc ảnh tài liệu đạt lần lượt 84% và 98%.
 - So sánh với bản trước refactor cho thấy 27 schema công cụ và 36 chương trình gửi đến container giống nhau. Prompt cũng khớp trong 32 tổ hợp tài liệu và cây tệp, cùng 8.192 tổ hợp tùy chọn desktop.
 - So sánh với bản trước khi tách luồng giao hàng và cây tệp cho kết quả giống nhau trong 384 ca dựng lệnh giao hàng và 32 ca dựng lệnh cây tệp.
 - So sánh với bản trước khi tách luồng gửi web cho kết quả, bằng chứng lưu trong phiên và lệnh gửi Harbor giống nhau trong 480 ca form và JSON mô phỏng.
@@ -123,6 +123,7 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 - So sánh 280 ca desktop và vùng ảnh với bản trước khi tách cho cùng lệnh, bản ghi và trạng thái kiểm tra. Hàm `prepare_desktop_action` giảm từ 347 xuống 12 dòng. Hàm `prepare_tool_request` giảm từ 134 xuống 37 dòng.
 - So sánh 128 ca chuẩn bị cây tệp và 9 schema công cụ ghi cho cùng kết quả với bản trước. Hàm điều phối `prepare_tree_sources` giảm từ 330 xuống 8 dòng.
 - So sánh 3.600 ca lập kế hoạch lượt cho cùng quyết định, số lần đọc đồng hồ và thứ tự kiểm tra đầu ra. Hàm `plan_turn` giảm từ 284 xuống 36 dòng.
-- Wheel chứa đủ 204 module Python và nạp được `personal_harness.minimal_harness:MinimalAgent` trực tiếp từ gói.
+- Đối chiếu 48 ca khởi tạo desktop và 1.296 ca lập kế hoạch đọc ảnh cho kết quả giống bản trước. Các hàm điều phối `prepare_desktop_sources` và `plan_visual_review` giảm lần lượt từ 273 xuống 10 dòng và từ 110 xuống 17 dòng.
+- Wheel chứa đủ 206 module Python và nạp được `personal_harness.minimal_harness:MinimalAgent` trực tiếp từ gói.
 
 Các mục còn mở cần được xác minh trước khi kết luận toàn bộ phạm vi đã tuân thủ. Điểm benchmark không nằm trong phép đo thay đổi cấu trúc lần này.

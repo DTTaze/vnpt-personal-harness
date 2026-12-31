@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock
 
@@ -108,7 +109,8 @@ class QuotationCollectionTests(IsolatedAsyncioTestCase):
         ]}
         screen = AsyncMock(side_effect=[request, pdf, inbox, quote_mail, quote, inbox])
         images = AsyncMock(return_value=[{'type': 'text', 'text': 'Ảnh chứng từ'}])
-        end, evidence, _ = await collect_quotation_evidence(inbox, screen, images, lambda: True)
+        reader = SimpleNamespace(screen=screen, enlarge=images, within_budget=lambda: True)
+        end, evidence, _ = await collect_quotation_evidence(inbox, reader)
         self.assertEqual(end, inbox)
         self.assertEqual(evidence['request']['policy'], pdf['document_text'])
         self.assertEqual(evidence['quotes'][0]['supplier'], 'VENDOR-Z')

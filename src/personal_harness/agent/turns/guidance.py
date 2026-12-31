@@ -20,6 +20,7 @@ from personal_harness.operations.tree.configuration import (
 )
 from personal_harness.operations.tree.overlap import check_report_overlap
 from personal_harness.web.transport.tool_schemas import WEB_STATE_TOOL
+from personal_harness.web.turn_guidance import pending_web_update_prompt
 
 from ..settings import SERVICE_OUTPUT_RESERVE_SECONDS
 from ..trajectory import add_step
@@ -444,4 +445,35 @@ def add_output_guidance(run: RunState, turn: TurnState) -> None:
             "Còn bản xem trước phiếu nhập. So mã đơn, số phiếu giao, kho và từng dòng với bản tính nguồn. "
             "Nếu khớp, xác nhận bằng submit_web_form ngay và đọc lại phiếu đã lưu. "
             + json.dumps(delivery.preview, ensure_ascii=False)
+        )
+
+
+def install_turn_system_prompt(run: RunState, turn: TurnState) -> None:
+    _add_build_reminders(run, turn)
+    base = pending_web_update_prompt(run, turn) if turn.app_state_pending else run.history.system_prompt
+    if turn.app_state_pending or turn.reminders:
+        turn.request_messages[0] = {"role": "system", "content": " ".join([base, *turn.reminders])}
+
+
+def _add_build_reminders(run: RunState, turn: TurnState) -> None:
+    task = run.task
+    if turn.build_now:
+        turn.reminders.append(
+            f"Đã có mẫu các bảng. Hoàn thành {run.outputs.json_outputs[0]} bằng build_json ngay lượt này. "
+            "Dùng load_page(url) trong script cho bảng đã biết và các trang chi tiết cần thiết. "
+            "Script phải gán result bằng toàn bộ kết quả đã tính, chỉ in số liệu đối soát. "
+            "Khi có đặc tả, triển khai từng nhánh, giữ phạm vi của từng chỉ tiêu độc lập và kiểm tra "
+            "bằng dữ liệu thực. Tận dụng các kết quả khám phá trước đó trong chính script tính."
+        )
+        if task.planned_keys:
+            turn.reminders.append(f"result phải chứa các khóa {list(task.planned_keys)}.")
+    if turn.plan_now:
+        turn.reminders.append(
+            "Trước khi viết script, dùng record_rules để tóm tắt cách tính theo từng khóa, dựa trên tài liệu gốc. "
+            "Nêu rõ từng phạm vi, bộ lọc và từng nhánh phân kỳ. Đối chiếu các khóa dùng bộ lọc khác nhau."
+        )
+    if run.gateway.truncation_streak >= 2:
+        turn.reminders.append(
+            "Các lượt shell liên tiếp bị cắt đầu ra. Dùng script lọc theo trường ngay trong container "
+            "và in một bản tóm tắt đủ nhỏ để tiếp tục."
         )

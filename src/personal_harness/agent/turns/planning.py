@@ -176,98 +176,7 @@ def _local_output_write_due(run: RunState, turn: TurnState) -> bool:
     )
 
 
-def plan_visual_review(run: RunState, turn: TurnState) -> None:
-    documents = run.documents
-    task = run.task
-    turn.document_visual_review = (
-        turn.verified_outputs
-        and bool(documents.document_review_frames)
-        and not documents.document_review_used
-        and turn.remaining >= 1
-        and turn.seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS
-    )
-    turn.pending_payers = tuple(
-        source for source in documents.disputed_payers if source not in documents.receipt_review_attempted
-    )[:2]
-    can_review_payers = (
-        task.document_task.review_receipt_names
-        and not turn.document_visual_review
-        and turn.remaining >= 1
-        and turn.seconds_left > 45
-    )
-    turn.refine_payers = (
-        tuple(
-            source for source in turn.pending_payers if source not in documents.receipt_refinement_attempted
-        )
-        if can_review_payers and turn.remaining >= 2 and turn.seconds_left > 80
-        else ()
-    )
-    turn.resolve_payers = bool(can_review_payers and turn.pending_payers and not turn.refine_payers)
-    turn.pending_reasons = tuple(
-        source
-        for source in documents.receipt_source_numbers
-        if source not in documents.receipt_reason_attempted
-    )[:4]
-    can_review_reasons = (
-        task.document_task.review_receipt_reasons
-        and turn.verified_outputs
-        and documents.document_review_used
-        and not (turn.document_visual_review or turn.refine_payers or turn.resolve_payers)
-        and turn.remaining >= 1
-        and turn.seconds_left > 45
-    )
-    turn.refine_reasons = (
-        tuple(
-            source for source in turn.pending_reasons if source not in documents.receipt_reason_crop_attempted
-        )
-        if can_review_reasons and turn.remaining >= 2 and turn.seconds_left > 80
-        else ()
-    )
-    turn.read_reasons = bool(can_review_reasons and turn.pending_reasons and not turn.refine_reasons)
-    turn.pages_with_crops = (
-        {key[:2] for key in documents.document_review_frames if key[2]}
-        if turn.document_visual_review
-        else set()
-    )
-    turn.crop_candidates = []
-    if (
-        turn.document_visual_review
-        and task.document_task.handwritten
-        and turn.remaining >= 3
-        and turn.seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS + 30
-    ):
-        if task.document_task.handwritten_names:
-            if (
-                documents.document_crop_rounds == 0
-                or documents.document_crop_rounds < 4
-                and len(documents.document_name_crops) > documents.document_name_crops_before_request
-            ):
-                turn.crop_candidates = [
-                    key
-                    for key in documents.document_review_frames
-                    if not key[2] and key[:2] not in documents.document_name_crops
-                ][-4:]
-        elif documents.document_crop_rounds == 0:
-            turn.crop_candidates = [
-                key for key in documents.document_review_frames if key[:2] not in turn.pages_with_crops
-            ][-4:]
-    turn.transcribe_now = (
-        task.image_transcription
-        and not run.sources.single_pdf
-        and documents.image_observed
-        and not documents.transcription_requested
-        and not turn.write_due
-        and not turn.document_visual_review
-        and (not turn.verified_outputs or task.document_task.handwritten)
-        and turn.remaining >= 3
-        and turn.seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS
-        and run.gateway.consecutive_gateway_errors < 2
-    )
-    turn.unread_handwritten = sorted(
-        documents.listed_handwritten_images - documents.opened_handwritten_images
-    )
-    turn.phase = "work"
-    turn.review_image_paths = ()
+def select_turn_phase(turn: TurnState) -> str:
     if (
         turn.document_visual_review
         or turn.refine_payers
@@ -275,14 +184,15 @@ def plan_visual_review(run: RunState, turn: TurnState) -> None:
         or turn.refine_reasons
         or turn.read_reasons
     ):
-        turn.phase = "review"
-    elif turn.transcribe_now:
-        turn.phase = "transcribe"
-    elif turn.plan_now:
-        turn.phase = "plan"
-    elif turn.build_now:
-        turn.phase = "build"
-    elif turn.write_due:
-        turn.phase = "write"
-    elif turn.review_now:
-        turn.phase = "review"
+        return "review"
+    if turn.transcribe_now:
+        return "transcribe"
+    if turn.plan_now:
+        return "plan"
+    if turn.build_now:
+        return "build"
+    if turn.write_due:
+        return "write"
+    if turn.review_now:
+        return "review"
+    return "work"

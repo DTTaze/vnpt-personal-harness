@@ -4,6 +4,7 @@ import json
 import re
 from datetime import date
 from decimal import Decimal
+from typing import Protocol
 
 from personal_harness.desktop.workflows.correspondence.compose import (
     compose_heading,
@@ -363,7 +364,15 @@ def observed_quote(frame, record):
     }
 
 
-async def collect_quotation_evidence(first, screen, enlarge, within_budget):
+class QuotationSource(Protocol):
+    async def screen(self, actions: list[dict], note: str) -> dict: ...
+
+    async def enlarge(self, path: str, region: list[int], note: str) -> list[dict] | None: ...
+
+    def within_budget(self) -> bool: ...
+
+
+async def collect_quotation_evidence(first: dict, reader: QuotationSource) -> tuple[dict, dict | None, list]:
     listing = mailbox_quotations(first)
     if not listing:
         return first, None, []
@@ -375,10 +384,10 @@ async def collect_quotation_evidence(first, screen, enlarge, within_budget):
     async def reopen_list(current):
         if mailbox_quotations(current):
             return current
-        return await screen([{"type": "return_to_start"}], "Quay về danh sách thư đã thấy.")
+        return await reader.screen([{"type": "return_to_start"}], "Quay về danh sách thư đã thấy.")
 
     for row in [request, *quote_rows]:
-        if not within_budget():
+        if not reader.within_budget():
             return frame, None, images
         frame = await reopen_list(frame)
         current = mailbox_quotations(frame)
@@ -388,7 +397,7 @@ async def collect_quotation_evidence(first, screen, enlarge, within_budget):
         observed = next((item for item in (current[0], *current[1]) if item["record"] == record), None)
         if observed is None:
             return frame, None, images
-        frame = await screen([pointer(observed["center"])], f"Mở thư {record} từ danh sách đã thấy.")
+        frame = await reader.screen([pointer(observed["center"])], f"Mở thư {record} từ danh sách đã thấy.")
         if not mail_detail_matches(frame, record):
             return frame, None, images
         if row is request:
@@ -396,20 +405,20 @@ async def collect_quotation_evidence(first, screen, enlarge, within_budget):
             attachment = attachment_action(frame, observed)
             if not attachment:
                 return frame, None, images
-            frame = await screen([attachment], "Mở PDF quy chế từ thư yêu cầu.")
+            frame = await reader.screen([attachment], "Mở PDF quy chế từ thư yêu cầu.")
             if not frame.get("document_text"):
                 return frame, None, images
             request["policy"] = frame["document_text"]
             continue
         quote = observed_quote(frame, record)
         if not quote and (attachment := attachment_action(frame, observed)):
-            frame = await screen([attachment], f"Mở ảnh báo giá đính kèm thư {record}.")
+            frame = await reader.screen([attachment], f"Mở ảnh báo giá đính kèm thư {record}.")
             quote = observed_quote(frame, record)
         if not quote:
             return frame, None, images
         sources.append(quote)
         if len(images) < 8:
-            image = await enlarge(
+            image = await reader.enlarge(
                 quote["source"], quote["crop"], f"Ảnh báo giá {quote['supplier']} từ thư {record}"
             )
             if image:

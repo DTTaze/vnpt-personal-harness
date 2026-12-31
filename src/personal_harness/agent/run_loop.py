@@ -4,7 +4,11 @@ import asyncio
 
 from personal_harness.desktop.preparation import prepare_desktop_sources
 from personal_harness.desktop.turn_guidance import add_desktop_guidance
-from personal_harness.documents.visual_guidance import add_visual_guidance
+from personal_harness.documents.visual_guidance import (
+    add_document_reminders,
+    apply_visual_review_prompt,
+)
+from personal_harness.documents.visual_review import plan_visual_review
 from personal_harness.operations.tree.preparation import prepare_tree_sources
 from personal_harness.web.preparation import (
     prepare_receipt_reports,
@@ -25,8 +29,9 @@ from .turns.guidance import (
     add_output_guidance,
     add_tree_guidance,
     add_workflow_evidence,
+    install_turn_system_prompt,
 )
-from .turns.planning import plan_turn, plan_visual_review
+from .turns.planning import plan_turn, select_turn_phase
 from .turns.response import handle_completion
 from .turns.tool_selection import select_turn_tools
 
@@ -36,6 +41,7 @@ async def run_turn(run: RunState, turn: TurnState) -> LoopAction | None:
     if action is not None:
         return action
     plan_visual_review(run, turn)
+    turn.phase = select_turn_phase(turn)
     prepare_model_context(run, turn)
     add_workflow_evidence(run, turn)
     await add_tree_guidance(run, turn)
@@ -43,7 +49,9 @@ async def run_turn(run: RunState, turn: TurnState) -> LoopAction | None:
     add_web_guidance(run, turn)
     add_output_guidance(run, turn)
     prepare_stock_draft(run, turn)
-    add_visual_guidance(run, turn)
+    add_document_reminders(run, turn)
+    install_turn_system_prompt(run, turn)
+    apply_visual_review_prompt(run, turn)
     select_turn_tools(run, turn)
     action = await request_completion(run, turn)
     if action is not None:

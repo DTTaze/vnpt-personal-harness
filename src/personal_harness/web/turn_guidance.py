@@ -6,6 +6,11 @@ import json
 from typing import TYPE_CHECKING
 
 from personal_harness.agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
+from personal_harness.agent.turns.prompts import (
+    WEB_RECORD_BATCH_PROMPT,
+    WEB_STATE_PROMPT,
+    WEB_WORKFLOW_PROMPT,
+)
 
 from .evidence.sources import observed_post_forms
 
@@ -228,3 +233,26 @@ def prepare_stock_draft(run: RunState, turn: TurnState) -> None:
         turn.reminders.append(
             "Dùng write_outputs lưu và mở lại tệp đích trong lượt này từ dữ liệu đã xác minh."
         )
+
+
+def pending_web_update_prompt(run: RunState, turn: TurnState) -> str:
+    task = run.task
+    base_web_prompt = WEB_RECORD_BATCH_PROMPT if task.web_task.record_batch else WEB_WORKFLOW_PROMPT
+    task_requirements = run.history.system_prompt.removeprefix(base_web_prompt)
+    if turn.web_state_update:
+        turn.reminders.append(
+            "Dùng update_web_state với report đã nạp sẵn. Nối các mục trong báo cáo với ID, "
+            "trạng thái và người nhận đã lưu. Truyền script vào công cụ và dùng trực tiếp "
+            "submit_form, fetch_page, load_web_records đã có trong script. "
+            "Chỉ kiểm nguồn cần cho thao tác ghi. "
+            + json.dumps(list(run.web.record_batches.values())[-5:], ensure_ascii=False)
+        )
+        if run.web.stock_forms_path:
+            turn.reminders.append(
+                f"Các form của đúng kho và từng trang đã lưu trong {run.web.stock_forms_path}. "
+                "Dùng plan_stock_snapshot_posts từ task_web với forms_path, dict mã hàng → chênh lệch "
+                "còn thiếu và count_reference là số biên bản. So với các phiếu đã ghi cùng số biên bản. "
+                "Gửi từng page_url, form_url và fields công cụ trả về bằng submit_form(capture_forms=True), "
+                "kiểm và xác nhận preview nếu có, rồi đọc lại phiếu."
+            )
+    return WEB_STATE_PROMPT + task_requirements

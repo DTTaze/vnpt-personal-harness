@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from personal_harness.agent.gateway_budget import (
+from personal_harness.agent.gateway.budget import (
     GatewayBudget,
     estimate_tokens,
     shared_budget,

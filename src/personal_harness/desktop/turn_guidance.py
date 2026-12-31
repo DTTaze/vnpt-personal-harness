@@ -3,8 +3,8 @@
 import json
 
 from ..agent.run_state import RunState, TurnState
-from .correspondence import compose_guide
-from .credit_ledger import credit_modal_button, modal_reason_field
+from .workflows.correspondence import compose_guide
+from .workflows.credit_ledger import credit_modal_button, modal_reason_field
 
 
 def add_desktop_guidance(run: RunState, turn: TurnState) -> None:

@@ -5,14 +5,14 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from personal_harness.web.approval import (
+from personal_harness.web.workflows.approval import (
     REVIEW_PROGRAM,
     approval_scope,
     filing_deadlines,
     reimbursement_checks,
     run_approval,
 )
-from personal_harness.web.reader import WEB_READER_PROGRAM
+from personal_harness.web.transport.reader import WEB_READER_PROGRAM
 
 
 class WebApprovalTests(unittest.TestCase):
@@ -201,5 +201,5 @@ class ApprovalRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_post_log_lines_do_not_hide_the_structured_result(self):
         outcome = {'ok': True, 'verified': {'R-7': 350}}
         process = SimpleNamespace(return_code=0, stdout='HARNESS_WEB_WRITE=POST /reviews HTTP 200\n' + json.dumps(outcome))
-        with patch('personal_harness.web.approval.exec_in_container', new=AsyncMock(return_value=process)):
+        with patch('personal_harness.web.workflows.approval.exec_in_container', new=AsyncMock(return_value=process)):
             self.assertEqual(await run_approval(None, '/tmp/read-web', 'apply', entries=[]), outcome)

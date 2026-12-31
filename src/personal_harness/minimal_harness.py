@@ -8,7 +8,6 @@ from openai import AsyncOpenAI
 from pydantic import Field
 
 from .agent.deadline import align_wall_deadline, watch_wall_deadline
-from .agent.message_history import bounded_messages, solving_messages
 from .agent.run_loop import run_agent
 from .agent.task_sources import (
     declared_mail_labels,
@@ -18,22 +17,23 @@ from .agent.task_sources import (
     requested_inbox_day,
     requires_web_write,
 )
+from .agent.turns.history import bounded_messages, solving_messages
 from .desktop.frames import preserve_desktop_frame
 from .tools.runtime import run_tool
-from .web.evidence import (
+from .web.evidence.mail import compact_prefetched_inbox, prefetch_inbox_day
+from .web.evidence.reconciliation import (
+    ledger_reference_rule,
+    pending_report_scope,
+    reconciliation_api_reads,
+    reconciliation_listing_reads,
+)
+from .web.evidence.sources import (
     named_web_links,
     observed_mail_table,
     observed_post_forms,
     remember_web_batch,
     saved_web_sources,
     web_ocr_visual_source,
-)
-from .web.mail_evidence import compact_prefetched_inbox, prefetch_inbox_day
-from .web.reconciliation_evidence import (
-    ledger_reference_rule,
-    pending_report_scope,
-    reconciliation_api_reads,
-    reconciliation_listing_reads,
 )
 
 __all__ = [

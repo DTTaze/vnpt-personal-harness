@@ -3,7 +3,8 @@
 import json
 
 from ..desktop.remote import run_remote_screen
-from ..web.read_runtime import (
+from ..spreadsheets.tool_schemas import output_writer_tool_for
+from ..web.transport.reads import (
     collect_web_pages,
     observed_table_source,
     prefetch_reconciliation_json,
@@ -12,17 +13,17 @@ from ..web.read_runtime import (
     read_web_rows,
     selected_mail_evidence,
 )
-from ..web.write_runtime import is_web_write_attempt, save_web_plan, submit_web
+from ..web.transport.writes import is_web_write_attempt, save_web_plan, submit_web
 from .container_reader import exec_in_container
 from .files import FILE_TOOL_PARAMETERS, run_file_tool
-from .json_program import (
+from .outputs.checks import CHECK_OUTPUTS, check_outputs
+from .outputs.json_program import (
     BUILD_JSON,
     JSON_OUTPUT_CHECK,
     RECONCILIATION_FACTS,
     UPDATE_WEB_STATE,
 )
-from .output_checks import CHECK_OUTPUTS, check_outputs
-from .output_requirements import (
+from .outputs.requirements import (
     document_package_catalog,
     json_output_requirements,
     output_directories,
@@ -31,7 +32,7 @@ from .output_requirements import (
     package_report_code_fields,
     workbook_output_requirements,
 )
-from .output_writes import (
+from .outputs.writes import (
     record_image_text,
     record_output_rules,
     run_json_output,
@@ -52,7 +53,6 @@ from .schemas import (
     rules_tool_for,
 )
 from .shell import excerpt, run_shell
-from .workbook_schemas import output_writer_tool_for
 
 __all__ = [
     "BUILD_JSON",

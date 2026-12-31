@@ -3,30 +3,30 @@
 import asyncio
 from time import time
 
+from ..desktop.preparation import prepare_desktop_sources
 from ..desktop.turn_guidance import add_desktop_guidance
-from ..operations.preparation import prepare_tree_sources
+from ..documents.visual_guidance import add_visual_guidance
+from ..operations.tree.preparation import prepare_tree_sources
+from ..web.preparation import prepare_receipt_reports, prepare_web_sources
 from ..web.turn_guidance import add_web_guidance, prepare_stock_draft
 from .deadline import watch_wall_deadline
-from .desktop_preparation import prepare_desktop_sources
 from .final_outputs import finalize_outputs
-from .model_gateway import request_completion
-from .model_response import handle_completion
+from .gateway.completion import request_completion
 from .run_state import LoopAction, RunState, TurnState
 from .settings import MODEL_REQUEST_TIMEOUT_SECONDS
 from .source_reads import read_initial_sources
 from .startup import configure_task, start_trajectory
-from .tool_choice import select_turn_tools
-from .tool_turn import process_tool_calls
+from .tool_calls.execution import process_tool_calls
 from .trajectory import write_trajectory
-from .turn_context import prepare_model_context
-from .turn_guidance import (
+from .turns.context import prepare_model_context
+from .turns.guidance import (
     add_output_guidance,
     add_tree_guidance,
     add_workflow_evidence,
 )
-from .turn_planning import plan_turn, plan_visual_review
-from .visual_guidance import add_visual_guidance
-from .web_preparation import prepare_receipt_reports, prepare_web_sources
+from .turns.planning import plan_turn, plan_visual_review
+from .turns.response import handle_completion
+from .turns.tool_selection import select_turn_tools
 
 
 async def run_turn(run: RunState, turn: TurnState) -> LoopAction | None:

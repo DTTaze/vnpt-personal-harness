@@ -4,7 +4,7 @@ import json
 
 from ..agent.run_state import RunState, TurnState
 from ..agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
-from .evidence import observed_post_forms
+from .evidence.sources import observed_post_forms
 
 
 def add_web_guidance(run: RunState, turn: TurnState) -> None:

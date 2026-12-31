@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from harbor.models.agent.context import AgentContext
 
-from personal_harness.desktop.credit_ledger import (
+from personal_harness.desktop.workflows.credit_ledger import (
     apply_observed_limit,
     check_credit_ledger,
     confirmed_credit_order,
@@ -24,7 +24,7 @@ from personal_harness.desktop.credit_ledger import (
     visible_credit_sources,
     visible_customer_limit,
 )
-from personal_harness.desktop.progress import (
+from personal_harness.desktop.workflows.progress import (
     document_text_message,
     remember_document_text,
 )
@@ -256,7 +256,7 @@ class CreditLedgerRetryTests(IsolatedAsyncioTestCase):
                   patch('personal_harness.minimal_harness.run_tool', new=AsyncMock(side_effect=[
                       ({}, frame), ({}, profile), ({}, sources),
                   ])),
-                  patch('personal_harness.agent.desktop_observations.visible_credit_sources', return_value=observed)):
+                  patch('personal_harness.desktop.observations.visible_credit_sources', return_value=observed)):
                 await MinimalAgent.run(agent, 'Dùng màn hình desktop ảo (`http://screen.local`, token ở `/app/.screen_token`). '
                                        'Đối chiếu hóa đơn, khoản thu và hạn mức. Ghi `/app/output/answer.json`.',
                                        environment, AgentContext())

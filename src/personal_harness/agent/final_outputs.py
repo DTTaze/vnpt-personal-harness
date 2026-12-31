@@ -3,9 +3,9 @@
 import json
 from types import SimpleNamespace
 
-from ..desktop.credit_ledger import credit_readback_report_script
-from ..tools.document_tables import receipt_field_update_command
-from ..web.receipt_evidence import receipt_report_script
+from ..desktop.workflows.credit_ledger import credit_readback_report_script
+from ..documents.receipt_tables import receipt_field_update_command
+from ..web.evidence.receipts import receipt_report_script
 from .output_review import inspect_outputs
 from .run_state import RunState
 from .trajectory import add_step

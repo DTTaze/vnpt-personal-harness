@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from personal_harness.web.reader import WEB_READER_PROGRAM
+from personal_harness.web.transport.reader import WEB_READER_PROGRAM
 
 
 class WebReaderTests(unittest.TestCase):

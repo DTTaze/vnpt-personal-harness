@@ -2,7 +2,7 @@
 
 import re
 
-from ..agent.prompts import (
+from ..agent.turns.prompts import (
     WEB_RECORD_BATCH_GUIDANCE,
     WEB_RECORD_BATCH_PROMPT,
     WEB_WORKFLOW_PROMPT,

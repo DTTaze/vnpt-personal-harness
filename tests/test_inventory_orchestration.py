@@ -2,7 +2,7 @@ import asyncio
 import json
 import unittest
 
-from personal_harness.agent.gateway_budget import GatewayBudget
+from personal_harness.agent.gateway.budget import GatewayBudget
 from personal_harness.minimal_harness import initial_reads
 
 

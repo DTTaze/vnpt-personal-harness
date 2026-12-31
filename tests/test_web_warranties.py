@@ -4,8 +4,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from personal_harness.web.reader import WEB_READER_PROGRAM
-from personal_harness.web.warranties import WARRANTY_PROGRAM, warranty_scope
+from personal_harness.web.transport.reader import WEB_READER_PROGRAM
+from personal_harness.web.workflows.warranties import WARRANTY_PROGRAM, warranty_scope
 
 URL = 'http://shop.test/admin'
 POLICY = {

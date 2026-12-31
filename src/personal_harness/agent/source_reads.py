@@ -4,28 +4,35 @@ import json
 import shlex
 from types import SimpleNamespace
 
-from ..desktop.progress import rejected_document_marks, required_document_field
-from ..tools.document_tables import filtered_purchase_table
+from ..desktop.workflows.progress import (
+    rejected_document_marks,
+    required_document_field,
+)
+from ..documents.receipt_tables import filtered_purchase_table
 from ..tools.runtime import read_web_rows
-from ..web.evidence import named_web_links, remember_web_batch, saved_web_sources
-from ..web.mail_evidence import (
+from ..web.evidence.mail import (
     compact_prefetched_inbox,
     inbox_day_rows,
     prefetch_inbox_day,
     web_pdf_batch,
 )
-from ..web.reconciliation_evidence import (
+from ..web.evidence.reconciliation import (
     ledger_reference_rule,
     observed_price_sources,
     pending_report_scope,
     reconciliation_listing_reads,
     remember_script_routes,
 )
-from .message_history import web_read_pointer
+from ..web.evidence.sources import (
+    named_web_links,
+    remember_web_batch,
+    saved_web_sources,
+)
 from .run_state import LoopAction, RunState
 from .settings import SERVICE_OUTPUT_RESERVE_SECONDS
 from .task_sources import initial_reads
 from .trajectory import add_step, write_trajectory
+from .turns.history import web_read_pointer
 
 
 async def read_initial_sources(run: RunState) -> LoopAction | None:

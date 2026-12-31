@@ -1,4 +1,4 @@
 # Match the source line endings used on Windows for the 0.360.0 release.
 src/personal_harness/**/*.py text eol=crlf
-src/personal_harness/tools/document_tables.py text eol=lf
-src/personal_harness/tools/payroll.py text eol=lf
+src/personal_harness/documents/receipt_tables.py text eol=lf
+src/personal_harness/spreadsheets/payroll.py text eol=lf

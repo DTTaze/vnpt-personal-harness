@@ -3,10 +3,6 @@
 import os
 import re
 
-from ..desktop.correspondence import correspondence_task
-from ..desktop.credit_ledger import CREDIT_LEDGER_TOOL, quoted_pending_status
-from ..desktop.progress import DESKTOP_PROGRESS_TOOL, approval_report_department
-from ..desktop.quotations import quotation_task
 from ..desktop.remote import (
     INSPECT_LINKS_TOOL,
     REMOTE_SCREEN_TOOL,
@@ -14,7 +10,17 @@ from ..desktop.remote import (
     declared_desktop,
 )
 from ..desktop.workflow_guidance import desktop_system_prompt
-from ..operations.tree_index import source_roots
+from ..desktop.workflows.correspondence import correspondence_task
+from ..desktop.workflows.credit_ledger import CREDIT_LEDGER_TOOL, quoted_pending_status
+from ..desktop.workflows.progress import (
+    DESKTOP_PROGRESS_TOOL,
+    approval_report_department,
+)
+from ..desktop.workflows.quotations import quotation_task
+from ..documents.guidance import document_system_prompt
+from ..documents.task_profile import analyze_document_task
+from ..operations.tree.index import source_roots
+from ..spreadsheets.task_profile import analyze_workbook, workbook_system_prompt
 from ..tools.files import (
     PDF_INDEX_TOOL,
     PDF_MATCHES_TOOL,
@@ -38,10 +44,8 @@ from ..tools.runtime import (
 )
 from ..web.task_profile import analyze_web_task
 from ..web.workflow_guidance import web_system_prompt
-from .document_guidance import document_system_prompt
-from .document_task import analyze_document_task
-from .gateway_budget import shared_budget
-from .model_routing import VNPT_MODELS, select_models
+from .gateway.budget import shared_budget
+from .gateway.routing import VNPT_MODELS, select_models
 from .run_state import RunState
 from .task_sources import (
     LOCAL_DISPLAY,
@@ -52,7 +56,6 @@ from .task_sources import (
     requires_web_write,
 )
 from .trajectory import add_step, write_trajectory
-from .workbook_task import analyze_workbook, workbook_system_prompt
 
 
 def configure_task(run: RunState) -> None:

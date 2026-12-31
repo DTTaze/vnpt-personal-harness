@@ -4,7 +4,7 @@ import re
 from copy import deepcopy
 from dataclasses import dataclass
 
-from .tree_classification import classification_complete
+from .tree.classification import classification_complete
 
 
 def tree_intent(instruction):

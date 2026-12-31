@@ -1,6 +1,6 @@
 from unittest import TestCase
 
-from personal_harness.desktop.progress import (
+from personal_harness.desktop.workflows.progress import (
     desktop_checkpoint_message,
     desktop_progress_message,
     remember_confirmation_readback,

@@ -23,7 +23,9 @@ from ..desktop.runtime_state import (
     DesktopEvidence,
     QuotationEvidence,
 )
+from ..documents.task_profile import DocumentTask
 from ..operations.runtime_state import TreeEvidence
+from ..spreadsheets.task_profile import WorkbookTask
 from ..web.runtime_state import (
     DeliveryEvidence,
     ReviewedBatches,
@@ -31,9 +33,7 @@ from ..web.runtime_state import (
     WebEvidence,
 )
 from ..web.task_profile import WebTask
-from .document_task import DocumentTask
-from .gateway_budget import GatewayBudget
-from .workbook_task import WorkbookTask
+from .gateway.budget import GatewayBudget
 
 
 class LoopAction(Enum):

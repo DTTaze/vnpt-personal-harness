@@ -5,8 +5,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from personal_harness.web.reader import WEB_READER_PROGRAM
-from personal_harness.web.refunds import REFUND_PROGRAM, refund_policy, refund_scope
+from personal_harness.web.transport.reader import WEB_READER_PROGRAM
+from personal_harness.web.workflows.refunds import REFUND_PROGRAM, refund_policy, refund_scope
 
 POLICY = (
     'Điều 1. Sản phẩm lỗi. Hoàn 100% giá trị trong vòng 6 ngày; riêng nhóm đồ điện cầm tay '

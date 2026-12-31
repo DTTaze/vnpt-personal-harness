@@ -2,7 +2,7 @@ import json
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock
 
-from personal_harness.desktop.quotations import (
+from personal_harness.desktop.workflows.quotations import (
     attachment_action,
     collect_quotation_evidence,
     mailbox_quotations,

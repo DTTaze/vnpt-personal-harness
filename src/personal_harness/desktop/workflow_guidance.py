@@ -1,6 +1,6 @@
 """Prepare model instructions for desktop interactions and reports."""
 
-from ..agent.prompts import X11_FORM_GUIDANCE
+from ..agent.turns.prompts import X11_FORM_GUIDANCE
 
 
 def desktop_system_prompt(

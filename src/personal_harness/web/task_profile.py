@@ -14,26 +14,26 @@ from ..agent.task_sources import (
     requested_inbox_day,
     requires_web_write,
 )
-from ..tools.output_requirements import package_output_path
-from .approval import approval_scope
-from .orders import order_scope
-from .promotions import (
+from ..tools.outputs.requirements import package_output_path
+from .evidence.stock import declared_stock_write_scope, inventory_count_window
+from .workflows.approval import approval_scope
+from .workflows.orders import order_scope
+from .workflows.promotions import (
     DISCOUNT_PROMPT,
     DISCOUNT_TOOL,
     discount_policy,
     discount_scope,
     run_discounts,
 )
-from .refunds import (
+from .workflows.refunds import (
     REFUND_PROMPT,
     REFUND_TOOL,
     refund_policy,
     refund_scope,
     run_refunds,
 )
-from .stock_evidence import declared_stock_write_scope, inventory_count_window
-from .tenders import TENDER_PROMPT, TENDER_TOOL, run_tenders, tender_scope
-from .warranties import (
+from .workflows.tenders import TENDER_PROMPT, TENDER_TOOL, run_tenders, tender_scope
+from .workflows.warranties import (
     WARRANTY_PROMPT,
     WARRANTY_TOOL,
     run_warranties,

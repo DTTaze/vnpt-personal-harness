@@ -8,7 +8,7 @@ from personal_harness.operations.skills import (
     tree_intent,
     tree_writer,
 )
-from personal_harness.operations.version_selection import version_tool
+from personal_harness.operations.tree.version_selection import version_tool
 
 
 class OperationSkillTests(unittest.TestCase):

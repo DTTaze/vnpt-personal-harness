@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, call, patch
 
-from personal_harness.desktop.correspondence import (
+from personal_harness.desktop.workflows.correspondence import (
     case_reply_plan,
     check_compose_draft,
     closed_ticket_edit,

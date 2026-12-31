@@ -76,14 +76,15 @@ class TurnPlanningTests(unittest.IsolatedAsyncioTestCase):
         turn = TurnState(1)
         issues = [{"path": REPORT, "status": "missing_observed_records"}]
 
-        async def inspect(environment, paths, requirements, context, trajectory, *, package):
+        async def inspect(state):
+            self.assertIs(state, run)
             self.assertEqual(shape["invoice_indexes"], (INVOICE_BATCH,))
             self.assertFalse(run.outputs.output_check_current)
-            context.metadata["output_checks"] = issues
+            state.context.metadata["output_checks"] = issues
             return issues
 
         with (
-            patch("personal_harness.agent.turns.planning.inspect_outputs", side_effect=inspect) as check,
+            patch("personal_harness.agent.turns.planning.inspect_run_outputs", side_effect=inspect) as check,
             patch("personal_harness.agent.turns.planning.write_trajectory") as trace,
         ):
             action = await plan_turn(run, turn)

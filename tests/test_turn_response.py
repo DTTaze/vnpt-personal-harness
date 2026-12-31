@@ -1,0 +1,269 @@
+import json
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import Mock, patch
+
+from personal_harness.agent.output_review import has_verified_outputs
+from personal_harness.agent.run_state import (
+    GatewayState,
+    LoopAction,
+    OutputProgress,
+    TurnState,
+)
+from personal_harness.agent.turns.response import handle_completion
+from personal_harness.desktop.runtime_state import (
+    CorrespondenceEvidence,
+    CreditEvidence,
+    DesktopEvidence,
+)
+from personal_harness.documents.runtime_state import DocumentEvidence
+from personal_harness.operations.runtime_state import TreeEvidence
+from personal_harness.web.runtime_state import (
+    ReviewedBatches,
+    StockEvidence,
+    WebEvidence,
+)
+
+REPORT = "/app/output/report.json"
+OTHER = "/app/output/other.json"
+GOOD_CHECK = {"path": REPORT, "status": "ok"}
+MISSING_CHECK = {"path": REPORT, "status": "missing"}
+IMAGE = "/app/data/receipt.png"
+
+
+def _run(remaining_time=200):
+    outputs = OutputProgress()
+    outputs.expected_outputs = []
+    outputs.output_requirements = {}
+    outputs.package_output = ()
+    return SimpleNamespace(
+        context=SimpleNamespace(metadata={}),
+        environment=object(),
+        time=SimpleNamespace(deadline=remaining_time, clock=Mock(return_value=0)),
+        task=SimpleNamespace(
+            local_desktop=False,
+            customer_correspondence=False,
+            remote_json_workflow=False,
+            web_task=SimpleNamespace(enabled=False, service_write=False),
+        ),
+        gateway=GatewayState(),
+        outputs=outputs,
+        tree=TreeEvidence(),
+        web=WebEvidence(),
+        desktop=DesktopEvidence(),
+        correspondence=CorrespondenceEvidence(),
+        credit=CreditEvidence(),
+        documents=DocumentEvidence(),
+        batches=ReviewedBatches(),
+        stock=StockEvidence(),
+        history=SimpleNamespace(messages=[], trajectory={"steps": []}),
+    )
+
+
+def _tool(name, arguments=None):
+    return SimpleNamespace(
+        type="function", function=SimpleNamespace(name=name, arguments=json.dumps(arguments or {}))
+    )
+
+
+def _turn(*calls, finish_reason="stop", remaining=2):
+    turn = TurnState(index=1)
+    turn.choice = SimpleNamespace(message=SimpleNamespace(tool_calls=list(calls)))
+    turn.finish_reason = finish_reason
+    turn.content = "Đã đối chiếu."
+    turn.remaining = remaining
+    turn.local_build = False
+    turn.credit_request_for = None
+    turn.required_tool = None
+    turn.mail_plan_due = False
+    turn.repair_mail_plan = False
+    turn.web_record_build_due = False
+    turn.planned_web_build = False
+    turn.transcribe_now = False
+    turn.resolve_payers = False
+    turn.pending_payers = ()
+    turn.refine_payers = ()
+    turn.refine_reasons = ()
+    turn.read_reasons = False
+    turn.pending_reasons = ()
+    turn.crop_candidates = []
+    turn.correspondence_report_due = False
+    turn.stock_adjustments_without_ack = False
+    turn.verify_web_report = False
+    return turn
+
+
+class ModelResponseTests(IsolatedAsyncioTestCase):
+    async def test_truncation_switches_to_short_web_execution_at_reserve_and_stops_after_retry(self):
+        run = _run(190)
+        run.task.web_task.enabled = run.task.web_task.service_write = True
+        turn = _turn(_tool("submit_web_form"), finish_reason="length")
+        turn.local_build = True
+        turn.transcribe_now = True
+
+        self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+        self.assertTrue(run.gateway.local_execution_without_reasoning)
+        self.assertTrue(run.gateway.web_execution_without_reasoning)
+        self.assertFalse(run.documents.transcription_requested)
+        self.assertEqual(run.history.messages, [])
+        self.assertIs(await handle_completion(run, turn), LoopAction.BREAK)
+        self.assertEqual(run.context.metadata["stop_reason"], "incomplete_response")
+        run.time.clock.assert_called_once()
+
+    async def test_incomplete_credit_response_keeps_the_calculation_pending(self):
+        run = _run()
+        run.credit.calculation_for = "KH-21"
+        run.credit.calculation_attempts = 2
+        turn = _turn(_tool("check_credit_ledger"), finish_reason="length")
+        turn.credit_request_for = "KH-21"
+        self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+        self.assertTrue(run.gateway.recovering_length)
+        self.assertEqual(run.credit.calculation_for, "KH-21")
+        self.assertEqual(run.credit.calculation_attempts, 2)
+        run.time.clock.assert_not_called()
+
+    async def test_workbook_review_requires_a_complete_valid_call_before_retry_or_dispatch(self):
+        plan = {"target_sheet": "Report"}
+        for finish, supplied in (
+            ("length", {"keep_notes": ["note"], "exclude_notes": []}),
+            ("stop", {"keep_notes": ["unknown"], "exclude_notes": []}),
+        ):
+            with self.subTest(finish=finish, supplied=supplied):
+                run = _run()
+                run.outputs.expansion_review = plan, ["note"]
+                turn = _turn(_tool("write_outputs", {"numeric_expansion": supplied}), finish_reason=finish)
+                self.assertIs(await handle_completion(run, turn), LoopAction.BREAK)
+                self.assertEqual(run.context.metadata["stop_reason"], "workbook_values_verified")
+                self.assertEqual(run.context.metadata["numeric_expansion_review"], "incomplete")
+
+        run = _run()
+        run.outputs.expansion_review = plan, ["note"]
+        turn = _turn(
+            _tool("write_outputs", {"numeric_expansion": {"keep_notes": ["note"], "exclude_notes": []}})
+        )
+        self.assertIsNone(await handle_completion(run, turn))
+
+    async def test_accepted_response_updates_review_attempts_and_clears_gateway_recovery(self):
+        run = _run()
+        run.gateway.recovering_length = run.gateway.recovering_timeout = True
+        run.gateway.timed_out_models.add("v-flash")
+        run.web.mail_plan_needs_repair = True
+        run.credit.calculation_attempts = 3
+        run.credit.calculation_for = "KH-21"
+        call = _tool("check_credit_ledger")
+        turn = _turn(call, SimpleNamespace(type="custom"))
+        turn.required_tool = "record_web_plan"
+        turn.repair_mail_plan = turn.mail_plan_due = True
+        turn.credit_request_for = "KH-21"
+        turn.transcribe_now = turn.read_reasons = turn.resolve_payers = True
+        turn.pending_payers = turn.pending_reasons = (IMAGE,)
+        turn.refine_payers = turn.refine_reasons = (IMAGE,)
+
+        self.assertIsNone(await handle_completion(run, turn))
+        self.assertEqual(turn.calls, [call])
+        self.assertFalse(
+            run.gateway.recovering_length or run.gateway.recovering_timeout or run.gateway.timed_out_models
+        )
+        self.assertTrue(run.web.mail_plan_requested)
+        self.assertFalse(run.web.mail_plan_needs_repair)
+        self.assertIsNone(run.credit.calculation_for)
+        self.assertEqual(run.credit.calculation_attempts, 0)
+        self.assertTrue(run.documents.transcription_requested)
+        self.assertEqual(run.documents.receipt_review_attempted, {IMAGE})
+        self.assertEqual(run.documents.receipt_refinement_attempted, {IMAGE})
+        self.assertEqual(run.documents.receipt_reason_crop_attempted, {IMAGE})
+        self.assertEqual(run.documents.receipt_reason_attempted, {IMAGE})
+
+
+class NoToolResponseTests(IsolatedAsyncioTestCase):
+    async def test_pending_configuration_and_visual_review_take_priority_over_output_check(self):
+        run = _run()
+        run.tree.config_pending = [{"path": "/app/output/settings.env"}]
+        run.outputs.expected_outputs = [REPORT]
+        run.documents.disputed_payers = {IMAGE: {}, "/tmp/another.png": {}}
+        turn = _turn()
+        turn.resolve_payers = True
+        turn.pending_payers = (IMAGE,)
+        with patch("personal_harness.agent.turns.no_tool_response.inspect_run_outputs") as inspect:
+            self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+            self.assertTrue(run.tree.config_review_retried)
+            self.assertIn("settings.env", run.gateway.pending_reminder)
+            self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+        inspect.assert_not_awaited()
+
+    async def test_output_inspection_precedes_repair_and_correspondence_readback(self):
+        run = _run()
+        run.outputs.expected_outputs = [REPORT]
+        run.task.customer_correspondence = True
+        run.correspondence.inbox = {"a": {"record": "ML-73"}}
+        turn = _turn()
+        with (
+            patch(
+                "personal_harness.agent.turns.no_tool_response.inspect_run_outputs",
+                return_value=[MISSING_CHECK],
+            ) as inspect,
+            patch("personal_harness.agent.turns.no_tool_response.persist_trajectory") as persist,
+        ):
+            self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+            self.assertTrue(run.outputs.output_repair_used)
+            self.assertFalse(run.correspondence.resume_requested)
+            self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+            self.assertTrue(run.correspondence.resume_requested)
+        inspect.assert_awaited_once_with(run)
+        persist.assert_called_once_with(run)
+        self.assertEqual(run.history.messages, [{"role": "assistant", "content": turn.content}])
+        self.assertIs(await handle_completion(run, turn), LoopAction.BREAK)
+        self.assertEqual(run.context.metadata["stop_reason"], "output_incomplete")
+
+    async def test_stock_readback_is_bounded_and_credit_and_desktop_take_priority(self):
+        run = _run(46)
+        run.task.remote_json_workflow = True
+        run.credit.pending_orders["OR-31"] = {}
+        run.desktop.progress["PC-31"] = {"to_do": "Xem trạng thái"}
+        turn = _turn()
+        turn.stock_adjustments_without_ack = True
+        self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+        self.assertTrue(run.credit.resume_requested)
+        self.assertFalse(run.desktop.pending_review_used)
+        self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+        self.assertTrue(run.desktop.pending_review_used)
+        self.assertFalse(run.stock.resume_requested)
+        self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+        self.assertTrue(run.stock.resume_requested)
+        self.assertIs(await handle_completion(run, turn), LoopAction.BREAK)
+
+    async def test_missing_partial_or_unavailable_checks_cannot_trigger_web_readback(self):
+        for checks in (None, [], [GOOD_CHECK], [GOOD_CHECK, {"path": OTHER, "status": "check_unavailable"}]):
+            with self.subTest(checks=checks):
+                run = _run()
+                turn = _turn()
+                run.outputs.expected_outputs = [REPORT, OTHER]
+                run.outputs.output_check_current = True
+                if checks is not None:
+                    run.context.metadata["output_checks"] = checks
+                run.web.helper = "/tmp/web-fixture"
+                run.web.record_batches["/tmp/batch.json"] = {}
+                turn.verify_web_report = True
+
+                self.assertFalse(has_verified_outputs(run))
+                self.assertIs(await handle_completion(run, turn), LoopAction.BREAK)
+                self.assertFalse(run.web.readback_retry_used)
+
+    async def test_verified_web_report_prompts_for_readback_once(self):
+        run = _run(131)
+        run.outputs.expected_outputs = [REPORT]
+        run.outputs.output_check_current = True
+        run.outputs.output_review_used = True
+        run.context.metadata["output_checks"] = [GOOD_CHECK]
+        run.web.helper = "/tmp/web-fixture"
+        run.web.record_batches["/tmp/batch.json"] = {}
+        run.web.state_update_requested = True
+        turn = _turn()
+        turn.verify_web_report = True
+
+        self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+        self.assertTrue(run.web.readback_retry_used)
+        self.assertFalse(run.web.state_update_requested)
+        self.assertIn("verified_records", run.gateway.pending_reminder)
+        self.assertIs(await handle_completion(run, turn), LoopAction.BREAK)
+        self.assertEqual(len(run.history.messages), 1)

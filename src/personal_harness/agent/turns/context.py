@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from personal_harness.desktop.runtime_state import MAX_CORRESPONDENCE_REPORT_ATTEMPTS
 from personal_harness.desktop.workflows.correspondence.evidence import (
     correspondence_ready,
     correspondence_report_images,
@@ -122,7 +123,7 @@ def prepare_model_context(run: RunState, turn: TurnState) -> None:
         correspondence_sources_ready
         and not correspondence.plan
         and not correspondence.send_attempts
-        and correspondence.report_attempts < 3
+        and correspondence.report_attempts < MAX_CORRESPONDENCE_REPORT_ATTEMPTS
     )
     turn.report_images = (
         correspondence_report_images(correspondence.inbox, correspondence.frames, correspondence.previews)

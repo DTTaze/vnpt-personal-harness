@@ -6,6 +6,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+MAX_CORRESPONDENCE_REPORT_ATTEMPTS = 3
+
 
 @dataclass(slots=True, repr=False)
 class DesktopEvidence:

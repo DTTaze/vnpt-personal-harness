@@ -53,12 +53,12 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 | G22 | Khai báo phụ thuộc dùng để quyết định | Đã cải thiện. Bước chọn công cụ cây tệp nhận chỉ mục và tài liệu đã đọc qua `TreeIndexEvidence`. Lệnh ghi dùng đích đã kiểm, chỉ mục nguồn và kế hoạch có thông tin bản sửa. Dữ liệu dict lồng sâu ở các miền khác vẫn có hợp đồng ngầm. |
 | G23 | Dùng bảng điều phối hoặc đa hình khi tập hành vi mở rộng | Đã cải thiện. `_HANDLERS` ánh xạ công cụ sang hàm. Thứ tự ưu tiên cổng ghi vẫn thể hiện bằng điều kiện tuần tự có kiểm thử riêng. |
 | G24 | Giữ quy ước mã nhất quán | Đã kiểm bằng Ruff cho harness và script kiểm thử. Cần rà quy ước tên và chú thích của chương trình nhúng cùng `local_eval/`. |
-| G25 | Đặt tên cho giới hạn mang ý nghĩa nghiệp vụ | Đã cải thiện. Schema và runtime shell cùng dùng giới hạn timeout. Công cụ gửi web có tên cho kích thước, thời gian chờ, URL và mã thao tác. Bước lập kế hoạch và quan sát báo giá dùng chung giới hạn số lượt dựng báo cáo. |
+| G25 | Đặt tên cho giới hạn mang ý nghĩa nghiệp vụ | Đã cải thiện. Schema và runtime shell cùng dùng giới hạn timeout. Lập kế hoạch và phục hồi phản hồi dùng chung giới hạn số lượt dựng báo cáo thư. Thời gian dự phòng đọc lại tồn kho và số mục desktop được nhắc có tên riêng. |
 | G26 | Chọn kiểu và phép so sánh đủ chính xác | Đã kiểm các ngưỡng UTF-8 48.000 byte cho lệnh gửi web và 40.000 byte cho tệp kế hoạch. Ca xuất CSV kiểm tháng, số lượng ở ngưỡng và số tiền nguyên. Cần rà các quy tắc số tiền, mức tồn và ngày trong các luồng khác. |
 | G27 | Thể hiện quy tắc bằng cấu trúc | Đã cải thiện. Deadline là phần bắt buộc của `RunState`. `TreeDestination` kiểm tra cả hai đường dẫn khi khởi tạo. `ArchiveManifest` dùng trường có tên và chỉ chuyển sang mảng khi dựng lệnh cho container. |
 | G28 | Đặt tên cho điều kiện nghiệp vụ | Đã cải thiện với `is_web_write_attempt`, `has_single_json_report`, điều kiện kiểm đầu ra và điều kiện đã có đủ bằng chứng để đối soát. Còn các biểu thức dài ở cấp thực thi công cụ. |
 | G29 | Ưu tiên biểu đạt điều kiện thuận | Còn mở. Rà các biểu thức phủ định lồng nhau ở điều kiện ghi web, vận hành cây tệp và thoát sớm trong lượt model. |
-| G30 | Mỗi hàm có một trách nhiệm rõ | Đã cải thiện. Luồng ghi JSON tách kiểm đối số, dựng mã, thực thi và đọc biên nhận. Luồng workbook kiểm vùng chỉnh sửa và nội dung ghi trước khi kiểm lại tệp. Phần xử lý phản hồi model còn gom nhiều quyết định. |
+| G30 | Mỗi hàm có một trách nhiệm rõ | Đã cải thiện. Phản hồi model được xử lý theo ba bước gồm kiểm tính đầy đủ, ghi nhận lượt hợp lệ và chọn việc cần tiếp tục khi thiếu lời gọi công cụ. Chuẩn bị và thực thi yêu cầu gateway vẫn còn nhiều trách nhiệm trong cùng hàm. |
 | G31 | Thể hiện thứ tự qua phụ thuộc dữ liệu | Đã cải thiện. Các luồng ghi cây tệp, JSON và workbook nhận cấu trúc đã chuẩn bị sau khi kiểm dữ liệu. Luồng desktop dùng `DesktopTransition` để xác nhận từ ảnh và thao tác đã quan sát. Các bước trong `run_agent` vẫn truyền trạng thái qua thay đổi trên `RunState`. |
 | G32 | Giữ mỗi cấu trúc có mục đích riêng | Đã cải thiện. `DocumentEvidence` nằm cùng phần xử lý tài liệu. Bằng chứng xác nhận trên ứng dụng nằm trong miền web hoặc desktop. Cần rà các dataclass giữ nhiều trạng thái thay đổi cùng lúc. |
 | G33 | Tập trung quyết định ở ranh giới | Đã cải thiện. Lệnh submit web kiểm origin trước khi gọi Harbor. Chặn ghi X11 tập trung cạnh bước chuẩn bị thao tác X11. Kiểm vùng ảnh tài liệu nằm trong miền tài liệu. Cần đối chiếu các công cụ đọc và kiểm tệp riêng. |
@@ -90,14 +90,14 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 
 | Mục | Tiêu chí | Tình trạng và bằng chứng |
 | --- | --- | --- |
-| T1 | Bao phủ hành vi có nguy cơ sai | Đã cải thiện bằng ca hồi quy về phạm vi ghi, chọn ảnh, kiểm tra công nợ và hoàn tất báo cáo. Ca bổ sung kiểm xem trước phiếu nhập lệch số lượng, giới hạn một lần xác nhận, điều chỉnh tồn kho ngoài phạm vi và dấu xác nhận khôi phục báo cáo duyệt. |
+| T1 | Bao phủ hành vi có nguy cơ sai | Đã cải thiện bằng ca hồi quy về phạm vi ghi, chọn ảnh, kiểm tra công nợ và hoàn tất báo cáo. Ca phản hồi model kiểm thứ tự sửa đầu ra và đọc lại dịch vụ, giới hạn thử lại khi bị cắt và kết quả kiểm tra rỗng, thiếu hoặc không khả dụng. |
 | T2 | Dùng công cụ đo bao phủ | Đã kiểm. `--coverage` đo câu lệnh và nhánh Python phía host. Nội dung thực thi từ chuỗi trong container được kiểm bằng ca riêng và cần cơ chế đo riêng. |
 | T3 | Kiểm cả trường hợp đơn giản | Đã kiểm cho JSON sai kiểu, tên tùy chọn sai và lỗi đưa hai cách cấu hình cùng lúc. |
 | T4 | Để test thể hiện hành vi chưa rõ | Còn mở. Cần xác định hợp đồng trước khi mã hóa kỳ vọng tại các nhánh khôi phục hoặc gửi lại chưa có ca. |
 | T5 | Kiểm điều kiện sát biên | Đã cải thiện. Các ca hiện tại kiểm giới hạn gateway, ghi web khi thiếu kế hoạch, ngưỡng byte của POST và đường dẫn tệp. Cần kiểm thêm các chương trình nhúng. |
 | T6 | Kiểm các trường hợp gần lỗi vừa phát hiện | Đã kiểm cho cổng ghi có đồng thời hai yêu cầu, cho phép đọc khi cổng đóng, và thứ tự yêu cầu đọc lại trước khi kiểm phạm vi nút X11. |
 | T7 | Dùng mẫu lỗi để chọn ca bổ sung | Đã cải thiện qua các ca timeout, gửi lại và kế hoạch thiếu bằng chứng. Cần tiếp tục phân nhóm lỗi theo dấu hiệu chung trong test cục bộ. |
-| T8 | Dùng mức bao phủ để tìm đường ít được kiểm | Đã cải thiện. Báo cáo dẫn đến các ca kiểm thêm cho đối số ghi JSON, phạm vi ô và lưu kết quả workbook sau xác minh. Cần rà các nhánh kế hoạch workbook và phục hồi phản hồi model. |
+| T8 | Dùng mức bao phủ để tìm đường ít được kiểm | Đã cải thiện. Báo cáo dẫn đến các ca kiểm thêm cho đối số ghi JSON, phạm vi ô và phục hồi phản hồi model. Cần rà các nhánh kế hoạch workbook và phục hồi lỗi gateway. |
 | T9 | Giữ vòng lặp kiểm thử nhanh | Đã cải thiện với một lệnh, cả hai bộ chạy bằng fixture và môi trường mô phỏng. Bộ đánh giá local có các ca sinh tiến trình riêng cần đo riêng nếu chậm thêm. |
 
 ## Các chương ngoài danh mục
@@ -115,7 +115,7 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 ## Kết quả đã đo
 
 - Phía host hiện có 46 hàm nhận hơn ba tham số có tên, so với 61 ở mốc ban đầu. Phép đo tính cả tham số chỉ truyền theo tên và bỏ `self`, `cls`.
-- `python scripts/verify_harness.py --coverage` chạy đạt 555 ca harness và 58 ca đánh giá local. Mức bao phủ kết hợp câu lệnh và nhánh phía host đạt 78%. Phần ghi JSON đạt 95%, phần ghi workbook theo phạm vi đạt 62% và phần ghi đầu ra chung đạt 84%.
+- `python scripts/verify_harness.py --coverage` chạy đạt 564 ca harness và 58 ca đánh giá local. Mức bao phủ kết hợp câu lệnh và nhánh phía host đạt 78%. Phần xử lý phản hồi model đạt 100% và xử lý lượt không gọi công cụ đạt 91%.
 - So sánh với bản trước refactor cho thấy 27 schema công cụ và 36 chương trình gửi đến container giống nhau. Prompt cũng khớp trong 32 tổ hợp tài liệu và cây tệp, cùng 8.192 tổ hợp tùy chọn desktop.
 - So sánh với bản trước khi tách luồng giao hàng và cây tệp cho kết quả giống nhau trong 384 ca dựng lệnh giao hàng và 32 ca dựng lệnh cây tệp.
 - So sánh với bản trước khi tách luồng gửi web cho kết quả, bằng chứng lưu trong phiên và lệnh gửi Harbor giống nhau trong 480 ca form và JSON mô phỏng.
@@ -131,6 +131,7 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 - Đối chiếu 2.048 ca quan sát ảnh và 1.920 ca xử lý bản chép cho cùng lệnh gửi công cụ và bằng chứng. Đã tái hiện và sửa hai nhánh từng chấp nhận bản chép ghi nhiều số phiếu mâu thuẫn khi đối chiếu tên và lý do nộp.
 - Đối chiếu 256 ca quan sát tồn kho, 256 ca xác nhận phiếu nhập, 960 ca đọc web và 768 ca ghi nhận đầu ra. Các ca cho cùng lệnh gửi công cụ, số lần kiểm đồng hồ, kết quả và bằng chứng lưu trong phiên. Sáu ca dựng chương trình ghi báo cáo duyệt khớp từng byte.
 - Đối chiếu 480 ca ghi JSON và 864 ca ghi workbook cho cùng lệnh, phản hồi và trạng thái yêu cầu đầu ra. Kiểm thử trên workbook thật xác nhận phạm vi hợp lệ được lưu, còn chỉnh sửa vùng bị bảo vệ giữ tệp đã xác minh nguyên từng byte.
-- Wheel chứa đủ 223 module Python và nạp được `personal_harness.minimal_harness:MinimalAgent` trực tiếp từ gói.
+- Đối chiếu 384 ca phục hồi phản hồi và 2.560 ca phản hồi không gọi công cụ cho cùng quyết định, trạng thái và số lần đọc đồng hồ. Ca kiểm tra đầu ra rỗng tái hiện lỗi chuyển sớm sang đối soát web ở bản trước.
+- Wheel chứa đủ 224 module Python và nạp được `personal_harness.minimal_harness:MinimalAgent` trực tiếp từ gói.
 
 Các mục còn mở cần được xác minh trước khi kết luận toàn bộ phạm vi đã tuân thủ. Điểm benchmark không nằm trong phép đo thay đổi cấu trúc lần này.

@@ -12,7 +12,7 @@ from personal_harness.web.turn_planning import (
     prepare_web_report_scope,
 )
 
-from ..output_review import inspect_outputs
+from ..output_review import has_verified_outputs, inspect_run_outputs
 from ..settings import SERVICE_OUTPUT_RESERVE_SECONDS
 from ..trajectory import write_trajectory
 
@@ -38,9 +38,7 @@ async def plan_turn(run: RunState, turn: TurnState) -> LoopAction | None:
 
     if _output_check_due(run, turn, write_reserve_started):
         await _verify_outputs(run)
-    turn.verified_outputs = run.outputs.output_check_current and all(
-        entry["status"] == "ok" for entry in run.context.metadata["output_checks"]
-    )
+    turn.verified_outputs = has_verified_outputs(run)
     if run.quotations.reply_verified and turn.verified_outputs:
         run.context.metadata["stop_reason"] = "quotation_reply_verified"
         return LoopAction.BREAK
@@ -89,14 +87,7 @@ def _output_check_due(run: RunState, turn: TurnState, write_reserve_started: boo
 async def _verify_outputs(run: RunState) -> None:
     outputs = run.outputs
     history = run.history
-    outputs.output_issues = await inspect_outputs(
-        run.environment,
-        outputs.expected_outputs,
-        outputs.output_requirements,
-        run.context,
-        history.trajectory,
-        package=outputs.package_output,
-    )
+    outputs.output_issues = await inspect_run_outputs(run)
     outputs.output_check_current = True
     outputs.outputs_changed = False
     write_trajectory(history.path, history.trajectory, run.context, run.gateway.api_key)

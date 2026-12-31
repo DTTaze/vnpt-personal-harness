@@ -1,7 +1,8 @@
 """Connect receipt decisions with their observed supplier, order and outcome."""
 
 import re
-from urllib.parse import quote, urljoin, urlsplit
+from collections.abc import Iterable, Iterator
+from urllib.parse import urljoin, urlsplit
 
 from .reconciliation import remember_script_routes
 
@@ -37,12 +38,16 @@ def observed_receipt_lookup(pages, sources):
     }
 
 
+def prepared_document_lines(prepared: Iterable[dict]) -> Iterator[Iterable[str]]:
+    for source in prepared:
+        if source.get("tool") == "read_document":
+            yield source["result"].get("lines", ())
+
+
 def invalid_receipt_order_code(prepared):
     codes = set()
-    for source in prepared:
-        if source.get("tool") != "read_document":
-            continue
-        policy = " ".join(" ".join(source["result"].get("lines", ())).split())
+    for lines in prepared_document_lines(prepared):
+        policy = " ".join(" ".join(lines).split())
         for match in re.finditer(
             r"\bđơn mua\b[^.:]{0,140}\bđã h[ủu][yỷ]\b\s+hoặc\s+đã đóng\s*:\s*mã\s+([A-Z]+(?:_[A-Z]+)+)\b",
             policy,
@@ -54,16 +59,15 @@ def invalid_receipt_order_code(prepared):
 
 def receipt_refusal_codes(prepared):
     supplier_codes = set()
-    for source in prepared:
-        if source.get("tool") == "read_document":
-            policy = " ".join(" ".join(source["result"].get("lines", ())).split())
-            supplier_codes.update(
-                re.findall(
-                    r"nhà cung cấp ghi trên phiếu giao\b[^.]{0,250}\bkhác nhà cung cấp\b[^.]{0,180}?\bmã\s+([A-Z]+(?:_[A-Z]+)+)\b",
-                    policy,
-                    re.IGNORECASE,
-                )
+    for lines in prepared_document_lines(prepared):
+        policy = " ".join(" ".join(lines).split())
+        supplier_codes.update(
+            re.findall(
+                r"nhà cung cấp ghi trên phiếu giao\b[^.]{0,250}\bkhác nhà cung cấp\b[^.]{0,180}?\bmã\s+([A-Z]+(?:_[A-Z]+)+)\b",
+                policy,
+                re.IGNORECASE,
             )
+        )
     return {
         "invalid_order": invalid_receipt_order_code(prepared),
         "supplier_mismatch": supplier_codes.pop() if len(supplier_codes) == 1 else None,
@@ -77,10 +81,8 @@ def receipt_discrepancy_codes(prepared):
         "shortage": r"số nhập nhỏ hơn còn phải giao",
     }
     matches = set()
-    for source in prepared:
-        if source.get("tool") != "read_document":
-            continue
-        policy = "\n".join(source["result"].get("lines", ()))
+    for lines in prepared_document_lines(prepared):
+        policy = "\n".join(lines)
         entries = re.findall(r"^\s*([A-Z][A-Z_]+):\s*([^.;]+)", policy, re.MULTILINE)
         codes = {
             kind: {code for code, label in entries if re.search(meaning, " ".join(label.casefold().split()))}
@@ -91,17 +93,6 @@ def receipt_discrepancy_codes(prepared):
     if len(matches) == 1:
         return dict(matches.pop())
     return None
-
-
-def remember_receipt_decisions(observed, plans, rejected):
-    for entry in observed.get("receipt_rejections", ()):
-        key = entry["order"], entry["delivery"]
-        rejected[key] = entry
-        plans.pop(key, None)
-    for plan in observed.get("receipt_plans", ()):
-        key = plan["order"], plan["delivery"]
-        if key not in rejected:
-            plans.setdefault(key, plan)
 
 
 def saved_receipt_observation(result, plans):
@@ -150,58 +141,6 @@ def saved_receipt_observation(result, plans):
     return None
 
 
-def remember_saved_delivery_receipt(tool, result, plans, saved):
-    writes = result.get("http_write_responses")
-    if not writes:
-        return
-    if observed := saved_receipt_observation(result, plans):
-        key, document = observed
-        if key not in saved or saved[key] == document:
-            saved[key] = document
-            return
-    if tool == "submit_web_form" and result.get("ok") and writes["total"] == 1:
-        if result.get("confirmation"):
-            return
-        if any(plan["page_url"] == result.get("url") for plan in plans.values()) and re.search(
-            r"\bTrạng thái:\s*Đã đóng\b", result.get("text", ""), re.IGNORECASE
-        ):
-            return
-    saved.clear()
-
-
-def receipt_scope_refusals(sources, plans, rejected, codes, refusal_codes):
-    decisions = [*plans.values(), *rejected.values()]
-    if (
-        not sources
-        or not codes
-        or not decisions
-        or len(decisions) != len(sources)
-        or {entry["image"] for entry in decisions} != sources
-        or len({entry["delivery"] for entry in decisions}) != len(decisions)
-    ):
-        return None
-    refusals = {
-        delivery: refusal_codes.get(entry.get("reason", "invalid_order"))
-        for (_, delivery), entry in rejected.items()
-    }
-    return refusals if all(refusals.values()) else None
-
-
-def receipt_report_script(sources, plans, rejected, saved, codes, refusal_codes):
-    refusals = receipt_scope_refusals(sources, plans, rejected, codes, refusal_codes)
-    if refusals is None or plans.keys() != saved.keys():
-        return None
-    audit_plans = {
-        (delivery, order): {"lines": plan["lines"], "total_value": plan["total_value"]}
-        for (order, delivery), plan in plans.items()
-    }
-    observed = {(delivery, order): quantities for (order, delivery), (_, quantities) in saved.items()}
-    return (
-        "from task_web import checked_delivery_report\n"
-        f"result = checked_delivery_report({audit_plans!r}, {observed!r}, {codes!r}, {refusals!r})"
-    )
-
-
 def receipt_api_routes(pages):
     routes = set()
     required_fields = {"deliveryNote", "warehouseId", "note"}
@@ -227,51 +166,6 @@ def receipt_api_routes(pages):
                     ):
                         routes.add((urljoin(page["url"], match[1]), match[2]))
     return routes
-
-
-def receipt_api_script(sources, plans, rejected, codes, refusal_codes, routes, cookie):
-    refusals = receipt_scope_refusals(sources, plans, rejected, codes, refusal_codes)
-    if refusals is None or not 1 <= len(plans) <= 4 or not cookie:
-        return None
-    entries = []
-    for plan in plans.values():
-        targets = [
-            plan["page_url"] + suffix
-            for base, suffix in routes
-            if plan["page_url"] == base + quote(plan["order"], safe="")
-        ]
-        if len(targets) != 1 or not plan.get("api_order"):
-            return None
-        entries.append({"plan": plan, "url": targets[0]})
-    return (
-        "from task_web import apply_receipt_api_batch\n"
-        f"result = apply_receipt_api_batch({entries!r}, {codes!r}, {refusals!r}, {cookie!r})"
-    )
-
-
-def receipt_html_script(sources, plans, rejected, codes, refusal_codes, cookie, prepared):
-    no_close_without_note = any(
-        re.search(
-            r"không ghi gì về phần còn thiếu\s*,?\s*thì không đóng\b",
-            " ".join(source["result"].get("lines", ())),
-            re.IGNORECASE,
-        )
-        for source in prepared
-        if source.get("tool") == "read_document"
-    )
-    refusals = receipt_scope_refusals(sources, plans, rejected, codes, refusal_codes)
-    if (
-        not no_close_without_note
-        or refusals is None
-        or not 1 <= len(plans) <= 4
-        or not cookie
-        or any(not plan.get("html_order") or not plan.get("form_arguments") for plan in plans.values())
-    ):
-        return None
-    return (
-        "from task_web import apply_receipt_html_batch\n"
-        f"result = apply_receipt_html_batch({list(plans.values())!r}, {codes!r}, {refusals!r}, {cookie!r})"
-    )
 
 
 def verified_receipt_confirmation(confirmation, submitted, plans):

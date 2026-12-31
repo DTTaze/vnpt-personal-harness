@@ -50,7 +50,7 @@ async def execute_tool(run: RunState, turn: TurnState, tool: ToolState) -> None:
     elif tree.copy_index and (
         tool.call.function.name == tree.plan_writer or tool.call.function.name in tree.writer_choices
     ):
-        await execute_tree_plan(run, turn, tool)
+        await execute_tree_plan(run, tool)
     elif tool.call.function.name in task.excluded_tools:
         tool.arguments = {}
         if task.local_desktop:

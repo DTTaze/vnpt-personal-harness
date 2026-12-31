@@ -25,8 +25,8 @@ from personal_harness.desktop.runtime_state import (
 from personal_harness.documents.task_profile import DocumentTask
 from personal_harness.operations.runtime_state import TreeEvidence
 from personal_harness.spreadsheets.task_profile import WorkbookTask
+from personal_harness.web.evidence.delivery import DeliveryEvidence
 from personal_harness.web.runtime_state import (
-    DeliveryEvidence,
     ReviewedBatches,
     StockEvidence,
     WebEvidence,

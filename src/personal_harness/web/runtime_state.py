@@ -68,18 +68,3 @@ class StockEvidence:
     report_sources: Any = None
     resume_requested: bool = False
     write_scope: dict = field(init=False)
-
-
-@dataclass(slots=True, repr=False)
-class DeliveryEvidence:
-    api_attempted: bool = False
-    automatic_receipt_confirmations: set = field(default_factory=set)
-    codes: Any = field(init=False)
-    html_attempted: bool = False
-    plans: dict = field(default_factory=dict)
-    preview: Any = None
-    refusal_codes: Any = field(init=False)
-    rejections: dict = field(default_factory=dict)
-    routes: set = field(init=False)
-    saved_delivery_receipts: dict = field(default_factory=dict)
-    sources: set = field(init=False)

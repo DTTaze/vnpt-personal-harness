@@ -1,12 +1,21 @@
 """Write reviewed copies, archive restores, and their reports."""
 
+from __future__ import annotations
+
 import json
 import re
 import shlex
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date
+from pathlib import PurePosixPath
+from typing import TYPE_CHECKING
 
 from personal_harness.operations.tree.classification import CLASSIFY_PROGRAM
 from personal_harness.operations.tree.version_selection import VERSION_PROGRAM
+
+if TYPE_CHECKING:
+    from personal_harness.operations.skills import VerifiedPlan
 
 
 def temporary_restore_denials(documents):
@@ -348,17 +357,48 @@ def materialize(index, folder, report, plan, keys, operation=None, manifest=None
 )
 
 
-def copy_command(
-    index, folder, report, plan, keys, *, operation=None, manifest=None, protected=False, required_denials=()
-):
-    from pathlib import PurePosixPath
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TreeDestination:
+    folder: str
+    report: str
+    report_keys: Sequence[str]
 
-    for name in (folder, report):
-        path = PurePosixPath(name)
-        if PurePosixPath("/app/output") not in path.parents or ".." in path.parts:
-            raise ValueError("Invalid output path")
+    def __post_init__(self) -> None:
+        output_root = PurePosixPath("/app/output")
+        for name in (self.folder, self.report):
+            path = PurePosixPath(name)
+            if output_root not in path.parents or ".." in path.parts:
+                raise ValueError("Invalid output path")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class IndexedTree:
+    index_path: str
+    archive_manifest: list | None = None
+    denied_directories: Sequence[str] = ()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TreeWritePlan:
+    arguments: dict
+    operation: str | None = None
+    revision_of: VerifiedPlan | None = None
+
+
+def copy_command(destination: TreeDestination, source: IndexedTree, plan: TreeWritePlan) -> str:
+    program = {"select_versions": VERSION_PROGRAM, "classify_tree": CLASSIFY_PROGRAM}.get(plan.operation, "")
     payload = json.dumps(
-        [index, folder, report, plan, keys, operation, manifest, protected, required_denials],
+        [
+            source.index_path,
+            destination.folder,
+            destination.report,
+            plan.arguments,
+            destination.report_keys,
+            plan.operation,
+            source.archive_manifest,
+            plan.revision_of is not None,
+            source.denied_directories,
+        ],
         ensure_ascii=True,
     )
     return (
@@ -366,6 +406,6 @@ def copy_command(
         + shlex.quote(payload)
         + " <<'PY'\n"
         + COPY_PROGRAM
-        + {"select_versions": VERSION_PROGRAM, "classify_tree": CLASSIFY_PROGRAM}.get(operation, "")
+        + program
         + "\nmaterialize(*json.loads(sys.argv[1]))\nPY"
     )

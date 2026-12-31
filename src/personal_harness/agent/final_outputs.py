@@ -10,7 +10,6 @@ from personal_harness.desktop.workflows.credit.decisions import (
     credit_readback_report_script,
 )
 from personal_harness.documents.receipt_tables import receipt_field_update_command
-from personal_harness.web.evidence.receipts import receipt_report_script
 
 from .output_review import inspect_outputs
 from .trajectory import add_step
@@ -58,16 +57,7 @@ async def finalize_outputs(run: RunState) -> None:
         run.task.web_task.delivery_receipts
         and run.web.helper
         and timing.deadline - timing.clock() > 8
-        and (
-            script := receipt_report_script(
-                delivery.sources,
-                delivery.plans,
-                delivery.rejections,
-                delivery.saved_delivery_receipts,
-                delivery.codes,
-                delivery.refusal_codes,
-            )
-        )
+        and (script := delivery.report_script())
     ):
         writer = SimpleNamespace(
             name="build_json", arguments=json.dumps({"script": script, "timeout_sec": 6})

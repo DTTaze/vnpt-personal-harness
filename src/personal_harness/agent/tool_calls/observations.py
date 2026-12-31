@@ -17,11 +17,7 @@ from personal_harness.web.evidence.mail import (
     prefetch_inbox_day,
     web_pdf_batch,
 )
-from personal_harness.web.evidence.receipts import (
-    remember_receipt_decisions,
-    remember_saved_delivery_receipt,
-    verified_receipt_confirmation,
-)
+from personal_harness.web.evidence.receipts import verified_receipt_confirmation
 from personal_harness.web.evidence.reconciliation import (
     json_stock_listing,
     pending_report_scope,
@@ -87,7 +83,7 @@ async def observe_tool_result(run: RunState, tool: ToolState) -> None:
             "rồi dùng click_control với nhãn Lưu trên ảnh mới để xác nhận."
         )
     if run.task.web_task.delivery_receipts:
-        remember_receipt_decisions(tool.result, delivery.plans, delivery.rejections)
+        delivery.record_decisions(tool.result)
         if tool.call.function.name == "submit_web_form" and tool.result.get("ok"):
             confirmation = tool.result.get("confirmation")
             if confirmation and any(
@@ -123,9 +119,7 @@ async def observe_tool_result(run: RunState, tool: ToolState) -> None:
             ):
                 delivery.preview = None
         if delivery.codes:
-            remember_saved_delivery_receipt(
-                tool.call.function.name, tool.result, delivery.plans, delivery.saved_delivery_receipts
-            )
+            delivery.record_saved_receipt(tool.call.function.name, tool.result)
     if tool.result.get("error") == "web_plan_required":
         web.write_blocked_by_plan = True
     if tool.result.get("error") == "web_report_required":

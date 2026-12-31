@@ -12,7 +12,7 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 | C2 | Bình luận theo kịp hiện trạng | Đã cải thiện. README và tài liệu kiến trúc dùng chung lệnh kiểm thử mới. Cần rà soát chú thích gần các heuristic cũ. |
 | C3 | Bình luận bổ sung thông tin | Đã cải thiện. `ToolRequest` và `RunDeadline` thể hiện cấu trúc trong mã. Cần đọc các chương trình nhúng để bỏ bình luận lặp lại từng dòng. |
 | C4 | Bình luận viết rõ và chính xác | Còn mở. Đối chiếu bình luận mô tả thời gian, phạm vi và điều kiện thử lại với nhánh thực thi tương ứng. |
-| C5 | Xóa mã đã bị vô hiệu hóa bằng bình luận | Còn mở. Rà cả mã Python và nội dung script thực thi trong container. |
+| C5 | Xóa mã đã bị vô hiệu hóa bằng bình luận | Đã kiểm bằng Ruff ERA001 cho source, bộ đánh giá, test và 36 chương trình gửi sang container, gồm chương trình đọc web sau giải nén. Còn các đoạn lệnh được ghép từ tham số lúc chạy. |
 | E1 | Dựng gói bằng một lệnh | Đã kiểm cho wheel Python bằng `uv build --wheel`. |
 | E2 | Chạy toàn bộ kiểm thử cục bộ bằng một lệnh | Đã kiểm. `python scripts/verify_harness.py` chạy cả `tests/` và `local_eval/`, trả mã lỗi nếu một bộ thất bại. |
 
@@ -20,8 +20,8 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 
 | Mục | Tiêu chí | Tình trạng và bằng chứng |
 | --- | --- | --- |
-| F1 | Giữ số đối số nhỏ | Đã cải thiện. `run_tool` nhận ngữ cảnh có kiểu, các hàm ghi đầu ra và đọc ghi web nhận `ToolRequest`. Dựng prompt nhận hồ sơ desktop hoặc tài liệu. Các hàm tạo chương trình chứng từ và sao chép còn nhiều đối số. |
-| F2 | Trả kết quả hoặc giao thay đổi trạng thái cho đối tượng sở hữu | Đã cải thiện. `RunDeadline.synchronize` tự cập nhật deadline. `submit_web` còn trực tiếp ghi nguồn vào dict do lượt gọi truyền vào. |
+| F1 | Giữ số đối số nhỏ | Đã cải thiện. `run_tool` nhận ngữ cảnh có kiểu, các hàm ghi đầu ra và đọc ghi web nhận `ToolRequest`. Dựng prompt nhận hồ sơ desktop hoặc tài liệu. `DeliveryEvidence` dùng bằng chứng do nó sở hữu và `copy_command` nhận ba đối tượng theo miền. |
+| F2 | Trả kết quả hoặc giao thay đổi trạng thái cho đối tượng sở hữu | Đã cải thiện. `RunDeadline` đồng bộ deadline và `DeliveryEvidence` tự ghi nhận quyết định, kết quả đã đọc lại. `submit_web` còn trực tiếp ghi nguồn vào dict do lượt gọi truyền vào. |
 | F3 | Tách hành vi được chọn bằng cờ | Đã cải thiện. Ba trạng thái ghi web được biểu diễn bằng `WebWriteGate`. `ShellCapture` thay ba cờ lấy bằng chứng, mỗi lựa chọn thể hiện đúng một kiểu kết quả. Còn cờ ở các API đọc web. |
 | F4 | Xóa hàm không còn người gọi | Còn mở. Xác minh cả lối gọi do Harbor nạp, script dùng `runpy` và các import dùng để duy trì tương thích. |
 
@@ -33,7 +33,7 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 | G2 | Đáp ứng hành vi người gọi có thể dự đoán | Đã kiểm cho các ca ngữ cảnh công cụ, gồm đối số sai, chặn ghi và đọc khi đang chờ kế hoạch. Cần kiểm thêm các nhánh thất bại trong từng công cụ. |
 | G3 | Kiểm thử đúng tại ranh giới | Đã cải thiện. Có ca dữ liệu sai trước khi thực thi container, giới hạn lượt gateway, duyệt file và chống gửi lại. Báo cáo coverage chỉ ra nhánh còn thiếu. |
 | G4 | Giữ kiểm tra an toàn có hiệu lực | Đã kiểm cho thứ tự chặn ghi web và ngân sách deadline. Rà thêm các nhánh dự phòng khi công cụ thiếu dữ liệu hoặc gateway gặp lỗi. |
-| G5 | Gom phần lặp có cùng trách nhiệm | Đã cải thiện. Giải mã đối số và áp dụng cổng ghi dùng một đường. Shell dùng cùng logic trích đường dẫn script Bash và Python. Còn logic điều khiển web và desktop cần đối chiếu. |
+| G5 | Gom phần lặp có cùng trách nhiệm | Đã cải thiện. Giải mã đối số và áp dụng cổng ghi dùng một đường. Shell dùng cùng logic trích đường dẫn script Bash và Python. Lệnh giao hàng API và HTML dùng chung kiểm tra phạm vi lô. Còn logic điều khiển web và desktop cần đối chiếu. |
 | G6 | Đặt mã ở đúng mức trừu tượng | Đã cải thiện. Vòng chạy dùng `RunDeadline`, dispatcher dùng ngữ cảnh công cụ. Script kiểm tra địa chỉ thư trong `save_web_plan` vẫn đặt cùng luồng điều phối. |
 | G7 | Giữ lớp cơ sở độc lập với lớp triển khai | Đã kiểm tại ranh giới Harbor. `MinimalAgent` hiện thực `BaseAgent`, còn điều phối nhận factory và môi trường qua tham số. |
 | G8 | Chỉ công khai dữ liệu cần thiết | Đã cải thiện ở ngữ cảnh theo miền. Cần giảm số trường nghiệp vụ mà `RunState` phơi cho nhiều bước đọc ghi. |
@@ -50,21 +50,21 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 | G19 | Đặt tên cho giá trị trung gian quan trọng | Đã cải thiện với `latest_by_sender`, `stock_write_scope` và `usable_seconds`. Cần rà biểu thức dài trong các bộ tổng hợp log và chứng từ. |
 | G20 | Đảm bảo tên phản ánh kết quả và tác dụng | Đã cải thiện ở `save_web_plan` và các thao tác deadline. Cần kiểm lời gọi có tên đọc nhưng tải tệp, lưu cache hoặc ghi bằng chứng. |
 | G21 | Diễn đạt và kiểm chứng thuật toán | Đã kiểm cho thứ tự cổng ghi web và cách xử lý lượt gọi sai. Cần đối chiếu thuật toán chọn lớp archive, đối soát kho và bảng tính ở dữ liệu ranh giới. |
-| G22 | Khai báo phụ thuộc dùng để quyết định | Đã cải thiện. Công cụ nhận ngữ cảnh đúng lượt và bộ ghi deadline nhận giá trị khởi tạo khi chạy. Dữ liệu dict lồng sâu vẫn có hợp đồng ngầm. |
+| G22 | Khai báo phụ thuộc dùng để quyết định | Đã cải thiện. Công cụ nhận ngữ cảnh đúng lượt và bộ ghi deadline nhận giá trị khởi tạo khi chạy. Lệnh cây tệp cần đích đã kiểm, chỉ mục nguồn và kế hoạch có thông tin bản sửa. Dữ liệu dict lồng sâu vẫn có hợp đồng ngầm. |
 | G23 | Dùng bảng điều phối hoặc đa hình khi tập hành vi mở rộng | Đã cải thiện. `_HANDLERS` ánh xạ công cụ sang hàm. Thứ tự ưu tiên cổng ghi vẫn thể hiện bằng điều kiện tuần tự có kiểm thử riêng. |
 | G24 | Giữ quy ước mã nhất quán | Đã kiểm bằng Ruff cho harness và script kiểm thử. Cần rà quy ước tên và chú thích của chương trình nhúng cùng `local_eval/`. |
 | G25 | Đặt tên cho giới hạn mang ý nghĩa nghiệp vụ | Đã cải thiện. Ngân sách runtime, cleanup và số lượt có tên riêng. Schema và runtime shell cùng dùng giới hạn timeout. Cần rà giới hạn kích thước và các trường kế hoạch ghi web. |
 | G26 | Chọn kiểu và phép so sánh đủ chính xác | Còn mở. Kiểm các trường số tiền, mức tồn, ngày địa phương, giới hạn byte và trường hợp giá trị đúng bằng ngưỡng. |
-| G27 | Thể hiện quy tắc bằng cấu trúc | Đã cải thiện. Một `WebWriteGate` thay cho hai cờ độc lập ở đường gọi mới. Deadline là phần bắt buộc của `RunState`. |
+| G27 | Thể hiện quy tắc bằng cấu trúc | Đã cải thiện. Một `WebWriteGate` thay cho hai cờ độc lập ở đường gọi mới. Deadline là phần bắt buộc của `RunState`. `TreeDestination` kiểm tra cả hai đường dẫn khi khởi tạo. |
 | G28 | Đặt tên cho điều kiện nghiệp vụ | Đã cải thiện với `is_web_write_attempt`. Các điều kiện kiểm tra cấu trúc dữ liệu ghi và kết quả xác minh còn dài. |
 | G29 | Ưu tiên biểu đạt điều kiện thuận | Còn mở. Rà các biểu thức phủ định lồng nhau ở điều kiện ghi web, vận hành cây tệp và thoát sớm trong lượt model. |
-| G30 | Mỗi hàm có một trách nhiệm rõ | Đã cải thiện bằng các hàm điều phối riêng. `submit_web` và `save_web_plan` vẫn kết hợp kiểm tra, tạo lệnh và ghi nhận kết quả. |
-| G31 | Thể hiện thứ tự qua phụ thuộc dữ liệu | Đã cải thiện. Deadline có ngay khi dựng trạng thái, lệnh ghi cần `ToolRequest` đã qua kiểm tra. Các bước trong `run_agent` còn phụ thuộc thứ tự mutation. |
+| G30 | Mỗi hàm có một trách nhiệm rõ | Đã cải thiện. Luồng cây tệp tách chuẩn bị lệnh, chạy và cập nhật bằng chứng. `submit_web` và `save_web_plan` vẫn kết hợp kiểm tra, tạo lệnh và ghi nhận kết quả. |
+| G31 | Thể hiện thứ tự qua phụ thuộc dữ liệu | Đã cải thiện. Deadline có ngay khi dựng trạng thái. Lệnh ghi cần `ToolRequest` đã qua kiểm tra. Luồng cây tệp chỉ gọi công cụ ghi sau khi có `PreparedTreeWrite`. Các bước trong `run_agent` còn phụ thuộc thứ tự mutation. |
 | G32 | Giữ mỗi cấu trúc có mục đích riêng | Đã cải thiện. Ngữ cảnh đầu ra, trực quan và web tách dữ liệu theo trách nhiệm. Cần rà các dataclass giữ nhiều trạng thái thay đổi cùng lúc. |
 | G33 | Tập trung quyết định ở ranh giới | Đã cải thiện. Giải mã JSON và chính sách chặn trước dispatcher. Cần đối chiếu thao tác chuẩn hóa đường dẫn, URL và mã thoát ở các công cụ riêng. |
 | G34 | Sắp hàm từ mục tiêu đến chi tiết phục vụ | Đã cải thiện. Thứ tự hàm trong runtime bắt đầu từ điểm vào, sau đó đến xử lý cụ thể. Các tệp chương trình dài vẫn cần review thứ tự. |
 | G35 | Cấu hình ở lớp điều phối | Đã cải thiện. `MinimalAgent` truyền thời gian sử dụng được cho `RunDeadline`. Cần phân biệt giới hạn giao thức với tùy chọn khi điều phối. |
-| G36 | Hạn chế truy cập xuyên nhiều tầng trạng thái | Đã cải thiện khi gateway thao tác qua `RunDeadline`. `request.context.web.writes` và dữ liệu lô mail vẫn là điểm cần rút gọn. |
+| G36 | Hạn chế truy cập xuyên nhiều tầng trạng thái | Đã cải thiện khi gateway thao tác qua `RunDeadline` và điều phối giao hàng gọi hành vi trên `DeliveryEvidence`. `request.context.web.writes` và dữ liệu lô mail vẫn là điểm cần rút gọn. |
 
 ## Các mục từ ví dụ Java
 
@@ -97,7 +97,7 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 | T5 | Kiểm điều kiện sát biên | Đã cải thiện. Các ca hiện tại kiểm giới hạn gateway, ghi web khi thiếu kế hoạch và đường dẫn tệp. Cần kiểm ngưỡng chính xác trong các chương trình nhúng. |
 | T6 | Kiểm các trường hợp gần lỗi vừa phát hiện | Đã kiểm cho cổng ghi có đồng thời hai yêu cầu và công cụ đọc khi cổng đóng. |
 | T7 | Dùng mẫu lỗi để chọn ca bổ sung | Đã cải thiện qua các ca timeout, gửi lại và kế hoạch thiếu bằng chứng. Cần tiếp tục phân nhóm lỗi theo dấu hiệu chung trong test cục bộ. |
-| T8 | Dùng mức bao phủ để tìm đường ít được kiểm | Đã cải thiện với báo cáo số dòng và nhánh thiếu. Cần ưu tiên thêm ca cho các nhánh có thể sinh tác dụng phụ. |
+| T8 | Dùng mức bao phủ để tìm đường ít được kiểm | Đã cải thiện. Báo cáo đầu cho thấy module chứng từ giao hàng mới bao phủ 6%. Tám ca mới kiểm tra nhánh chặn ghi, kết quả đã lưu và dữ liệu thiếu hoặc mâu thuẫn. Còn các nhánh của luồng nhận và xác nhận form thực. |
 | T9 | Giữ vòng lặp kiểm thử nhanh | Đã cải thiện với một lệnh, cả hai bộ chạy bằng fixture và môi trường mô phỏng. Bộ đánh giá local có các ca sinh tiến trình riêng cần đo riêng nếu chậm thêm. |
 
 ## Các chương ngoài danh mục
@@ -114,9 +114,10 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 
 ## Kết quả đã đo
 
-- Số hàm phía host có hơn ba tham số có tên giảm từ 61 xuống 52, tính cả tham số chỉ truyền theo tên và bỏ `self`, `cls`.
-- `python scripts/verify_harness.py --coverage` chạy đạt 458 ca harness và 58 ca đánh giá local. Báo cáo chung đo 12.655 câu lệnh và 5.778 nhánh Python với mức bao phủ kết hợp 67%.
+- Số hàm phía host có hơn ba tham số có tên giảm từ 61 xuống 46, tính cả tham số chỉ truyền theo tên và bỏ `self`, `cls`.
+- `python scripts/verify_harness.py --coverage` chạy đạt 467 ca harness và 58 ca đánh giá local. Mức bao phủ kết hợp câu lệnh và nhánh phía host đạt 68%, riêng `web/evidence/delivery.py` đạt 96%.
 - So sánh với bản trước refactor cho thấy 27 schema công cụ và 36 chương trình gửi đến container giống nhau. Prompt cũng khớp trong 32 tổ hợp tài liệu và cây tệp, cùng 8.192 tổ hợp tùy chọn desktop.
-- Wheel chứa đủ 190 module Python và nạp được `personal_harness.minimal_harness:MinimalAgent` trực tiếp từ gói.
+- So sánh với bản trước khi tách luồng giao hàng và cây tệp cho kết quả giống nhau trong 384 ca dựng lệnh giao hàng và 32 ca dựng lệnh cây tệp.
+- Wheel chứa đủ 191 module Python và nạp được `personal_harness.minimal_harness:MinimalAgent` trực tiếp từ gói.
 
 Các mục còn mở cần được xác minh trước khi kết luận toàn bộ phạm vi đã tuân thủ. Điểm benchmark không nằm trong phép đo thay đổi cấu trúc lần này.

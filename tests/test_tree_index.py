@@ -29,7 +29,7 @@ from personal_harness.operations.tree.index import READER_PROGRAM, source_roots
 from personal_harness.operations.tree.index_program.runner import INDEX_PROGRAM
 from personal_harness.operations.tree.materialize import (
     COPY_PROGRAM,
-    copy_command,
+    TreeDestination,
     copy_tool,
 )
 from personal_harness.operations.tree.overlap import OVERLAP_PROGRAM
@@ -487,8 +487,16 @@ class TreeIndexTests(unittest.TestCase):
                 save()
             self.assertEqual((folder / 'sub/copy').read_bytes(), b'original')
             self.assertFalse((root / 'escape').exists())
-            with self.assertRaises(ValueError):
-                copy_command('index', '/app/output/../bad', '/app/output/report.json', plan, [])
+
+    def test_copy_destination_rejects_paths_outside_output(self):
+        for folder, report in (
+            ("/app/output/../bad", "/app/output/report.json"),
+            ("/app/output/files", "/app/output/../report.json"),
+            ("/app/output/files", "/app/output-other/report.json"),
+            ("/app/output", "/app/output/report.json"),
+        ):
+            with self.subTest(folder=folder, report=report), self.assertRaises(ValueError):
+                TreeDestination(folder=folder, report=report, report_keys=[])
 
     def test_only_explicit_input_roots(self):
         self.assertEqual(source_roots("`/app/a/` `/app/output/` `/app/../` `/app/a/` `/tmp/cache/`"), ["/app/a"])

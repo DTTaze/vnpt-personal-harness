@@ -10,11 +10,7 @@ from personal_harness.agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
 from personal_harness.agent.task_sources import COOKIE_PATH
 from personal_harness.desktop.frames import preserve_desktop_frame
 from personal_harness.operations.tree.configuration import config_assignment_candidates
-from personal_harness.web.evidence.receipts import (
-    observed_receipt_lookup,
-    receipt_api_script,
-    remember_receipt_decisions,
-)
+from personal_harness.web.evidence.receipts import observed_receipt_lookup
 from personal_harness.web.evidence.sources import (
     saved_web_sources,
     web_ocr_visual_source,
@@ -348,23 +344,13 @@ async def observe_transcription(run: RunState, turn: TurnState, tool: ToolState)
                             loaded["pages"], COOKIE_PATH.search(run.instruction)[1], web.sources
                         )
                     )
-                    remember_receipt_decisions(loaded, delivery.plans, delivery.rejections)
+                    delivery.record_decisions(loaded)
                     tool.result["receipt_order_read"] = loaded
             if (
                 delivery.routes
                 and not delivery.api_attempted
                 and web.helper
-                and (
-                    api_script := receipt_api_script(
-                        delivery.sources,
-                        delivery.plans,
-                        delivery.rejections,
-                        delivery.codes,
-                        delivery.refusal_codes,
-                        delivery.routes,
-                        COOKIE_PATH.search(run.instruction)[1],
-                    )
-                )
+                and (api_script := delivery.api_batch_script(COOKIE_PATH.search(run.instruction)[1]))
             ):
                 delivery.api_attempted = True
                 writer = SimpleNamespace(

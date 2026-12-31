@@ -10,7 +10,6 @@ from urllib.parse import urlsplit
 from personal_harness.agent.run_state import LoopAction
 from personal_harness.spreadsheets.review import numeric_expansion_review
 from personal_harness.web.evidence.mail import compact_prefetched_inbox
-from personal_harness.web.evidence.receipts import receipt_html_script
 from personal_harness.web.evidence.sources import reconciliation_reply_options
 
 from ..settings import SERVICE_OUTPUT_RESERVE_SECONDS
@@ -38,17 +37,7 @@ async def record_and_verify_tool_result(run: RunState, turn: TurnState, tool: To
         and timing.deadline - timing.clock() > 85
         and tool.call.function.name in {"read_web", "read_web_rows", "record_image_text"}
         and (cookie := COOKIE_PATH.search(run.instruction))
-        and (
-            receipt_script := receipt_html_script(
-                delivery.sources,
-                delivery.plans,
-                delivery.rejections,
-                delivery.codes,
-                delivery.refusal_codes,
-                cookie[1],
-                run.sources.prepared,
-            )
-        )
+        and (receipt_script := delivery.html_batch_script(cookie[1], run.sources.prepared))
     ):
         delivery.html_attempted = True
         writer = SimpleNamespace(

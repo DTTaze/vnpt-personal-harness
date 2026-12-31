@@ -75,3 +75,35 @@ if isinstance(verified, dict) and isinstance(requirements, dict) and (container 
         print(f'HARNESS_VERIFIED_RECORDS={len(verified)}', flush=True)
 """
 )
+
+
+def stock_count_report_script(rows: list[dict], sources: dict, basis_path: str) -> str:
+    return (
+        "import json\nimport tempfile\nfrom pathlib import Path\nfrom task_web import build_stock_count_report\n"
+        f"result = build_stock_count_report({rows!r}, {sources!r})\n"
+        f"basis = Path({basis_path!r})\n"
+        "with tempfile.TemporaryDirectory(dir=basis.parent) as directory:\n"
+        "    temporary = Path(directory) / basis.name\n"
+        '    temporary.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")\n'
+        "    temporary.replace(basis)\n"
+        "print('HARNESS_STOCK_ADJUSTMENTS=' + json.dumps({"
+        "entry['ma_hang']: entry['so_luong'] for entry in result['dieu_chinh']}, ensure_ascii=False))\n"
+    )
+
+
+def reconciliation_report_script(rules: list[dict]) -> str:
+    return (
+        'if "apply_reconciliation_rules" not in globals():\n'
+        '    evidence = globals().get("source_data", {})\n'
+        '    raise ValueError(evidence.get("facts_error") or evidence.get("stock_totals_error") '
+        'or "Chưa đủ dữ liệu nguồn đã ghép để lập báo cáo.")\n'
+        f"result = apply_reconciliation_rules({rules!r})"
+    )
+
+
+def with_receipt_rejections(script: str, rejections: dict) -> str:
+    return (
+        script
+        + "\nfrom task_web import merge_receipt_rejections\n"
+        + f"result = merge_receipt_rejections(result, {rejections!r})\n"
+    )

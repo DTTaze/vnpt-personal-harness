@@ -1,0 +1,213 @@
+import json
+import shlex
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock
+
+from personal_harness.tools.runtime import run_tool
+
+REPORT = "/app/output/report.json"
+WORKBOOK = "/app/output/report.xlsx"
+WORKBOOK_SOURCE = "/app/data/source.xlsx"
+HELPER = "/tmp/harness-web-fixture"
+
+
+def _call(name, arguments):
+    return SimpleNamespace(name=name, arguments=json.dumps(arguments))
+
+
+def _environment(stdout="", *, return_code=0):
+    result = SimpleNamespace(return_code=return_code, stdout=stdout, stderr="")
+    return SimpleNamespace(exec=AsyncMock(return_value=result))
+
+
+def _workbook_shape(**overrides):
+    return {
+        "same_sheets": True,
+        "workbook_source": WORKBOOK_SOURCE,
+        "protected_sheets": ["Policy"],
+        **overrides,
+    }
+
+
+def _reviewed_updates():
+    return {
+        "source_sheet": "Source",
+        "target_sheet": "Report",
+        "source_first_row": 2,
+        "target_first_row": 2,
+        "source_id_column": 1,
+        "source_date_column": 2,
+        "status_column": 3,
+        "source_value_column": 4,
+        "target_id_column": 1,
+        "target_value_column": 2,
+        "date_order": "ymd",
+        "status_groups": {"apply": ["Đã duyệt"], "ignore": ["Từ chối"]},
+    }
+
+
+class JsonOutputTests(IsolatedAsyncioTestCase):
+    async def test_update_resolves_saved_report_and_clamps_oversized_timeout(self):
+        environment = _environment("HARNESS_VERIFIED_RECORDS=2\n")
+        arguments = {"script": "verified_records = {}", "report": {"untrusted": True}, "timeout_sec": 120}
+        received, result = await run_tool(
+            environment,
+            _call("update_web_state", arguments),
+            json_outputs=(REPORT,),
+            web_helper=HELPER,
+            json_requirements={REPORT: {"container_key": "entries"}},
+            reconciliation_sources={"indexed_order_files": ["observed.pdf"]},
+        )
+        self.assertEqual(received, {"script": arguments["script"], "timeout_sec": 90})
+        self.assertEqual(result["verified_report_records"], 2)
+        command = shlex.split(environment.exec.await_args.args[0])
+        self.assertEqual(command[-7:-5], [REPORT, HELPER])
+        self.assertEqual(command[-2], "")
+        self.assertEqual(json.loads(command[-1]), {"indexed_order_files": ["observed.pdf"]})
+        self.assertNotIn("untrusted", environment.exec.await_args.args[0])
+        self.assertEqual(environment.exec.await_args.kwargs["timeout_sec"], 90)
+
+    async def test_update_requires_observed_service_and_a_unique_implied_path(self):
+        for options, extra in (
+            ({"json_outputs": (REPORT,)}, {}),
+            ({"json_outputs": (REPORT, "/app/output/second.json"), "web_helper": HELPER}, {}),
+            ({"json_outputs": (REPORT,), "web_helper": HELPER}, {"path": REPORT}),
+        ):
+            with self.subTest(options=options, extra=extra):
+                environment = _environment()
+                _, result = await run_tool(
+                    environment, _call("update_web_state", {"script": "pass", **extra}), **options
+                )
+                self.assertEqual(result["error"], "invalid_arguments")
+                environment.exec.assert_not_awaited()
+
+    async def test_json_builder_rejects_invalid_timeout_and_script_without_starting_container(self):
+        environment = _environment()
+        for arguments in (
+            {"script": "result = {}", "timeout_sec": True},
+            {"script": "result = {}", "timeout_sec": 91},
+            {"script": " "},
+            {"script": "result = {}\x00"},
+            {"script": "x" * 30_001},
+        ):
+            with self.subTest(fields=list(arguments), timeout=arguments.get("timeout_sec")):
+                _, result = await run_tool(
+                    environment, _call("build_json", arguments), json_outputs=(REPORT,)
+                )
+                self.assertEqual(result["error"], "invalid_arguments")
+        environment.exec.assert_not_awaited()
+
+    async def test_reconciliation_uses_marked_rows_only_for_its_observed_visual_documents(self):
+        environment = _environment()
+        scope = {"visual_order_files": ["image.pdf"], "indexed_order_files": ["searchable.pdf"]}
+        rules = [{"condition": f"condition-{index}", "code": f"CODE_{index}"} for index in range(4)]
+        for rows in ({}, {"image.pdf": []}, {"image.pdf": ["item"], "other.pdf": ["row"]}):
+            _, rejected = await run_tool(
+                environment,
+                _call("build_reconciliation_report", {"rules": rules, "visual_order_rows": rows}),
+                json_outputs=(REPORT,),
+                reconciliation_sources=scope,
+            )
+            self.assertFalse(rejected["ok"])
+            self.assertEqual(rejected["visual_order_files"], ["image.pdf"])
+        environment.exec.assert_not_awaited()
+
+        rows = {"image.pdf": ["Dòng có dấu ✓"], "searchable.pdf": ["Giá trị đã có trong chỉ mục"]}
+        args = {"rules": rules, "visual_order_rows": rows}
+        observed, result = await run_tool(
+            environment,
+            _call("build_reconciliation_report", args),
+            json_outputs=(REPORT,),
+            reconciliation_sources=scope,
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(observed, args)
+        shell_args = shlex.split(environment.exec.await_args.args[0])
+        self.assertEqual(json.loads(shell_args[-1])["visual_order_rows"], {"image.pdf": rows["image.pdf"]})
+        self.assertIn(f"apply_reconciliation_rules({rules!r})", shell_args[-5])
+        self.assertNotIn("visual_order_rows", scope)
+
+    async def test_stock_report_returns_input_rows_and_records_basis_only_after_success(self):
+        rows = [{"line": 1, "sku": "SKU-31", "count": 5, "held_for_customer": False}]
+        stdout = 'HARNESS_STOCK_ADJUSTMENTS={"SKU-31": -2}\n'
+        options = {
+            "json_outputs": (REPORT,),
+            "web_helper": HELPER,
+            "stock_report_sources": {"cutoff_path": "/tmp/stock/cutoff.json"},
+        }
+        for return_code in (0, 1):
+            with self.subTest(return_code=return_code):
+                environment = _environment(stdout, return_code=return_code)
+                observed, result = await run_tool(environment, _call("build_json", {"rows": rows}), **options)
+                self.assertEqual(observed, {"rows": rows})
+                self.assertIn("build_stock_count_report(", environment.exec.await_args.args[0])
+                if return_code == 0:
+                    self.assertEqual(result["stock_basis_path"], "/tmp/stock/stock-report-plan.json")
+                    self.assertEqual(result["stock_adjustments"], {"SKU-31": -2})
+                else:
+                    self.assertNotIn("stock_basis_path", result)
+                    self.assertNotIn("stock_adjustments", result)
+
+
+class WorkbookOutputTests(IsolatedAsyncioTestCase):
+    async def test_rejected_edit_ranges_never_execute_the_workbook_script(self):
+        for edits in ([{"sheet": "Policy", "cells": "A1:B2"}], [{"sheet": "Report", "cells": "B:B"}]):
+            with self.subTest(edits=edits):
+                environment = _environment()
+                shape = _workbook_shape()
+                _, result = await run_tool(
+                    environment,
+                    _call("write_outputs", {"workbook_script": "pass", "workbook_edit_ranges": edits}),
+                    expected_outputs=(WORKBOOK,),
+                    json_requirements={WORKBOOK: shape},
+                )
+                self.assertEqual(result["error"], "invalid_arguments")
+                self.assertNotIn("workbook_edit_ranges", shape)
+                environment.exec.assert_not_awaited()
+
+    async def test_reviewed_workbook_commits_shape_only_after_readback_succeeds(self):
+        plan = _reviewed_updates()
+        edits = [{"sheet": "Report", "cells": "B2:B10"}]
+        arguments = {
+            "workbook_script": "pass\nEOF\n",
+            "reviewed_updates": plan,
+            "workbook_edit_ranges": edits,
+        }
+        for status in ("unexpected_cells", "ok"):
+            with self.subTest(status=status):
+                check = {"path": WORKBOOK, "status": status}
+                environment = _environment("Finished\nHARNESS_WORKBOOK_CHECK=" + json.dumps(check))
+                shape = _workbook_shape()
+                observed, result = await run_tool(
+                    environment,
+                    _call("write_outputs", arguments),
+                    expected_outputs=(WORKBOOK,),
+                    json_requirements={WORKBOOK: shape},
+                )
+                self.assertEqual(observed, arguments)
+                self.assertEqual(result["output_checks"], [check])
+                self.assertEqual(result["ok"], status == "ok")
+                command = environment.exec.await_args.args[0]
+                self.assertIn('"protected_sheets": ["Policy", "Source"]', command)
+                self.assertNotIn("\nEOF\n", command)
+                if status == "ok":
+                    self.assertEqual(shape["protected_sheets"], ["Policy", "Source"])
+                    self.assertEqual(shape["workbook_edit_ranges"], edits)
+                else:
+                    self.assertEqual(result["error"], "output_incomplete")
+                    self.assertEqual(shape, _workbook_shape())
+
+    async def test_plain_output_write_checks_artifacts_after_a_successful_shell(self):
+        environment = _environment()
+        environment.exec.side_effect = [
+            SimpleNamespace(return_code=0, stdout="Saved", stderr=""),
+            SimpleNamespace(
+                return_code=0, stdout=json.dumps([{"path": REPORT, "status": "missing"}]), stderr=""
+            ),
+        ]
+        arguments = {"command": "printf 'Report saved'", "timeout_sec": 20}
+        _, result = await run_tool(environment, _call("write_outputs", arguments), expected_outputs=(REPORT,))
+        self.assertEqual(environment.exec.await_count, 2)
+        self.assertEqual(result["error"], "output_incomplete")
+        self.assertEqual(result["output_checks"], [{"path": REPORT, "status": "missing"}])

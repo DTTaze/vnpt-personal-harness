@@ -21,12 +21,8 @@ from personal_harness.web.transport.writes import (
 
 from .context import ToolContext, ToolRequest, WebWriteGate, context_from_tool_keywords
 from .files import FILE_TOOL_PARAMETERS, run_file_tool
-from .output.writes import (
-    record_image_text,
-    record_output_rules,
-    run_json_output,
-    write_outputs,
-)
+from .output.json_writes import run_json_output
+from .output.writes import record_image_text, record_output_rules, write_outputs
 from .shell import run_shell
 
 if TYPE_CHECKING:

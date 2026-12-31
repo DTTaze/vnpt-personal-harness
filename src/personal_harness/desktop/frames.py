@@ -38,6 +38,10 @@ class DesktopTransition:
     actions: list[dict]
 
 
+def desktop_viewport_connection(desktop: dict, frame: dict) -> dict:
+    return {**desktop, "viewport": frame.get("size"), "taskbar_top": frame.get("taskbar_top")}
+
+
 def preserve_desktop_frame(logs_dir, frame, encoded, *, name):
     extension = {"image/png": "png", "image/jpeg": "jpg"}.get(frame.get("media_type"))
     if extension is None or len(encoded) > 2_800_000:

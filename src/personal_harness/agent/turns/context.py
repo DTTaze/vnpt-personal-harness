@@ -12,6 +12,7 @@ from personal_harness.desktop.workflows.correspondence.reports import (
     correspondence_report_tool,
 )
 from personal_harness.desktop.workflows.progress import desktop_checkpoint_message
+from personal_harness.desktop.workflows.quotations import MAX_QUOTATION_BUILD_ATTEMPTS
 
 from .history import (
     REMOTE_TOOL_CONTEXT_CHARS,
@@ -103,7 +104,9 @@ def prepare_model_context(run: RunState, turn: TurnState) -> None:
     if gateway.recovering_timeout:
         turn.image_limit = min(turn.image_limit, 2 if gateway.consecutive_gateway_errors == 1 else 0)
     turn.quotation_report_due = (
-        run.quotations.evidence and not run.quotations.send_attempted and run.quotations.build_attempts < 3
+        run.quotations.evidence
+        and not run.quotations.send_attempted
+        and run.quotations.build_attempts < MAX_QUOTATION_BUILD_ATTEMPTS
     )
     correspondence_sources_ready = task.customer_correspondence and correspondence_ready(
         correspondence.tickets,

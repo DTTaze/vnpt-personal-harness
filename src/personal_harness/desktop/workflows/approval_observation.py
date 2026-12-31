@@ -6,7 +6,7 @@ import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
-from ..frames import DesktopTransition
+from ..frames import DesktopTransition, desktop_viewport_connection
 from .approval_reports import (
     APPROVAL_REPORT_EXISTS_MARKER,
     approval_checkpoint_report,
@@ -40,11 +40,7 @@ async def finish_visible_approval(
         return transition
 
     call = SimpleNamespace(name="view_remote_screen", arguments=json.dumps({"actions": [confirm]}))
-    connection = {
-        **run.task.remote_desktop,
-        "viewport": preview.get("size"),
-        "taskbar_top": preview.get("taskbar_top"),
-    }
+    connection = desktop_viewport_connection(run.task.remote_desktop, preview)
     _, confirmed_frame = await run.run_tool(run.environment, call, remote_desktop=connection)
     if confirmed_frame.get("frame_sha256"):
         preview.pop("image_base64", None)

@@ -19,6 +19,7 @@ from personal_harness.desktop.workflows.correspondence.profile import (
     fold,
 )
 
+MAX_QUOTATION_BUILD_ATTEMPTS = 3
 REPLY_LABELS = ("Nhà cung cấp đề xuất", "Tổng giá trị", "Báo giá bị loại")
 ATTACHMENT = re.compile(r"([\w-]+\.(pdf|jpe?g|png|webp))\b", re.IGNORECASE)
 QUOTE_TITLE = re.compile(r"(?:^|\s)(?:bang|phieu) bao gia\b")

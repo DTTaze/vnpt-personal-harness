@@ -2,9 +2,14 @@
 
 from personal_harness.desktop.interaction.observation import observe_desktop_controls
 from personal_harness.desktop.interaction.preparation import prepare_desktop_action
-from personal_harness.desktop.observations import (
+from personal_harness.desktop.workflows.correspondence.observation import (
     observe_correspondence,
+)
+from personal_harness.desktop.workflows.credit.observation import (
     observe_credit_workflow,
+)
+from personal_harness.desktop.workflows.quotation_observation import (
+    observe_quotation_report,
 )
 from personal_harness.documents.observations import (
     observe_images,
@@ -77,7 +82,8 @@ async def process_tool(run: RunState, turn: TurnState, tool: ToolState) -> LoopA
     await execute_tool(run, turn, tool)
     await observe_tool_result(run, tool)
     await observe_credit_workflow(run, tool)
-    await observe_correspondence(run, turn, tool)
+    await observe_correspondence(run, tool)
+    await observe_quotation_report(run, turn, tool)
     await observe_desktop_controls(run, turn, tool)
     await observe_images(run, turn, tool)
     await observe_source_reads(run, turn, tool)

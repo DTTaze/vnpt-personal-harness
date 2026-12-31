@@ -7,8 +7,9 @@ import re
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
+from personal_harness.agent.output_review import has_verified_outputs
 from personal_harness.agent.run_state import LoopAction
-from personal_harness.agent.trajectory import add_step, write_trajectory
+from personal_harness.agent.trajectory import record_source_step
 
 from .payroll import payroll_workbook_command
 
@@ -16,72 +17,79 @@ if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState
 
 
-async def prepare_workbook_sources(run: RunState) -> tuple[list, LoopAction | None]:
-    gateway = run.gateway
-    history_state = run.history
-    outputs = run.outputs
-    sources = run.sources
-    task = run.task
-    general_sources = sources.prepared
-    if task.workbook.monthly_maxima:
-        scope = task.workbook.requirements[outputs.expected_outputs[0]]
-        (area,) = scope["workbook_edit_ranges"]
-        final_row = int(re.search(r"\d+$", area["cells"])[0])
-        for entry in sources.prepared:
-            source = entry["result"]
-            if (
-                entry["tool"] != "read_table"
-                or source.get("path") != scope["workbook_source"]
-                or not source.get("overview")
-                or source.get("overview_partial")
-                or source.get("text_profiles_partial")
-            ):
-                continue
-            outputs.maxima_notes_complete = any(
-                profile["sheet"] == area["sheet"]
-                and str(profile.get("label")).casefold() == "ghi chú"
-                and profile.get("sampled_through_row", 0) >= final_row
-                and not profile.get("values_partial")
-                and profile.get("distinct_count") == len(profile.get("values", ()))
-                and all(not note.get("text_truncated") for note in profile.get("values", ()))
+PAYROLL_WRITE_TIMEOUT_SECONDS = 30
+
+
+async def prepare_workbook_sources(run: RunState) -> LoopAction | None:
+    workbook = run.task.workbook
+    prepared = run.sources.prepared
+    expected_outputs = run.outputs.expected_outputs
+    if workbook.monthly_maxima:
+        scope = workbook.requirements[expected_outputs[0]]
+        run.outputs.maxima_notes_complete = _has_complete_maxima_notes(prepared, scope)
+    if not workbook.reads or workbook.edits or len(expected_outputs) != 1:
+        return None
+    if command := payroll_workbook_command(run.instruction, prepared, expected_outputs[0]):
+        return await _write_payroll(run, command)
+    return None
+
+
+def _has_complete_maxima_notes(prepared: list[dict], scope: dict) -> bool:
+    (area,) = scope["workbook_edit_ranges"]
+    final_row = int(re.search(r"\d+$", area["cells"])[0])
+    for entry in prepared:
+        if entry["tool"] != "read_table":
+            continue
+        source = entry["result"]
+        if (
+            source.get("path") == scope["workbook_source"]
+            and source.get("overview")
+            and not source.get("overview_partial")
+            and not source.get("text_profiles_partial")
+            and any(
+                _complete_note_profile(profile, area["sheet"], final_row)
                 for profile in source.get("text_profiles", ())
             )
-            if outputs.maxima_notes_complete:
-                break
-    if (
-        task.workbook.reads
-        and not task.workbook.edits
-        and len(outputs.expected_outputs) == 1
-        and (
-            payroll := payroll_workbook_command(
-                run.instruction, sources.prepared, outputs.expected_outputs[0]
-            )
-        )
-    ):
-        writer = SimpleNamespace(
-            name="write_outputs",
-            arguments=json.dumps(
-                {
-                    "command": payroll,
-                    "timeout_sec": 30,
-                }
-            ),
-        )
-        _, written = await run.run_tool(
-            run.environment,
-            writer,
-            expected_outputs=outputs.expected_outputs,
-            json_requirements=outputs.output_requirements,
-        )
-        add_step(
-            history_state.trajectory,
-            "system",
-            "Nối bảng công và làm thêm theo mã nhân viên, tính và đọc lại bảng lương.",
-            extra={"payroll_workbook": written},
-        )
-        write_trajectory(history_state.path, history_state.trajectory, run.context, gateway.api_key)
-        if written.get("ok"):
-            run.context.metadata["stop_reason"] = "payroll_workbook_verified"
-            run.context.metadata["output_checks"] = written.get("output_checks", [])
-            return general_sources, LoopAction.BREAK
-    return general_sources, None
+        ):
+            return True
+    return False
+
+
+def _complete_note_profile(profile: dict, sheet: str, final_row: int) -> bool:
+    notes = profile.get("values", ())
+    return (
+        profile["sheet"] == sheet
+        and str(profile.get("label")).casefold() == "ghi chú"
+        and profile.get("sampled_through_row", 0) >= final_row
+        and not profile.get("values_partial")
+        and profile.get("distinct_count") == len(notes)
+        and all(not note.get("text_truncated") for note in notes)
+    )
+
+
+async def _write_payroll(run: RunState, command: str) -> LoopAction | None:
+    outputs = run.outputs
+    writer = SimpleNamespace(
+        name="write_outputs",
+        arguments=json.dumps({"command": command, "timeout_sec": PAYROLL_WRITE_TIMEOUT_SECONDS}),
+    )
+    _, written = await run.run_tool(
+        run.environment,
+        writer,
+        expected_outputs=outputs.expected_outputs,
+        json_requirements=outputs.output_requirements,
+    )
+    metadata = run.context.metadata
+    outputs.output_check_current = bool(written.get("ok"))
+    if outputs.output_check_current:
+        metadata["output_checks"] = written.get("output_checks") or []
+    verified = has_verified_outputs(run)
+    outputs.output_check_current = verified
+    if verified:
+        metadata["stop_reason"] = "payroll_workbook_verified"
+    record_source_step(
+        run,
+        "Nối bảng công và làm thêm theo mã nhân viên, tính và đọc lại bảng lương.",
+        {"payroll_workbook": written},
+    )
+    return LoopAction.BREAK if verified else None

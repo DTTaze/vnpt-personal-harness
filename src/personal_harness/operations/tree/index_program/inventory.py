@@ -36,7 +36,7 @@ SOURCE = r'''def inventory(roots, deadline, classify=False):
                 except Exception as exc:
                     entry['error'] = type(exc).__name__
 
-    archive_names = {Path(name).name for name in entries if name.lower().endswith(('.tar.gz', '.tgz', '.tar'))}
+    archive_names = {Path(name).name for name in entries if name.lower().endswith(ARCHIVE_SUFFIXES)}
     if scans:
         try:
             ensure_ocr('vie+eng')
@@ -129,48 +129,6 @@ def checksum_discrepancies(data):
             if len(hits) == 1 and digests[0] != data[hits[0]]['sha256']:
                 mismatches.append(hits[0])
     return sorted(set(mismatches))
-
-
-def archive_timeline(data):
-    """Infer a self-referencing ID column from manifest values, without assuming column names."""
-    from datetime import datetime
-    tables = {}
-    for name, entry in data.items():
-        if not name.lower().endswith(('.csv', '.tsv')) or not entry.get('text'):
-            continue
-        text = entry['text']
-        sep = max(',;\t', key=text.splitlines()[0].count)
-        try:
-            reader = csv.DictReader(io.StringIO(text), delimiter=sep)
-            rows = list(reader)
-        except csv.Error:
-            continue
-        if not 2 <= len(rows) <= 250 or len(reader.fieldnames or []) > 32:
-            continue
-        columns = {key: [(r.get(key) or '').strip() for r in rows] for key in reader.fieldnames}
-        filenames = [k for k, vals in columns.items()
-                     if all(f.endswith(('.tar.gz','.tgz','.tar')) and str(Path(name).parent/f) in data for f in vals)]
-        if len(filenames) != 1:
-            continue
-        relations = [(key,parent) for key, ids in columns.items() if all(ids) and len(set(ids)) == len(rows)
-                     for parent, refs in columns.items() if '' in refs and set(ids).intersection(refs)]
-        if len(relations) != 1:
-            continue
-        dates = []
-        for vals in columns.values():
-            for fmt in ('%Y-%m-%d', '%d/%m/%Y'):
-                try:
-                    dates.append([datetime.strptime(v, fmt).date().isoformat() for v in vals])
-                except ValueError:
-                    continue
-        if len(dates) != 1:
-            continue
-        key, parent = relations[0]
-        files = columns[filenames[0]]
-        by_id = dict(zip(columns[key], files))
-        tables[name] = sorted([[day, file, by_id.get(ref, '?') if ref else None]
-                               for day, file, ref in zip(dates[0], files, columns[parent])], reverse=True)
-    return tables
 
 
 def related_tables(data):

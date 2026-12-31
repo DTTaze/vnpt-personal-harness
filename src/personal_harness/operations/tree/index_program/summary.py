@@ -5,7 +5,7 @@ SOURCE = r"""def save_inventory(roots, named, classify):
     data, partial, sheets = inventory(roots, time.monotonic() + 80, classify)
     joins = related_tables(data)
     logs = index_events(data)
-    archive_count = sum(n.lower().endswith(('.tar.gz','.tgz','.tar')) for n in data)
+    archive_count = sum(name.lower().endswith(ARCHIVE_SUFFIXES) for name in data)
     archives = archive_timeline(data) if archive_count else {}
     archive_holds = {}
     for path, entry in data.items():

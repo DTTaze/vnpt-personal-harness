@@ -1,10 +1,13 @@
 """Assemble the filesystem indexing program."""
 
 from personal_harness.operations.tree.index_program import (
+    archive_timeline,
     inventory,
     label_evidence,
     sources,
     summary,
 )
 
-INDEX_PROGRAM = sources.SOURCE + inventory.SOURCE + label_evidence.SOURCE + summary.SOURCE
+INDEX_PROGRAM = (
+    sources.SOURCE + archive_timeline.SOURCE + inventory.SOURCE + label_evidence.SOURCE + summary.SOURCE
+)

@@ -359,6 +359,7 @@ class TreeIndexTests(unittest.TestCase):
     def test_select_versions_uses_label_cutoff_and_relative_duplicate_groups(self):
         scope = {"__name__": "reader"}
         exec(READER_PROGRAM + INDEX_PROGRAM + COPY_PROGRAM + VERSION_PROGRAM, scope)
+        scope["Path"] = PurePosixPath
         plan = dict(root="pool", group_regex=r"AC-\d+", date_label="Ký ngày",
                     categories={"Biểu mẫu": "form"}, cutoffs={"AC-5": "2025-03-31"},
                     omit=["hold.pdf"], exclude_phrases=["Bị hủy"], template="{group}/{category}{ext}",

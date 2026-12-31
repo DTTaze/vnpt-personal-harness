@@ -9,11 +9,9 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
-from personal_harness.operations.tree.archive_manifest import (
-    RESTORE_DENIAL_KEYS,
-    ArchiveManifest,
-)
+from personal_harness.operations.tree.archive_manifest import ArchiveManifest
 from personal_harness.operations.tree.classification import CLASSIFY_PROGRAM
+from personal_harness.operations.tree.restore_program import SOURCE as RESTORE_SOURCE
 from personal_harness.operations.tree.version_selection import VERSION_PROGRAM
 
 if TYPE_CHECKING:
@@ -114,112 +112,10 @@ def restore_manifest_tool(folder: str, report: str, keys: Sequence[str]) -> dict
 
 
 COPY_PROGRAM = (
-    f"RESTORE_DENIAL_KEYS = {RESTORE_DENIAL_KEYS!r}\n"
+    RESTORE_SOURCE
     + r"""
-import hashlib, json, os, shutil, sys, tarfile, tempfile
+import hashlib, json, os, shutil, sys, tempfile
 from pathlib import Path
-
-
-def resolve_layers(plan, manifest):
-    from datetime import date
-    cutoff = date.fromisoformat(plan['cutoff']).isoformat()
-    path, rows, mismatches = manifest[:3]
-    folder = Path(path).parent
-    invalid = {Path(name).name for name in plan['blocked']}
-    known = {name for _, name, _ in rows}
-    if invalid - known:
-        raise ValueError('Unknown blocked archive, check spelling against manifest')
-    if len(manifest) > 3:
-        invalid.update(known.intersection(manifest[3]))
-    corrupt = {Path(name).name for name in mismatches if Path(name).parent == folder}
-    eligible = [(day,name,parent) for day,name,parent in rows if day <= cutoff]
-    roots = [(day,name) for day,name,parent in eligible if parent is None and name not in invalid|corrupt]
-    if not roots:
-        raise ValueError('No eligible full archive')
-    day, base = max(roots)
-    if sum(stamp == day for stamp,_ in roots) > 1:
-        raise ValueError('Ambiguous full archive, check tie-breaking policy')
-    chain = [base]
-    while True:
-        children = [(stamp,name) for stamp,name,parent in eligible if parent == chain[-1]
-                    and stamp >= day and name not in invalid|corrupt]
-        if not children:
-            break
-        if len(children) != 1 or children[0][1] in chain:
-            raise ValueError('Ambiguous branch, inspect manifest')
-        day, name = children[0]
-        chain.append(name)
-    plan['base'] = str(folder / base)
-    plan['increments'] = [str(folder / name) for name in chain[1:]]
-    if isinstance(plan['report'], str):
-        plan['report'] = json.loads(plan['report'])
-    if plan['checksum_key']:
-        plan['report'][plan['checksum_key']] = sorted(name for _,name,_ in eligible if name in corrupt)
-    print(json.dumps(dict(chain=chain, report=plan['report'], directories=plan['directories']), ensure_ascii=False))
-
-
-def permitted_directories(plan, required_denials=()):
-    allowed = set(plan['directories'])
-    denied = set()
-    for key, rows in plan.get('report', {}).items():
-        if key.casefold() not in RESTORE_DENIAL_KEYS:
-            continue
-        if not isinstance(rows, list):
-            continue
-        for row in rows:
-            if isinstance(row, str):
-                denied.add(row.rstrip('/'))
-            elif isinstance(row, dict):
-                for field in ('thu_muc', 'directory', 'folder', 'path'):
-                    if isinstance(row.get(field), str):
-                        denied.add(row[field].rstrip('/'))
-    if missing := set(required_denials) - denied:
-        raise ValueError('Bổ sung thư mục tạm thu hồi quyền vào danh sách từ chối trong báo cáo: ' + repr(sorted(missing)))
-    if denied & allowed:
-        print(json.dumps({'excluded_by_report': sorted(denied & allowed)}))
-    return allowed - denied
-
-
-def restore_layers(plan, source_data, new, required_denials=()):
-    base = plan['base']
-    layers = [base, *plan['increments']]
-    if len(layers) != len(set(layers)):
-        raise ValueError('Repeated archive')
-    allowed = permitted_directories(plan, required_denials)
-    skip = tuple(plan['exclude_suffixes'])
-    hashes = {}
-    for name in layers:
-        path = Path(name)
-        if path.resolve() != path or name not in source_data:
-            raise ValueError('Unknown archive')
-        if hashlib.sha256(path.read_bytes()).hexdigest() != source_data[name]['sha256']:
-            raise ValueError('Archive changed')
-        with tarfile.open(path, 'r:*') as archive:
-            for member in archive:
-                rel = Path(member.name)
-                if rel.is_absolute() or '..' in rel.parts:
-                    raise ValueError('Unsafe archive path')
-                if not member.isfile() or len(rel.parts) < 2 or rel.parts[0] not in allowed:
-                    continue
-                if rel.name.startswith('.wh.'):
-                    victim = rel.name[4:]
-                    if not victim or victim in ('.', '..'):
-                        raise ValueError('Invalid whiteout')
-                    target = rel.with_name(victim)
-                    (new / target).unlink(missing_ok=True)
-                    hashes.pop(str(target), None)
-                    continue
-                if rel.name.endswith(skip):
-                    continue
-                dest = new / rel
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                with archive.extractfile(member) as stream, dest.open('wb') as out:
-                    shutil.copyfileobj(stream, out)
-                hashes[str(rel)] = hashlib.sha256(dest.read_bytes()).hexdigest()
-    for directory in sorted(new.rglob('*'), reverse=True):
-        if directory.is_dir() and not any(directory.iterdir()):
-            directory.rmdir()
-    return hashes
 
 
 def materialize(index, folder, report, plan, keys, operation=None, manifest=None, protected=False, required_denials=()):

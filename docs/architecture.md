@@ -7,11 +7,11 @@ Harbor nạp lớp `MinimalAgent` qua `personal_harness.minimal_harness:MinimalA
 | Thư mục | Trách nhiệm |
 | --- | --- |
 | [agent](../src/personal_harness/agent) | Vòng đời tác vụ, trạng thái, deadline và trajectory. `gateway/` chọn model, giữ hạn mức và gọi VNPT. `turns/` lập kế hoạch và dựng yêu cầu. `tool_calls/` kiểm tra, thực thi và ghi nhận từng lời gọi công cụ. |
-| [tools](../src/personal_harness/tools) | Thực thi lệnh qua Harbor, công cụ đọc tệp và danh mục công cụ mặc định. `output/` khai báo, ghi và kiểm tra tệp đích. |
+| [tools](../src/personal_harness/tools) | Thực thi lệnh qua Harbor, kiểm tra tham số và đọc tệp. `file_schemas.py` khai báo công cụ đọc và `files.py` xử lý kết quả container. `output/` khai báo, ghi và kiểm tra tệp đích. |
 | [documents](../src/personal_harness/documents) | Nhận diện tác vụ tài liệu, đọc và đối chiếu ảnh, ghi bản chép, chuẩn bị báo cáo từ chứng từ. |
 | [spreadsheets](../src/personal_harness/spreadsheets) | Nhận diện yêu cầu workbook, lập kế hoạch sửa và xác minh phạm vi ô được phép đổi. `programs/` chứa mã chạy trong container. |
 | [web](../src/personal_harness/web) | `transport/` đọc và ghi qua giao diện đã quan sát. `evidence/` lưu nguồn và kết quả đối chiếu. `workflows/` xử lý quy trình như duyệt hồ sơ, đơn hàng và bảo hành. |
-| [desktop](../src/personal_harness/desktop) | `interaction/` kiểm tra thao tác và vị trí điều khiển. `workflows/` xử lý quyết định, thư, báo giá và công nợ. `screen_program/` chứa mã chụp ảnh và thao tác trong container. |
+| [desktop](../src/personal_harness/desktop) | `interaction/` khai báo và kiểm tra thao tác desktop, gồm các công cụ X11. `workflows/` xử lý quyết định, thư, báo giá và công nợ. `screen_program/` chứa mã chụp ảnh và thao tác trong container. |
 | [operations](../src/personal_harness/operations) | `tree/` lập chỉ mục, phân loại, sao chép và khôi phục cây tệp. `log_events.py` chuẩn hóa và tổng hợp nhật ký theo yêu cầu. |
 
 ## Luồng xử lý

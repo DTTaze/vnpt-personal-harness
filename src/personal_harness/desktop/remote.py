@@ -22,7 +22,8 @@ from personal_harness.desktop.interaction.tool_schemas import (
 )
 from personal_harness.desktop.screen_program.runner import REMOTE_PROGRAM
 from personal_harness.tools.container import exec_in_container
-from personal_harness.tools.files import REGION, valid_field
+from personal_harness.tools.file_schemas import REGION
+from personal_harness.tools.parameters import has_positive_area, valid_field
 from personal_harness.tools.reader_program.runner import READER_PROGRAM
 
 from .interaction.navigation import ORIGIN, visible_start_url
@@ -77,7 +78,7 @@ async def run_remote_screen(environment, desktop, arguments):
         or actions is None
         or len(actions) > MAX_ACTIONS
         or "region" in arguments
-        and (not valid_field(region, REGION) or min(region[2:]) == 0)
+        and (not valid_field(region, REGION) or not has_positive_area(region))
         or not valid_field(delay, WAIT_MS)
     ):
         return {

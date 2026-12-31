@@ -11,6 +11,10 @@ from personal_harness.desktop.interaction.tool_schemas import (
     INSPECT_LINKS_TOOL,
     REMOTE_SCREEN_TOOL,
 )
+from personal_harness.desktop.interaction.x11_tool_schemas import (
+    SCREEN_DECISIONS_TOOL,
+    SCREEN_TOOL,
+)
 from personal_harness.desktop.remote import declared_desktop
 from personal_harness.desktop.workflow_guidance import desktop_system_prompt
 from personal_harness.desktop.workflows.approval_reports import (
@@ -32,12 +36,7 @@ from personal_harness.spreadsheets.guidance import workbook_system_prompt
 from personal_harness.spreadsheets.task_profile import analyze_workbook
 from personal_harness.spreadsheets.tool_schemas import output_writer_tool_for
 from personal_harness.tools.catalog import TOOLS
-from personal_harness.tools.files import (
-    PDF_INDEX_TOOL,
-    PDF_MATCHES_TOOL,
-    SCREEN_DECISIONS_TOOL,
-    SCREEN_TOOL,
-)
+from personal_harness.tools.file_schemas import PDF_INDEX_TOOL, PDF_MATCHES_TOOL
 from personal_harness.tools.output.requirements import (
     json_output_requirements,
     output_directories,

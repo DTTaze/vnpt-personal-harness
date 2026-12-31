@@ -4,7 +4,7 @@ import json
 import unicodedata
 from datetime import date, datetime
 
-from personal_harness.tools.files import valid_field
+from personal_harness.tools.parameters import valid_field
 
 AMOUNT = {"type": "integer", "minimum": 0, "maximum": 10**15}
 

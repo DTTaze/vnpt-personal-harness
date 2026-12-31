@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from personal_harness.web.transport.tool_schemas import STOCK_REPORT_ROWS
 
-from ..files import valid_field
+from ..parameters import valid_field
 from ..shell import ShellCapture, run_shell
 from .programs.json_output import (
     BUILD_JSON,

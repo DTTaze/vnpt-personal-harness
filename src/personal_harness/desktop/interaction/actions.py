@@ -11,7 +11,7 @@ from personal_harness.desktop.interaction.tool_schemas import (
     POSITIONED_LABEL_ACTIONS,
     WAIT_MS,
 )
-from personal_harness.tools.files import valid_field
+from personal_harness.tools.parameters import valid_field
 
 
 def normalize_action(action):

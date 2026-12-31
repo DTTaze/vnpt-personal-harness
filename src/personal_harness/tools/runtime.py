@@ -20,7 +20,7 @@ from personal_harness.web.transport.writes import (
 )
 
 from .context import ToolContext, ToolRequest, WebWriteGate, context_from_tool_keywords
-from .files import FILE_TOOL_PARAMETERS, run_file_tool
+from .files import execute_file_tool
 from .output.json_writes import run_json_output
 from .output.writes import record_image_text, record_output_rules, write_outputs
 from .shell import run_shell
@@ -82,7 +82,7 @@ async def run_tool(
         return arguments, {"ok": False, "error": gate.value, "message": _GATE_MESSAGES[gate]}
 
     request = ToolRequest(environment, name, arguments, tool_context)
-    handler = _HANDLERS.get(name, _read_file_or_reject)
+    handler = _HANDLERS.get(name, execute_file_tool)
     return await handler(request)
 
 
@@ -135,14 +135,14 @@ async def _read_web_rows(request: ToolRequest) -> ToolResult:
 async def _view_remote_screen(request: ToolRequest) -> ToolResult:
     desktop = request.context.visual.desktop
     if not desktop:
-        return await _read_file_or_reject(request)
+        return await execute_file_tool(request)
     result = await run_remote_screen(request.environment, desktop, request.arguments)
     return request.arguments, result
 
 
 async def _reject_unscoped_visible_links(request: ToolRequest) -> ToolResult:
     if not request.context.visual.desktop:
-        return await _read_file_or_reject(request)
+        return await execute_file_tool(request)
     return request.arguments, {
         "ok": False,
         "error": "invalid_arguments",
@@ -159,39 +159,15 @@ async def _record_image_text(request: ToolRequest) -> ToolResult:
 
 async def _write_outputs(request: ToolRequest) -> ToolResult:
     if not request.context.outputs.expected_paths:
-        return await _read_file_or_reject(request)
+        return await execute_file_tool(request)
     return await write_outputs(request)
 
 
 async def _record_output_rules(request: ToolRequest) -> ToolResult:
     outputs = request.context.outputs
     if len(outputs.json_paths) != 1:
-        return await _read_file_or_reject(request)
+        return await execute_file_tool(request)
     return record_output_rules(request.arguments, outputs.json_paths, outputs.requirements)
-
-
-async def _read_file_or_reject(request: ToolRequest) -> ToolResult:
-    if request.name not in FILE_TOOL_PARAMETERS:
-        return request.arguments, {
-            "ok": False,
-            "error": "unknown_tool",
-            "message": "Công cụ không được hỗ trợ.",
-        }
-
-    result = await run_file_tool(request.environment, request.name, request.arguments)
-    try:
-        observation = json.loads(result)
-    except ValueError:
-        return request.arguments, {
-            "ok": False,
-            "error": "read_failed",
-            "message": "Công cụ đọc trả dữ liệu JSON không hợp lệ.",
-        }
-    if request.name == "read_table" and observation.get("sheets"):
-        observation["python_usage"] = (
-            "Khi đọc sheet thành công, có thể dùng openpyxl ngay với python3 trong run_shell hoặc build_json."
-        )
-    return request.arguments, observation
 
 
 _HANDLERS: dict[str, ToolHandler] = {

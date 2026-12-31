@@ -2,7 +2,7 @@
 
 import re
 
-from personal_harness.tools.files import REGION
+from personal_harness.tools.file_schemas import REGION
 
 BODY_FORMAT = re.compile(r"^\s*[-*]\s+`([^:`\r\n]{2,75}):\s*([^`\r\n]+)`\s*$", re.MULTILINE)
 

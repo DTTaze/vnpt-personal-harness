@@ -7,10 +7,10 @@ from base64 import b64encode
 
 from personal_harness.tools.container import exec_in_container
 from personal_harness.tools.context import ToolRequest
-from personal_harness.tools.files import valid_field
 from personal_harness.tools.output.programs.web_reconciliation import (
     JSON_RECONCILIATION_READS,
 )
+from personal_harness.tools.parameters import valid_field
 from personal_harness.web.transport.tool_schemas import WEB_PAGINATION
 
 from .reader import WEB_READER_PROGRAM

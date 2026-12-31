@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from personal_harness.spreadsheets.programs.scoped_edits import WRITE_SCOPED_WORKBOOK
 from personal_harness.spreadsheets.tool_schemas import WORKBOOK_PLANS
 
-from ..files import valid_field
+from ..parameters import valid_field
 from ..shell import DEFAULT_SHELL_TIMEOUT_SECONDS, ShellCapture, run_shell
 from .python_source import strip_shell_terminator, valid_python_source
 from .requirements import WORKBOOK_EDIT_RANGES, WORKBOOK_RANGE

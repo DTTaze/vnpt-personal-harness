@@ -1,0 +1,95 @@
+"""Apply receipt batches from verified delivery evidence."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from types import SimpleNamespace
+from typing import TYPE_CHECKING
+
+from personal_harness.agent.task_sources import COOKIE_PATH
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import RunState, ToolState
+
+HTML_RECEIPT_RESERVE_SECONDS = 85
+HTML_RECEIPT_SOURCE_TOOLS = frozenset({"read_web", "read_web_rows", "record_image_text"})
+
+
+@dataclass(frozen=True, slots=True)
+class _ReceiptBatch:
+    result_field: str
+    stop_reason: str
+    timeout_seconds: int
+    incomplete_write_reminder: str
+
+    async def apply(self, run: RunState, tool: ToolState, script: str) -> None:
+        outputs = run.outputs
+        writer = SimpleNamespace(
+            name="build_json", arguments=json.dumps({"script": script, "timeout_sec": self.timeout_seconds})
+        )
+        _, result = await run.run_tool(
+            run.environment,
+            writer,
+            json_outputs=outputs.json_outputs,
+            web_helper=run.web.helper,
+            json_requirements=outputs.output_requirements,
+        )
+        tool.result[self.result_field] = result
+        self._record_result(run, result)
+
+    def _record_result(self, run: RunState, result: dict) -> None:
+        metadata = run.context.metadata
+        writes = result.get("http_write_responses")
+        if writes:
+            metadata["service_write_responses"] = writes["total"]
+        if result.get("ok"):
+            metadata["stop_reason"] = self.stop_reason
+            run.outputs.output_check_current = False
+        elif writes:
+            run.gateway.pending_reminder = self.incomplete_write_reminder
+
+
+HTML_RECEIPT_BATCH = _ReceiptBatch(
+    "receipt_html_batch",
+    "receipt_html_batch_verified",
+    60,
+    "Lô form nhập đã có phản hồi ghi. Đọc lại từng đơn và chỉ gửi phiếu còn thiếu, "
+    "rồi ghi báo cáo dựa trên số lượng đã đọc lại.",
+)
+API_RECEIPT_BATCH = _ReceiptBatch(
+    "receipt_api_batch",
+    "receipt_api_batch_verified",
+    55,
+    "Lô nhập API đã có phản hồi ghi. Đọc lại từng đơn và chỉ gửi phiếu còn thiếu, "
+    "rồi ghi báo cáo dựa trên các số lượng đã kiểm.",
+)
+
+
+async def apply_html_receipt_batch(run: RunState, tool: ToolState) -> None:
+    delivery = run.delivery
+    if not (
+        run.task.web_task.delivery_receipts
+        and run.web.helper
+        and not delivery.html_attempted
+        and not delivery.api_attempted
+        and not run.context.metadata.get("service_write_responses")
+        and run.time.deadline - run.time.clock() > HTML_RECEIPT_RESERVE_SECONDS
+        and tool.call.function.name in HTML_RECEIPT_SOURCE_TOOLS
+        and (cookie := COOKIE_PATH.search(run.instruction))
+        and (script := delivery.html_batch_script(cookie[1], run.sources.prepared))
+    ):
+        return
+    delivery.html_attempted = True
+    await HTML_RECEIPT_BATCH.apply(run, tool, script)
+
+
+async def apply_api_receipt_batch(run: RunState, tool: ToolState) -> None:
+    delivery = run.delivery
+    if not (delivery.routes and not delivery.api_attempted and run.web.helper):
+        return
+    cookie = COOKIE_PATH.search(run.instruction)
+    if not (script := delivery.api_batch_script(cookie[1])):
+        return
+    delivery.api_attempted = True
+    await API_RECEIPT_BATCH.apply(run, tool, script)

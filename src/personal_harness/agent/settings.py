@@ -8,6 +8,15 @@ SERVICE_OUTPUT_RESERVE_SECONDS = 130
 
 MAIL_PLAN_RESERVE_SECONDS = 225
 
+VERIFIED_SERVICE_OUTPUT_REASONS = frozenset(
+    {
+        "receipt_payer_verified",
+        "receipt_api_batch_verified",
+        "receipt_html_batch_verified",
+        "stock_count_verified",
+    }
+)
+
 REMOTE_NO_CHANGE = (
     "Ảnh sau thao tác vẫn ở cùng màn hình. Kiểm tra lại địa chỉ, tiêu đề và đúng vị trí điều khiển. "
     'Nếu vừa đọc xong tệp mở trong cùng tab, dùng {"type":"back"} để trở lại trang trước. '

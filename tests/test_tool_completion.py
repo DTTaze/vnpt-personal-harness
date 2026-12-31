@@ -1,0 +1,385 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock, patch
+
+from harbor.models.agent.context import AgentContext
+from openai.types.chat import ChatCompletionMessageFunctionToolCall
+
+from personal_harness.agent.run_state import (
+    LoopAction,
+    OutputProgress,
+    ToolState,
+    TurnState,
+)
+from personal_harness.agent.tool_calls.completion import check_tool_completion
+from personal_harness.agent.tool_calls.execution import process_tool_calls
+from personal_harness.agent.tool_calls.transcript import record_tool_result
+from personal_harness.web.evidence.delivery import DeliveryEvidence
+from personal_harness.web.workflows.delivery import (
+    apply_api_receipt_batch,
+    apply_html_receipt_batch,
+)
+
+REPORT = "/app/output/report.json"
+ORDER_URL = "http://fixture.test/orders/"
+LISTING = "http://fixture.test/approval/pending"
+COOKIE = "/app/fixture.session"
+OUTPUT_CHECKS = [{"path": REPORT, "workbook_values_verified": True}]
+
+
+def _run(directory):
+    outputs = OutputProgress(output_check_current=True)
+    outputs.json_outputs = (REPORT,)
+    outputs.json_requirements = {REPORT: ["records"]}
+    outputs.output_requirements = {REPORT: ["report"]}
+    return SimpleNamespace(
+        context=AgentContext(metadata={}),
+        instruction=f"Dùng phiên `{COOKIE}`. `Kết quả: APPROVED` `Mã: <RE-...>` `Lý do: <RULE_A | RULE_B>`",
+        history=SimpleNamespace(
+            messages=[],
+            path=Path(directory) / "trajectory.json",
+            trajectory={"steps": []},
+        ),
+        gateway=SimpleNamespace(api_key="fixture-gateway-key", pending_reminder=""),
+        outputs=outputs,
+        time=SimpleNamespace(clock=lambda: 20, deadline=200),
+        task=SimpleNamespace(
+            web_task=SimpleNamespace(
+                enabled=True, delivery_receipts=False, reconcile_xml=False, verify_plan=False
+            ),
+            workbook=SimpleNamespace(plan=None, merged_group_steps=False),
+        ),
+        web=SimpleNamespace(
+            helper="/tmp/fixture-web",
+            sources={},
+            reconciliation_routes={},
+            plan_path=None,
+        ),
+        delivery=DeliveryEvidence(),
+        sources=SimpleNamespace(prepared=[]),
+        batches=SimpleNamespace(approval_terminal=False, order_terminal=False, shop_terminal=False),
+        environment=object(),
+        run_tool=AsyncMock(),
+    )
+
+
+def _turn(run):
+    turn = TurnState(index=0)
+    turn.content = ""
+    turn.started = 20
+    turn.remaining = 3
+    turn.reconciliation_verified = False
+    turn.reviewing_expansion = False
+    turn.reconciliation_sources = {"observed": ["RE-12"]}
+    turn.report_shape = {"key_prefix": "RE-", "container_key": "records", "listing_scope": {"url": LISTING}}
+    turn.step = {"tool_calls": [], "observation": {"results": []}, "extra": {}}
+    run.history.trajectory["steps"].append(turn.step)
+    return turn
+
+
+def _call(name, id="call-1", arguments="{}"):
+    return ChatCompletionMessageFunctionToolCall(
+        id=id, type="function", function={"name": name, "arguments": arguments}
+    )
+
+
+def _tool(name, result, arguments=None):
+    call = _call(name)
+    tool = ToolState(call=call, assistant_call=call.model_dump())
+    tool.result = result
+    tool.arguments = arguments if arguments is not None else {}
+    return tool
+
+
+def _read_trace(run):
+    return json.loads(run.history.path.read_text(encoding="utf-8"))
+
+
+def _stage_delivery(run):
+    run.task.web_task.delivery_receipts = True
+    run.delivery.codes = {"partial": "PARTIAL"}
+    run.delivery.sources = {"/tmp/receipt.png"}
+    run.delivery.plans[("OR-21", "DL-20")] = {
+        "image": "/tmp/receipt.png",
+        "order": "OR-21",
+        "delivery": "DL-20",
+        "page_url": ORDER_URL + "OR-21",
+        "html_order": {"order": "OR-21"},
+        "form_arguments": {"line": "2"},
+        "api_order": {"order": "OR-21"},
+    }
+    run.delivery.routes.add((ORDER_URL, "/receipts"))
+    run.sources.prepared = [
+        {"tool": "read_document", "result": {"lines": ["Không ghi gì về phần còn thiếu, thì không đóng."]}}
+    ]
+
+
+class ToolTranscriptTests(IsolatedAsyncioTestCase):
+    async def test_compacts_model_reply_while_saving_full_redacted_observation(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn(run)
+            pages = [{"url": LISTING}, *[{"url": f"{LISTING}/{number}"} for number in range(9)]]
+            result = {
+                "ok": True,
+                "pages": pages,
+                "diagnostic": "fixture-gateway-key Bearer fixture-token",
+                "inbox_batch": {
+                    "ok": True,
+                    "pages": 9,
+                    "batch_index": {"path": "/tmp/inbox.json", "count": 9},
+                },
+            }
+            tool = _tool("read_web", result, {"url": LISTING})
+
+            record_tool_result(run, turn, tool)
+
+            reply = run.history.messages[0]
+            self.assertEqual(reply["tool_call_id"], tool.call.id)
+            self.assertEqual(json.loads(reply["content"])["pages"], pages[:2])
+            self.assertEqual(
+                json.loads(reply["content"])["inbox_batch"]["batch_index"]["path"], "/tmp/inbox.json"
+            )
+            observed = _read_trace(run)["steps"][0]["observation"]["results"][0]
+            self.assertEqual(json.loads(observed["content"])["pages"], pages)
+            self.assertEqual(observed["extra"]["sent_chars"], len(reply["content"]))
+            self.assertNotIn("fixture-gateway-key", observed["content"])
+            self.assertNotIn("fixture-token", observed["content"])
+
+    async def test_early_workbook_review_stop_replies_to_every_call_without_running_the_rest(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn(run)
+            run.task.workbook.plan = "numeric_expansion"
+            turn.calls = [
+                _call("write_outputs", "write"),
+                _call("submit_web_form", "pending-write", '{"fields": {"value": "x"}}'),
+                _call("read_web", "pending-read", "{malformed"),
+            ]
+
+            async def write_first(active, current, tool):
+                tool.arguments = {"numeric_expansion": {"column": "B"}}
+                tool.result = {
+                    "ok": True,
+                    "output_checks": OUTPUT_CHECKS,
+                    "stdout": '{"note_examples":["keep","review"]}',
+                }
+                record_tool_result(active, current, tool)
+                return await check_tool_completion(active, current, tool)
+
+            with patch(
+                "personal_harness.agent.tool_calls.execution.process_tool",
+                new=AsyncMock(side_effect=write_first),
+            ) as execute:
+                action = await process_tool_calls(run, turn)
+
+            execute.assert_awaited_once()
+            self.assertIsNone(action)
+            self.assertEqual(run.outputs.expansion_review, ({"column": "B"}, ["keep", "review"]))
+            assistant, *replies = run.history.messages
+            self.assertEqual(
+                [call["id"] for call in assistant["tool_calls"]], [reply["tool_call_id"] for reply in replies]
+            )
+            self.assertTrue(json.loads(replies[0]["content"])["ok"])
+            self.assertEqual(
+                [json.loads(reply["content"])["error"] for reply in replies[1:]], ["tool_call_skipped"] * 2
+            )
+            step = _read_trace(run)["steps"][0]
+            self.assertEqual(
+                [result["source_call_id"] for result in step["observation"]["results"]],
+                ["write", "pending-write", "pending-read"],
+            )
+            self.assertEqual(step["tool_calls"][-1]["arguments"], {})
+
+    async def test_reviewed_approval_branch_records_replies_and_fields_before_trajectory_persistence(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn(run)
+            run.batches.shop_batch = None
+            run.batches.order_batch = None
+            run.batches.approval_batch = {"review_path": "/tmp/list.json", "policy_checks": {}}
+            run.batches.approval_cookie = COOKIE
+            turn.calls = [_call("apply_approval_batch", arguments='{"entries":[]}')]
+            with patch(
+                "personal_harness.agent.tool_calls.batches.run_approval",
+                return_value={"ok": True, "verified": 1},
+            ):
+                action = await process_tool_calls(run, turn)
+            self.assertIs(action, LoopAction.BREAK)
+            self.assertEqual(run.context.metadata["stop_reason"], "web_records_verified")
+            trace = _read_trace(run)
+            result = trace["steps"][0]["observation"]["results"][0]
+            self.assertEqual(json.loads(result["content"]), {"ok": True, "verified": 1})
+            self.assertEqual(trace["extra"]["run_metadata"]["verified_approval_records"], 1)
+
+
+class VerifiedArtifactTests(IsolatedAsyncioTestCase):
+    async def test_workbook_completion_requires_readback_and_respects_group_steps(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn(run)
+            run.task.workbook.plan = "reviewed_updates"
+            run.task.workbook.merged_group_steps = True
+            run.outputs.output_check_current = False
+            tool = _tool("write_outputs", {"ok": True}, {"reviewed_updates": {}})
+
+            self.assertIsNone(await check_tool_completion(run, turn, tool))
+            self.assertFalse(run.outputs.output_check_current)
+            tool.result["output_checks"] = OUTPUT_CHECKS
+            self.assertIsNone(await check_tool_completion(run, turn, tool))
+            self.assertTrue(run.outputs.output_check_current)
+            self.assertNotIn("stop_reason", run.context.metadata)
+            run.task.workbook.merged_group_steps = False
+            self.assertIs(await check_tool_completion(run, turn, tool), LoopAction.BREAK)
+            self.assertEqual(run.context.metadata["stop_reason"], "workbook_values_verified")
+
+    async def test_workbook_review_respects_fifty_second_reserve(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn(run)
+            run.task.workbook.plan = "numeric_expansion"
+            run.time.deadline = 69
+            tool = _tool(
+                "write_outputs",
+                {"ok": True, "output_checks": OUTPUT_CHECKS, "stdout": '{"note_examples":["check"]}'},
+                {"numeric_expansion": {"column": "B"}},
+            )
+            self.assertIs(await check_tool_completion(run, turn, tool), LoopAction.BREAK)
+            self.assertIsNone(run.outputs.expansion_review)
+
+            run.time.deadline = 70
+            self.assertIs(await check_tool_completion(run, turn, tool), LoopAction.BREAK)
+            self.assertEqual(run.outputs.expansion_review, ({"column": "B"}, ["check"]))
+            self.assertIs(await check_tool_completion(run, turn, tool), LoopAction.BREAK)
+            self.assertEqual(run.context.metadata["numeric_expansion_review"], "verified")
+
+    async def test_reconciliation_updates_only_observed_form_pages_and_persists_confirmation(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn(run)
+            form_page = "http://fixture.test/approval/RE-12"
+            run.web.sources = {
+                form_page: {"data_path": "/tmp/record.json", "forms": [{"method": "POST"}]},
+                LISTING: {"data_path": "/tmp/list.json", "forms": [{"method": "GET"}]},
+            }
+            run.context.metadata["service_write_responses"] = 1
+            run.run_tool.return_value = (
+                {"report": REPORT},
+                {
+                    "ok": True,
+                    "http_write_responses": {"total": 2},
+                    "verified_report_records": 3,
+                },
+            )
+            tool = _tool("build_reconciliation_report", {"ok": True})
+            record_tool_result(run, turn, tool)
+
+            action = await check_tool_completion(run, turn, tool)
+
+            self.assertIs(action, LoopAction.BREAK)
+            operation = run.run_tool.await_args.args[1]
+            self.assertEqual(operation.name, "update_web_state")
+            script = json.loads(operation.arguments)["script"]
+            self.assertIn(f"for url in [{form_page!r}]", script)
+            self.assertNotIn(LISTING, script)
+            self.assertEqual(
+                run.run_tool.await_args.kwargs["reconciliation_sources"], turn.reconciliation_sources
+            )
+            trace = _read_trace(run)
+            self.assertEqual(trace["steps"][1]["extra"]["arguments"], {"report": REPORT})
+            self.assertEqual(trace["extra"]["run_metadata"]["verified_report_records"], 3)
+            self.assertEqual(trace["extra"]["run_metadata"]["service_write_responses"], 3)
+
+    async def test_reconciliation_json_uses_only_routes_for_listing_origin_and_reports_unverified_write(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn(run)
+            turn.report_shape["listing_scope"]["format"] = "json_items"
+            run.web.reconciliation_routes = {
+                ("http", "fixture.test"): {"/route-z", "/route-a"},
+                ("http", "other.test"): {"/foreign"},
+            }
+            run.run_tool.return_value = (
+                {},
+                {"ok": False, "http_write_responses": {"total": 1}, "stdout": "x" * 700 + "END"},
+            )
+            tool = _tool("build_reconciliation_report", {"ok": True})
+            self.assertIsNone(await check_tool_completion(run, turn, tool))
+            script = json.loads(run.run_tool.await_args.args[1].arguments)["script"]
+            self.assertIn("['/route-a', '/route-z']", script)
+            self.assertNotIn("/foreign", script)
+            self.assertEqual(run.context.metadata["service_write_responses"], 1)
+            self.assertFalse(turn.reconciliation_verified)
+            self.assertTrue(run.gateway.pending_reminder.endswith("x" * 647 + "END"))
+            self.assertNotIn("x" * 648, run.gateway.pending_reminder)
+
+    async def test_direct_reconciliation_verification_requires_observed_service_writes(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn(run)
+            run.task.web_task.reconcile_xml = True
+            tool = _tool("update_web_state", {"ok": True, "verified_report_records": 2})
+            self.assertIsNone(await check_tool_completion(run, turn, tool))
+
+            run.context.metadata["service_write_responses"] = 2
+            self.assertIs(await check_tool_completion(run, turn, tool), LoopAction.BREAK)
+            self.assertEqual(run.context.metadata["verified_report_records"], 2)
+            self.assertTrue(turn.reconciliation_verified)
+            run.run_tool.assert_not_awaited()
+
+
+class DeliveryBatchReadbackTests(IsolatedAsyncioTestCase):
+    async def test_html_batch_is_visible_in_model_result_before_the_verified_stop(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn(run)
+            _stage_delivery(run)
+            run.run_tool.return_value = {}, {"ok": True, "http_write_responses": {"total": 1}}
+            tool = _tool("read_web", {"ok": True})
+
+            await apply_html_receipt_batch(run, tool)
+            record_tool_result(run, turn, tool)
+
+            self.assertTrue(run.delivery.html_attempted)
+            self.assertEqual(json.loads(run.history.messages[0]["content"])["receipt_html_batch"]["ok"], True)
+            self.assertFalse(run.outputs.output_check_current)
+            self.assertIs(await check_tool_completion(run, turn, tool), LoopAction.BREAK)
+            arguments = json.loads(run.run_tool.await_args.args[1].arguments)
+            self.assertEqual(arguments["timeout_sec"], 60)
+            self.assertIn("apply_receipt_html_batch", arguments["script"])
+
+    async def test_partial_api_batch_stores_writes_before_fallback_and_blocks_an_html_retry(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            _stage_delivery(run)
+            run.run_tool.return_value = {}, {"ok": False, "http_write_responses": {"total": 1}}
+            tool = _tool("record_image_text", {"ok": True})
+
+            await apply_api_receipt_batch(run, tool)
+            await apply_html_receipt_batch(run, tool)
+
+            run.run_tool.assert_awaited_once()
+            self.assertTrue(run.delivery.api_attempted)
+            self.assertEqual(run.context.metadata["service_write_responses"], 1)
+            self.assertNotIn("stop_reason", run.context.metadata)
+            self.assertIn("Lô nhập API", run.gateway.pending_reminder)
+            self.assertFalse(tool.result["receipt_api_batch"]["ok"])
+            self.assertTrue(run.outputs.output_check_current)
+            arguments = json.loads(run.run_tool.await_args.args[1].arguments)
+            self.assertEqual(arguments["timeout_sec"], 55)
+
+    async def test_html_batch_leaves_source_and_attempt_state_when_budget_is_at_reserve(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            _stage_delivery(run)
+            run.time.deadline = 105
+            tool = _tool("record_image_text", {"ok": True})
+
+            await apply_html_receipt_batch(run, tool)
+
+            self.assertEqual(tool.result, {"ok": True})
+            self.assertFalse(run.delivery.html_attempted)
+            run.run_tool.assert_not_awaited()

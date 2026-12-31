@@ -35,8 +35,12 @@ def add_step(trajectory, source, message, **fields):
 
 
 def record_source_step(run: "RunState", message: str, evidence: dict) -> None:
+    add_step(run.history.trajectory, "system", message, extra=evidence)
+    persist_trajectory(run)
+
+
+def persist_trajectory(run: "RunState") -> None:
     history = run.history
-    add_step(history.trajectory, "system", message, extra=evidence)
     write_trajectory(history.path, history.trajectory, run.context, run.gateway.api_key)
 
 

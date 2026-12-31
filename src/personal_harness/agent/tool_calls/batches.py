@@ -10,7 +10,8 @@ from personal_harness.web.workflows.approval import run_approval
 from personal_harness.web.workflows.orders import run_orders
 from personal_harness.web.workflows.promotions import DISCOUNT_CHECKS
 
-from ..trajectory import write_trajectory
+from ..trajectory import persist_trajectory
+from .transcript import append_tool_result
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, ToolState, TurnState
@@ -18,7 +19,6 @@ if TYPE_CHECKING:
 
 async def apply_reviewed_batch(run: RunState, turn: TurnState, tool: ToolState) -> LoopAction | None:
     batches = run.batches
-    history = run.history
     turn.started = run.time.clock()
     if batches.shop_batch:
         try:
@@ -48,16 +48,7 @@ async def apply_reviewed_batch(run: RunState, turn: TurnState, tool: ToolState) 
                 cookie=batches.shop_cookie,
                 **rules,
             )
-        output = json.dumps(tool.result, ensure_ascii=False)
-        turn.step["tool_calls"].append(
-            {
-                "tool_call_id": tool.call.id,
-                "function_name": tool.call.function.name,
-                "arguments": tool.arguments,
-            }
-        )
-        turn.step["observation"]["results"].append({"source_call_id": tool.call.id, "content": output})
-        history.messages.append({"role": "tool", "tool_call_id": tool.call.id, "content": output})
+        append_tool_result(run, turn, tool)
         run.outputs.output_check_current = False
         turn.reconciliation_verified = tool.result.get("ok", False)
         batches.shop_terminal = tool.result.get("terminal", False)
@@ -72,7 +63,7 @@ async def apply_reviewed_batch(run: RunState, turn: TurnState, tool: ToolState) 
             batches.shop_batch = None
         elif not batches.shop_terminal:
             batches.shop_repair = " Đối chiếu lại căn cứ: " + str(tool.result.get("message", ""))
-        write_trajectory(history.path, history.trajectory, run.context, run.gateway.api_key)
+        persist_trajectory(run)
         if turn.reconciliation_verified or batches.shop_terminal:
             return LoopAction.BREAK
         return LoopAction.CONTINUE
@@ -94,16 +85,7 @@ async def apply_reviewed_batch(run: RunState, turn: TurnState, tool: ToolState) 
             )
         else:
             tool.result = {"ok": False, "message": "Cần gọi apply_order_batch với requests và updates."}
-        output = json.dumps(tool.result, ensure_ascii=False)
-        turn.step["tool_calls"].append(
-            {
-                "tool_call_id": tool.call.id,
-                "function_name": tool.call.function.name,
-                "arguments": tool.arguments,
-            }
-        )
-        turn.step["observation"]["results"].append({"source_call_id": tool.call.id, "content": output})
-        history.messages.append({"role": "tool", "tool_call_id": tool.call.id, "content": output})
+        append_tool_result(run, turn, tool)
         run.outputs.output_check_current = False
         turn.reconciliation_verified = tool.result.get("ok", False)
         batches.order_terminal = tool.result.get("terminal", False)
@@ -114,7 +96,7 @@ async def apply_reviewed_batch(run: RunState, turn: TurnState, tool: ToolState) 
             batches.order_repair = " Sửa kế hoạch cho lỗi sau trước khi gọi lại: " + str(
                 tool.result.get("message", "")
             )
-        write_trajectory(history.path, history.trajectory, run.context, run.gateway.api_key)
+        persist_trajectory(run)
         if turn.reconciliation_verified or batches.order_terminal:
             return LoopAction.BREAK
         return LoopAction.CONTINUE
@@ -135,22 +117,13 @@ async def apply_reviewed_batch(run: RunState, turn: TurnState, tool: ToolState) 
             )
         else:
             tool.result = {"ok": False, "message": "Cần gọi apply_approval_batch với entries."}
-        output = json.dumps(tool.result, ensure_ascii=False)
-        turn.step["tool_calls"].append(
-            {
-                "tool_call_id": tool.call.id,
-                "function_name": tool.call.function.name,
-                "arguments": tool.arguments,
-            }
-        )
-        turn.step["observation"]["results"].append({"source_call_id": tool.call.id, "content": output})
-        history.messages.append({"role": "tool", "tool_call_id": tool.call.id, "content": output})
+        append_tool_result(run, turn, tool)
         run.outputs.output_check_current = False
         if tool.result.get("ok"):
             run.context.metadata["verified_approval_records"] = tool.result["verified"]
             turn.reconciliation_verified = True
         batches.approval_terminal = tool.result.get("terminal", False)
-        write_trajectory(history.path, history.trajectory, run.context, run.gateway.api_key)
+        persist_trajectory(run)
         if turn.reconciliation_verified or batches.approval_terminal:
             return LoopAction.BREAK
         return LoopAction.CONTINUE

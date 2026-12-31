@@ -16,6 +16,7 @@ from personal_harness.web.evidence.sources import (
     web_ocr_visual_source,
 )
 from personal_harness.web.transport.reads import collect_web_pages
+from personal_harness.web.workflows.delivery import apply_api_receipt_batch
 
 from .receipt_tables import (
     receipt_number_observation,
@@ -346,40 +347,7 @@ async def observe_transcription(run: RunState, turn: TurnState, tool: ToolState)
                     )
                     delivery.record_decisions(loaded)
                     tool.result["receipt_order_read"] = loaded
-            if (
-                delivery.routes
-                and not delivery.api_attempted
-                and web.helper
-                and (api_script := delivery.api_batch_script(COOKIE_PATH.search(run.instruction)[1]))
-            ):
-                delivery.api_attempted = True
-                writer = SimpleNamespace(
-                    name="build_json",
-                    arguments=json.dumps(
-                        {
-                            "script": api_script,
-                            "timeout_sec": 55,
-                        }
-                    ),
-                )
-                _, batch = await run.run_tool(
-                    run.environment,
-                    writer,
-                    json_outputs=outputs.json_outputs,
-                    web_helper=web.helper,
-                    json_requirements=outputs.output_requirements,
-                )
-                tool.result["receipt_api_batch"] = batch
-                if writes := batch.get("http_write_responses"):
-                    run.context.metadata["service_write_responses"] = writes["total"]
-                if batch.get("ok"):
-                    run.context.metadata["stop_reason"] = "receipt_api_batch_verified"
-                    outputs.output_check_current = False
-                elif batch.get("http_write_responses"):
-                    run.gateway.pending_reminder = (
-                        "Lô nhập API đã có phản hồi ghi. Đọc lại từng đơn và chỉ gửi phiếu còn thiếu, "
-                        "rồi ghi báo cáo dựa trên các số lượng đã kiểm."
-                    )
+            await apply_api_receipt_batch(run, tool)
         if turn.document_visual_review or task.document_task.handwritten and turn.verified_outputs:
             outputs.output_review_used = False
             run.gateway.pending_reminder = (

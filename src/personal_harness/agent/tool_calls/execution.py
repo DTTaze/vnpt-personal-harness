@@ -16,13 +16,16 @@ from personal_harness.documents.observations import (
     observe_transcription,
 )
 from personal_harness.documents.review_scope import valid_review_crop
+from personal_harness.web.workflows.delivery import apply_html_receipt_batch
 
 from ..run_state import LoopAction, RunState, ToolState, TurnState
+from ..settings import VERIFIED_SERVICE_OUTPUT_REASONS
 from .batches import apply_reviewed_batch
+from .completion import check_tool_completion
 from .dispatch import execute_tool
 from .observations import observe_source_reads, observe_tool_result
-from .readback import record_and_verify_tool_result
 from .request import prepare_tool_request
+from .transcript import record_skipped_tool_calls, record_tool_result
 
 
 def start_tool_turn(run: RunState, turn: TurnState) -> None:
@@ -45,12 +48,7 @@ def start_tool_turn(run: RunState, turn: TurnState) -> None:
 def finish_tool_turn(run: RunState, turn: TurnState) -> LoopAction | None:
     if run.context.metadata.get("stop_reason") == "workbook_values_verified":
         return LoopAction.BREAK
-    if run.context.metadata.get("stop_reason") in {
-        "receipt_payer_verified",
-        "receipt_api_batch_verified",
-        "receipt_html_batch_verified",
-        "stock_count_verified",
-    }:
+    if run.context.metadata.get("stop_reason") in VERIFIED_SERVICE_OUTPUT_REASONS:
         return LoopAction.BREAK
     if turn.reviewing_expansion:
         run.context.metadata["numeric_expansion_review"] = "write_failed"
@@ -88,17 +86,20 @@ async def process_tool(run: RunState, turn: TurnState, tool: ToolState) -> LoopA
     await observe_images(run, turn, tool)
     await observe_source_reads(run, turn, tool)
     await observe_transcription(run, turn, tool)
-    action = await record_and_verify_tool_result(run, turn, tool)
-    if action is not None:
-        return action
+    await apply_html_receipt_batch(run, tool)
+    record_tool_result(run, turn, tool)
+    return await check_tool_completion(run, turn, tool)
 
 
 async def process_tool_calls(run: RunState, turn: TurnState) -> LoopAction | None:
     start_tool_turn(run, turn)
-    for call, assistant_call in zip(turn.calls, turn.assistant_calls, strict=True):
-        action = await process_tool(run, turn, ToolState(call=call, assistant_call=assistant_call))
+    pending = (
+        ToolState(call=call, assistant_call=assistant_call)
+        for call, assistant_call in zip(turn.calls, turn.assistant_calls, strict=True)
+    )
+    for tool in pending:
+        action = await process_tool(run, turn, tool)
         if action is LoopAction.BREAK:
+            record_skipped_tool_calls(run, turn, pending)
             break
-        if action is LoopAction.CONTINUE:
-            continue
     return finish_tool_turn(run, turn)

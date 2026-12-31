@@ -37,8 +37,8 @@ class OperationSkillTests(unittest.TestCase):
         self.assertIsNone(duplicate_field('{"same":[["a"]]}', keys))
 
     def test_unverified_and_unparsed_plans_remain_editable(self):
-        audit = dict(selection=[["date", "source", "dest"]], review_unparsed=[])
-        result = dict(ok=True, stdout=json.dumps(audit))
+        audit = {"selection": [["date", "source", "dest"]], "review_unparsed": []}
+        result = {"ok": True, "stdout": json.dumps(audit)}
         self.assertTrue(complete_plan("select_versions", {}, result))
         self.assertFalse(complete_plan("select_versions", {}, dict(result, ok=False)))
         self.assertFalse(complete_plan("select_versions", {"partial": True}, result))
@@ -47,7 +47,7 @@ class OperationSkillTests(unittest.TestCase):
 
     def test_revision_requires_changed_parameters_and_cannot_relax_cutoffs(self):
         name = "select_versions"
-        original = dict(cutoffs={"group": "2026-01-10"}, omit=[])
+        original = {"cutoffs": {"group": "2026-01-10"}, "omit": []}
         state = VerifiedPlan(name, original)
         tool = version_tool("out", ["groups"], "groups")
         updated = state.tools([tool])[0]["function"]["parameters"]
@@ -61,3 +61,20 @@ class OperationSkillTests(unittest.TestCase):
         self.assertTrue(state.rejection(name, dict(proposed, cutoffs={})))
         self.assertTrue(state.rejection(name, dict(proposed, cutoffs={"group": "2026-01-11"})))
         self.assertFalse(state.rejection(name, dict(proposed, omit=["bad"])))
+
+    def test_version_revision_requires_valid_calendar_dates_for_all_cutoffs(self):
+        writer = "select_versions"
+        state = VerifiedPlan(writer, {"cutoffs": {"group": "2028-02-29"}, "omit": []})
+        revision = {"revision_evidence": "Đã xác minh lại tài liệu", "omit": ["unread.pdf"]}
+        for cutoffs in (
+            {"group": ""},
+            {"group": 0},
+            {"group": "2028-02-00"},
+            {"group": "2028-02-29", "other": "2027-02-29"},
+        ):
+            with self.subTest(cutoffs=cutoffs):
+                self.assertTrue(state.rejection(writer, dict(revision, cutoffs=cutoffs)))
+
+        for date in ("2028-02-29", "2028-02-28"):
+            with self.subTest(date=date):
+                self.assertFalse(state.rejection(writer, dict(revision, cutoffs={"group": date})))

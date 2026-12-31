@@ -1,6 +1,21 @@
 """A model-configured operation over an indexed collection of dated documents."""
 
 import re
+from datetime import date
+
+
+def version_cutoff_dates(cutoffs: object) -> dict[str, date]:
+    if not isinstance(cutoffs, dict):
+        raise TypeError("Ngày chốt phải là ánh xạ mã nhóm sang YYYY-MM-DD.")
+    dates = {}
+    for group, value in cutoffs.items():
+        if not isinstance(value, str):
+            raise TypeError("Ngày chốt phải có định dạng YYYY-MM-DD.")
+        parsed = date.fromisoformat(value)
+        if parsed.isoformat() != value:
+            raise ValueError("Ngày chốt phải có định dạng YYYY-MM-DD.")
+        dates[group] = parsed
+    return dates
 
 
 def forbidden_statuses(documents):

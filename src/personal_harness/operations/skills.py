@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 from .tree.classification import classification_complete
+from .tree.version_selection import version_cutoff_dates
 
 
 def tree_intent(instruction):
@@ -149,10 +150,17 @@ class VerifiedPlan:
             return "Giữ kết quả đã kiểm. Chỉ sửa nếu có bằng chứng cụ thể và tham số thay đổi."
         if args.get("script") or ("base" in args and self.writer != "restore_layers"):
             return "Không chạy script hoặc chuyển loại thao tác trên kết quả đã kiểm."
-        if self.writer == "select_versions":
-            old, new = self.arguments.get("cutoffs", {}), args.get("cutoffs")
-            if not isinstance(new, dict) or any(
-                k not in new or str(new[k]) > str(day) for k, day in old.items()
-            ):
-                return "Không bỏ hoặc nới mốc chốt đã áp dụng."
+        if self.writer == "select_versions" and not _preserves_cutoff_dates(self.arguments, args):
+            return "Giữ mỗi mốc chốt đã áp dụng hoặc dùng ngày sớm hơn, theo định dạng YYYY-MM-DD."
         return ""
+
+
+def _preserves_cutoff_dates(previous: dict, revision: dict) -> bool:
+    try:
+        original = version_cutoff_dates(previous.get("cutoffs", {}))
+        proposed = version_cutoff_dates(revision.get("cutoffs"))
+    except (TypeError, ValueError):
+        return False
+    return original.keys() <= proposed.keys() and all(
+        proposed[group] <= cutoff for group, cutoff in original.items()
+    )

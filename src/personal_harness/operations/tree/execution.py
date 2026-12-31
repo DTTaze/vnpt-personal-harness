@@ -24,6 +24,7 @@ from personal_harness.operations.tree.materialize import (
     TreeWritePlan,
     copy_command,
 )
+from personal_harness.operations.tree.version_selection import version_cutoff_dates
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, ToolState
@@ -71,11 +72,8 @@ def _prepare_tree_write(run: RunState, arguments_json: str) -> PreparedTreeWrite
     tree = run.tree
     report_path = run.outputs.json_outputs[0]
     report_keys = run.task.planned_keys
-    if tree.plan_writer == "select_versions" and tree.banned:
-        phrases = arguments.setdefault("exclude_phrases", [])
-        if not isinstance(phrases, list):
-            raise ValueError("Expected a list of exclusions")
-        phrases.extend(phrase for phrase in tree.banned if phrase not in phrases)
+    if tree.plan_writer == "select_versions":
+        _prepare_version_filters(arguments, tree.banned)
     if tree.version_groups:
         arguments["duplicates_key"] = tree.version_groups
         report = arguments.get("report")
@@ -107,6 +105,15 @@ def _prepare_tree_write(run: RunState, arguments_json: str) -> PreparedTreeWrite
     return PreparedTreeWrite(arguments, command)
 
 
+def _prepare_version_filters(arguments: dict, banned: list[str]) -> None:
+    version_cutoff_dates(arguments.get("cutoffs"))
+    if banned:
+        phrases = arguments.setdefault("exclude_phrases", [])
+        if not isinstance(phrases, list):
+            raise ValueError("Expected a list of exclusions")
+        phrases.extend(phrase for phrase in banned if phrase not in phrases)
+
+
 def _invalid_plan_result(run: RunState) -> dict:
     result = {"ok": False, "error": "invalid_copy_plan"}
     tree = run.tree
@@ -116,6 +123,9 @@ def _invalid_plan_result(run: RunState) -> dict:
             f"report phải là đối tượng theo mẫu {report_example}. "
             f"Đặt duplicates_key={tree.version_groups}. Ghi đường dẫn thật vào danh sách nếu có."
         )
+        result["message"] += " Dùng ngày chốt YYYY-MM-DD cho từng nhóm có mốc."
+    elif tree.plan_writer == "select_versions":
+        result["message"] = "Dùng ngày chốt YYYY-MM-DD cho từng nhóm có mốc và ghi rõ dữ kiện đối chiếu."
     elif tree.direct_labels:
         result["message"] = (
             "Chưa ghi. Dùng classify_tree với root, selected_key, excluded_key, "

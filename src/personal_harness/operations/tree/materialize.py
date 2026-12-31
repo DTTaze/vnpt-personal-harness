@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from personal_harness.operations.tree.archive_manifest import ArchiveManifest
 from personal_harness.operations.tree.classification import CLASSIFY_PROGRAM
-from personal_harness.operations.tree.restore_program import SOURCE as RESTORE_SOURCE
+from personal_harness.operations.tree.publication import COPY_PROGRAM
 from personal_harness.operations.tree.version_selection import VERSION_PROGRAM
 
 if TYPE_CHECKING:
@@ -109,90 +109,6 @@ def restore_manifest_tool(folder: str, report: str, keys: Sequence[str]) -> dict
             "parameters": {"type": "object", "properties": fields, "required": list(fields)},
         },
     }
-
-
-COPY_PROGRAM = (
-    RESTORE_SOURCE
-    + r"""
-import hashlib, json, os, shutil, sys, tempfile
-from pathlib import Path
-
-
-def materialize(index, folder, report, plan, keys, operation=None, manifest=None, protected=False, required_denials=()):
-    folder, report = Path(folder), Path(report)
-    source_data = json.loads(Path(index).read_text(encoding='utf-8'))
-    if operation == "select_versions":
-        skipped = select_versions(plan, source_data, folder)
-        if protected and skipped:
-            raise ValueError('Revision left unresolved versions')
-    elif operation == "classify_tree":
-        missing = classify_tree(plan, source_data, keys)
-        if protected and missing:
-            raise ValueError('Revision left unresolved labels')
-    elif operation == "restore_layers" and manifest:
-        resolve_layers(plan, manifest)
-    if required_denials and 'base' not in plan:
-        raise ValueError('Cần gói sao lưu gốc để kiểm phạm vi khôi phục.')
-    files, data = plan.get('files', []), plan['report']
-    if not isinstance(data, dict) or (keys and set(data) != set(keys)):
-        raise ValueError('Check report keys: ' + repr(keys))
-    if not isinstance(files, list) or (not files and 'base' not in plan):
-        raise ValueError('For an empty tree, verify the rules and use run_shell.')
-    for dest in (folder, report):
-        if dest.resolve() != dest or dest == Path('/app/output'):
-            raise ValueError('Invalid output path')
-        dest.parent.mkdir(parents=True, exist_ok=True)
-    if folder in report.parents or report in folder.parents or report == folder:
-        raise ValueError('Overlapping destinations')
-    work = Path(tempfile.mkdtemp(dir=folder.parent))
-    try:
-        new = work / 'tree'
-        new.mkdir()
-        hashes = restore_layers(plan, source_data, new, required_denials) if 'base' in plan else {}
-        for row in files:
-            src, rel = Path(row['source']), Path(row['target'])
-            if rel.is_absolute() or '..' in rel.parts or not rel.parts or str(rel) in hashes:
-                raise ValueError('Invalid or duplicate target: ' + str(rel))
-            if str(src) not in source_data or src.resolve() != src:
-                raise ValueError('Unknown source: ' + str(src))
-            hashes[str(rel)] = source_data[str(src)]['sha256']
-            dest = new / rel
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, dest)
-            if hashlib.sha256(dest.read_bytes()).hexdigest() != hashes[str(rel)]:
-                raise ValueError('Source changed: ' + str(src))
-        draft = work / 'report'
-        draft.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
-        if report.is_file():
-            shutil.copyfile(report, work / 'previous-report')
-        if folder.exists():
-            # OverlayFS may reject renaming a directory from a lower layer with EXDEV.
-            shutil.move(str(folder), str(work / 'previous'))
-        try:
-            new.rename(folder)
-            os.replace(draft, report)
-            saved = {str(p.relative_to(folder)): hashlib.sha256(p.read_bytes()).hexdigest()
-                     for p in folder.rglob('*') if p.is_file()}
-            if saved != hashes or json.loads(report.read_text(encoding='utf-8')) != data:
-                raise ValueError('Verification failed')
-        except (OSError, ValueError):
-            if not draft.exists():
-                if (work / 'previous-report').exists():
-                    os.replace(work / 'previous-report', report)
-                else:
-                    report.unlink(missing_ok=True)
-            if folder.exists():
-                folder.rename(new)
-            if (work / 'previous').exists():
-                shutil.move(str(work / 'previous'), str(folder))
-            raise
-        print(json.dumps({'verified': sorted(saved), 'keys': sorted(data)}))
-    finally:
-        if (work / 'previous').exists():
-            shutil.move(str(work / 'previous'), tempfile.mkdtemp())
-        shutil.rmtree(work)
-"""
-)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

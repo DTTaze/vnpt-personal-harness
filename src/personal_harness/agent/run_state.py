@@ -132,6 +132,10 @@ class OutputProgress:
     rules_recorded: bool = False
     shape: Any = field(init=False)
 
+    @property
+    def has_single_json_report(self) -> bool:
+        return len(self.expected_outputs) == len(self.json_outputs) == 1
+
 
 @dataclass(slots=True, repr=False)
 class SourceReads:

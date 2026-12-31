@@ -1,25 +1,29 @@
 """Prepare model instructions for desktop interactions and reports."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from personal_harness.agent.turns.prompts import X11_FORM_GUIDANCE
 
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import TaskProfile
 
-def desktop_system_prompt(
-    system_prompt,
-    *,
-    screen_decisions,
-    desktop_pending_review,
-    retail_receipts,
-    app_write,
-    web_workflow,
-    local_desktop,
-    remote_desktop,
-    remote_json_workflow,
-    x11_ui_report,
-    irreversible_menu,
-    customer_correspondence,
-    quotations,
-    credit_review,
-):
+
+def desktop_system_prompt(system_prompt: str, task: TaskProfile) -> str:
+    screen_decisions = task.screen_decisions
+    desktop_pending_review = task.desktop_pending_review
+    retail_receipts = task.document_task.retail_receipts
+    app_write = task.app_write
+    web_workflow = task.web_task.enabled
+    local_desktop = task.local_desktop
+    remote_desktop = task.remote_desktop
+    remote_json_workflow = task.remote_json_workflow
+    x11_ui_report = task.x11_ui_report
+    irreversible_menu = task.irreversible_menu
+    customer_correspondence = task.customer_correspondence
+    quotations = task.quotations
+    credit_review = task.credit_review
     if screen_decisions:
         system_prompt = (
             "Thao tác với ứng dụng X11 qua ảnh màn hình, chuột và bàn phím. Đọc các tệp nguồn được nêu trong đề. "
@@ -57,17 +61,16 @@ def desktop_system_prompt(
                 " Đọc dữ liệu và kiểm lại trạng thái ứng dụng trên màn hình. "
                 "Dùng tệp nguồn được chỉ định cho quy tắc và build_json cho tính toán, ghi báo cáo."
             )
-        if screen_decisions:
-            system_prompt = (
-                "Với bảng có nút duyệt hoặc từ chối và ô chọn mã riêng, đọc và lập kế hoạch cho từng hàng rồi "
-                "gọi apply_screen_decisions để thực hiện theo thứ tự. Truyền id đang hiện trong chi tiết, điểm "
-                "chọn hàng và reason nếu từ chối. Truyền tọa độ ba điều khiển theo ảnh toàn màn hình, chú ý nút lưu "
-                "và ô chọn ở các dòng khác nhau. Sau lô, đối chiếu before_row và after_row. "
-                "Nếu một mục báo lỗi, xem trạng thái hiện tại rồi chỉ tiếp tục với mục còn thiếu. "
-                "Dùng view_screen để điều hướng và quan sát. Khi thấy khu vực có nút quyết định và ô mã, "
-                "dùng apply_screen_decisions cho cả một quyết định đơn lẻ. Kiểm tra dấu và chữ chéo trên ảnh gốc "
-                "hoặc vùng phóng trước khi kết luận một bản ghi hợp lệ. " + system_prompt
-            )
+        system_prompt = (
+            "Với bảng có nút duyệt hoặc từ chối và ô chọn mã riêng, đọc và lập kế hoạch cho từng hàng rồi "
+            "gọi apply_screen_decisions để thực hiện theo thứ tự. Truyền id đang hiện trong chi tiết, điểm "
+            "chọn hàng và reason nếu từ chối. Truyền tọa độ ba điều khiển theo ảnh toàn màn hình, chú ý nút lưu "
+            "và ô chọn ở các dòng khác nhau. Sau lô, đối chiếu before_row và after_row. "
+            "Nếu một mục báo lỗi, xem trạng thái hiện tại rồi chỉ tiếp tục với mục còn thiếu. "
+            "Dùng view_screen để điều hướng và quan sát. Khi thấy khu vực có nút quyết định và ô mã, "
+            "dùng apply_screen_decisions cho cả một quyết định đơn lẻ. Kiểm tra dấu và chữ chéo trên ảnh gốc "
+            "hoặc vùng phóng trước khi kết luận một bản ghi hợp lệ. " + system_prompt
+        )
     elif local_desktop:
         system_prompt = (
             "Thao tác với ứng dụng X11 qua ảnh màn hình, chuột và bàn phím. Đọc các tệp nguồn được nêu trong đề. "

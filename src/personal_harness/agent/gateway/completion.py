@@ -16,7 +16,6 @@ from openai import (
 
 from personal_harness.agent.run_state import LoopAction
 
-from ..deadline import align_wall_deadline
 from ..settings import THINKING_MODELS
 from ..trajectory import add_step, record_usage, write_trajectory
 from .budget import estimate_tokens
@@ -32,7 +31,7 @@ async def request_completion(run: RunState, turn: TurnState) -> LoopAction | Non
     queued = timing.clock()
     estimate = estimate_tokens(turn.request_messages, turn.request_tools, turn.max_tokens)
     families = tuple(name.rsplit("/", 1)[-1] for name in turn.model_order)
-    timing.deadline = align_wall_deadline(timing.timeout, timing.wall_deadline)
+    timing.synchronize()
     reserved = await gateway.budget.acquire(families, estimate, timing.deadline - 15)
     if reserved is None:
         run.context.metadata["stop_reason"] = "gateway_budget"
@@ -64,7 +63,7 @@ async def request_completion(run: RunState, turn: TurnState) -> LoopAction | Non
             else "medium"
         )
         turn.completion_options["reasoning_effort"] = reasoning_effort
-    timing.deadline = align_wall_deadline(timing.timeout, timing.wall_deadline)
+    timing.synchronize()
     turn.completion_options["timeout"] = min(
         turn.request_timeout, max(1, int(timing.deadline - timing.clock()) - 15)
     )

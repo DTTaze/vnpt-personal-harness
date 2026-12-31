@@ -1,7 +1,6 @@
 """Coordinate the Harbor task lifecycle and its bounded turn loop."""
 
 import asyncio
-from time import time
 
 from personal_harness.desktop.preparation import prepare_desktop_sources
 from personal_harness.desktop.turn_guidance import add_desktop_guidance
@@ -13,7 +12,6 @@ from personal_harness.web.preparation import (
 )
 from personal_harness.web.turn_guidance import add_web_guidance, prepare_stock_draft
 
-from .deadline import watch_wall_deadline
 from .final_outputs import finalize_outputs
 from .gateway.completion import request_completion
 from .run_state import LoopAction, RunState, TurnState
@@ -56,20 +54,16 @@ async def run_turn(run: RunState, turn: TurnState) -> LoopAction | None:
     return await process_tool_calls(run, turn)
 
 
-async def run_agent(agent, instruction, environment, context, *, usable_seconds, run_tool, client_factory):
-    run = RunState(agent, instruction, environment, context, run_tool)
-    run.time.clock = asyncio.get_running_loop().time
-    run.time.deadline = run.time.clock() + usable_seconds
-    run.time.wall_started = time()
-    run.time.wall_deadline = run.time.wall_started + usable_seconds
+async def run_agent(run: RunState, client_factory) -> None:
+    timing = run.time
+    context = run.context
     configure_task(run)
     start_trajectory(run)
 
-    run.time.timeout = asyncio.timeout_at(run.time.deadline)
     wall_watcher = None
     try:
         async with (
-            run.time.timeout,
+            timing.timeout,
             client_factory(
                 api_key=run.gateway.api_key,
                 base_url=run.gateway.connection.resolved_base_url,
@@ -78,7 +72,7 @@ async def run_agent(agent, instruction, environment, context, *, usable_seconds,
             ) as client,
         ):
             run.gateway.client = client
-            wall_watcher = asyncio.create_task(watch_wall_deadline(run.time.timeout, run.time.wall_deadline))
+            wall_watcher = asyncio.create_task(timing.monitor())
             await prepare_tree_sources(run)
             action = await read_initial_sources(run)
             if action is not None:
@@ -88,7 +82,7 @@ async def run_agent(agent, instruction, environment, context, *, usable_seconds,
                 return
             await prepare_desktop_sources(run)
             prepare_receipt_reports(run)
-            for index in range(1, agent.max_turns + 1):
+            for index in range(1, run.agent.max_turns + 1):
                 action = await run_turn(run, TurnState(index))
                 if action is LoopAction.BREAK:
                     break
@@ -96,12 +90,12 @@ async def run_agent(agent, instruction, environment, context, *, usable_seconds,
                     continue
             await finalize_outputs(run)
     except TimeoutError:
-        if not run.time.timeout.expired():
+        if not timing.timeout.expired():
             raise
         context.metadata["stop_reason"] = "time_budget"
     finally:
         if wall_watcher is not None:
             wall_watcher.cancel()
             await asyncio.gather(wall_watcher, return_exceptions=True)
-        context.metadata["elapsed_wall_seconds"] = round(time() - run.time.wall_started, 3)
+        context.metadata["elapsed_wall_seconds"] = round(timing.elapsed_wall_seconds(), 3)
         write_trajectory(run.history.path, run.history.trajectory, context, run.gateway.api_key)

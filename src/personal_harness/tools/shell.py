@@ -3,8 +3,35 @@
 import json
 import re
 import shlex
+from enum import Enum
 
 from personal_harness.tools.container import EXCEL_DEPENDENCIES, exec_in_container
+
+MIN_SHELL_TIMEOUT_SECONDS = 1
+DEFAULT_SHELL_TIMEOUT_SECONDS = 60
+MAX_SHELL_TIMEOUT_SECONDS = 120
+SHELL_OUTPUT_LIMITS = {"stdout": 4000, "stderr": 1600}
+SAVED_SHELL_SCRIPT = r"HARNESS_SCRIPT=/tmp/harness-write-[a-zA-Z0-9]+\.sh"
+SAVED_PYTHON_SCRIPT = r"HARNESS_PYTHON_SCRIPT=/tmp/harness-python-[\w-]+\.py"
+
+
+class ShellCapture(Enum):
+    OUTPUT = "output"
+    SAVED_SHELL = "saved_shell"
+    SCOPED_WORKBOOK = "scoped_workbook"
+    SAVED_PYTHON = "saved_python"
+
+    @property
+    def saves_shell_script(self) -> bool:
+        return self in (ShellCapture.SAVED_SHELL, ShellCapture.SCOPED_WORKBOOK)
+
+    @property
+    def script_marker(self) -> str | None:
+        if self.saves_shell_script:
+            return SAVED_SHELL_SCRIPT
+        if self is ShellCapture.SAVED_PYTHON:
+            return SAVED_PYTHON_SCRIPT
+        return None
 
 
 def excerpt(value, limit):
@@ -51,14 +78,12 @@ async def run_shell(
     environment,
     arguments,
     *,
-    save_script=False,
-    python_source=False,
+    capture: ShellCapture = ShellCapture.OUTPUT,
     web_helper="",
-    workbook_output=False,
     stock_write_scope=None,
 ):
     command = arguments.get("command")
-    timeout_sec = arguments.get("timeout_sec", 60)
+    timeout_sec = arguments.get("timeout_sec", DEFAULT_SHELL_TIMEOUT_SECONDS)
     if (
         not isinstance(command, str)
         or not command.strip()
@@ -70,13 +95,16 @@ async def run_shell(
             "error": "invalid_arguments",
             "message": "command phải là script Bash hợp lệ.",
         }
-    if type(timeout_sec) is not int or not 1 <= timeout_sec <= 120:
+    if (
+        type(timeout_sec) is not int
+        or not MIN_SHELL_TIMEOUT_SECONDS <= timeout_sec <= MAX_SHELL_TIMEOUT_SECONDS
+    ):
         return {
             "ok": False,
             "error": "invalid_arguments",
             "message": "timeout_sec phải từ 1 đến 120.",
         }
-    if save_script:
+    if capture.saves_shell_script:
         command = (
             "script=$(mktemp /tmp/harness-write-XXXXXXXX.sh) || exit 1\n"
             f"printf '%s\\n' {shlex.quote(command)} > \"$script\" || exit 1\n"
@@ -106,21 +134,16 @@ async def run_shell(
     output = {"ok": result.return_code == 0, "exit_code": result.return_code}
     truncated = []
     writes, replays = [], []
-    for field, limit in (("stdout", 4000), ("stderr", 1600)):
+    for field, limit in SHELL_OUTPUT_LIMITS.items():
         value, field_writes, field_replays = web_write_receipts(getattr(result, field) or "")
         writes.extend(field_writes)
         replays.extend(field_replays)
-        if save_script and field == "stdout":
+        if field == "stdout" and (pattern := capture.script_marker):
             marker, separator, rest = value.partition("\n")
-            if separator and re.fullmatch(r"HARNESS_SCRIPT=/tmp/harness-write-[a-zA-Z0-9]+\.sh", marker):
+            if separator and re.fullmatch(pattern, marker):
                 output["script_path"] = marker.split("=", 1)[1]
                 value = rest
-        if python_source and field == "stdout":
-            marker, separator, rest = value.partition("\n")
-            if separator and re.fullmatch(r"HARNESS_PYTHON_SCRIPT=/tmp/harness-python-[\w-]+\.py", marker):
-                output["script_path"] = marker.split("=", 1)[1]
-                value = rest
-        if workbook_output and field == "stdout":
+        if field == "stdout" and capture is ShellCapture.SCOPED_WORKBOOK:
             stdout, separator, record = value.rstrip().rpartition("\nHARNESS_WORKBOOK_CHECK=")
             if separator:
                 try:
@@ -155,7 +178,11 @@ SHELL_TOOL = {
             "type": "object",
             "properties": {
                 "command": {"type": "string"},
-                "timeout_sec": {"type": "integer", "minimum": 1, "maximum": 120},
+                "timeout_sec": {
+                    "type": "integer",
+                    "minimum": MIN_SHELL_TIMEOUT_SECONDS,
+                    "maximum": MAX_SHELL_TIMEOUT_SECONDS,
+                },
             },
             "required": ["command"],
             "additionalProperties": False,

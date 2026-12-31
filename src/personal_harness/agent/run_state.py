@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -34,23 +33,13 @@ from personal_harness.web.runtime_state import (
 )
 from personal_harness.web.task_profile import WebTask
 
+from .deadline import RunDeadline
 from .gateway.budget import GatewayBudget
 
 
 class LoopAction(Enum):
     BREAK = auto()
     CONTINUE = auto()
-
-
-@dataclass(slots=True, repr=False)
-class RunDeadline:
-    """Keep Harbor's wall limit and the event loop timeout aligned."""
-
-    clock: Callable[[], float] = field(init=False)
-    deadline: float = field(init=False)
-    timeout: asyncio.Timeout = field(init=False)
-    wall_deadline: float = field(init=False)
-    wall_started: float = field(init=False)
 
 
 @dataclass(slots=True, repr=False)
@@ -323,7 +312,7 @@ class RunState:
     environment: BaseEnvironment
     context: AgentContext
     run_tool: Callable[..., Awaitable[tuple[dict, dict]]]
-    time: RunDeadline = field(default_factory=RunDeadline)
+    time: RunDeadline
     gateway: GatewayState = field(default_factory=GatewayState)
     task: TaskProfile = field(default_factory=TaskProfile)
     history: Conversation = field(default_factory=Conversation)

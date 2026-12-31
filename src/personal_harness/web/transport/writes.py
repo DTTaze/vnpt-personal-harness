@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 from urllib.parse import urljoin, urlsplit
 
 from personal_harness.tools.container import exec_in_container
+from personal_harness.tools.context import ToolRequest
 from personal_harness.tools.output.writes import SAVE_IMAGE_TEXT
 from personal_harness.tools.shell import (
     add_web_write_evidence,
@@ -142,17 +143,12 @@ def line_delimited_mail_fields(fields, labels):
     return updated
 
 
-async def submit_web(
-    environment,
-    name,
-    arguments,
-    web_helper,
-    web_sources,
-    *,
-    mail_labels=(),
-    stock_write_scope=None,
-):
-    json_request = name == "submit_web_json"
+async def submit_web(request: ToolRequest) -> dict:
+    arguments = request.arguments
+    web = request.context.web
+    web_sources = web.sources
+    stock_write_scope = web.writes.stock_scope
+    json_request = request.name == "submit_web_json"
     if json_request:
         if arguments.keys() - {"operation_key"} != {"url", "body"} or not isinstance(arguments["body"], dict):
             return {
@@ -205,7 +201,7 @@ async def submit_web(
             "error": "invalid_arguments",
             "message": "Cần mã thao tác ổn định, tối đa 160 ký tự.",
         }
-    if issues := mail_field_issues(arguments["body"] if json_request else fields, mail_labels):
+    if issues := mail_field_issues(arguments["body"] if json_request else fields, web.writes.mail_labels):
         return {
             "ok": False,
             "error": "invalid_mail_fields",
@@ -220,7 +216,7 @@ async def submit_web(
     except ValueError as error:
         return {"ok": False, "error": "invalid_arguments", "message": str(error)}
     if (
-        not web_helper
+        not web.helper
         or not candidates
         or not (json_request or page_url in web_sources or arguments.get("captured_page"))
     ):
@@ -262,10 +258,12 @@ async def submit_web(
             "error": "invalid_arguments",
             "message": "Dữ liệu form vượt 48 kB.",
         }
-    helper = str(PurePosixPath(web_helper) / "task_web.py")
+    helper = str(PurePosixPath(web.helper) / "task_web.py")
     command = shlex.join(["python3", "-X", "utf8", "-c", WEB_WRITE_ENTRYPOINT, helper, payload])
     try:
-        result = await exec_in_container(environment, with_stock_write_scope(command, stock_write_scope), 35)
+        result = await exec_in_container(
+            request.environment, with_stock_write_scope(command, stock_write_scope), 35
+        )
     except TimeoutError:
         return {
             "ok": False,
@@ -333,16 +331,11 @@ def is_web_write_attempt(name, arguments):
     )
 
 
-async def save_web_plan(
-    environment,
-    arguments,
-    *,
-    mail_labels=(),
-    mail_day=None,
-    mail_scope=None,
-    web_helper="",
-    web_sources=None,
-):
+async def save_web_plan(request: ToolRequest) -> dict:
+    arguments = request.arguments
+    web = request.context.web
+    mail_labels = web.writes.mail_labels
+    mail_day = web.writes.mail_day
     changes, checks = arguments.get("changes"), arguments.get("checks")
     pending = arguments.get("pending", [])
 
@@ -444,11 +437,17 @@ async def save_web_plan(
                         "reply_to": reply_to,
                     }
                 )
+    inbox_batch = (web.prefetched_batch or {}).get("result", {}).get("inbox_batch", {})
+    latest_by_sender = (
+        inbox_batch.get("attachment_index", {}).get("mail_timeline", {}).get("latest_by_sender")
+        if mail_day
+        else None
+    )
     missing = []
-    if mail_scope:
+    if latest_by_sender:
         covered = " ".join(checks).casefold()
         recipients = {reply["recipient"].strip().casefold() for reply in replies}
-        for sender, message in mail_scope.items():
+        for sender, message in latest_by_sender.items():
             reference = re.escape(message["id"].casefold())
             if sender not in recipients and not re.search(rf"(?<![\w-]){reference}(?![\w-])", covered):
                 missing.append({"sender": sender, **message})
@@ -456,7 +455,7 @@ async def save_web_plan(
             outdated = []
             for reply in replies:
                 sender = reply["recipient"].strip().casefold()
-                latest = mail_scope.get(sender)
+                latest = latest_by_sender.get(sender)
                 if latest and reply["reply_to"] not in latest.get("tied_ids", [latest["id"]]):
                     outdated.append(
                         {
@@ -487,16 +486,16 @@ async def save_web_plan(
             "error": "invalid_arguments",
             "message": "Kế hoạch vượt 40 kB.",
         }
-    if replies and web_helper and web_sources:
+    if replies and web.helper and web.sources:
         paths = list(
             dict.fromkeys(
                 source[key]
-                for source in web_sources.values()
+                for source in web.sources.values()
                 for key in ("data_path", "json_path")
                 if source.get(key)
             )
         )[-64:]
-        helper = str(PurePosixPath(web_helper) / "task_web.py")
+        helper = str(PurePosixPath(web.helper) / "task_web.py")
         program = (
             "import json,runpy,sys\n"
             "check = runpy.run_path(sys.argv[1])['recent_reply_issues']\n"
@@ -513,7 +512,7 @@ async def save_web_plan(
                 json.dumps([mail_day, paths, replies]),
             ]
         )
-        checked = await run_shell(environment, {"command": command, "timeout_sec": 12})
+        checked = await run_shell(request.environment, {"command": command, "timeout_sec": 12})
         if checked.get("ok"):
             try:
                 outdated = json.loads(checked["stdout"])
@@ -527,7 +526,7 @@ async def save_web_plan(
                     "message": "Đọc thư mới hơn cùng khách, kiểm lại có yêu cầu lập đơn hay chỉ báo giá rồi sửa kế hoạch.",
                 }
     command = shlex.join(["python3", "-X", "utf8", "-c", SAVE_IMAGE_TEXT, payload, "web-plan-"])
-    result = await run_shell(environment, {"command": command, "timeout_sec": 12})
+    result = await run_shell(request.environment, {"command": command, "timeout_sec": 12})
     if result.get("ok"):
         try:
             return {

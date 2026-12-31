@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 
 from personal_harness.spreadsheets.programs.scoped_edits import WRITE_SCOPED_WORKBOOK
 from personal_harness.spreadsheets.tool_schemas import WORKBOOK_PLANS
+from personal_harness.tools.context import ToolRequest
 from personal_harness.tools.output.programs.json_output import (
     BUILD_JSON,
     UPDATE_WEB_STATE,
@@ -15,7 +16,7 @@ from personal_harness.tools.output.programs.json_output import (
 from personal_harness.web.transport.tool_schemas import STOCK_REPORT_ROWS
 
 from ..files import valid_field
-from ..shell import run_shell
+from ..shell import DEFAULT_SHELL_TIMEOUT_SECONDS, ShellCapture, run_shell
 from .checks import check_outputs
 from .requirements import WORKBOOK_EDIT_RANGES, WORKBOOK_RANGE
 
@@ -119,15 +120,13 @@ async def record_image_text(environment, arguments, observed_image_paths):
     return arguments, result
 
 
-async def write_outputs(
-    environment,
-    arguments,
-    expected_outputs,
-    json_requirements,
-    *,
-    web_helper,
-    stock_write_scope,
-):
+async def write_outputs(request: ToolRequest):
+    environment = request.environment
+    arguments = request.arguments
+    expected_outputs = request.context.outputs.expected_paths
+    json_requirements = request.context.outputs.requirements
+    web_helper = request.context.web.helper
+    stock_write_scope = request.context.web.writes.stock_scope
     uses_workbook_script = "workbook_script" in arguments
     scoped_workbooks = [
         (path, shape)
@@ -244,9 +243,8 @@ async def write_outputs(
         command = shlex.join(command_args)
         result = await run_shell(
             environment,
-            {"command": command, "timeout_sec": arguments.get("timeout_sec", 60)},
-            save_script=True,
-            workbook_output=True,
+            {"command": command, "timeout_sec": arguments.get("timeout_sec", DEFAULT_SHELL_TIMEOUT_SECONDS)},
+            capture=ShellCapture.SCOPED_WORKBOOK,
         )
         if result["ok"]:
             check = result.pop(
@@ -271,7 +269,7 @@ async def write_outputs(
     result = await run_shell(
         environment,
         command_options,
-        save_script=True,
+        capture=ShellCapture.SAVED_SHELL,
         web_helper=web_helper,
         stock_write_scope=stock_write_scope,
     )
@@ -310,21 +308,20 @@ def record_output_rules(arguments, json_outputs, json_requirements):
     }
 
 
-async def run_json_output(
-    environment,
-    name,
-    arguments,
-    json_outputs,
-    json_requirements,
-    *,
-    web_helper,
-    web_sources,
-    web_plan_path,
-    reconciliation_sources,
-    stock_write_scope,
-    stock_report_sources,
-    receipt_rejections,
-):
+async def run_json_output(request: ToolRequest):
+    environment = request.environment
+    name = request.name
+    arguments = request.arguments
+    json_outputs = request.context.outputs.json_paths
+    json_requirements = request.context.outputs.requirements
+    web = request.context.web
+    web_helper = web.helper
+    web_sources = web.sources
+    web_plan_path = web.writes.plan_path
+    reconciliation_sources = web.writes.reconciliation_sources
+    stock_write_scope = web.writes.stock_scope
+    stock_report_sources = web.writes.stock_report_sources
+    receipt_rejections = web.writes.receipt_rejections
     updating = name == "update_web_state"
     using_rules = name == "build_reconciliation_report"
     stock_basis = None
@@ -475,7 +472,7 @@ async def run_json_output(
     result = await run_shell(
         environment,
         {"command": command, "timeout_sec": seconds},
-        python_source=True,
+        capture=ShellCapture.SAVED_PYTHON,
         stock_write_scope=stock_write_scope,
     )
     if stock_basis:

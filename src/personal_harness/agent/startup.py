@@ -26,6 +26,7 @@ from personal_harness.desktop.workflows.quotations import quotation_task
 from personal_harness.documents.guidance import document_system_prompt
 from personal_harness.documents.task_profile import analyze_document_task
 from personal_harness.documents.tool_schema import IMAGE_TEXT_TOOL
+from personal_harness.operations.tree.guidance import tree_system_prompt
 from personal_harness.operations.tree.index import source_roots
 from personal_harness.spreadsheets.task_profile import (
     analyze_workbook,
@@ -209,30 +210,10 @@ def start_trajectory(run: RunState) -> None:
     task = run.task
     history.system_prompt = workbook_system_prompt(task.workbook, outputs.expected_outputs, task.task_text)
     history.system_prompt = web_system_prompt(history.system_prompt, task.web_task, task.task_text)
-    history.system_prompt = document_system_prompt(
-        history.system_prompt,
-        outputs.expected_outputs,
-        tree_workflow=task.tree_workflow,
-        document_workflow=task.document_task.enabled,
-        handwritten=task.document_task.handwritten,
-        standard_csv=task.document_task.standard_csv,
-    )
-    history.system_prompt = desktop_system_prompt(
-        history.system_prompt,
-        screen_decisions=task.screen_decisions,
-        desktop_pending_review=task.desktop_pending_review,
-        retail_receipts=task.document_task.retail_receipts,
-        app_write=task.app_write,
-        web_workflow=task.web_task.enabled,
-        local_desktop=task.local_desktop,
-        remote_desktop=task.remote_desktop,
-        remote_json_workflow=task.remote_json_workflow,
-        x11_ui_report=task.x11_ui_report,
-        irreversible_menu=task.irreversible_menu,
-        customer_correspondence=task.customer_correspondence,
-        quotations=task.quotations,
-        credit_review=task.credit_review,
-    )
+    if task.tree_workflow:
+        history.system_prompt = tree_system_prompt(outputs.expected_outputs)
+    history.system_prompt = document_system_prompt(history.system_prompt, task.document_task)
+    history.system_prompt = desktop_system_prompt(history.system_prompt, task)
     history.messages = [
         {"role": "system", "content": history.system_prompt},
         {"role": "user", "content": run.instruction},

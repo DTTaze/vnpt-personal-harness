@@ -7,8 +7,9 @@ from harbor.models.model_api_format import ModelApiFormat
 from openai import AsyncOpenAI
 from pydantic import Field
 
-from .agent.deadline import align_wall_deadline, watch_wall_deadline
+from .agent.deadline import RunDeadline, align_wall_deadline, watch_wall_deadline
 from .agent.run_loop import run_agent
+from .agent.run_state import RunState
 from .agent.task_sources import (
     declared_mail_labels,
     initial_reads,
@@ -118,12 +119,13 @@ class MinimalAgent(BaseAgent):
         self.logs_dir.mkdir(parents=True, exist_ok=True)
 
     async def run(self, instruction, environment, context):
-        await run_agent(
-            self,
-            instruction,
-            environment,
-            context,
-            usable_seconds=TIME_BUDGET_SECONDS - TIMEOUT_CLEANUP_SECONDS,
+        timing = RunDeadline.start(TIME_BUDGET_SECONDS - TIMEOUT_CLEANUP_SECONDS)
+        run = RunState(
+            agent=self,
+            instruction=instruction,
+            environment=environment,
+            context=context,
             run_tool=run_tool,
-            client_factory=AsyncOpenAI,
+            time=timing,
         )
+        await run_agent(run, AsyncOpenAI)

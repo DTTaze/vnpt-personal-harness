@@ -12,9 +12,9 @@ from personal_harness.desktop.workflows.credit.execution import execute_credit_l
 from personal_harness.desktop.workflows.decisions import invalid_decision_control
 from personal_harness.desktop.workflows.progress import update_desktop_progress
 from personal_harness.operations.tree.execution import execute_tree_plan
-from personal_harness.web.evidence.reconciliation import package_json_requirements
 
 from ..settings import REMOTE_NO_CHANGE
+from .context import context_for_tool
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, ToolState, TurnState
@@ -23,10 +23,8 @@ if TYPE_CHECKING:
 async def execute_tool(run: RunState, turn: TurnState, tool: ToolState) -> None:
     desktop = run.desktop
     history = run.history
-    outputs = run.outputs
     task = run.task
     tree = run.tree
-    web = run.web
     if tool.rejection:
         tool.arguments = {"requested_tool": tool.call.function.name}
         tool.result = {"ok": False, "error": "verified_plan_protected", "message": tool.rejection}
@@ -78,33 +76,7 @@ async def execute_tool(run: RunState, turn: TurnState, tool: ToolState) -> None:
             tool.execution_function
             if tool.quotation_inputs is not None or turn.reviewing_expansion
             else tool.call.function,
-            expected_outputs=outputs.expected_outputs,
-            json_outputs=outputs.json_outputs,
-            web_helper=web.helper,
-            web_sources=web.sources,
-            json_requirements=package_json_requirements(outputs.output_requirements, outputs.package_output),
-            remote_desktop=tool.screen_connection,
-            mail_labels=task.web_task.mail_labels,
-            observed_image_paths=turn.review_image_paths
-            or (run.documents.opened_handwritten_images if task.document_task.handwritten else None),
-            web_plan_required=turn.web_plan_required,
-            web_plan_path=web.plan_path,
-            mail_plan_day=task.web_task.mail_plan_day,
-            prefetched_web_batch=web.prefetched_inbox,
-            observed_web_batches=web.page_batches,
-            inherit_listing_fields=task.web_task.reconcile_xml,
-            reconciliation_sources=turn.reconciliation_sources,
-            web_report_required=tool.web_report_required,
-            stock_write_scope=run.stock.write_scope,
-            stock_report_sources=run.stock.report_sources,
-            receipt_rejections={
-                entry["delivery"]: code
-                for entry in run.delivery.rejections.values()
-                if (code := run.delivery.refusal_codes.get(entry.get("reason", "invalid_order")))
-            },
-            receipt_transcriptions=run.documents.image_text_paths[-8:]
-            if task.web_task.delivery_receipts and not (run.context.metadata.get("service_write_responses"))
-            else (),
+            tool_context=context_for_tool(run, turn, tool),
         )
         if tool.quotation_inputs is not None:
             tool.arguments = tool.quotation_inputs

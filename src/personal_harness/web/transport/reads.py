@@ -6,6 +6,7 @@ import zlib
 from base64 import b64encode
 
 from personal_harness.tools.container import exec_in_container
+from personal_harness.tools.context import ToolRequest
 from personal_harness.tools.files import valid_field
 from personal_harness.tools.output.programs.web_reconciliation import (
     JSON_RECONCILIATION_READS,
@@ -460,18 +461,19 @@ async def prefetch_reconciliation_json(environment, helper, requests, cookie_fil
     return []
 
 
-async def read_task_web(environment, arguments, web_sources, inherit_listing_fields, receipt_transcriptions):
-    arguments = normalize_web_read(arguments, web_sources)
+async def read_task_web(request: ToolRequest) -> tuple[dict, dict]:
+    web = request.context.web
+    arguments = normalize_web_read(request.arguments, web.sources)
     listing_sources = [
         source["data_path"]
-        for source in (web_sources or {}).values()
-        if inherit_listing_fields and source.get("tables") and source.get("data_path")
+        for source in (web.sources or {}).values()
+        if web.inherit_listing_fields and source.get("tables") and source.get("data_path")
     ]
     result = await read_web(
-        environment,
+        request.environment,
         arguments,
         listing_sources=listing_sources[:32],
-        receipt_transcriptions=receipt_transcriptions,
+        receipt_transcriptions=web.receipt_transcriptions,
     )
     if result.get("ok") and arguments.get("pagination"):
         result["python_usage"] = "Dùng json.load để đọc mảng bản ghi đầy đủ từ pages[0].records.path."

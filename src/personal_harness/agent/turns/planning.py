@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING
 
 from personal_harness.agent.run_state import LoopAction
 
-from ..deadline import align_wall_deadline
 from ..output_review import inspect_outputs
 from ..settings import MAIL_PLAN_RESERVE_SECONDS, SERVICE_OUTPUT_RESERVE_SECONDS
 from ..trajectory import write_trajectory
@@ -23,7 +22,7 @@ async def plan_turn(run: RunState, turn: TurnState) -> LoopAction | None:
     timing = run.time
     tree = run.tree
     web = run.web
-    timing.deadline = align_wall_deadline(timing.timeout, timing.wall_deadline)
+    timing.synchronize()
     turn.remaining = run.agent.max_turns - turn.index
     turn.reviewing_expansion = outputs.expansion_review is not None
     turn.invoice_batches = tuple(path for path, batch in web.record_batches.items() if batch.get("invoices"))

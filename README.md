@@ -58,12 +58,13 @@ Harbor nạp agent qua `personal_harness.minimal_harness:MinimalAgent`. [Vòng c
 
 Báo cáo đánh giá nằm trong [docs/evaluation](docs/evaluation), gồm [baseline](docs/evaluation/BASELINE.md), [lịch sử thử nghiệm](docs/evaluation/EXPERIMENT.md) và [danh mục task public](docs/evaluation/PUBLIC_TASKS.md).
 
-Chạy kiểm thử trên Linux hoặc WSL sau khi cài package. Các ca kiểm thử mô phỏng lượt gọi gateway và thao tác của Harbor.
+Chạy kiểm thử harness và bộ đánh giá local trên Linux hoặc WSL sau khi cài package. Các ca kiểm thử mô phỏng lượt gọi gateway và thao tác của Harbor.
 
 ```bash
-python -m unittest discover -s tests
-python -m unittest discover -s local_eval
+python scripts/verify_harness.py
 ```
+
+Thêm `--coverage` khi đã cài `coverage.py` để xem các nhánh chưa được thực thi. [Đối chiếu mã nguồn với Clean Code](docs/clean-code-audit.md)
 
 ## Chạy toàn bộ example
 

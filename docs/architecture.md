@@ -25,12 +25,13 @@ Các module `programs/`, `reader_program/`, `index_program/` và `screen_program
 
 ## Kiểm tra thay đổi
 
-Chạy bộ kiểm thử trên Linux hoặc WSL sau khi cài đặt package. Hai lệnh unittest kiểm tra harness và bộ đánh giá local. Lệnh dựng wheel kiểm tra việc đóng gói các module Python.
+Chạy bộ kiểm thử trên Linux hoặc WSL sau khi cài đặt package. Lệnh kiểm thử chạy cả harness và bộ đánh giá local. Lệnh dựng wheel kiểm tra việc đóng gói các module Python.
 
 ```bash
 ruff check src/personal_harness
 ruff format --check --line-length 110 src/personal_harness
-python -m unittest discover -s tests
-python -m unittest discover -s local_eval
+python scripts/verify_harness.py
 uv build --wheel
 ```
+
+Thêm `--coverage` vào lệnh kiểm thử khi đã cài `coverage.py`. [Đối chiếu mã nguồn với Clean Code](clean-code-audit.md)

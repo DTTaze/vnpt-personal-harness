@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import shlex
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
-from ..evidence.stock import apply_saved_stock_count
+from personal_harness.tools.runtime import run_tool
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, ToolState
@@ -49,3 +52,26 @@ async def _apply_stock_report(run: RunState, tool: ToolState, inputs: dict) -> N
             "và xác nhận từ captured_page đang mở trước khi gửi phiếu khác. "
             "Dùng chứng từ cùng số biên bản để đọc lại trước khi bổ sung."
         )
+
+
+async def apply_saved_stock_count(environment, web_helper, scope, inputs):
+    program = (
+        "import json\nfrom task_web import apply_stock_count_snapshot\n"
+        f"print(json.dumps(apply_stock_count_snapshot(**{inputs!r}), ensure_ascii=False))"
+    )
+    operation = SimpleNamespace(
+        name="run_shell",
+        arguments=json.dumps(
+            {
+                "command": shlex.join(["python3", "-X", "utf8", "-c", program]),
+                "timeout_sec": 60,
+            }
+        ),
+    )
+    _, result = await run_tool(environment, operation, web_helper=web_helper, stock_write_scope=scope)
+    if result.get("ok") and result.get("stdout"):
+        try:
+            result["read_back"] = json.loads(result["stdout"])
+        except ValueError:
+            pass
+    return result

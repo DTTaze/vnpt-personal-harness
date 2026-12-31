@@ -12,16 +12,13 @@ from personal_harness.spreadsheets.preparation import prepare_workbook_sources
 from personal_harness.spreadsheets.review import workbook_tax_excerpt
 
 from .batch_preparation import prepare_sales_and_approvals, prepare_shop_batch
-from .evidence.preparation import (
-    StockSources,
-    collect_price_and_invoice_sources,
-    collect_stock_sources,
-)
+from .evidence.preparation import collect_price_and_invoice_sources
 from .evidence.receipts import (
     receipt_api_routes,
     receipt_discrepancy_codes,
     receipt_refusal_codes,
 )
+from .evidence.stock_preparation import StockSources, collect_stock_sources
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState

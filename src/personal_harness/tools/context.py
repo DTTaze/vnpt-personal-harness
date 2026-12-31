@@ -60,6 +60,10 @@ class WebToolContext:
     receipt_transcriptions: Sequence[dict] = ()
     writes: WebWriteContext = field(default_factory=WebWriteContext)
 
+    def remember_form_response(self, url: str, cookie_file: str | None, forms: list[dict]) -> None:
+        if self.sources is not None:
+            self.sources[url] = {**self.sources.get(url, {}), "cookie_file": cookie_file, "forms": forms}
+
 
 @dataclass(frozen=True, slots=True)
 class ToolContext:

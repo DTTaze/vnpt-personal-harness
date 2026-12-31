@@ -1,5 +1,8 @@
 """Tool schemas for observed web reads and writes."""
 
+WEB_URL_MAX_LENGTH = 2000
+WEB_OPERATION_KEY_MAX_LENGTH = 160
+
 WEB_PAGINATION = {
     "type": "object",
     "description": "Đọc đủ một danh sách JSON theo con trỏ đã quan sát và lưu vào records.path, một mảng các bản ghi.",
@@ -208,8 +211,8 @@ WEB_FORM_TOOL = {
         "parameters": {
             "type": "object",
             "properties": {
-                "page_url": {"type": "string", "maxLength": 2000},
-                "form_url": {"type": "string", "maxLength": 2000},
+                "page_url": {"type": "string", "maxLength": WEB_URL_MAX_LENGTH},
+                "form_url": {"type": "string", "maxLength": WEB_URL_MAX_LENGTH},
                 "fields": {
                     "type": "object",
                     "additionalProperties": {"type": "string"},
@@ -221,7 +224,7 @@ WEB_FORM_TOOL = {
                 },
                 "operation_key": {
                     "type": "string",
-                    "maxLength": 160,
+                    "maxLength": WEB_OPERATION_KEY_MAX_LENGTH,
                     "description": "Mã nghiệp vụ ổn định gồm bản ghi và bước. Bước xác nhận dùng mã riêng.",
                 },
             },
@@ -244,11 +247,11 @@ WEB_JSON_TOOL = {
         "parameters": {
             "type": "object",
             "properties": {
-                "url": {"type": "string", "maxLength": 2000},
+                "url": {"type": "string", "maxLength": WEB_URL_MAX_LENGTH},
                 "body": {"type": "object"},
                 "operation_key": {
                     "type": "string",
-                    "maxLength": 160,
+                    "maxLength": WEB_OPERATION_KEY_MAX_LENGTH,
                     "description": "Mã nghiệp vụ ổn định của thao tác, giữ nguyên khi chạy lại.",
                 },
             },

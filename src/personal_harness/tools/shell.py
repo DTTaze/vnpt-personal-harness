@@ -55,15 +55,17 @@ def web_write_receipts(value):
     return "".join(remaining), writes, replays
 
 
-def add_web_write_evidence(result, writes, replays):
+def web_write_evidence(writes, replays):
+    evidence = {}
     if writes:
-        result["http_write_responses"] = {"total": len(writes), "sample": writes[:8]}
+        evidence["http_write_responses"] = {"total": len(writes), "sample": writes[:8]}
     if replays:
-        result["http_write_replays"] = {"total": len(replays), "sample": replays[:8]}
-        result["state_check"] = (
+        evidence["http_write_replays"] = {"total": len(replays), "sample": replays[:8]}
+        evidence["state_check"] = (
             "Các POST trong http_write_replays đã dùng phản hồi cũ. "
             "Đọc lại trạng thái hiện tại của từng bản ghi đó trước khi tiếp tục."
         )
+    return evidence
 
 
 def with_stock_write_scope(command, scope):
@@ -155,7 +157,7 @@ async def run_shell(
         output[f"{field}_chars"] = len(value)
         if len(value) > limit:
             truncated.append(field)
-    add_web_write_evidence(output, writes, replays)
+    output.update(web_write_evidence(writes, replays))
     if truncated:
         output["truncated"] = truncated
         output["hint"] = (

@@ -1,0 +1,74 @@
+import json
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+from personal_harness.tools.runtime import run_tool
+
+
+class WebWriteBoundaryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_json_payload_limit_counts_utf8_bytes_after_adding_cookie(self):
+        url = "https://inventory.test/records"
+        cookie_file = "/tmp/session.txt"
+        sources = {url: {"cookie_file": cookie_file}}
+        response = SimpleNamespace(return_code=0, stdout='{"ok": true}')
+        environment = SimpleNamespace(exec=AsyncMock(return_value=response))
+        arguments = {"url": url, "body": {"note": ""}}
+        wrapper_size = len(json.dumps({**arguments, "cookie_file": cookie_file}, ensure_ascii=False))
+        content_size = 48_000 - wrapper_size
+        note = "é" * (content_size // 2) + "x" * (content_size % 2)
+        call = SimpleNamespace(name="submit_web_json")
+
+        for value, expected in ((note, True), (note + "x", False)):
+            with self.subTest(expected=expected):
+                call.arguments = json.dumps({**arguments, "body": {"note": value}})
+                _, result = await run_tool(environment, call, web_helper="/tmp/web", web_sources=sources)
+                self.assertEqual(result["ok"], expected)
+                if not expected:
+                    self.assertEqual(result["error"], "invalid_arguments")
+
+        environment.exec.assert_awaited_once()
+
+    async def test_form_action_on_a_different_origin_is_rejected_before_execution(self):
+        url = "https://inventory.test/records"
+        arguments = {"page_url": url, "form_url": "https://another.test/submit", "fields": {}}
+        call = SimpleNamespace(name="submit_web_form", arguments=json.dumps(arguments))
+        environment = SimpleNamespace(exec=AsyncMock())
+
+        _, result = await run_tool(environment, call, web_helper="/tmp/web", web_sources={url: {}})
+
+        self.assertEqual(result["error"], "invalid_arguments")
+        environment.exec.assert_not_awaited()
+
+    async def test_replayed_form_does_not_supply_a_new_form_or_stock_evidence(self):
+        observed_url = "https://inventory.test/records"
+        response_url = f"{observed_url}/next"
+        sources = {observed_url: {"cookie_file": "/tmp/session.txt"}}
+        arguments = {"page_url": observed_url, "form_url": "/submit", "fields": {}}
+        payload = {
+            "ok": True,
+            "url": response_url,
+            "forms": [{"method": "POST", "url": f"{response_url}/confirm"}],
+            "stock_saved_adjustments": [["warehouse", "SKU", 1, "reference"]],
+        }
+        response = SimpleNamespace(
+            return_code=0,
+            stdout=f"HARNESS_WEB_REPLAY=POST /submit\n{json.dumps(payload)}",
+            stderr="HARNESS_WEB_WRITE=POST /other HTTP 200\n",
+        )
+        call = SimpleNamespace(name="submit_web_form", arguments=json.dumps(arguments))
+        environment = SimpleNamespace(exec=AsyncMock(return_value=response))
+
+        _, result = await run_tool(
+            environment,
+            call,
+            web_helper="/tmp/web",
+            web_sources=sources,
+            stock_write_scope={"warehouse": "A"},
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["http_write_replays"]["total"], 1)
+        self.assertEqual(result["http_write_responses"]["total"], 1)
+        self.assertNotIn("stock_saved_adjustments", result)
+        self.assertNotIn(response_url, sources)

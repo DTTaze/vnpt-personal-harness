@@ -5,12 +5,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from urllib.parse import quote
 
-from .receipts import prepared_document_lines, saved_receipt_observation
+from .receipt_readback import ReceiptKey, SavedReceipt, saved_receipt_observation
+from .receipts import prepared_document_lines
+from .write_observation import acknowledged_service_writes
 
 RECEIPT_BATCH_LIMIT = 4
-
-type ReceiptKey = tuple[str, str]
-type SavedReceipt = tuple[str, dict[str, int]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +44,7 @@ class DeliveryEvidence:
                 self.plans.setdefault(key, plan)
 
     def record_saved_receipt(self, tool: str, result: dict) -> None:
-        writes = result.get("http_write_responses")
+        writes = acknowledged_service_writes(result)
         if not writes:
             return
         if observed := saved_receipt_observation(result, self.plans):
@@ -54,14 +53,20 @@ class DeliveryEvidence:
             if saved is None or saved == document:
                 self.saved_delivery_receipts[key] = document
                 return
-        if tool == "submit_web_form" and result.get("ok") and writes["total"] == 1:
+        if tool == "submit_web_form" and result.get("ok") is True and writes == 1:
             if result.get("confirmation"):
                 return
-            if any(plan["page_url"] == result.get("url") for plan in self.plans.values()) and re.search(
-                r"\bTrạng thái:\s*Đã đóng\b", result.get("text", ""), re.IGNORECASE
-            ):
+            if self._confirms_order_closure(result):
                 return
         self.saved_delivery_receipts.clear()
+
+    def _confirms_order_closure(self, result: dict) -> bool:
+        text = result.get("text")
+        return (
+            isinstance(text, str)
+            and re.search(r"\bTrạng thái:\s*Đã đóng\b", text, re.IGNORECASE) is not None
+            and any(plan["page_url"] == result.get("url") for plan in self.plans.values())
+        )
 
     def report_script(self) -> str | None:
         scope = self._verified_scope()

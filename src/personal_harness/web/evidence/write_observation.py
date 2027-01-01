@@ -80,11 +80,15 @@ def service_write_count(run: RunState) -> int:
 
 
 def record_service_write_responses(run: RunState, result: dict) -> int:
-    responses = result.get("http_write_responses")
-    count = _positive_count(responses.get("total")) if isinstance(responses, dict) else 0
+    count = acknowledged_service_writes(result)
     if count:
         run.context.metadata["service_write_responses"] = service_write_count(run) + count
     return count
+
+
+def acknowledged_service_writes(result: dict) -> int:
+    responses = result.get("http_write_responses")
+    return _positive_count(responses.get("total")) if isinstance(responses, dict) else 0
 
 
 def _positive_count(count: object) -> int:

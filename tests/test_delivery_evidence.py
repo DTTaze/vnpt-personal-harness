@@ -149,3 +149,39 @@ class DeliveryEvidenceTests(unittest.TestCase):
 
         self.assertEqual(evidence.saved_delivery_receipts, {})
         self.assertIsNone(evidence.report_script())
+
+    def test_saved_receipt_requires_unambiguous_references_and_complete_typed_quantities(self):
+        receipt = saved_receipt()
+        table = receipt["tables"][0]
+        for overrides in (
+            {"text": receipt["text"] + "\nĐơn mua: OTHER-ORDER"},
+            {"text": receipt["text"] + "\nChứng từ gốc: OTHER-DELIVERY"},
+            {"receipt_confirmation_result": None},
+            {"receipt_confirmation_result": dict(receipt, http_write_replays={"total": 1})},
+            {"ok": "true"},
+            {"tables": [dict(table, row_count=True)]},
+            {"tables": [dict(table, sample_rows=[["SKU-1", 2]])]},
+            {"tables": [dict(table, row_count=2)]},
+        ):
+            with self.subTest(overrides=overrides):
+                evidence, _ = delivery_evidence()
+                evidence.record_saved_receipt("submit_web_form", {**receipt, **overrides})
+                self.assertEqual(evidence.saved_delivery_receipts, {})
+                self.assertIsNone(evidence.report_script())
+
+        evidence, plan = delivery_evidence()
+        plan["lines"]["SKU-1"]["to_receive"] = True
+        evidence.record_saved_receipt("submit_web_form", saved_receipt("1"))
+        self.assertEqual(evidence.saved_delivery_receipts, {})
+
+    def test_equivalent_origin_and_repeated_matching_references_keep_receipt_evidence(self):
+        evidence, _ = delivery_evidence()
+        receipt = saved_receipt()
+        receipt["url"] = RECEIPT_URL.replace("records.test", "records.test:443")
+        receipt["text"] += f"\nChứng từ gốc: {DELIVERY}\nĐơn mua: {ORDER}"
+
+        evidence.record_saved_receipt("submit_web_form", receipt)
+        self.assertEqual(evidence.saved_delivery_receipts, {(ORDER, DELIVERY): (receipt["url"], {"SKU-1": 2})})
+        report = evidence.report_script()
+        evidence.record_saved_receipt("submit_web_form", dict(saved_receipt("3"), http_write_responses={"total": True}))
+        self.assertEqual(evidence.report_script(), report)

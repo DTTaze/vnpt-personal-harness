@@ -4,7 +4,6 @@ import re
 from collections.abc import Iterable, Iterator
 from urllib.parse import urljoin, urlsplit
 
-from .forms import observed_forms
 from .reconciliation import remember_script_routes
 
 
@@ -93,52 +92,6 @@ def receipt_discrepancy_codes(prepared):
             matches.add(tuple((kind, values.pop()) for kind, values in codes.items()))
     if len(matches) == 1:
         return dict(matches.pop())
-    return None
-
-
-def saved_receipt_observation(result, plans):
-    saved = result.get("receipt_confirmation_result", result)
-    if not saved.get("ok") or not saved.get("captured_page") or saved.get("confirmation"):
-        return None
-    if not any(
-        form["method"] == "POST" and "Hủy phiếu nhập" in form.get("submit_labels", ())
-        for form in observed_forms(saved.get("forms"))
-    ):
-        return None
-    body = saved.get("text", "")
-    reference = re.search(r"\b(?:Phiếu|Chứng từ) gốc:\s*([\w/-]+)", body, re.IGNORECASE)
-    order = re.search(r"\bĐơn mua:\s*([\w/-]+)", body, re.IGNORECASE)
-    if not reference or not order or not re.search(r"\bLoại:\s*Nhập kho\b", body, re.IGNORECASE):
-        return None
-    key = order[1], reference[1]
-    plan = plans.get(key)
-    if not plan or urlsplit(saved.get("url", ""))[:2] != urlsplit(plan["page_url"])[:2]:
-        return None
-    positions = []
-    for table in saved.get("tables", ()):
-        headers = [name.casefold().strip() for name in table["headers"]]
-        sku = [index for index, name in enumerate(headers) if name in {"sku", "mã hàng", "mã vật tư"}]
-        if len(sku) == 1 and headers.count("số lượng") == 1:
-            positions.append((table, sku[0], headers.index("số lượng")))
-    if len(positions) != 1:
-        return None
-    ((table, sku, quantity),) = positions
-    rows = table.get("sample_rows", ())
-    if not rows or len(rows) != table.get("row_count"):
-        return None
-    quantities = {}
-    for row in rows:
-        if (
-            len(row) != len(table["headers"])
-            or not row[sku]
-            or row[sku] in quantities
-            or not re.fullmatch(r"[1-9][0-9]*", row[quantity])
-        ):
-            return None
-        quantities[row[sku]] = int(row[quantity])
-    expected = {sku: line["to_receive"] for sku, line in plan["lines"].items() if line["to_receive"]}
-    if quantities == expected:
-        return key, (saved["url"], quantities)
     return None
 
 

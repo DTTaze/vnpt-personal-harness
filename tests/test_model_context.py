@@ -10,8 +10,10 @@ from personal_harness.agent.gateway.routing import (
     VNPT_MODELS,
     select_models,
 )
+from personal_harness.agent.model_request import ModelPrompt
 from personal_harness.agent.run_state import RunState, TurnState
 from personal_harness.agent.turns.context import prepare_model_context
+from personal_harness.agent.turns.guidance import add_workflow_evidence
 
 
 def model_options(*, initial=None, specialist=None, fallback=True):
@@ -33,6 +35,38 @@ def desktop_turn(index):
 
 
 class ModelContextTests(TestCase):
+    def test_workflow_evidence_keeps_conversation_and_tool_order(self):
+        run = RunState(SimpleNamespace(), "Đọc nguồn", None, AgentContext(metadata={}), None, None)
+        run.task.credit_review = False
+        run.task.remote_json_workflow = False
+        run.task.local_desktop = True
+        run.task.image_transcription = run.documents.image_observed = True
+        run.quotations.evidence = {"supplier": "BÁO_GIÁ"}
+        run.correspondence.frames = {code: {"code": code} for code in range(9)}
+        run.correspondence.tickets = {"T-1": {"record": "T-1"}}
+        run.credit.pending_orders = {"O-2": {"record": "O-2"}}
+        run.credit.order_readbacks = {"O-2": "Đã lưu"}
+        run.desktop.progress = {"P-3": {"observed": "Đã đọc"}}
+        run.history.available_tools = [{"function": {"name": "shell"}}]
+        history = [{"role": role, "content": role} for role in ("system", "user", "assistant")]
+        prompt = ModelPrompt(history.copy(), [], 0)
+        turn = desktop_turn(4)
+        turn.web_state_update = True
+        turn.stock_adjustments_without_ack = []
+        turn.reminders = []
+
+        add_workflow_evidence(run, turn, prompt)
+
+        self.assertEqual(prompt.messages[:2] + prompt.messages[-1:], history)
+        evidence = [message["content"] for message in prompt.messages[2:-1]]
+        self.assertEqual(len(evidence), 5)
+        for content, marker in zip(evidence, ('P-3', '"saved_status": "Đã lưu"', 'T-1', '"code": 8', 'BÁO_GIÁ')):
+            self.assertIn(marker, content)
+        self.assertNotIn('"code": 0', evidence[3])
+        self.assertEqual([tool["function"]["name"] for tool in prompt.tools],
+                         ["shell", "update_web_state", "record_image_text"])
+        self.assertEqual([tool["function"]["name"] for tool in run.history.available_tools], ["shell"])
+
     def test_recovery_uses_remaining_gateway_models_and_preserves_order_if_all_were_tried(self):
         choices = select_models(
             FLASH_MODEL, VNPT_MODELS, model_options(), desktop=False, local_desktop=False, app_write=True

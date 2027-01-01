@@ -1,210 +1,99 @@
-"""Add evidence and workflow instructions to the current model request."""
+"""Assemble the model's turn-specific evidence, tools and output guidance."""
 
 from __future__ import annotations
 
 import json
 from typing import TYPE_CHECKING
 
-from personal_harness.desktop.workflows.approval_reports import (
-    approval_checkpoint_report,
-)
-from personal_harness.desktop.workflows.progress import (
-    desktop_progress_message,
-    document_text_message,
+from personal_harness.desktop.turn_evidence import (
+    add_credit_calculation_reminders,
+    add_desktop_output_reminders,
+    add_screen_evidence_reminders,
+    desktop_evidence_messages,
 )
 from personal_harness.documents.tool_schema import IMAGE_TEXT_TOOL
+from personal_harness.web.output_guidance import (
+    add_stock_write_reminder,
+    add_web_output_reminders,
+)
 from personal_harness.web.transport.tool_schemas import WEB_STATE_TOOL
 from personal_harness.web.turn_guidance import pending_web_update_prompt
 
 from ..settings import SERVICE_OUTPUT_RESERVE_SECONDS
-from .prompts import (
-    DOCUMENT_REVIEW,
-    OUTPUT_REVIEW,
-    WORKBOOK_REVIEW,
-)
+from .prompts import DOCUMENT_REVIEW, OUTPUT_REVIEW, WORKBOOK_REVIEW
 
 if TYPE_CHECKING:
     from personal_harness.agent.model_request import ModelPrompt
-    from personal_harness.agent.run_state import RunState, TurnState
+    from personal_harness.agent.run_state import RunState, TaskProfile, TurnState
 
 
 def add_workflow_evidence(run: RunState, turn: TurnState, prompt: ModelPrompt) -> None:
-    correspondence = run.correspondence
-    credit = run.credit
-    desktop = run.desktop
-    task = run.task
-    if run.quotations.evidence:
-        prompt.messages.insert(
-            2,
-            {
-                "role": "user",
-                "content": (
-                    "Thư yêu cầu, quy chế đọc từ PDF và báo giá trong ảnh đã đối chiếu theo mã. "
-                    "Mã nhà cung cấp ở trường supplier là đúng nguyên văn tiêu đề, giữ y nguyên mã. "
-                    + json.dumps(run.quotations.evidence, ensure_ascii=False)
-                    + (
-                        "\nDữ kiện đọc rõ đối chiếu theo mã: "
-                        + json.dumps(run.quotations.facts, ensure_ascii=False)
-                        if run.quotations.facts
-                        else ""
-                    )
-                ),
-            },
-        )
-    if correspondence.frames:
-        prompt.messages.insert(
-            2,
-            {
-                "role": "user",
-                "content": (
-                    "Các chi tiết phiếu và thư đã đọc theo mã. Dùng ảnh đã lưu để xác minh dấu hoặc chữ còn mơ hồ. "
-                    "Đọc các mục còn thiếu rồi thực hiện thay đổi và kiểm lại trên giao diện. "
-                    + json.dumps(list(correspondence.frames.values())[-8:], ensure_ascii=False)
-                ),
-            },
-        )
-    if correspondence.tickets:
-        prompt.messages.insert(
-            2,
-            {
-                "role": "user",
-                "content": (
-                    "Phạm vi đã OCR từ các phiếu đang mở và thư mới nhất nhận diện được cho từng khách. "
-                    "Đối chiếu với ảnh nếu thiếu người gửi hoặc MST. Dùng mã thư gốc này khi soạn. "
-                    + json.dumps(
-                        {
-                            "tickets": list(correspondence.tickets.values()),
-                            "latest_inbox": list(correspondence.inbox.values()),
-                            "sent_readback": correspondence.sent,
-                        },
-                        ensure_ascii=False,
-                    )
-                ),
-            },
-        )
-    if (task.credit_review or task.remote_json_workflow and not run.outputs.rules_recorded) and (
-        policy_text := document_text_message(desktop.policy_text)
-    ):
-        prompt.messages.insert(2, policy_text)
-    if credit.pending_orders:
-        queue_rows = [
-            {**entry, "saved_status": credit.order_readbacks[record]}
-            if record in credit.order_readbacks
-            else entry
-            for record, entry in credit.pending_orders.items()
-        ]
-        prompt.messages.insert(
-            2,
-            {
-                "role": "user",
-                "content": (
-                    "Các đơn đã đọc từ hàng đợi ban đầu và trạng thái đã kiểm lại sau lưu, nếu có. "
-                    "Hoàn thành các đơn còn chờ và ghi JSON theo bằng chứng. "
-                    + json.dumps(queue_rows, ensure_ascii=False)
-                ),
-            },
-        )
-    if (task.remote_json_workflow or task.local_desktop) and (
-        progress := desktop_progress_message(desktop.progress)
-    ):
-        prompt.messages.insert(2, progress)
-    if desktop.x11_decision_panel:
-        observations = json.dumps(desktop.x11_decision_panel["observed_controls"], ensure_ascii=False)
-        turn.reminders.append(
-            "Tọa độ OCR thấy trong khung quyết định trước thao tác là "
-            + observations
-            + ". Kiểm lại các tọa độ từ ảnh và dùng apply_screen_decisions với mã bản ghi hiện trong chi tiết. "
-            "Nếu một điều khiển chưa có tọa độ OCR, xem ảnh toàn màn hình hoặc phóng riêng khu vực đó."
-        )
-    if desktop.x11_running_balance:
-        turn.reminders.append(
-            "Quy chế yêu cầu xét theo thứ tự với số dư còn lại. Trước khi lưu, dùng số nguyên "
-            "và kiểm số dư ngay trước từng hàng theo thứ tự trong tài liệu. Đưa vào apply_screen_decisions "
-            "balance={remaining: số dư đọc lại trước lô, insufficient_reason: mã quy chế nếu thiếu số dư}, "
-            "và amount cho mọi mục. Mục từ chối giữ nguyên số dư. Chỉ dùng mã thiếu số dư khi tiền mục "
-            "lớn hơn số dư ngay trước mục đó và các điều kiện ưu tiên cao hơn đều đạt."
-        )
-    if desktop.x11_reject_marks:
-        turn.reminders.append(
-            "Đọc dấu trên từng ảnh trước khi kết luận hợp lệ. document_marks cho biết dấu màu "
-            "đã nhận dạng, kèm clipped nếu mép ảnh khuất chữ. Đối chiếu ảnh và quy chế trước khi lưu. "
-            + json.dumps(desktop.x11_reject_marks, ensure_ascii=False)
-        )
-    if desktop.x11_document_field:
-        turn.reminders.append(
-            "Kiểm ô chứng từ của từng phiếu trên ảnh trước khi áp dụng lý do thiếu số dư. "
-            "Khi nhiều điều kiện vi phạm cùng lúc, áp thứ tự ưu tiên trong quy chế. "
-            + json.dumps(desktop.x11_document_field, ensure_ascii=False)
-        )
-    prompt.tools = list(run.history.available_tools)
-    if turn.web_state_update:
-        prompt.tools = [*run.history.available_tools, WEB_STATE_TOOL]
-    if task.image_transcription and run.documents.image_observed:
-        prompt.tools = [*prompt.tools, IMAGE_TEXT_TOOL]
+    for message in desktop_evidence_messages(run):
+        prompt.messages.insert(2, message)
+    add_screen_evidence_reminders(run.desktop, turn.reminders)
+    prompt.tools = _workflow_tools(run, turn)
     if run.gateway.pending_reminder:
         turn.reminders.append(run.gateway.pending_reminder)
-    if turn.stock_adjustments_without_ack:
-        turn.reminders.append(
-            "Báo cáo kiểm kê đã lưu. Phản hồi các form đã gửi chưa xác nhận những mã và lượng này: "
-            + json.dumps(turn.stock_adjustments_without_ack, ensure_ascii=False)
-            + ". Đọc lại phiếu cùng số biên bản, gửi các điều chỉnh thực sự còn thiếu trên đúng trang "
-            "của từng mã, rồi đối chiếu đủ các phiếu. Một form chỉ lưu các ô của trang đó."
-        )
-    if credit.calculation_for and turn.remaining >= 3:
-        turn.reminders.append(
-            f"Hai ảnh bảng nguồn của {credit.calculation_for} vừa được chụp và giữ theo mã khách. "
-            "Gọi check_credit_ledger với hóa đơn, phân bổ, ngày và các đơn đã đối chiếu trên ảnh. "
-            "Khai báo theo dữ liệu đọc được để công cụ kiểm độ đầy đủ trước khi xét."
-        )
-        if (ocr_rows := credit.source_rows.get(credit.calculation_for)) is not None:
-            turn.reminders.append(
-                "OCR đã nối các dòng nguồn. Kiểm số trên ảnh và dùng các dòng này. "
-                "Công cụ sẽ điền hóa đơn và phân bổ theo mã khách đã đọc. "
-                + json.dumps(ocr_rows, ensure_ascii=False)
-            )
-        if (base_limit := credit.profile_limits.get(credit.calculation_for)) is not None:
-            turn.reminders.append(
-                f"Hạn mức đọc trên hồ sơ khách là {base_limit} đồng. "
-                "Dùng mức đã đọc hoặc trích điều khoản cho phép điều chỉnh."
-            )
+    add_stock_write_reminder(turn)
+    add_credit_calculation_reminders(run.credit, turn)
+
+
+def _workflow_tools(run: RunState, turn: TurnState) -> list[dict]:
+    tools = list(run.history.available_tools)
+    if turn.web_state_update:
+        tools.append(WEB_STATE_TOOL)
+    if run.task.image_transcription and run.documents.image_observed:
+        tools.append(IMAGE_TEXT_TOOL)
+    return tools
 
 
 def add_output_guidance(run: RunState, turn: TurnState) -> None:
-    delivery = run.delivery
-    desktop = run.desktop
-    task = run.task
     if turn.general_review:
+        _add_review_reminders(run, turn)
+    _add_missing_output_reminder(run, turn)
+    add_desktop_output_reminders(run, turn)
+    _add_deadline_reminders(run, turn)
+    add_web_output_reminders(run, turn)
+
+
+def _add_review_reminders(run: RunState, turn: TurnState) -> None:
+    task = run.task
+    turn.reminders.append(_output_review_prompt(task))
+    if turn.web_write_review:
         turn.reminders.append(
-            WORKBOOK_REVIEW
-            if task.workbook.reads
-            else DOCUMENT_REVIEW
-            if task.document_task.enabled
-            else OUTPUT_REVIEW
+            "Gọi công cụ để đọc lại trạng thái đã cam kết qua giao diện. Đối chiếu từng thao tác "
+            "bắt buộc với trạng thái thật, kể cả khi báo cáo đã đúng. Thực thi phần còn thiếu đã có "
+            "đủ căn cứ và cập nhật lại báo cáo nếu cần."
         )
-        if turn.web_write_review:
-            turn.reminders.append(
-                "Gọi công cụ để đọc lại trạng thái đã cam kết qua giao diện. Đối chiếu từng thao tác "
-                "bắt buộc với trạng thái thật, kể cả khi báo cáo đã đúng. Thực thi phần còn thiếu đã có "
-                "đủ căn cứ và cập nhật lại báo cáo nếu cần."
-            )
-        if task.document_task.handwritten:
-            turn.reminders.append(
-                "Mở vùng có họ tên và đọc lại từng tiếng, dấu và nét cuối. Đối chiếu riêng dãy chữ số "
-                "của mã và từng từ trong lý do đã lưu với chính ảnh nguồn. Mở vùng có nhãn tương ứng "
-                "nếu một từ khiến lý do khó hiểu hoặc thiếu nghĩa. "
-                "Chép đủ cả cụm theo ảnh và sửa tệp nếu lệch."
-            )
-        if task.remote_desktop:
-            turn.reminders.append(
-                "Kiểm cả giao diện desktop. So từng thao tác đề yêu cầu với giá trị đã lưu hoặc thư đã gửi. "
-                "Hoàn tất phần còn thiếu trước khi kết thúc."
-            )
-        if task.app_write and not run.context.metadata.get("service_write_responses"):
-            turn.reminders.append(
-                "Tiện ích web chưa ghi nhận phản hồi HTTP cho thao tác ghi. Dùng GET đọc lại các bản ghi "
-                "trong phạm vi đề và đối chiếu với kế hoạch. Áp dụng phần thay đổi còn thiếu nếu có. "
-                "Nếu nguồn dẫn tới không có thay đổi hợp lệ, kiểm lại từng bản ghi làm căn cứ."
-            )
+    if task.document_task.handwritten:
+        turn.reminders.append(
+            "Mở vùng có họ tên và đọc lại từng tiếng, dấu và nét cuối. Đối chiếu riêng dãy chữ số "
+            "của mã và từng từ trong lý do đã lưu với chính ảnh nguồn. Mở vùng có nhãn tương ứng "
+            "nếu một từ khiến lý do khó hiểu hoặc thiếu nghĩa. "
+            "Chép đủ cả cụm theo ảnh và sửa tệp nếu lệch."
+        )
+    if task.remote_desktop:
+        turn.reminders.append(
+            "Kiểm cả giao diện desktop. So từng thao tác đề yêu cầu với giá trị đã lưu hoặc thư đã gửi. "
+            "Hoàn tất phần còn thiếu trước khi kết thúc."
+        )
+    if task.app_write and not run.context.metadata.get("service_write_responses"):
+        turn.reminders.append(
+            "Tiện ích web chưa ghi nhận phản hồi HTTP cho thao tác ghi. Dùng GET đọc lại các bản ghi "
+            "trong phạm vi đề và đối chiếu với kế hoạch. Áp dụng phần thay đổi còn thiếu nếu có. "
+            "Nếu nguồn dẫn tới không có thay đổi hợp lệ, kiểm lại từng bản ghi làm căn cứ."
+        )
+
+
+def _output_review_prompt(task: TaskProfile) -> str:
+    if task.workbook.reads:
+        return WORKBOOK_REVIEW
+    if task.document_task.enabled:
+        return DOCUMENT_REVIEW
+    return OUTPUT_REVIEW
+
+
+def _add_missing_output_reminder(run: RunState, turn: TurnState) -> None:
     if (
         run.outputs.expected_outputs
         and not turn.verified_outputs
@@ -212,99 +101,6 @@ def add_output_guidance(run: RunState, turn: TurnState) -> None:
     ):
         turn.reminders.append(
             _output_creation_reminder(run.outputs.expected_outputs, turn.tree_writer_required)
-        )
-    if (
-        task.remote_json_workflow
-        and turn.index in (7, max(8, run.agent.max_turns // 2))
-        and not desktop.progress
-    ):
-        turn.reminders.append(
-            "Ghi dữ kiện đã đọc theo mã bằng record_desktop_progress. Ngay trong lượt này có thể gọi "
-            "thêm công cụ desktop để tiếp tục thao tác đang làm."
-        )
-    if desktop.initial_scoped_review_rows and not desktop.progress:
-        turn.reminders.append(
-            "Kiểm trạng thái trên ảnh của các hàng cùng phòng ban ở danh sách ban đầu trước khi cuộn. "
-            "Nếu OCR trạng thái thiếu nét, chụp cận đúng ô của hàng đó. Chỉ mở để xử lý và đưa vào "
-            "báo cáo phiếu đã xác minh chờ duyệt khi bắt đầu. Ghi các mã đầu tiên qua "
-            "record_desktop_progress và mở chi tiết trong cùng lượt. Hàng và trạng thái đọc trên ảnh đầu: "
-            + json.dumps(desktop.initial_scoped_review_rows, ensure_ascii=False)
-        )
-    if desktop.approval_readbacks:
-        turn.reminders.append(
-            "Các quyết định vừa thực hiện đã được đọc lại trên giao diện. Dùng chúng làm mốc kiểm báo cáo: "
-            + json.dumps(approval_checkpoint_report(desktop.approval_readbacks), ensure_ascii=False)
-            + ". Với mỗi mã bổ sung, đối chiếu trạng thái chờ duyệt trước thao tác và trạng thái đã lưu "
-            "sau thao tác trong phiên này. Tính tổng từ đúng các phiếu vừa được duyệt."
-        )
-    if desktop.x11_table_maxima:
-        turn.reminders.append(
-            "Các dòng số liệu đã thấy cho yêu cầu tìm giá trị cao nhất: "
-            + json.dumps(desktop.x11_table_maxima, ensure_ascii=False)
-            + ". Đối chiếu số và nguyên văn tên trên cùng dòng của ảnh. Nếu OCR thiếu tên, "
-            "quay về trang chứa bảng rồi mở candidate_region để đọc rõ trước khi điền hoặc đổi đáp án."
-        )
-    if (
-        task.remote_json_workflow
-        and turn.index % 6 == 0
-        and any(note.get("to_do") for note in desktop.progress.values())
-    ):
-        turn.reminders.append(
-            "Đối chiếu các mục to_do với dữ kiện đã ghi. Nếu một mục độc lập đã đủ căn cứ, dùng lượt "
-            "này để đi tới điều khiển lưu của mục đó, ghi và kiểm lại trước khi mở lại các nguồn đã đọc."
-        )
-    if turn.remaining <= 2 or turn.planned_seconds_left <= 75:
-        turn.reminders.append(
-            f"Còn {turn.remaining + 1} lượt gọi model kể cả lượt này và khoảng {turn.planned_seconds_left} giây. "
-            "Ưu tiên lưu và kiểm tra kết quả đã xác minh."
-        )
-    if task.remote_desktop and (turn.remaining <= 6 or turn.planned_seconds_left <= SERVICE_OUTPUT_RESERVE_SECONDS):
-        turn.reminders.append(
-            "Ưu tiên dùng các lượt còn lại để lưu, đọc lại trạng thái và ghi báo cáo cho các kết quả đã "
-            "xác minh. Với form hoặc thư nhiều ô, gộp các thao tác nhập đã biết trong một lô, rồi kiểm "
-            "nội dung trước khi bấm nút ghi hoặc gửi."
-        )
-    if turn.remaining <= 2 and run.outputs.output_issues:
-        turn.reminders.append(
-            "Kiểm tra tệp đầu ra phát hiện "
-            + json.dumps(run.outputs.output_issues, ensure_ascii=False)
-            + ". Tính, ghi và kiểm tra tệp cần thiết ngay trong lượt gọi kế tiếp."
-        )
-    if task.web_task.service_write and (turn.index in (4, 8) or turn.review_now):
-        turn.reminders.append(
-            "Kiểm tiến độ cập nhật dịch vụ. Nếu dữ liệu nguồn và trường gửi đã rõ, thực thi "
-            "ngay nhóm thay đổi đã xác minh, đọc lại trạng thái, rồi lưu báo cáo tương ứng."
-        )
-        if task.web_task.stock_count_window and not run.context.metadata.get("service_write_responses"):
-            turn.reminders.append(
-                "Đối soát theo ngày kiểm kê trước khi ghi phiếu. Đọc đủ lịch sử cho kho đã chọn, "
-                "ghép theo mã hàng, giữ chứng từ làm căn cứ và kiểm các dòng có chênh lệch bằng 0 "
-                "sau khi quy ngược. Gộp lập phiếu và ghi JSON từ cùng danh sách đã kiểm."
-            )
-    if task.web_task.delivery_receipts and run.context.metadata.get("service_write_responses"):
-        turn.reminders.append(
-            "Nếu còn bước đóng đơn, đọc lại các dòng đã nhập và ghi chú phiếu giao của đúng đơn. "
-            "Dùng close_reason từ check_receipt_close cho ô lý do dạng văn bản, rồi xác minh trạng thái đã lưu."
-        )
-    if delivery.plans:
-        turn.reminders.append(
-            "Đối chiếu phiếu giao, kho và trạng thái đơn theo quy trình trước khi dùng bản tính sau. "
-            "Nếu đã khớp và có form_arguments, gọi submit_web_form với các tham số đó. "
-            "So từng dòng trên phiếu nhập đã lưu với to_receive. Số còn phải giao sau khi nhập là phần "
-            "chưa nhận. Giữ phiếu đã khớp và ghi cả damaged, excess, shortage dương theo mã quy chế. "
-            + json.dumps(list(delivery.plans.values()), ensure_ascii=False)
-        )
-    if observed_refusals := delivery.documented_refusals():
-        turn.reminders.append(
-            "Đối chiếu quy chế cho từng phiếu giao bị từ chối. "
-            "Ghi các phiếu dưới đây vào báo cáo và chuyển sang lập phiếu cho đơn đủ điều kiện. "
-            + json.dumps(observed_refusals, ensure_ascii=False)
-        )
-    if delivery.preview:
-        turn.reminders.append(
-            "Còn bản xem trước phiếu nhập. So mã đơn, số phiếu giao, kho và từng dòng với bản tính nguồn. "
-            "Nếu khớp, xác nhận bằng submit_web_form ngay và đọc lại phiếu đã lưu. "
-            + json.dumps(delivery.preview, ensure_ascii=False)
         )
 
 
@@ -318,6 +114,26 @@ def _output_creation_reminder(paths: list[str], writer: str | None) -> str:
             "mở lại để kiểm tra và in số liệu đối soát. "
         )
     return "Tệp đích cần tạo: " + ", ".join(paths) + ". " + instruction + remaining_sources
+
+
+def _add_deadline_reminders(run: RunState, turn: TurnState) -> None:
+    if turn.remaining <= 2 or turn.planned_seconds_left <= 75:
+        turn.reminders.append(
+            f"Còn {turn.remaining + 1} lượt gọi model kể cả lượt này và khoảng {turn.planned_seconds_left} giây. "
+            "Ưu tiên lưu và kiểm tra kết quả đã xác minh."
+        )
+    if run.task.remote_desktop and (turn.remaining <= 6 or turn.planned_seconds_left <= SERVICE_OUTPUT_RESERVE_SECONDS):
+        turn.reminders.append(
+            "Ưu tiên dùng các lượt còn lại để lưu, đọc lại trạng thái và ghi báo cáo cho các kết quả đã "
+            "xác minh. Với form hoặc thư nhiều ô, gộp các thao tác nhập đã biết trong một lô, rồi kiểm "
+            "nội dung trước khi bấm nút ghi hoặc gửi."
+        )
+    if turn.remaining <= 2 and run.outputs.output_issues:
+        turn.reminders.append(
+            "Kiểm tra tệp đầu ra phát hiện "
+            + json.dumps(run.outputs.output_issues, ensure_ascii=False)
+            + ". Tính, ghi và kiểm tra tệp cần thiết ngay trong lượt gọi kế tiếp."
+        )
 
 
 def install_turn_system_prompt(run: RunState, turn: TurnState, prompt: ModelPrompt) -> None:

@@ -21,6 +21,32 @@ _WINDOWS_REPLACE_RETRY_DELAYS = (0.01, 0.02, 0.04)
 _WINDOWS_SHARING_ERRORS = (5, 32)
 
 
+def initialize_run_trajectory(run: RunState) -> None:
+    history = run.history
+    models = run.gateway.model_configuration
+    run.context.model_usage = {}
+    run.context.metadata = {
+        "responses_missing_usage": 0,
+        "stop_reason": "turn_limit",
+        "model_requests": 0,
+        "gateway_retries": 0,
+        "max_turns": run.agent.max_turns,
+        "enable_thinking": run.agent.options.enable_thinking,
+        "specialist_model": models.specialist,
+        "initial_model_reason": models.initial_reason,
+        "requests_by_model": {},
+    }
+    history.path = run.agent.logs_dir / "trajectory.json"
+    history.trajectory = {
+        "schema_version": "ATIF-v1.8",
+        "session_id": run.agent.session_id,
+        "agent": {"name": run.agent.name(), "version": run.agent.version(), "model_name": models.initial_model},
+        "steps": [],
+    }
+    add_step(history.trajectory, "user", run.instruction)
+    persist_trajectory(run)
+
+
 def add_step(trajectory: dict, source: str, message: str, **fields: object) -> dict:
     """Append a numbered step with a UTC timestamp."""
     step = {

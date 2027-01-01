@@ -11,7 +11,6 @@ from personal_harness.tools.output.checks import (
     match_output_checks,
     output_checks_passed,
 )
-from personal_harness.web.evidence.reconciliation import package_json_requirements
 
 from .trajectory import record_system_step
 
@@ -70,13 +69,9 @@ def _current_output_checks(run: RunState) -> list[dict]:
 
 
 def output_review_context(outputs: OutputProgress) -> OutputToolContext:
-    requirements = package_json_requirements(outputs.output_requirements, outputs.package_output)
-    if path := outputs.package_check_path:
-        _, catalog, _, unique_contents = outputs.package_output
-        directory = {"unique_contents": True} if unique_contents else {}
-        if catalog:
-            directory["allowed_filenames"] = sorted({name for _, name in catalog})
-        requirements = {**requirements, path: directory}
+    requirements = outputs.output_requirements
+    if outputs.package:
+        requirements = outputs.package.review_requirements(requirements)
     return OutputToolContext(
         expected_paths=outputs.paths_to_check,
         json_paths=outputs.json_outputs,

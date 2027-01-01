@@ -21,7 +21,6 @@ def planning_run(seconds, **web_options):
     outputs.expected_outputs = [REPORT]
     outputs.output_requirements = {}
     outputs.json_requirements = {}
-    outputs.package_output = ()
     outputs.output_check_current = True
     web = WebEvidence()
     web.reconciliation_pdf_index = None

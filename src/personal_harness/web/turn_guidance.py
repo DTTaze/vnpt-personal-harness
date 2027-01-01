@@ -129,10 +129,10 @@ def add_web_guidance(run: RunState, turn: TurnState) -> None:
             "báo cáo hiện tại, sửa các trường sai theo mẫu đề và kiểm tập mã còn chờ. Giữ số liệu đã đối soát. "
             + json.dumps(run.outputs.output_issues, ensure_ascii=False)
         )
-    if run.outputs.package_names and not turn.verified_outputs:
-        entries = ", ".join(f"{code} → {name}" for code, name in sorted(run.outputs.package_names)[:24])
+    if (package := run.outputs.package) and package.catalog and not turn.verified_outputs:
+        entries = ", ".join(f"{code} → {name}" for code, name in sorted(package.catalog)[:24])
         turn.reminders.append(
-            f"Tên nộp đã đọc từ danh mục cho {task.web_task.package_path} gồm {entries}. "
+            f"Tên nộp đã đọc từ danh mục cho {package.path} gồm {entries}. "
             "Dùng mã loại khi báo cáo cần mã và tên nộp đúng chính tả khi sao chép. "
             "Đối chiếu thời hạn và tiêu chuẩn trước khi chọn tệp nguồn cho từng mục."
         )

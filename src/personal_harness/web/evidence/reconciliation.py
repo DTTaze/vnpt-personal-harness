@@ -42,22 +42,6 @@ def remember_pending_report_scope(instruction: str, shape: dict | None, pages: l
     return True
 
 
-def package_json_requirements(requirements, package):
-    if not package or not package[2]:
-        return requirements
-    _, catalog, reports, _ = package
-    checks = requirements.copy()
-    for report, fields in reports.items():
-        keys = requirements.get(report)
-        if isinstance(keys, (list, tuple)) and set(fields) <= set(keys):
-            checks[report] = {
-                "root_keys": keys,
-                "catalog_fields": fields,
-                "catalog_codes": sorted({code for code, _ in catalog}),
-            }
-    return checks
-
-
 def ledger_reference_rule(instruction, shape, table):
     cutoff = re.search(r"\bngày\s+chốt\s*(?:[:*]\s*)*(\d{4}-\d{2}-\d{2})\b", instruction, re.IGNORECASE)
     fields = re.findall(r'"([\w]+)"\s*:\s*\[\s*<?mã\s+dòng\s+sổ\b', instruction, re.IGNORECASE)

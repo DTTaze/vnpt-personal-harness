@@ -13,6 +13,7 @@ from personal_harness.desktop.runtime_state import DesktopEvidence
 from personal_harness.desktop.workflows.approval_reports import (
     APPROVAL_REPORT_RESTORED_MARKER,
 )
+from personal_harness.tools.output.package import PackageOutput
 from personal_harness.web.evidence.delivery import DeliveryEvidence
 from personal_harness.web.evidence.reconciliation import json_stock_listing
 from personal_harness.web.evidence.write_observation import remember_web_tool_attempt
@@ -48,7 +49,6 @@ def _run():
     outputs.json_outputs = (REPORT,)
     outputs.json_requirements = {REPORT: {"container_key": "records", "key_prefix": "RE-"}}
     outputs.output_requirements = {REPORT: ["approved"]}
-    outputs.package_names = set()
     return SimpleNamespace(
         web=web,
         stock=stock,
@@ -488,7 +488,7 @@ class ObservedSourceTests(IsolatedAsyncioTestCase):
         self.assertEqual(run.gateway.truncation_streak, 1)
         self.assertEqual(shell.result["json_write_target"], "/tmp/facts.json")
 
-        run.task.web_task.package_path = "/app/output/bundle"
+        run.outputs.package = PackageOutput("/app/output/bundle")
         catalog = {
             "ok": True,
             "format": "pdf",
@@ -498,9 +498,16 @@ class ObservedSourceTests(IsolatedAsyncioTestCase):
                 "F03    Báo cáo    02_finance.xlsx",
             ],
         }
-        await observe_source_reads(run, _tool("read_document", catalog))
-        self.assertEqual(run.outputs.package_names, {("G01", "01_business.pdf"), ("F03", "02_finance.xlsx")})
+        await observe_source_reads(run, _tool("read_document", catalog.copy()))
+        self.assertEqual(run.outputs.package.catalog, {("G01", "01_business.pdf"), ("F03", "02_finance.xlsx")})
         self.assertFalse(run.outputs.output_check_current)
+        run.outputs.output_check_current = True
+        run.outputs.outputs_changed = False
+        repeated = _tool("read_document", catalog.copy())
+        await observe_source_reads(run, repeated)
+        self.assertTrue(run.outputs.output_check_current)
+        self.assertFalse(run.outputs.outputs_changed)
+        self.assertEqual(repeated.result["package_catalog"], {"G01": "01_business.pdf", "F03": "02_finance.xlsx"})
         run.desktop.observed_desktop_documents.add("Quy chế")
         await observe_source_reads(run, _tool("record_rules", {"ok": True}))
         self.assertTrue(run.outputs.rules_recorded)

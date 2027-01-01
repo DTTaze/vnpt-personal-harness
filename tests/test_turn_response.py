@@ -24,6 +24,7 @@ from personal_harness.desktop.runtime_state import (
 from personal_harness.documents.runtime_state import DocumentEvidence
 from personal_harness.operations.runtime_state import TreeEvidence
 from personal_harness.spreadsheets.review import NumericExpansionReview
+from personal_harness.tools.output.package import PackageOutput
 from personal_harness.web.runtime_state import (
     ReviewedBatches,
     StockEvidence,
@@ -44,7 +45,6 @@ def _run(remaining_time=200):
     outputs.json_outputs = ()
     outputs.json_requirements = {}
     outputs.output_requirements = {}
-    outputs.package_output = ()
     return SimpleNamespace(
         context=SimpleNamespace(metadata={}),
         environment=object(),
@@ -315,7 +315,7 @@ class NoToolResponseTests(IsolatedAsyncioTestCase):
                 run.outputs.expected_outputs = [REPORT]
                 run.outputs.json_outputs = (REPORT,)
                 run.outputs.json_requirements = {REPORT: {"listing_scope": {}}}
-                run.outputs.package_output = (OTHER, {("R1", "output.json")}, {}, False)
+                run.outputs.package = PackageOutput(OTHER, catalog={("R1", "output.json")})
                 run.outputs.output_check_current = True
                 if checks is not None:
                     run.context.metadata["output_checks"] = checks
@@ -342,7 +342,7 @@ class NoToolResponseTests(IsolatedAsyncioTestCase):
     def test_verified_files_do_not_cover_an_unchecked_declared_package(self):
         run = _run()
         run.outputs.expected_outputs = [REPORT]
-        run.outputs.package_output = (OTHER, {("R1", "report.pdf")}, {}, False)
+        run.outputs.package = PackageOutput(OTHER, catalog={("R1", "report.pdf")})
         run.outputs.output_check_current = True
         run.context.metadata["output_checks"] = [GOOD_CHECK]
 

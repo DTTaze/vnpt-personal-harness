@@ -25,7 +25,6 @@ def observed_run(tool_runner):
     run.outputs.json_outputs = (REPORT,)
     run.outputs.json_requirements = {}
     run.outputs.output_requirements = {}
-    run.outputs.package_output = ()
     run.outputs.output_check_current = True
     run.task.remote_desktop = None
     run.task.remote_json_workflow = False

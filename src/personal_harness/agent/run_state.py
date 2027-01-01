@@ -42,6 +42,7 @@ from .gateway.budget import GatewayBudget
 if TYPE_CHECKING:
     from personal_harness.agent.gateway.routing import ModelConfiguration
     from personal_harness.spreadsheets.review import NumericExpansionReview
+    from personal_harness.tools.output.package import PackageOutput
 
 
 class LoopAction(Enum):
@@ -134,8 +135,7 @@ class OutputProgress:
     output_requirements: dict = field(init=False)
     output_review_used: bool = False
     outputs_changed: bool = False
-    package_names: set = field(init=False)
-    package_output: tuple = ()
+    package: PackageOutput | None = None
     rules_recorded: bool = False
 
     @property
@@ -150,16 +150,8 @@ class OutputProgress:
         return shape if isinstance(shape, dict) else None
 
     @property
-    def package_check_path(self) -> str | None:
-        if self.package_output:
-            path, catalog, _, unique_contents = self.package_output
-            if catalog or unique_contents:
-                return path
-        return None
-
-    @property
     def paths_to_check(self) -> list[str]:
-        path = self.package_check_path
+        path = self.package.check_path if self.package else None
         if path and path not in self.expected_outputs:
             return [*self.expected_outputs, path]
         return self.expected_outputs
@@ -179,7 +171,7 @@ class OutputProgress:
 @dataclass(slots=True, repr=False)
 class SourceReads:
     detail_images: list[str] = field(default_factory=list)
-    directories: list[str] = field(init=False)
+    directories: list[str] = field(default_factory=list)
     initial_picture: bool = field(init=False)
     named_pdfs: int = field(init=False)
     prepared: list[dict] = field(default_factory=list)

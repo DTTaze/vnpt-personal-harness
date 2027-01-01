@@ -13,6 +13,7 @@ from personal_harness.agent.run_state import OutputProgress
 from personal_harness.desktop.workflows.credit.decisions import (
     CREDIT_REPORT_REVIEW_MARKER,
 )
+from personal_harness.tools.output.package import PackageOutput
 
 REPORT = "/app/output/report.json"
 RECEIPTS = "/app/output/receipts.csv"
@@ -25,7 +26,6 @@ def finalization_run(seconds, directory):
     outputs.json_outputs = (REPORT,)
     outputs.json_requirements = {REPORT: ("records",)}
     outputs.output_requirements = {REPORT: {"root_keys": ("records",)}}
-    outputs.package_output = ()
     outputs.output_check_current = True
     return SimpleNamespace(
         delivery=SimpleNamespace(
@@ -93,7 +93,7 @@ class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
         run.task.verified_credit_report = False
         run.outputs.expected_outputs = []
         run.outputs.json_outputs = ()
-        run.outputs.package_output = (package, {("R1", "report.pdf")}, {}, False)
+        run.outputs.package = PackageOutput(package, catalog={("R1", "report.pdf")})
         run.outputs.output_check_current = False
         missing = [{"path": package, "status": "missing_directory"}]
         run.environment = SimpleNamespace(

@@ -27,14 +27,14 @@ class DesktopEvidence:
     saved_approval_report: Any = None
     unchanged_clicks: int = 0
     unchanged_remote_actions: Any = None
-    x11_decision_panel: Any = field(init=False)
-    x11_document_field: Any = field(init=False)
+    x11_decision_panel: Any = None
+    x11_document_field: Any = None
     x11_empty_recovery_used: bool = False
     x11_plan_batch_requested: bool = False
-    x11_reject_marks: list = field(init=False)
+    x11_reject_marks: list = field(default_factory=list)
     x11_report_only_recovery: bool = False
     x11_require_action: bool = False
-    x11_running_balance: bool = field(init=False)
+    x11_running_balance: bool = False
     x11_saved_decision: bool = False
     x11_table_maxima: list = field(default_factory=list)
     x11_unchanged_action: Any = None

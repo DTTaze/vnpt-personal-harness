@@ -172,7 +172,6 @@ class TurnState:
 
     index: int
     app_state_pending: Any = field(init=False)
-    assistant_calls: list[dict] = field(init=False)
     batch_report_due: Any = field(init=False)
     build_now: Any = field(init=False)
     calls: list[ChatCompletionMessageFunctionToolCall] = field(init=False)
@@ -287,6 +286,7 @@ class ToolState:
     result: dict = field(init=False)
     screen_connection: dict | None = field(init=False)
     shell_call: bool = field(init=False)
+    transcript_recorded: bool = False
     valid_review_crop: bool = True
     verified_correspondence_plan: Any = field(init=False)
     web_report_required: Any = field(init=False)

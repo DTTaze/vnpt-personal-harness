@@ -1,7 +1,11 @@
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
+
+from harbor.models.agent.context import AgentContext
 
 from personal_harness.agent.output_review import has_verified_outputs
 from personal_harness.agent.run_state import (
@@ -62,15 +66,18 @@ def _run(remaining_time=200):
     )
 
 
-def _tool(name, arguments=None):
+def _tool(name, arguments=None, *, call_id=None):
     return SimpleNamespace(
-        type="function", function=SimpleNamespace(name=name, arguments=json.dumps(arguments or {}))
+        id=name if call_id is None else call_id,
+        type="function",
+        function=SimpleNamespace(name=name, arguments=json.dumps(arguments or {})),
     )
 
 
 def _turn(*calls, finish_reason="stop", remaining=2):
     turn = TurnState(index=1)
     turn.choice = SimpleNamespace(message=SimpleNamespace(tool_calls=list(calls)))
+    turn.step = {"extra": {}}
     turn.finish_reason = finish_reason
     turn.content = "Đã đối chiếu."
     turn.remaining = remaining
@@ -97,6 +104,31 @@ def _turn(*calls, finish_reason="stop", remaining=2):
 
 
 class ModelResponseTests(IsolatedAsyncioTestCase):
+    async def test_ambiguous_tool_ids_reject_the_entire_reply_before_dispatch(self):
+        for call_id, remaining, expected in (("same", 2, LoopAction.CONTINUE), ("", 0, LoopAction.BREAK)):
+            with self.subTest(call_id=call_id), TemporaryDirectory() as directory:
+                run = _run()
+                run.gateway.api_key = "fixture-key"
+                run.context = AgentContext(metadata={})
+                run.history.path = Path(directory) / "trajectory.json"
+                turn = _turn(
+                    _tool("run_shell", call_id=call_id), _tool("write_outputs", call_id=call_id), remaining=remaining
+                )
+                run.history.trajectory["steps"].append(turn.step)
+
+                self.assertIs(await handle_completion(run, turn), expected)
+
+                self.assertEqual(turn.calls, [])
+                self.assertEqual(run.history.messages, [])
+                trace = json.loads(run.history.path.read_text(encoding="utf-8"))
+                self.assertEqual(trace["steps"][0]["extra"]["tool_calls_rejected"], {
+                    "reason": "invalid_call_ids", "count": 2,
+                })
+                if remaining:
+                    self.assertIn("chưa chạy", run.gateway.pending_reminder)
+                else:
+                    self.assertEqual(run.context.metadata["stop_reason"], "incomplete_response")
+
     async def test_truncation_switches_to_short_web_execution_at_reserve_and_stops_after_retry(self):
         run = _run(190)
         run.task.web_task.enabled = run.task.web_task.service_write = True

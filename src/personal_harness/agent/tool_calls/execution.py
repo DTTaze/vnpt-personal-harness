@@ -1,5 +1,8 @@
 """Execute the model's tool calls and decide when the turn has finished."""
 
+from asyncio import CancelledError
+from collections.abc import Iterator
+
 from personal_harness.desktop.interaction.observation import observe_desktop_controls
 from personal_harness.desktop.interaction.preparation import prepare_desktop_action
 from personal_harness.desktop.workflows.correspondence.observation import (
@@ -28,16 +31,23 @@ from .completion import check_tool_completion
 from .dispatch import execute_tool
 from .observations import observe_source_reads, observe_tool_result
 from .request import prepare_tool_request
-from .transcript import record_skipped_tool_calls, record_tool_result
+from .transcript import (
+    record_interrupted_tool_turn,
+    record_skipped_tool_calls,
+    record_tool_result,
+)
 
 
-def start_tool_turn(run: RunState, turn: TurnState) -> None:
-    turn.assistant_calls = [call.model_dump(include={"id", "type", "function"}) for call in turn.calls]
+def _start_tool_turn(run: RunState, turn: TurnState) -> list[ToolState]:
+    tools = [
+        ToolState(call=call, assistant_call=call.model_dump(include={"id", "type", "function"}))
+        for call in turn.calls
+    ]
     run.history.messages.append(
         {
             "role": "assistant",
             "content": turn.content,
-            "tool_calls": turn.assistant_calls,
+            "tool_calls": [tool.assistant_call for tool in tools],
         }
     )
     turn.step["tool_calls"] = []
@@ -46,6 +56,7 @@ def start_tool_turn(run: RunState, turn: TurnState) -> None:
     turn.x11_form_edited = False
     turn.reconciliation_verified = False
     turn.web_plan_required = run.task.web_task.verify_plan and run.web.plan_path is None
+    return tools
 
 
 def finish_tool_turn(run: RunState, turn: TurnState) -> LoopAction | None:
@@ -97,14 +108,23 @@ async def process_tool(run: RunState, turn: TurnState, tool: ToolState) -> LoopA
 
 
 async def process_tool_calls(run: RunState, turn: TurnState) -> LoopAction | None:
-    start_tool_turn(run, turn)
-    pending = (
-        ToolState(call=call, assistant_call=assistant_call)
-        for call, assistant_call in zip(turn.calls, turn.assistant_calls, strict=True)
-    )
+    pending = iter(_start_tool_turn(run, turn))
     for tool in pending:
-        action = await process_tool(run, turn, tool)
-        if action is LoopAction.BREAK:
+        try:
+            action = await process_tool(run, turn, tool)
+        except (Exception, CancelledError) as error:
+            _record_interruption(run, turn, tool, pending, error)
+            raise
+        if action is not None:
             record_skipped_tool_calls(run, turn, pending)
             break
     return finish_tool_turn(run, turn)
+
+
+def _record_interruption(
+    run: RunState, turn: TurnState, tool: ToolState, pending: Iterator[ToolState], error: BaseException
+) -> None:
+    try:
+        record_interrupted_tool_turn(run, turn, tool, pending, original_error=error)
+    except (OSError, TypeError, ValueError, RecursionError) as record_error:
+        error.add_note(f"Không ghi được kết quả lượt công cụ ({type(record_error).__name__}).")

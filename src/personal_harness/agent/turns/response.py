@@ -8,6 +8,7 @@ from personal_harness.spreadsheets.readback import finish_unconfirmed_expansion_
 
 from ..run_state import LoopAction
 from ..settings import MODEL_REQUEST_TIMEOUT_SECONDS, SERVICE_OUTPUT_RESERVE_SECONDS
+from ..trajectory import persist_trajectory
 from .no_tool_response import handle_no_tool_response
 
 if TYPE_CHECKING:
@@ -23,6 +24,10 @@ async def handle_completion(run: RunState, turn: TurnState) -> LoopAction | None
         if reply_complete
         else []
     )
+    call_ids = [call.id for call in turn.calls]
+    invalid_ids = any(not isinstance(call_id, str) or not call_id.strip() for call_id in call_ids)
+    if invalid_ids or len(set(call_ids)) != len(call_ids):
+        return _reject_invalid_call_ids(run, turn)
     if not _accept_workbook_revision(run, turn):
         return LoopAction.BREAK
     if not reply_complete:
@@ -32,6 +37,23 @@ async def handle_completion(run: RunState, turn: TurnState) -> LoopAction | None
     if turn.calls:
         return None
     return await handle_no_tool_response(run, turn)
+
+
+def _reject_invalid_call_ids(run: RunState, turn: TurnState) -> LoopAction:
+    turn.step["extra"]["tool_calls_rejected"] = {"reason": "invalid_call_ids", "count": len(turn.calls)}
+    turn.calls = []
+    action = LoopAction.BREAK
+    if _accept_workbook_revision(run, turn):
+        if turn.remaining:
+            run.gateway.pending_reminder = (
+                "Các lời gọi vừa rồi không có mã riêng cho từng công cụ nên chưa chạy. "
+                "Gọi lại công cụ cần thiết với mỗi lời gọi có mã riêng."
+            )
+            action = LoopAction.CONTINUE
+        else:
+            run.context.metadata["stop_reason"] = "incomplete_response"
+    persist_trajectory(run)
+    return action
 
 
 def _accept_workbook_revision(run: RunState, turn: TurnState) -> bool:

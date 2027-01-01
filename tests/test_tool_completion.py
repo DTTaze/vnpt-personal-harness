@@ -1,3 +1,4 @@
+import asyncio
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -124,6 +125,110 @@ def _stage_delivery(run):
 
 
 class ToolTranscriptTests(IsolatedAsyncioTestCase):
+    async def test_recoverable_batch_result_skips_the_remaining_calls(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn(run)
+            turn.calls = [_call("submit_web_form", "first"), _call("run_shell", "later")]
+
+            async def request_repair(active, current, tool):
+                tool.arguments = {}
+                tool.result = {"ok": False, "error": "review_needed"}
+                record_tool_result(active, current, tool)
+                return LoopAction.CONTINUE
+
+            with patch("personal_harness.agent.tool_calls.execution.process_tool", side_effect=request_repair) as execute:
+                await process_tool_calls(run, turn)
+
+            execute.assert_awaited_once()
+            step = _read_trace(run)["steps"][0]
+            replies = [json.loads(result["content"]) for result in step["observation"]["results"]]
+            self.assertEqual([reply["error"] for reply in replies], ["review_needed", "tool_call_skipped"])
+
+    async def test_interrupted_readback_preserves_the_observed_result_and_skips_remaining_calls(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn(run)
+            turn.calls = [_call("read_table", "done"), _call("submit_web_form", "active"), _call("run_shell", "pending")]
+            failure = OSError("fixture private transport text")
+
+            async def fail_after_submission(active, current, tool):
+                tool.arguments = {"path": "/tmp/observed.json"}
+                tool.result = {"ok": True}
+                if tool.call.id == "active":
+                    tool.result.update(accepted="R-1", preview={"image_base64": "fixture-pixels"})
+                    raise failure
+                record_tool_result(active, current, tool)
+
+            with (
+                patch("personal_harness.agent.tool_calls.execution.process_tool", side_effect=fail_after_submission),
+                self.assertRaises(OSError) as raised,
+            ):
+                await process_tool_calls(run, turn)
+
+            self.assertIs(raised.exception, failure)
+            assistant, *replies = run.history.messages
+            self.assertEqual([reply["tool_call_id"] for reply in replies], [call["id"] for call in assistant["tool_calls"]])
+            saved = _read_trace(run)["steps"][0]["observation"]["results"]
+            completed, interrupted, skipped = [json.loads(item["content"]) for item in saved]
+            self.assertTrue(completed["ok"])
+            self.assertEqual(interrupted["error"], "tool_call_interrupted")
+            self.assertEqual(interrupted["tool_result"]["accepted"], "R-1")
+            self.assertEqual(interrupted["error_type"], "OSError")
+            self.assertNotIn("fixture-pixels", saved[1]["content"])
+            self.assertNotIn(str(failure), saved[1]["content"])
+            self.assertEqual(skipped["error"], "tool_call_skipped")
+
+    async def test_cancellation_after_recording_a_tool_does_not_duplicate_its_reply(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn(run)
+            turn.calls = [_call("build_json", "written"), _call("read_table", "pending")]
+            processing = asyncio.Event()
+
+            async def await_readback(active, current, tool):
+                tool.arguments = {}
+                tool.result = {"ok": True, "path": REPORT}
+                record_tool_result(active, current, tool)
+                processing.set()
+                await asyncio.Future()
+
+            with patch("personal_harness.agent.tool_calls.execution.process_tool", side_effect=await_readback):
+                task = asyncio.create_task(process_tool_calls(run, turn))
+                async with asyncio.timeout(2):
+                    await processing.wait()
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+
+            step = _read_trace(run)["steps"][0]
+            self.assertEqual([entry["source_call_id"] for entry in step["observation"]["results"]], ["written", "pending"])
+            self.assertEqual(step["extra"]["tool_call_interruption"], {
+                "tool_call_id": "written", "error_type": "CancelledError", "result_recorded": True,
+            })
+
+    async def test_trajectory_io_failure_preserves_the_tool_error_and_in_memory_replies(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn(run)
+            turn.calls = [_call("write_outputs", "active", "{invalid-json"), _call("read_table", "pending")]
+            failure = TimeoutError("fixture operation timed out")
+            with (
+                patch("personal_harness.agent.tool_calls.execution.process_tool", side_effect=failure),
+                patch("personal_harness.agent.trajectory.write_trajectory", side_effect=PermissionError),
+                self.assertRaises(TimeoutError) as raised,
+            ):
+                await process_tool_calls(run, turn)
+
+            self.assertIs(raised.exception, failure)
+            self.assertEqual(raised.exception.__notes__, ["Không lưu được trajectory (PermissionError)."])
+            assistant, *replies = run.history.messages
+            self.assertEqual([reply["tool_call_id"] for reply in replies], [call["id"] for call in assistant["tool_calls"]])
+            active = json.loads(replies[0]["content"])
+            self.assertEqual(active["error"], "tool_call_interrupted")
+            self.assertNotIn("tool_result", active)
+            self.assertEqual(turn.step["tool_calls"][0]["arguments"], {})
+
     async def test_compacts_model_reply_while_saving_full_redacted_observation(self):
         with TemporaryDirectory() as directory:
             run = _run(directory)

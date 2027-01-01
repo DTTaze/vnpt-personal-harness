@@ -240,7 +240,7 @@ async def _continue_policy_read(run: RunState, tool: ToolState) -> None:
 
 
 def _has_navigation_time(run: RunState) -> bool:
-    return run.time.deadline - run.time.clock() >= CREDIT_NAVIGATION_RESERVE_SECONDS
+    return run.time.remaining_seconds() >= CREDIT_NAVIGATION_RESERVE_SECONDS
 
 
 async def _capture(run: RunState, arguments: str, connection: dict | None) -> tuple[dict, dict]:

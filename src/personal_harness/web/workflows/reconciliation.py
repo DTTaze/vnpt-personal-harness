@@ -41,7 +41,7 @@ async def finish_reconciliation_write(run: RunState, tool: ToolState) -> bool:
 
 
 async def _apply_built_report(run: RunState) -> bool:
-    if run.time.deadline - run.time.clock() <= SERVICE_OUTPUT_RESERVE_SECONDS:
+    if run.time.remaining_seconds() <= SERVICE_OUTPUT_RESERVE_SECONDS:
         return False
     shape = run.outputs.single_json_shape
     if shape is None or not isinstance(listing := shape.get("listing_scope"), dict) or not listing:

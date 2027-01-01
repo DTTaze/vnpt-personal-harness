@@ -114,7 +114,7 @@ async def write_retail_receipt_workbook(run: RunState, tool: ToolState) -> None:
         for entry in tool.arguments.get("sources", ())
         if entry["path"] in documents.read_retail_images
     )
-    if run.time.deadline - run.time.clock() <= RETAIL_WORKBOOK_RESERVE_SECONDS:
+    if run.time.remaining_seconds() <= RETAIL_WORKBOOK_RESERVE_SECONDS:
         return
     rows = receipt_workbook_rows(scope, documents.retail_images, documents.retail_transcriptions)
     if not rows:

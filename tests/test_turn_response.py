@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
+from deadline_fixture import ControlledDeadline
 from harbor.models.agent.context import AgentContext
 
 from personal_harness.agent.gateway.completion import ModelReply
@@ -48,7 +49,7 @@ def _run(remaining_time=200):
     return SimpleNamespace(
         context=SimpleNamespace(metadata={}),
         environment=object(),
-        time=SimpleNamespace(deadline=remaining_time, clock=Mock(return_value=0)),
+        time=ControlledDeadline(remaining_time, clock=Mock(return_value=0)),
         task=SimpleNamespace(
             local_desktop=False,
             customer_correspondence=False,

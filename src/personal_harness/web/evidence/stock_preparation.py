@@ -88,7 +88,7 @@ async def collect_stock_sources(run: RunState) -> StockSources:
 
 
 def _has_stock_read_time(run: RunState, reserve_seconds: int) -> bool:
-    return run.time.deadline - run.time.clock() > SERVICE_OUTPUT_RESERVE_SECONDS + reserve_seconds
+    return run.time.remaining_seconds() > SERVICE_OUTPUT_RESERVE_SECONDS + reserve_seconds
 
 
 def _read_arguments(name: str, specification: dict, observed: _ObservedStock) -> dict:

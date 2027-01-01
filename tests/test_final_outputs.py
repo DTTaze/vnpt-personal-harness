@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+from deadline_fixture import ControlledDeadline
 from harbor.models.agent.context import AgentContext
 
 from personal_harness.agent.final_outputs import finalize_outputs
@@ -34,7 +35,7 @@ def finalization_run(seconds, directory):
         history=SimpleNamespace(trajectory={"steps": []}, path=Path(directory) / "trajectory.json"),
         gateway=SimpleNamespace(api_key="fixture-log-key"),
         outputs=outputs,
-        time=SimpleNamespace(deadline=seconds, clock=lambda: 0),
+        time=ControlledDeadline(seconds, clock=lambda: 0),
         stock=SimpleNamespace(basis_path=STOCK_BASIS),
         context=AgentContext(metadata={}),
         task=SimpleNamespace(web_task=SimpleNamespace(delivery_receipts=True), verified_credit_report=True),

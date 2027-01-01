@@ -96,7 +96,7 @@ async def _confirm_reviewed_receipt(run: RunState, tool: ToolState, confirmation
     planned = verified_receipt_confirmation(confirmation, tool.arguments, delivery.plans)
     if not (
         planned
-        and run.time.deadline - run.time.clock() > RECEIPT_CONFIRMATION_RESERVE_SECONDS
+        and run.time.remaining_seconds() > RECEIPT_CONFIRMATION_RESERVE_SECONDS
         and planned["captured_page"] not in delivery.automatic_receipt_confirmations
     ):
         return
@@ -124,7 +124,7 @@ async def observe_delivery_transcription(run: RunState, tool: ToolState) -> None
     if not (
         run.task.web_task.delivery_receipts
         and not run.context.metadata.get("service_write_responses")
-        and run.time.deadline - run.time.clock() > SERVICE_OUTPUT_RESERVE_SECONDS
+        and run.time.remaining_seconds() > SERVICE_OUTPUT_RESERVE_SECONDS
     ):
         return
     await _read_transcribed_receipts(run, tool)
@@ -164,7 +164,7 @@ async def apply_html_receipt_batch(run: RunState, tool: ToolState) -> None:
         and not delivery.html_attempted
         and not delivery.api_attempted
         and not run.context.metadata.get("service_write_responses")
-        and run.time.deadline - run.time.clock() > HTML_RECEIPT_RESERVE_SECONDS
+        and run.time.remaining_seconds() > HTML_RECEIPT_RESERVE_SECONDS
         and tool.call.function.name in HTML_RECEIPT_SOURCE_TOOLS
         and (cookie := COOKIE_PATH.search(run.instruction))
         and (script := delivery.html_batch_script(cookie[1], run.sources.prepared))

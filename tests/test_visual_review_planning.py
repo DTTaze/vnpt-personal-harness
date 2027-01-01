@@ -53,7 +53,7 @@ def visual_run(**document_options):
 
 def visual_turn(seconds, *, verified=True):
     turn = TurnState(1)
-    turn.seconds_left = seconds
+    turn.planned_seconds_left = seconds
     turn.verified_outputs = verified
     turn.remaining = 4
     turn.write_due = False

@@ -29,7 +29,7 @@ class QuotationCapture:
 
     def within_budget(self) -> bool:
         timing = self.run.time
-        return timing.deadline - timing.clock() >= QUOTATION_READ_RESERVE_SECONDS
+        return timing.remaining_seconds() >= QUOTATION_READ_RESERVE_SECONDS
 
     async def screen(self, actions: list[dict], note: str) -> dict:
         run = self.run

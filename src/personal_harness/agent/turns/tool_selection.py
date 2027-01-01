@@ -61,7 +61,7 @@ def select_turn_tools(run: RunState, turn: TurnState, context: ModelContext) -> 
 
 def _request_timeout(run: RunState, turn: TurnState) -> int:
     timeout = RECOVERY_REQUEST_TIMEOUT_SECONDS if run.gateway.recovering_timeout else MODEL_REQUEST_TIMEOUT_SECONDS
-    if turn.service_report_due and turn.seconds_left <= LATE_SERVICE_REPORT_SECONDS:
+    if turn.service_report_due and turn.planned_seconds_left <= LATE_SERVICE_REPORT_SECONDS:
         timeout = min(timeout, LATE_SERVICE_REQUEST_TIMEOUT_SECONDS)
     if turn.reviewing_expansion:
         timeout = min(timeout, EXPANSION_REVIEW_TIMEOUT_SECONDS)

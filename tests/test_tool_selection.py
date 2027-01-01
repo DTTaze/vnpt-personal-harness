@@ -41,7 +41,7 @@ def selection_turn(*tool_names, index=1, **plan):
     turn.crop_candidates = []
     turn.phase = "work"
     turn.remaining = 5
-    turn.seconds_left = 180
+    turn.planned_seconds_left = 180
     turn.report_images = []
     turn.structured_correspondence_tool = None
     flags = (
@@ -249,7 +249,7 @@ class ToolSelectionTests(TestCase):
         run.gateway.recovering_timeout = True
         for seconds_left, timeout in ((76, 40), (75, 22), (16, 22), (15, 22)):
             with self.subTest(seconds_left=seconds_left):
-                turn, context = selection_turn(service_report_due=True, seconds_left=seconds_left)
+                turn, context = selection_turn(service_report_due=True, planned_seconds_left=seconds_left)
 
                 request = select_turn_tools(run, turn, context)
 

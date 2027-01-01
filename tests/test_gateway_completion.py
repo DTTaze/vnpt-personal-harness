@@ -7,6 +7,7 @@ from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
+from deadline_fixture import ControlledDeadline
 from harbor.models.agent.context import AgentContext
 from openai import (
     APIConnectionError,
@@ -50,7 +51,7 @@ def _run(directory, *, deadline=150):
     return SimpleNamespace(
         gateway=gateway,
         context=AgentContext(metadata=metadata, model_usage={}),
-        time=SimpleNamespace(deadline=deadline, clock=Mock(return_value=10), synchronize=Mock()),
+        time=ControlledDeadline(deadline, clock=Mock(return_value=10)),
         history=SimpleNamespace(
             trajectory={"steps": []},
             path=Path(directory) / "trajectory.json",
@@ -84,7 +85,7 @@ def _turn():
     turn.required_tool = None
     turn.app_state_pending = False
     turn.phase = "work"
-    turn.seconds_left = 100
+    turn.planned_seconds_left = 100
     turn.verified_outputs = False
     return turn
 

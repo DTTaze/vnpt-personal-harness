@@ -30,7 +30,7 @@ async def collect_price_and_invoice_sources(run: RunState) -> None:
     if web.price_sources:
         web.price_sources["records"] = {}
         for name, url in web.price_sources["listings"].items():
-            if timing.deadline - timing.clock() <= SERVICE_OUTPUT_RESERVE_SECONDS + 30:
+            if timing.remaining_seconds() <= SERVICE_OUTPUT_RESERVE_SECONDS + 30:
                 break
             read_args = {
                 "urls": [url],

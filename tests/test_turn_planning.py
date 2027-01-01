@@ -2,6 +2,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from deadline_fixture import ControlledDeadline
+
 from personal_harness.agent.run_state import LoopAction, OutputProgress, TurnState
 from personal_harness.agent.turns.planning import plan_turn
 from personal_harness.operations.runtime_state import TreeEvidence
@@ -39,7 +41,7 @@ def planning_run(seconds, **web_options):
     return SimpleNamespace(
         agent=SimpleNamespace(max_turns=16),
         environment=object(),
-        time=SimpleNamespace(deadline=seconds, clock=lambda: 0, synchronize=Mock()),
+        time=ControlledDeadline(seconds, clock=Mock(return_value=0)),
         outputs=outputs,
         stock=StockEvidence(),
         tree=TreeEvidence(),
@@ -128,6 +130,28 @@ class TurnPlanningTests(unittest.IsolatedAsyncioTestCase):
 
                 self.assertEqual(run.context.metadata.get("stop_reason"), "time_budget" if expected else None)
                 run.time.synchronize.assert_called_once()
+
+    async def test_tree_write_uses_time_remaining_after_checking_outputs(self):
+        for elapsed, write_due in ((9.5, False), (10, True), (10.5, True)):
+            with self.subTest(elapsed=elapsed):
+                run = planning_run(140)
+                run.task.tree_workflow = True
+                run.outputs.note_output_change()
+                turn = TurnState(6)
+
+                async def inspect(*args, clock=run.time.clock, finished_at=elapsed):
+                    clock.return_value = finished_at
+                    return [{"path": REPORT, "status": "missing_file"}]
+
+                with (
+                    patch("personal_harness.agent.output_review.check_outputs", side_effect=inspect),
+                    patch("personal_harness.agent.trajectory.persist_trajectory"),
+                ):
+                    self.assertIsNone(await plan_turn(run, turn))
+
+                self.assertEqual(turn.write_due, write_due)
+                self.assertEqual(turn.planned_seconds_left, int(140 - elapsed))
+                self.assertEqual(run.time.synchronize.call_count, 2)
 
     async def test_mail_plan_respects_wall_time_and_remaining_turns(self):
         for seconds, index, blocked, due in (

@@ -253,12 +253,12 @@ def add_output_guidance(run: RunState, turn: TurnState) -> None:
             "Đối chiếu các mục to_do với dữ kiện đã ghi. Nếu một mục độc lập đã đủ căn cứ, dùng lượt "
             "này để đi tới điều khiển lưu của mục đó, ghi và kiểm lại trước khi mở lại các nguồn đã đọc."
         )
-    if turn.remaining <= 2 or turn.seconds_left <= 75:
+    if turn.remaining <= 2 or turn.planned_seconds_left <= 75:
         turn.reminders.append(
-            f"Còn {turn.remaining + 1} lượt gọi model kể cả lượt này và khoảng {turn.seconds_left} giây. "
+            f"Còn {turn.remaining + 1} lượt gọi model kể cả lượt này và khoảng {turn.planned_seconds_left} giây. "
             "Ưu tiên lưu và kiểm tra kết quả đã xác minh."
         )
-    if task.remote_desktop and (turn.remaining <= 6 or turn.seconds_left <= SERVICE_OUTPUT_RESERVE_SECONDS):
+    if task.remote_desktop and (turn.remaining <= 6 or turn.planned_seconds_left <= SERVICE_OUTPUT_RESERVE_SECONDS):
         turn.reminders.append(
             "Ưu tiên dùng các lượt còn lại để lưu, đọc lại trạng thái và ghi báo cáo cho các kết quả đã "
             "xác minh. Với form hoặc thư nhiều ô, gộp các thao tác nhập đã biết trong một lô, rồi kiểm "

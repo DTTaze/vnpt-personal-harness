@@ -7,6 +7,8 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
+from deadline_fixture import ControlledDeadline
+
 from personal_harness.agent.run_state import OutputProgress, ToolState, TurnState
 from personal_harness.desktop.runtime_state import CorrespondenceEvidence
 from personal_harness.documents.runtime_state import DocumentEvidence
@@ -59,7 +61,7 @@ def _run():
         outputs=outputs,
         instruction="Đọc chứng từ từ nguồn trong đề với phiên `/app/fixture.session`.",
         environment=object(),
-        time=SimpleNamespace(deadline=200, clock=lambda: 20),
+        time=ControlledDeadline(200, clock=lambda: 20),
         run_tool=AsyncMock(),
         sources=SimpleNamespace(prepared=[]),
     )

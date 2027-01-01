@@ -41,7 +41,7 @@ async def _record_read_pages(run: RunState, tool: ToolState) -> None:
     if (
         web.inbox_day
         and tool.call.function.name == "read_web"
-        and run.time.deadline - run.time.clock() >= INBOX_PREFETCH_RESERVE_SECONDS
+        and run.time.remaining_seconds() >= INBOX_PREFETCH_RESERVE_SECONDS
     ):
         await prefetch_observed_inbox(run, result, cookie)
 
@@ -62,7 +62,7 @@ async def prefetch_observed_inbox(run: RunState, result: dict, cookie: str | Non
     rows = inbox_day_rows(result["pages"], web.inbox_day, attachments=run.task.web_task.attachment_rows)
     if not rows:
         return
-    remaining = run.time.deadline - run.time.clock()
+    remaining = run.time.remaining_seconds()
     web.prefetched_inbox = await prefetch_inbox_day(
         run.environment,
         result,
@@ -106,7 +106,7 @@ async def _record_attachment_index(run: RunState, tool: ToolState) -> None:
     if result.get("ok"):
         batch = batches.get(result.get("path", tool.arguments.get("path")))
         recognize_images = (
-            run.time.deadline - run.time.clock()
+            run.time.remaining_seconds()
             >= SERVICE_OUTPUT_RESERVE_SECONDS + ATTACHMENT_IMAGE_RESERVE_SECONDS
         )
         if linked := await link_web_pdf_index(

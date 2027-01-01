@@ -116,7 +116,7 @@ async def _read_version_overlap(run: RunState, turn: TurnState) -> None:
     if (
         turn.review_now
         and tree.plan_writer == "select_versions"
-        and turn.seconds_left > TREE_READBACK_RESERVE_SECONDS
+        and turn.planned_seconds_left > TREE_READBACK_RESERVE_SECONDS
     ):
         overlap = await check_report_overlap(
             run.environment,
@@ -136,7 +136,7 @@ async def _review_config(run: RunState, turn: TurnState) -> None:
         return
     if not (turn.general_review or (turn.config_written and turn.verified_outputs)):
         return
-    if tree.config_source and turn.seconds_left > TREE_READBACK_RESERVE_SECONDS:
+    if tree.config_source and turn.planned_seconds_left > TREE_READBACK_RESERVE_SECONDS:
         await _read_config_evidence(run, turn)
     if turn.general_review:
         turn.reminders.append(tree.config_note)

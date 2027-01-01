@@ -40,7 +40,7 @@ def finish_verified_workbook_write(run: RunState, turn: TurnState, tool: ToolSta
     elif (
         workbook.plan == "numeric_expansion"
         and turn.remaining
-        and run.time.deadline - run.time.clock() >= EXPANSION_REVIEW_RESERVE_SECONDS
+        and run.time.remaining_seconds() >= EXPANSION_REVIEW_RESERVE_SECONDS
     ):
         outputs.expansion_review = NumericExpansionReview.from_write(tool.arguments[workbook.plan], result)
         if outputs.expansion_review:

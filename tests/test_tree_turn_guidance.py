@@ -27,7 +27,7 @@ def tree_turn(*tools, index, verified=False, review=False, seconds_left=60, repe
     turn = TurnState(index)
     turn.verified_outputs = verified
     turn.review_now = review
-    turn.seconds_left = seconds_left
+    turn.planned_seconds_left = seconds_left
     turn.repeated_root = repeated_root
     turn.config_written = False
     turn.reminders = []

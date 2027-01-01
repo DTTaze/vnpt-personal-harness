@@ -25,7 +25,7 @@ def plan_visual_review(run: RunState, turn: TurnState) -> None:
         and bool(documents.document_review_frames)
         and not documents.document_review_used
         and turn.remaining >= 1
-        and turn.seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS
+        and turn.planned_seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS
     )
     _plan_payer_review(run, turn)
     _plan_reason_review(run, turn)
@@ -82,11 +82,11 @@ def _plan_reason_review(run: RunState, turn: TurnState) -> None:
 
 
 def _receipt_review_fits(turn: TurnState) -> bool:
-    return turn.remaining >= 1 and turn.seconds_left > RECEIPT_REVIEW_RESERVE_SECONDS
+    return turn.remaining >= 1 and turn.planned_seconds_left > RECEIPT_REVIEW_RESERVE_SECONDS
 
 
 def _receipt_crop_fits(turn: TurnState) -> bool:
-    return turn.remaining >= 2 and turn.seconds_left > RECEIPT_CROP_RESERVE_SECONDS
+    return turn.remaining >= 2 and turn.planned_seconds_left > RECEIPT_CROP_RESERVE_SECONDS
 
 
 def _plan_document_crops(run: RunState, turn: TurnState) -> None:
@@ -102,7 +102,7 @@ def _plan_document_crops(run: RunState, turn: TurnState) -> None:
         turn.document_visual_review
         and task.handwritten
         and turn.remaining >= 3
-        and turn.seconds_left > DOCUMENT_CROP_RESERVE_SECONDS
+        and turn.planned_seconds_left > DOCUMENT_CROP_RESERVE_SECONDS
     ):
         return
     if task.handwritten_names:
@@ -132,7 +132,7 @@ def _transcription_due(run: RunState, turn: TurnState) -> bool:
         and not _web_output_takes_priority(run, turn)
         and (not turn.verified_outputs or task.document_task.handwritten)
         and turn.remaining >= 3
-        and turn.seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS
+        and turn.planned_seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS
         and run.gateway.consecutive_gateway_errors < 2
     )
 

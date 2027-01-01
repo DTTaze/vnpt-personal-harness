@@ -55,6 +55,10 @@ class RunDeadline:
         assert scheduled is not None
         return scheduled
 
+    def remaining_seconds(self, *, at: float | None = None) -> float:
+        """Return signed seconds left on the event-loop clock."""
+        return self.deadline - (self.clock() if at is None else at)
+
     @asynccontextmanager
     async def enforce(self) -> AsyncIterator[None]:
         async with self.timeout:

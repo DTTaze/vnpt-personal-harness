@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
+from deadline_fixture import ControlledDeadline
+
 from personal_harness.agent.run_state import OutputProgress, ToolState, TurnState
 from personal_harness.agent.tool_calls.observations import (
     observe_source_reads,
@@ -73,7 +75,7 @@ def _run():
         context=SimpleNamespace(metadata={}),
         gateway=SimpleNamespace(truncation_streak=0, pending_reminder=""),
         environment=object(),
-        time=SimpleNamespace(deadline=360, clock=lambda: 20),
+        time=ControlledDeadline(360, clock=lambda: 20),
         instruction="Duyệt hồ sơ đang chờ duyệt của **Kho**.",
         run_tool=AsyncMock(),
     )

@@ -31,7 +31,7 @@ NON_MUTATING_APPROVAL_ERRORS = frozenset({"invalid_arguments", "outside_viewport
 async def finish_visible_approval(
     run: RunState, turn: TurnState, transition: DesktopTransition
 ) -> DesktopTransition:
-    if turn.remaining > 1 or run.time.deadline - run.time.clock() <= APPROVAL_CONFIRMATION_RESERVE_SECONDS:
+    if turn.remaining > 1 or run.time.remaining_seconds() <= APPROVAL_CONFIRMATION_RESERVE_SECONDS:
         return transition
     desktop = run.desktop
     preview = transition.after
@@ -75,7 +75,7 @@ async def record_approval_observation(run: RunState, tool: ToolState, transition
         transition.actions,
         desktop.confirmed,
     )
-    if desktop.approval_readbacks and run.time.deadline - run.time.clock() > APPROVAL_REPORT_RESERVE_SECONDS:
+    if desktop.approval_readbacks and run.time.remaining_seconds() > APPROVAL_REPORT_RESERVE_SECONDS:
         await _checkpoint_report(run, tool)
 
 
@@ -116,7 +116,7 @@ async def restore_approval_report_scope(run: RunState, tool: ToolState) -> None:
         and tool.result.get("ok")
         and desktop.approval_readbacks
         and desktop.approval_attempted == desktop.approval_readbacks.keys()
-        and run.time.deadline - run.time.clock() > APPROVAL_REPORT_RESERVE_SECONDS
+        and run.time.remaining_seconds() > APPROVAL_REPORT_RESERVE_SECONDS
     ):
         return
     tool.report = approval_checkpoint_report(desktop.approval_readbacks)

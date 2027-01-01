@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 def add_web_guidance(run: RunState, turn: TurnState) -> None:
     task = run.task
     web = run.web
-    if task.web_task.enabled and (turn.remaining <= 5 or turn.seconds_left <= SERVICE_OUTPUT_RESERVE_SECONDS):
+    if task.web_task.enabled and (turn.remaining <= 5 or turn.planned_seconds_left <= SERVICE_OUTPUT_RESERVE_SECONDS):
         turn.reminders.append(
             "Chốt các thao tác và tệp từ dữ liệu đã kiểm tra trong container. "
             "Dùng danh sách đầy đủ để phát hiện mã thiếu, và đọc lại trạng thái sau xác nhận."

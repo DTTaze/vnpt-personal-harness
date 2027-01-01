@@ -3,6 +3,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from deadline_fixture import ControlledDeadline
+
 from personal_harness.desktop.preparation import prepare_desktop_sources
 from personal_harness.desktop.runtime_state import (
     CorrespondenceEvidence,
@@ -47,7 +49,7 @@ def remote_preparation_run():
         ),
         agent=SimpleNamespace(options=SimpleNamespace(desktop_trace_frames=False)),
         environment=object(),
-        time=SimpleNamespace(deadline=160, clock=lambda: 20),
+        time=ControlledDeadline(160, clock=lambda: 20),
         run_tool=AsyncMock(),
     )
 

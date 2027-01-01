@@ -3,6 +3,8 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
+from deadline_fixture import ControlledDeadline
+
 from personal_harness.agent.run_state import ToolState, TurnState
 from personal_harness.desktop.runtime_state import (
     CorrespondenceEvidence,
@@ -59,7 +61,7 @@ def _run(*, correspondence=False, credit=False, remaining=100):
         credit=CreditEvidence(),
         quotations=QuotationEvidence(),
         outputs=SimpleNamespace(json_outputs=(REPORT,), rules_recorded=True),
-        time=SimpleNamespace(deadline=120, clock=lambda: 120 - remaining),
+        time=ControlledDeadline(120, clock=lambda: 120 - remaining),
         run_tool=AsyncMock(),
     )
 

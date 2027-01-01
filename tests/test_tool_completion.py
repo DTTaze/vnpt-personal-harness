@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
+from deadline_fixture import ControlledDeadline
 from harbor.models.agent.context import AgentContext
 from openai.types.chat import ChatCompletionMessageFunctionToolCall
 
@@ -56,7 +57,7 @@ def _run(directory):
         ),
         gateway=SimpleNamespace(api_key="fixture-gateway-key", pending_reminder=""),
         outputs=outputs,
-        time=SimpleNamespace(clock=lambda: 20, deadline=200),
+        time=ControlledDeadline(200, clock=lambda: 20),
         task=SimpleNamespace(
             web_task=SimpleNamespace(
                 enabled=True, delivery_receipts=False, reconcile_xml=False, service_write=False, verify_plan=False

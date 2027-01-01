@@ -92,7 +92,7 @@ def _retry_truncated_reply(run: RunState, turn: TurnState) -> bool:
     gateway.recovering_length = True
     gateway.local_execution_without_reasoning |= turn.local_build
     if service_write and (
-        run.time.deadline - run.time.clock() <= SERVICE_OUTPUT_RESERVE_SECONDS + MODEL_REQUEST_TIMEOUT_SECONDS
+        run.time.remaining_seconds() <= SERVICE_OUTPUT_RESERVE_SECONDS + MODEL_REQUEST_TIMEOUT_SECONDS
     ):
         gateway.web_execution_without_reasoning = True
     gateway.pending_reminder = (

@@ -31,12 +31,12 @@ async def plan_turn(run: RunState, turn: TurnState) -> LoopAction | None:
     turn.remaining = run.agent.max_turns - turn.index
     turn.reviewing_expansion = run.outputs.expansion_review is not None
     prepare_web_report_scope(run)
-    write_reserve_started = _write_reserve_started(run)
     turn.config_written = run.tree.config_note and run.outputs.outputs_changed
     plan_stock_reporting(run, turn)
 
-    if _output_check_due(run, turn, write_reserve_started):
+    if _output_check_due(run, turn):
         await refresh_output_checks(run)
+        timing.synchronize()
         run.outputs.outputs_changed = False
     turn.verified_outputs = has_verified_outputs(run)
     if run.quotations.reply_verified and turn.verified_outputs:
@@ -46,8 +46,9 @@ async def plan_turn(run: RunState, turn: TurnState) -> LoopAction | None:
     turn.review_now = turn.verified_outputs and not run.outputs.output_review_used
     plan_web_output_review(run, turn)
     turn.repeated_root = _has_repeated_output_root(run)
-    turn.seconds_left = max(0, int(timing.deadline - timing.clock()))
-    if turn.seconds_left <= VERIFIED_OUTPUT_STOP_RESERVE_SECONDS and turn.verified_outputs:
+    remaining_seconds = timing.remaining_seconds()
+    turn.planned_seconds_left = max(0, int(remaining_seconds))
+    if turn.planned_seconds_left <= VERIFIED_OUTPUT_STOP_RESERVE_SECONDS and turn.verified_outputs:
         run.context.metadata["stop_reason"] = "time_budget"
         return LoopAction.BREAK
 
@@ -56,7 +57,7 @@ async def plan_turn(run: RunState, turn: TurnState) -> LoopAction | None:
     plan_web_writes(run, turn)
     turn.write_due = (
         turn.service_report_due
-        or tree_write_due(run, turn, write_reserve_started)
+        or tree_write_due(run, turn, remaining_seconds=remaining_seconds)
         or _local_output_write_due(run, turn)
     )
     return None
@@ -64,12 +65,11 @@ async def plan_turn(run: RunState, turn: TurnState) -> LoopAction | None:
 
 def _write_reserve_started(run: RunState) -> bool:
     task = run.task
-    timing = run.time
     has_write_workflow = task.web_task.service_write or task.document_task.enabled or task.tree_workflow
-    return has_write_workflow and timing.deadline - timing.clock() <= SERVICE_OUTPUT_RESERVE_SECONDS
+    return has_write_workflow and run.time.remaining_seconds() <= SERVICE_OUTPUT_RESERVE_SECONDS
 
 
-def _output_check_due(run: RunState, turn: TurnState, write_reserve_started: bool) -> bool:
+def _output_check_due(run: RunState, turn: TurnState) -> bool:
     outputs = run.outputs
     return (
         outputs.needs_output_check
@@ -77,7 +77,7 @@ def _output_check_due(run: RunState, turn: TurnState, write_reserve_started: boo
             turn.remaining <= OUTPUT_AUDIT_REMAINING_TURNS
             or outputs.outputs_changed
             or turn.index == OUTPUT_AUDIT_TURN
-            or write_reserve_started
+            or _write_reserve_started(run)
             or turn.stock_report_due
         )
     )
@@ -121,7 +121,7 @@ def _local_output_write_due(run: RunState, turn: TurnState) -> bool:
     ):
         return True
     return run.task.document_task.enabled and (
-        turn.remaining <= 2 or turn.seconds_left <= DOCUMENT_WRITE_RESERVE_SECONDS
+        turn.remaining <= 2 or turn.planned_seconds_left <= DOCUMENT_WRITE_RESERVE_SECONDS
     )
 
 

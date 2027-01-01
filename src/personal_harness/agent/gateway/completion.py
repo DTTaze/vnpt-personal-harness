@@ -82,7 +82,7 @@ async def _admit_request(run: RunState, turn: TurnState, prepared: ModelRequest)
 
     timing.synchronize()
     started = timing.clock()
-    seconds_left = timing.deadline - started
+    seconds_left = timing.remaining_seconds(at=started)
     timeout = min(prepared.timeout_limit, int(seconds_left) - REQUEST_COMPLETION_RESERVE_SECONDS)
     if timeout < MIN_MODEL_REQUEST_SECONDS:
         run.gateway.budget.release_unsent(reserved)
@@ -200,7 +200,7 @@ def _record_completion(
             "reasoning_effort": request.parameters.get("reasoning_effort"),
             "length_recovery": run.gateway.recovering_length,
             "timeout_recovery": run.gateway.recovering_timeout,
-            "seconds_left": turn.seconds_left,
+            "seconds_left": turn.planned_seconds_left,
             **request.trace,
         },
     )

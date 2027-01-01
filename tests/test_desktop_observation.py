@@ -3,6 +3,8 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock
 
+from deadline_fixture import ControlledDeadline
+
 from personal_harness.agent.run_state import ToolState, TurnState
 from personal_harness.agent.settings import REMOTE_NO_CHANGE
 from personal_harness.desktop.interaction.observation import observe_desktop_controls
@@ -68,7 +70,7 @@ def _run(approval=False):
         gateway=SimpleNamespace(connection=object()),
         environment=object(),
         instruction="",
-        time=SimpleNamespace(clock=lambda: 20, deadline=120),
+        time=ControlledDeadline(120, clock=lambda: 20),
         outputs=SimpleNamespace(json_outputs=("/app/output/approvals.json",), output_requirements={}),
         run_tool=AsyncMock(),
     )

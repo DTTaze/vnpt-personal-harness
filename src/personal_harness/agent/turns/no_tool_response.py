@@ -184,7 +184,7 @@ def _resume_desktop_review(run: RunState) -> bool:
 def _resume_stock_readback(run: RunState, turn: TurnState) -> bool:
     if not (
         turn.stock_adjustments_without_ack
-        and run.time.deadline - run.time.clock() > STOCK_READBACK_RESERVE_SECONDS
+        and run.time.remaining_seconds() > STOCK_READBACK_RESERVE_SECONDS
         and not run.stock.resume_requested
     ):
         return False
@@ -204,7 +204,7 @@ def _resume_web_readback(run: RunState, turn: TurnState) -> bool:
     )
     if not report_ready_for_readback:
         return False
-    has_readback_time = run.time.deadline - run.time.clock() > SERVICE_OUTPUT_RESERVE_SECONDS
+    has_readback_time = run.time.remaining_seconds() > SERVICE_OUTPUT_RESERVE_SECONDS
     if web.readback_retry_used or not has_readback_time:
         return False
     web.readback_retry_used = True

@@ -5,6 +5,8 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, Mock, patch
 
+from deadline_fixture import ControlledDeadline
+
 from personal_harness.agent.run_state import RunState
 from personal_harness.agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
 from personal_harness.web.evidence.stock import observed_stock_report_sources
@@ -95,7 +97,7 @@ def source_responses():
 
 
 def stock_run(directory):
-    time = SimpleNamespace(deadline=600, clock=Mock(return_value=0))
+    time = ControlledDeadline(600, clock=Mock(return_value=0))
     context = SimpleNamespace(metadata={}, n_input_tokens=0, n_output_tokens=0, n_cache_tokens=0)
     run = RunState(None, INSTRUCTION, object(), context, AsyncMock(), time)
     run.gateway.api_key = ""

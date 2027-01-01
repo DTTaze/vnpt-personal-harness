@@ -43,7 +43,7 @@ async def _restore_stock_report(run: RunState) -> None:
     path = run.stock.basis_path
     if not path or run.context.metadata.get("stop_reason") == "stock_count_verified":
         return
-    if not _has_time_left(run, STOCK_RESTORE_MIN_SECONDS):
+    if run.time.remaining_seconds() <= STOCK_RESTORE_MIN_SECONDS:
         return
 
     script = (
@@ -60,7 +60,7 @@ async def _restore_stock_report(run: RunState) -> None:
 
 async def _write_delivery_report(run: RunState) -> None:
     helper = run.web.helper
-    if not (run.task.web_task.delivery_receipts and helper and _has_time_left(run, JSON_REPORT_MIN_SECONDS)):
+    if not (run.task.web_task.delivery_receipts and helper and run.time.remaining_seconds() > JSON_REPORT_MIN_SECONDS):
         return
     delivery = run.delivery
     if not (script := delivery.report_script()):
@@ -75,7 +75,7 @@ async def _write_delivery_report(run: RunState) -> None:
 
 
 async def _write_credit_report(run: RunState) -> None:
-    if not (run.task.verified_credit_report and _has_time_left(run, JSON_REPORT_MIN_SECONDS)):
+    if not (run.task.verified_credit_report and run.time.remaining_seconds() > JSON_REPORT_MIN_SECONDS):
         return
     credit = run.credit
     script = credit_readback_report_script(
@@ -100,7 +100,7 @@ async def _write_credit_report(run: RunState) -> None:
 
 async def _apply_receipt_reason_corrections(run: RunState) -> None:
     documents = run.documents
-    if not (documents.receipt_reasons and _has_time_left(run, RECEIPT_CORRECTION_MIN_SECONDS)):
+    if not (documents.receipt_reasons and run.time.remaining_seconds() > RECEIPT_CORRECTION_MIN_SECONDS):
         return
     corrections = unambiguous_receipt_reasons(documents.receipt_source_numbers, documents.receipt_reasons)
     if not corrections:
@@ -123,13 +123,8 @@ async def _verify_final_artifacts(run: RunState) -> None:
         read_back = retry_unavailable_output_checks
     else:
         return
-    if _has_time_left(run, OUTPUT_CHECK_TIMEOUT_SECONDS):
+    if run.time.remaining_seconds() > OUTPUT_CHECK_TIMEOUT_SECONDS:
         await read_back(run)
-
-
-def _has_time_left(run: RunState, reserve_seconds: int) -> bool:
-    timing = run.time
-    return timing.deadline - timing.clock() > reserve_seconds
 
 
 async def _build_final_report(run: RunState, arguments: dict, *, web_helper: str | None = None) -> dict:

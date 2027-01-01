@@ -57,7 +57,7 @@ def _can_reply_from_report(run: RunState, tool: ToolState) -> bool:
         and bool(tool.result.get("ok"))
         and not quotations.send_attempted
         and quotations.build_attempts <= MAX_QUOTATION_BUILD_ATTEMPTS
-        and run.time.deadline - run.time.clock() >= QUOTATION_REPLY_RESERVE_SECONDS
+        and run.time.remaining_seconds() >= QUOTATION_REPLY_RESERVE_SECONDS
     )
 
 

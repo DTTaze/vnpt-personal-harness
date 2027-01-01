@@ -104,7 +104,7 @@ def _plan_service_reports(run: RunState, turn: TurnState) -> None:
         and (
             turn.batch_report_due
             or turn.remaining <= report_reserve_turns
-            or turn.seconds_left <= SERVICE_OUTPUT_RESERVE_SECONDS
+            or turn.planned_seconds_left <= SERVICE_OUTPUT_RESERVE_SECONDS
         )
     )
     turn.web_json_due = (
@@ -133,14 +133,14 @@ def _plan_mail_review(run: RunState, turn: TurnState) -> None:
         and not web.plan_path
         and not web.mail_plan_attempted
         and turn.remaining >= 4
-        and turn.seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS
-        and (web.write_blocked_by_plan or turn.seconds_left <= MAIL_PLAN_RESERVE_SECONDS)
+        and turn.planned_seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS
+        and (web.write_blocked_by_plan or turn.planned_seconds_left <= MAIL_PLAN_RESERVE_SECONDS)
     )
     turn.repair_mail_plan = (
         web.mail_plan_needs_repair
         and not web.plan_path
         and turn.remaining >= 2
-        and turn.seconds_left > MAIL_REPAIR_RESERVE_SECONDS
+        and turn.planned_seconds_left > MAIL_REPAIR_RESERVE_SECONDS
     )
 
 
@@ -157,7 +157,7 @@ def _reconciliation_rules_due(run: RunState, turn: TurnState, sources: Reconcili
         and sources.stock_batches
         and sources.has_complete_stock_listing
         and len(shape.get("entry_integers", ())) == len(shape.get("root_lists", ())) == 1
-        and turn.seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS
+        and turn.planned_seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS
     )
 
 
@@ -171,10 +171,10 @@ def _plan_record_writes(run: RunState, turn: TurnState, sources: ReconciliationS
         and single_report
         and not turn.verified_outputs
         and not web.record_build_attempted
-        and SERVICE_OUTPUT_RESERVE_SECONDS < turn.seconds_left
+        and SERVICE_OUTPUT_RESERVE_SECONDS < turn.planned_seconds_left
         and (
             sources.can_build_report
-            or turn.seconds_left <= RECORD_BUILD_RESERVE_SECONDS
+            or turn.planned_seconds_left <= RECORD_BUILD_RESERVE_SECONDS
             and sum(bool(batch.get("fields")) for batch in web.record_batches.values()) >= 2
         )
     )

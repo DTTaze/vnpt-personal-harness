@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from personal_harness.agent.settings import OUTPUT_AUDIT_TURN
+from personal_harness.agent.settings import (
+    OUTPUT_AUDIT_TURN,
+    SERVICE_OUTPUT_RESERVE_SECONDS,
+)
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, TurnState
@@ -30,7 +33,7 @@ def required_tree_writer(tree: TreeEvidence, turn: TurnState) -> str | None:
     return None
 
 
-def tree_write_due(run: RunState, turn: TurnState, write_reserve_started: bool) -> bool:
+def tree_write_due(run: RunState, turn: TurnState, *, remaining_seconds: float) -> bool:
     tree = run.tree
     writer = tree.plan_writer
     if not tree.plan_saved and _scheduled_first_write(tree, turn):
@@ -48,7 +51,7 @@ def tree_write_due(run: RunState, turn: TurnState, write_reserve_started: bool) 
         or (writer in {"select_versions", "classify_tree"} and turn.index == INITIAL_TREE_WRITE_WINDOW)
         or (bool(tree.copy_index) and turn.index in (14, 18))
         or turn.remaining <= 2
-        or write_reserve_started
+        or remaining_seconds <= SERVICE_OUTPUT_RESERVE_SECONDS
     )
 
 

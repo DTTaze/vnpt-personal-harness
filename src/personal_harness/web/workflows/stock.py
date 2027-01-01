@@ -23,7 +23,7 @@ async def observe_stock_result(run: RunState, tool: ToolState) -> None:
             stock.batch_inputs
             and run.web.helper
             and not run.context.metadata.get("service_write_responses")
-            and run.time.deadline - run.time.clock() > STOCK_COUNT_SUBMISSION_RESERVE_SECONDS
+            and run.time.remaining_seconds() > STOCK_COUNT_SUBMISSION_RESERVE_SECONDS
         ):
             await _apply_stock_report(run, tool, stock.batch_inputs)
     stock.record_saved_adjustments(tool.result.get("stock_saved_adjustments"))

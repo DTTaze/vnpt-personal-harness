@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .workflows.correspondence.reports import CorrespondenceReplyPlan
 
 MAX_CORRESPONDENCE_REPORT_ATTEMPTS = 3
 
@@ -74,7 +77,7 @@ class CorrespondenceEvidence:
     initial_inbox: Any = None
     plan: Any = None
     previews: dict = field(default_factory=dict)
-    reads: set = field(default_factory=set)
+    reference_visit_attempts: set[str] = field(default_factory=set)
     report_attempts: int = 0
     resume_requested: bool = False
     send_attempts: set = field(default_factory=set)
@@ -82,6 +85,14 @@ class CorrespondenceEvidence:
     status_codes: dict = field(default_factory=dict)
     support_label: Any = None
     tickets: dict = field(default_factory=dict)
+
+    def remember_published_plan(self, plan: CorrespondenceReplyPlan) -> None:
+        if self.draft:
+            reply = plan.replies.get(self.draft)
+            if reply is None or (self.plan or {}).get(self.draft) != reply:
+                self.draft = None
+        self.plan = {record: list(values) for record, values in plan.replies.items()}
+        self.accepted = set(plan.accepted_tickets)
 
 
 @dataclass(slots=True, repr=False)

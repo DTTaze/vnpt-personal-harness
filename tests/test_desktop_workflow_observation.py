@@ -15,6 +15,9 @@ from personal_harness.desktop.runtime_state import (
 from personal_harness.desktop.workflows.correspondence.observation import (
     observe_correspondence,
 )
+from personal_harness.desktop.workflows.correspondence.reports import (
+    CorrespondenceReplyPlan,
+)
 from personal_harness.desktop.workflows.credit.observation import (
     observe_credit_workflow,
 )
@@ -72,7 +75,6 @@ def _tool(result, *actions, name="view_remote_screen"):
     tool.arguments = {"actions": list(actions)}
     tool.result = result
     tool.requested = None
-    tool.verified_correspondence_plan = None
     tool.screen_connection = {"connection": "current-screen"}
     return tool
 
@@ -115,7 +117,7 @@ class CorrespondenceObservationTests(IsolatedAsyncioTestCase):
         self.assertEqual(run.correspondence.tickets[TICKET]["customer"], CUSTOMER)
         self.assertEqual(run.correspondence.inbox[CUSTOMER]["record"], MESSAGE)
         self.assertEqual(run.correspondence.status_codes, {"open": "MP", "closed": "DO"})
-        self.assertEqual(run.correspondence.reads, {TICKET})
+        self.assertEqual(run.correspondence.reference_visit_attempts, {TICKET})
         call = run.run_tool.await_args
         visit = json.loads(call.args[1].arguments)["actions"][0]
         self.assertEqual(visit["values"], [TICKET])
@@ -152,7 +154,7 @@ class CorrespondenceObservationTests(IsolatedAsyncioTestCase):
 
         self.assertIs(tool.result, tickets)
         self.assertEqual(tool.requested, {"visit": TICKET})
-        self.assertEqual(run.correspondence.reads, {TICKET})
+        self.assertEqual(run.correspondence.reference_visit_attempts, {TICKET})
 
     async def test_send_attempt_and_sent_readback_are_independently_recorded(self):
         run = _run(correspondence=True)
@@ -203,7 +205,9 @@ class CorrespondenceObservationTests(IsolatedAsyncioTestCase):
     async def test_verified_report_updates_reply_plan_until_sending_begins(self):
         run = _run(correspondence=True)
         tool = _tool({"ok": True}, name="build_json")
-        tool.verified_correspondence_plan = ({MESSAGE: [RECIPIENT, "Hồ sơ", MESSAGE, "Đã kiểm"]}, {TICKET})
+        tool.published_correspondence_plan = CorrespondenceReplyPlan(
+            {MESSAGE: [RECIPIENT, "Hồ sơ", MESSAGE, "Đã kiểm"]}, frozenset({TICKET})
+        )
 
         await observe_correspondence(run, tool)
 
@@ -212,7 +216,7 @@ class CorrespondenceObservationTests(IsolatedAsyncioTestCase):
         self.assertEqual(tool.result["correspondence_accepted_tickets"], [TICKET])
         run.correspondence.send_attempts.add(MESSAGE)
         tool.result = {"ok": True}
-        tool.verified_correspondence_plan = ({}, set())
+        tool.published_correspondence_plan = CorrespondenceReplyPlan({}, frozenset())
         await observe_correspondence(run, tool)
         self.assertEqual(run.correspondence.accepted, {TICKET})
 

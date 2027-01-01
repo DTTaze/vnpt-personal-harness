@@ -39,7 +39,6 @@ def prepare_tool_request(run: RunState, turn: TurnState, tool: ToolState) -> Non
 
     tool.rejection = ""
     tool.quotation_inputs = None
-    tool.verified_correspondence_plan = None
     tool.execution_function = tool.call.function
     if turn.reviewed_expansion_arguments is not None:
         tool.execution_function = SimpleNamespace(

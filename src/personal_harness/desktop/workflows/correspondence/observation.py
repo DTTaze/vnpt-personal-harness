@@ -85,7 +85,7 @@ def _remember_visible_references(correspondence: CorrespondenceEvidence, result:
     return [
         record
         for record in source_ids
-        if record not in correspondence.reads and record not in correspondence.frames
+        if record not in correspondence.reference_visit_attempts and record not in correspondence.frames
     ]
 
 
@@ -110,7 +110,7 @@ async def _visit_visible_references(run: RunState, tool: ToolState, unread: list
     if not (related := observed_correspondence_visits(result, unread)):
         return result
 
-    run.correspondence.reads.update(related["actions"][0]["values"])
+    run.correspondence.reference_visit_attempts.update(related["actions"][0]["values"])
     call = SimpleNamespace(name="view_remote_screen", arguments=json.dumps(related, ensure_ascii=False))
     connection = desktop_viewport_connection(run.task.remote_desktop, result)
     tool.requested, readback = await run.run_tool(run.environment, call, remote_desktop=connection)
@@ -145,21 +145,19 @@ def _record_closed_tickets(
 
 def _record_reply_plan(run: RunState, tool: ToolState) -> None:
     correspondence = run.correspondence
-    if tool.call.function.name != "build_json" or not tool.result.get("ok") or correspondence.send_attempts:
+    if tool.call.function.name != "build_json" or tool.result.get("ok") is not True or correspondence.send_attempts:
         return
     output_paths = run.outputs.json_outputs
     if len(output_paths) != 1:
         return
 
-    plan = tool.verified_correspondence_plan or case_reply_plan(
+    plan = tool.published_correspondence_plan or case_reply_plan(
         run.instruction,
         output_paths[0],
         tool.result.get("stdout", ""),
-        correspondence.tickets,
-        correspondence.inbox,
-        correspondence.frames,
+        correspondence,
     )
     if plan:
-        correspondence.plan, correspondence.accepted = plan
+        correspondence.remember_published_plan(plan)
         tool.result["correspondence_planned_replies"] = sorted(correspondence.plan)
         tool.result["correspondence_accepted_tickets"] = sorted(correspondence.accepted)

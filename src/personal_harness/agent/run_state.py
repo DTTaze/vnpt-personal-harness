@@ -41,6 +41,9 @@ from .gateway.budget import GatewayBudget
 
 if TYPE_CHECKING:
     from personal_harness.agent.gateway.routing import ModelConfiguration
+    from personal_harness.desktop.workflows.correspondence.reports import (
+        CorrespondenceReplyPlan,
+    )
     from personal_harness.spreadsheets.review import NumericExpansionReview
     from personal_harness.tools.output.package import PackageOutput
 
@@ -261,6 +264,7 @@ class ToolState:
     planned_reply: Any = None
     planned_ticket_row_save: Any = None
     pointer: Any = None
+    published_correspondence_plan: CorrespondenceReplyPlan | None = None
     quotation_inputs: Any = field(init=False)
     rejection: str = field(init=False)
     remote_call: bool = False
@@ -273,7 +277,6 @@ class ToolState:
     shell_call: bool = field(init=False)
     started_at: float = field(init=False)
     valid_review_crop: bool = True
-    verified_correspondence_plan: Any = field(init=False)
     web_report_required: Any = field(init=False)
     x11_action: dict | None = None
     x11_call: bool = False

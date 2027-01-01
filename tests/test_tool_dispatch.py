@@ -1,3 +1,4 @@
+import ast
 import json
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
@@ -6,6 +7,9 @@ from unittest.mock import AsyncMock
 from personal_harness.agent.run_state import RunState, ToolState, TurnState
 from personal_harness.agent.tool_calls.dispatch import execute_tool
 from personal_harness.agent.tool_calls.request import prepare_tool_request
+from personal_harness.desktop.workflows.correspondence.observation import (
+    observe_correspondence,
+)
 from personal_harness.operations.skills import VerifiedPlan
 from personal_harness.operations.tree.archive_manifest import ArchiveManifest
 from personal_harness.tools.context import WebWriteGate
@@ -69,7 +73,74 @@ def model_tool(name, arguments):
     return ToolState(call=SimpleNamespace(id="call-1", function=function), assistant_call={})
 
 
+def correspondence_run(writer):
+    run = observed_run(writer)
+    run.instruction = (
+        "- `Kết quả cập nhật: ACCEPT | DENY`\n"
+        "- `Mã khách hàng: <mã hồ sơ>`\n"
+        "- `Mã lý do: KHONG | INVALID`\n"
+        "- `Địa chỉ mới: <địa chỉ>`"
+    )
+    run.task.customer_correspondence = True
+    run.correspondence.tickets["TK-12"] = {"customer": "AC-22", "registration": "0112345678"}
+    run.correspondence.inbox["AC-22"] = {"record": "ML-12", "sender": "x@example.test"}
+    run.correspondence.frames["ML-12"] = {"certificate_seen": True}
+    turn = dispatch_turn()
+    turn.structured_correspondence_tool = {"function": {"name": "build_json"}}
+    return run, turn
+
+
 class ToolDispatchTests(IsolatedAsyncioTestCase):
+    async def test_correspondence_only_replaces_the_reply_plan_and_draft_after_publication(self):
+        for result in ({"ok": False, "error": "write_failed"}, {"ok": "ok"}, {"ok": True}):
+            with self.subTest(result=result):
+                writer = AsyncMock(return_value=({}, {**result}))
+                run, turn = correspondence_run(writer)
+                original = {"ML-12": ["x@example.test", "Hồ sơ", "ML-12", "Địa chỉ mới: Địa chỉ cũ"]}
+                run.correspondence.plan = original
+                run.correspondence.draft = "ML-12"
+                arguments = {"cases": [{"customer": "AC-22", "ket_qua": "ACCEPT", "dia_chi_moi": "Phố Huế"}]}
+                tool = model_tool("build_json", arguments)
+                prepare_tool_request(run, turn, tool)
+
+                await execute_tool(run, turn, tool)
+                await observe_correspondence(run, tool)
+
+                operation = writer.await_args.args[1]
+                program = ast.parse(json.loads(operation.arguments)["script"])
+                report = ast.literal_eval(program.body[0].value)
+                self.assertEqual(tool.arguments, arguments)
+                self.assertEqual(writer.await_args.kwargs["json_outputs"], (REPORT,))
+                self.assertEqual(report["khach_hang"]["AC-22"]["dia_chi_moi"], "Phố Huế")
+                if result["ok"] is True:
+                    self.assertIsNotNone(tool.published_correspondence_plan)
+                    self.assertIn("Phố Huế", run.correspondence.plan["ML-12"][3])
+                    self.assertIsNone(run.correspondence.draft)
+                    self.assertEqual(run.correspondence.accepted, {"TK-12"})
+                else:
+                    self.assertIsNone(tool.published_correspondence_plan)
+                    self.assertIs(run.correspondence.plan, original)
+                    self.assertEqual(run.correspondence.draft, "ML-12")
+
+    async def test_correspondence_rejects_missing_targets_invalid_cases_and_rewrites_after_sending(self):
+        valid = {"cases": [{"customer": "AC-22", "ket_qua": "DENY", "reason_code": "INVALID"}]}
+        long_address = {"cases": [{"customer": "AC-22", "ket_qua": "ACCEPT", "dia_chi_moi": "ạ" * 501}]}
+        for arguments, paths, sent in ((valid, (), False), (long_address, (REPORT,), False), (valid, (REPORT,), True)):
+            with self.subTest(paths=paths, sent=sent):
+                writer = AsyncMock()
+                run, turn = correspondence_run(writer)
+                run.outputs.json_outputs = paths
+                if sent:
+                    run.correspondence.send_attempts.add("ML-12")
+                tool = model_tool("build_json", arguments)
+                prepare_tool_request(run, turn, tool)
+
+                await execute_tool(run, turn, tool)
+
+                self.assertEqual(tool.result["error"], "invalid_correspondence_report")
+                self.assertIsNone(tool.published_correspondence_plan)
+                writer.assert_not_awaited()
+
     async def test_transcription_requires_observed_tree_and_retail_sources(self):
         source = '/app/source.png'
         arguments = {'sources': [{'path': source, 'text': 'Mã 0004'}]}

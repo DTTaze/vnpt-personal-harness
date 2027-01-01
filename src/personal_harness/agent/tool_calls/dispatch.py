@@ -46,7 +46,7 @@ async def execute_tool(run: RunState, turn: TurnState, tool: ToolState) -> None:
         tool.arguments = {}
         tool.result = tool.correspondence_error
     elif turn.structured_correspondence_tool and tool.call.function.name == "build_json":
-        await write_correspondence_report(run, turn, tool)
+        await write_correspondence_report(run, tool)
     elif reject_or_replay_tool(run, turn, tool):
         return
     elif task.credit_review and tool.call.function.name == "check_credit_ledger":

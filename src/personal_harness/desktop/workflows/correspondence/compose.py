@@ -153,7 +153,7 @@ def correspondence_next_action(frame, plan, sent, drafted, send_attempts):
     if not heading:
         return None
     if drafted:
-        if drafted in sent or drafted in send_attempts or not (button := compose_submit(frame)):
+        if drafted not in plan or drafted in sent or drafted in send_attempts or not (button := compose_submit(frame)):
             return None
         recipient, _, record, _ = plan[drafted]
         top = heading["center"][1]

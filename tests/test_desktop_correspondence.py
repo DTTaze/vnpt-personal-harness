@@ -5,6 +5,7 @@ from unittest import TestCase
 from unittest.mock import Mock, call, patch
 
 from personal_harness.desktop.interaction.actions import physical_actions, valid_action
+from personal_harness.desktop.runtime_state import CorrespondenceEvidence
 from personal_harness.desktop.screen_program.runner import REMOTE_PROGRAM
 from personal_harness.desktop.workflows.correspondence.compose import (
     check_compose_draft,
@@ -246,16 +247,19 @@ class CorrespondenceTests(TestCase):
                        '- `Địa chỉ mới: <địa chỉ>`')
         tickets = {'TK-12': {'customer': 'AC-22', 'registration': '0112345678'}}
         inbox = {'AC-22': {'record': 'ML-12'}}
-        evidence = {'ML-12': {'certificate_seen': True, 'sender': 'x@example.test'}}
+        evidence = CorrespondenceEvidence(
+            tickets=tickets, inbox=inbox, frames={'ML-12': {'certificate_seen': True, 'sender': 'x@example.test'}}
+        )
         path = '/app/output/result.json'
         result = {'khach_hang': {'AC-22': {'ket_qua': 'DENY', 'reason_code': 'INVALID', 'dia_chi_moi': None}}}
         stdout = f'Đã ghi {path}: {json.dumps(result)}'
-        plan, accepted = case_reply_plan(instruction, path, stdout, tickets, inbox, evidence)
-        self.assertEqual(plan['ML-12'][0], 'x@example.test')
-        self.assertEqual(plan['ML-12'][2], 'ML-12')
-        self.assertIn('Mã lý do: INVALID', plan['ML-12'][3])
-        self.assertEqual(accepted, set())
-        self.assertIsNone(case_reply_plan(instruction, path, stdout, tickets, {'AC-22': {'record': 'ML-99'}}, evidence))
+        plan = case_reply_plan(instruction, path, stdout, evidence)
+        self.assertEqual(plan.replies['ML-12'][0], 'x@example.test')
+        self.assertEqual(plan.replies['ML-12'][2], 'ML-12')
+        self.assertIn('Mã lý do: INVALID', plan.replies['ML-12'][3])
+        self.assertFalse(plan.accepted_tickets)
+        evidence.inbox = {'AC-22': {'record': 'ML-99'}}
+        self.assertIsNone(case_reply_plan(instruction, path, stdout, evidence))
 
     def test_reply_action_requires_parent_and_sender_in_preview_and_avoids_retries(self):
         fields = [{'kind': 'field', 'center': [x, 530], 'bounds': [x - 52, 517, x + 52, 543]}
@@ -272,6 +276,7 @@ class CorrespondenceTests(TestCase):
         self.assertEqual(correspondence_next_action(readback, plan, {}, record, set()),
                          (record, {'type': 'click', 'x': 950, 'y': 530}))
         self.assertIsNone(correspondence_next_action(readback, plan, {}, record, {record}))
+        self.assertIsNone(correspondence_next_action(readback, {}, {}, record, set()))
 
     def test_close_only_targets_accepted_ticket_with_matching_live_heading(self):
         frame = {'size': [1280, 720], 'labels': [{'text': 'Yêu cầu TK-12', 'center': [140, 149]},

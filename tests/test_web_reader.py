@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
+from personal_harness.web.evidence.delivery import DeliveryEvidence
 from personal_harness.web.transport.reader import WEB_READER_PROGRAM
 
 
@@ -630,6 +631,42 @@ class WebReaderTests(unittest.TestCase):
                             batch([plan], codes, {}, None)
                         self.assertEqual(submit.call_count, 1)
                         self.assertEqual(fetch.call_count, 1)
+
+    def test_rechecked_order_replaces_then_withdraws_the_receipt_plan_from_that_source(self):
+        url = 'https://example.test/orders/PO-1'
+        image = '/app/input/slip.png'
+        slip = {'path': image, 'text': ('Số: DL-1\nĐơn mua số: PO-1\nBên giao: Vendor | MST: 1234567890\n'
+                                         '| STT | Mã hàng | Thực nhận | Hỏng |\n| 1 | SKU-1 | 3 | 0 |')}
+        item = {'sku': 'SKU-1', 'ordered': 3, 'received': 0, 'outstanding': 3, 'unitPrice': 100}
+        order = {'id': 'PO-1', 'supplierTaxCode': '1234567890', 'supplierName': 'Vendor',
+                 'warehouseId': 'WH-1', 'receipts': [], 'lines': [item]}
+        revised = dict(order, lines=[dict(item, received=2, outstanding=1)])
+        invalid = dict(order, lines=[dict(item, received=2)])
+        headers = Message()
+        headers['Content-Type'] = 'application/json'
+        evidence = DeliveryEvidence(sources={image}, codes={'shortage': 'S'},
+                                    routes={('https://example.test/orders/', '/receive')})
+        key = 'PO-1', 'DL-1'
+
+        with TemporaryDirectory() as directory:
+            for payload, address, quantity in ((order, url, 3), (revised, url, 1),
+                                                (invalid, url + '?view=other', 1), (invalid, url, None)):
+                with self.subTest(address=address, quantity=quantity):
+                    response = json.dumps(payload).encode('utf-8'), address, headers
+                    with patch.dict(self.reader, {'get': MagicMock(return_value=response)}):
+                        observed = self.reader['read_pages']([address], directory=directory, receipt_sources=[slip])
+                    evidence.record_decisions(observed)
+                    if quantity is None:
+                        self.assertEqual(observed['receipt_unverified'][0]['page_url'], url)
+                        self.assertNotIn(key, evidence.plans)
+                        self.assertIsNone(evidence.api_batch_script('/tmp/session'))
+                    else:
+                        self.assertEqual(evidence.plans[key]['lines']['SKU-1']['to_receive'], quantity)
+                        self.assertIsNotNone(evidence.api_batch_script('/tmp/session'))
+                        if payload is order:
+                            old_batch = observed
+        evidence.record_decisions({**old_batch, 'reused_prefetch': True})
+        self.assertIsNone(evidence.api_batch_script('/tmp/session'))
 
     def test_downloads_only_same_origin_attachment_links_and_keeps_the_original_name(self):
         home = 'https://example.test/message/1'

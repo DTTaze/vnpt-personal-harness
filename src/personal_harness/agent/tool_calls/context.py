@@ -42,7 +42,7 @@ def context_for_tool(run: RunState, turn: TurnState, tool: ToolState) -> ToolCon
         reconciliation_sources=reconciliation_sources,
         stock_scope=run.stock.write_scope,
         stock_report_sources=run.stock.report_sources,
-        receipt_rejections=_observed_receipt_rejections(run),
+        receipt_rejections=run.delivery.report_refusals(),
     )
     service_has_writes = run.context.metadata.get("service_write_responses")
     receipt_transcriptions = (
@@ -71,11 +71,3 @@ def _transcription_sources(run: RunState, turn: TurnState) -> Collection[str] | 
     if run.tree.uses_visual_sources:
         return run.tree.observed_tree_sources
     return None
-
-
-def _observed_receipt_rejections(run: RunState) -> dict:
-    return {
-        entry["delivery"]: code
-        for entry in run.delivery.rejections.values()
-        if (code := run.delivery.refusal_codes.get(entry.get("reason", "invalid_order")))
-    }

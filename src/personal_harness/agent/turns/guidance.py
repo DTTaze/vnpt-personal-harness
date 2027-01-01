@@ -294,12 +294,7 @@ def add_output_guidance(run: RunState, turn: TurnState) -> None:
             "chưa nhận. Giữ phiếu đã khớp và ghi cả damaged, excess, shortage dương theo mã quy chế. "
             + json.dumps(list(delivery.plans.values()), ensure_ascii=False)
         )
-    if delivery.rejections and any(delivery.refusal_codes.values()):
-        observed_refusals = [
-            {**entry, "ma_ly_do": code}
-            for entry in delivery.rejections.values()
-            if (code := delivery.refusal_codes.get(entry.get("reason", "invalid_order")))
-        ]
+    if observed_refusals := delivery.documented_refusals():
         turn.reminders.append(
             "Đối chiếu quy chế cho từng phiếu giao bị từ chối. "
             "Ghi các phiếu dưới đây vào báo cáo và chuyển sang lập phiếu cho đơn đủ điều kiện. "

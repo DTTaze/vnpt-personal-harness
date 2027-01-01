@@ -83,6 +83,31 @@ class DeliveryEvidenceTests(unittest.TestCase):
             [{}, {}, evidence.codes, {DELIVERY: "DIFFERENT_SUPPLIER"}],
         )
 
+        duplicate = dict(refusal, order="ORDER-2", image="/app/input/duplicate.png")
+        evidence.record_decisions({"receipt_rejections": [duplicate]})
+        self.assertEqual(evidence.documented_refusals(), [])
+        self.assertEqual(evidence.report_refusals(), {})
+        self.assertIsNone(evidence.report_script())
+
+    def test_reread_cannot_replace_a_verified_receipt_or_undo_a_refusal_without_a_binding(self):
+        evidence, plan = delivery_evidence()
+        identity = {key: plan[key] for key in ("order", "delivery", "image", "page_url")}
+        refusal = dict(identity, reason="supplier_mismatch")
+        evidence.record_decisions({"receipt_rejections": [refusal]})
+        unbound = {**identity, "lines": plan["lines"], "total_value": plan["total_value"]}
+        evidence.record_decisions({"receipt_plans": [unbound, None, dict(plan, image="/app/input/other.png")]})
+        self.assertEqual(evidence.plans, {})
+        evidence.record_decisions({"receipt_plans": [plan]})
+        self.assertEqual(evidence.rejections, {})
+
+        evidence.record_saved_receipt("submit_web_form", saved_receipt())
+        report = evidence.report_script()
+        self.assertIsNotNone(report)
+        evidence.record_decisions({"receipt_unverified": [identity], "receipt_rejections": [refusal]})
+        evidence.record_decisions({"receipt_plans": [dict(plan, lines={"SKU-1": {"to_receive": 1}}, total_value=5)]})
+        self.assertEqual(evidence.report_script(), report)
+        self.assertEqual(evidence.report_refusals(), {})
+
     def test_api_batch_needs_cookie_and_one_observed_route_per_order(self):
         evidence, plan = delivery_evidence()
         self.assertIsNone(evidence.api_batch_script(""))

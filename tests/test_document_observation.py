@@ -386,7 +386,10 @@ class TranscriptionObservationTests(IsolatedAsyncioTestCase):
         loaded = {
             "ok": True,
             "pages": [seen],
-            "receipt_plans": [{"order": "OR-21", "delivery": "DL-31", "image": IMAGE}],
+            "receipt_plans": [{
+                "order": "OR-21", "delivery": "DL-31", "image": IMAGE, "page_url": seen["url"],
+                "lines": {"SKU-1": {"to_receive": 2}}, "total_value": 10,
+            }],
         }
         tool = _transcription("Phiếu giao đã đọc")
         lookup = {"observed": "order-list"}

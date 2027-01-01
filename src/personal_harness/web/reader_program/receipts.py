@@ -199,61 +199,62 @@ def receipt_supplier(slipped, page):
     return True if normalize(name) == normalize(expected_name) else None
 
 
-def receipt_decisions_from_transcriptions(sources, pages):
-    """Join each transcribed slip with the observed purchase-order state, then plan eligible quantities."""
-    transcriptions = {}
-    for source in sources:
-        if parsed := receipt_transcription(source['text']):
-            order, delivery, items = parsed
-            transcriptions.setdefault(order, []).append((delivery, source['path'], items, source['text']))
-    plans, rejected = [], []
-    for page in pages:
-        parsed = urlsplit(page['url'])
-        tokens = {*unquote(parsed.path).split('/'), *(value for _, value in parse_qsl(parsed.query))}
-        matches = tokens & transcriptions.keys()
-        if len(matches) != 1:
-            continue
-        order, = matches
-        if len(transcriptions[order]) != 1:
-            continue
-        if 'lines' in page and page.get('id') != order:
-            continue
-        (delivery, source, items, slipped), = transcriptions[order]
-        identity = {'order': order, 'delivery': delivery, 'image': source, 'page_url': page['url']}
-        if status := closed_receipt_order_status(page):
-            identified = (page.get('id') == order or any(
-                label.casefold() in {'số ct', 'số chứng từ', 'số đơn mua'} and value == order
-                for label, value in page.get('definitions', ())
-            ) or re.search(rf'\bđơn mua\s+{re.escape(order)}(?![\w-])', page.get('text', ''), re.I))
-            if identified:
-                rejected.append({**identity, 'status': status})
-            continue
-        supplier_matches = receipt_supplier(slipped, page)
-        if supplier_matches is False:
-            rejected.append({**identity, 'reason': 'supplier_mismatch'})
-            continue
-        try:
-            check_receipt_form_state(page, delivery)
-            quantities = receipt_order_rows(page)
-            plan = plan_capped_receipt(quantities, items)
-        except ValueError:
-            continue
-        if purchase_form := observed_receipt_form(page, delivery, plan):
-            plan['form_arguments'] = purchase_form
-        note = re.findall(r'^\s*Ghi chú(?: của bên giao)?:[ \t]*([^\n]+)', slipped, re.M | re.I)
-        continuing = len(note) == 1 and re.fullmatch(
-            r'Bên bán (?:sẽ )?giao tiếp phần còn lại(?:\s+[^\n]*)?\.?', note[0].strip(), re.I)
-        blank_note = not note and re.search(r'^\s*\(không có ghi chú(?: của bên giao| về phần còn thiếu(?:\s*/\s*giao lần cuối)?)?\)\s*$',
-                                            slipped, re.I | re.M)
-        if (supplier_matches and purchase_form and (continuing or blank_note or not any(plan['remaining'].values()))
-                and (supplier := html_receipt_supplier(page))):
-            plan['html_order'] = {'supplier': supplier, 'before': quantities}
-        if (supplier_matches and isinstance(page.get('warehouseId'), str) and page['warehouseId']
-                and isinstance(page.get('receipts'), list) and (continuing or not any(plan['remaining'].values()))):
-            plan['api_order'] = {'warehouse': page['warehouseId'], 'supplier_tax': page['supplierTaxCode'],
+def receipt_decision_from_transcriptions(sources, page):
+    """Join the order page to a single slip and report the result of checking it."""
+    parsed_url = urlsplit(page['url'])
+    order_tokens = {*unquote(parsed_url.path).split('/'), *(value for _, value in parse_qsl(parsed_url.query))}
+    matches = [(source, slip) for source in sources
+               if (slip := receipt_transcription(source['text'])) and slip[0] in order_tokens]
+    if len(matches) != 1:
+        return None
+    (source, (order, delivery, items)), = matches
+    identity = {'order': order, 'delivery': delivery, 'image': source['path'], 'page_url': page['url']}
+    unverified = 'receipt_unverified', identity
+    if 'lines' in page and page.get('id') != order:
+        return unverified
+    if status := closed_receipt_order_status(page):
+        if identifies_receipt_order(page, order):
+            return 'receipt_rejections', {**identity, 'status': status}
+        return unverified
+    supplier_matches = receipt_supplier(source['text'], page)
+    if supplier_matches is False:
+        return 'receipt_rejections', {**identity, 'reason': 'supplier_mismatch'}
+    try:
+        check_receipt_form_state(page, delivery)
+        quantities = receipt_order_rows(page)
+        plan = {**identity, **plan_capped_receipt(quantities, items)}
+    except ValueError:
+        return unverified
+    if purchase_form := observed_receipt_form(page, delivery, plan):
+        plan['form_arguments'] = purchase_form
+    if supplier_matches:
+        plan.update(receipt_order_bindings(page, plan, source['text'], quantities))
+    return 'receipt_plans', plan
+
+
+def identifies_receipt_order(page, order):
+    labels = {'số ct', 'số chứng từ', 'số đơn mua'}
+    return (page.get('id') == order or any(
+        label.casefold() in labels and value == order for label, value in page.get('definitions', ())
+    ) or re.search(rf'\bđơn mua\s+{re.escape(order)}(?![\w-])', page.get('text', ''), re.I) is not None)
+
+
+def receipt_order_bindings(page, plan, slip_text, quantities):
+    note = re.findall(r'^\s*Ghi chú(?: của bên giao)?:[ \t]*([^\n]+)', slip_text, re.M | re.I)
+    continuing = len(note) == 1 and re.fullmatch(
+        r'Bên bán (?:sẽ )?giao tiếp phần còn lại(?:\s+[^\n]*)?\.?', note[0].strip(), re.I) is not None
+    blank_note = not note and re.search(r'^\s*\(không có ghi chú(?: của bên giao| về phần còn thiếu(?:\s*/\s*giao lần cuối)?)?\)\s*$',
+                                        slip_text, re.M | re.I) is not None
+    finishes_delivery = not any(plan['remaining'].values())
+    bindings = {}
+    if (plan.get('form_arguments') and (continuing or blank_note or finishes_delivery)
+            and (supplier := html_receipt_supplier(page))):
+        bindings['html_order'] = {'supplier': supplier, 'before': quantities}
+    if (isinstance(page.get('warehouseId'), str) and page['warehouseId']
+            and isinstance(page.get('receipts'), list) and (continuing or finishes_delivery)):
+        bindings['api_order'] = {'warehouse': page['warehouseId'], 'supplier_tax': page['supplierTaxCode'],
                                  'supplier_name': page['supplierName'], 'before': quantities}
-        plans.append({**identity, **plan})
-    return plans, rejected
+    return bindings
 
 
 def merge_receipt_rejections(report, observed):

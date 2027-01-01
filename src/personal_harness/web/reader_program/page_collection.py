@@ -47,9 +47,14 @@ def read_pages(urls, cookie_file=None, directory=None, download=False, inspect_s
     script_urls = set()
     attachment_files = {}
     attachment_reads = 0
-    receipt_plans, receipt_rejections = [], []
+    receipt_decisions = {}
     compact_batch = compact_batch or download_attachments and len(urls) > 8
     index_batch = not download and (len(urls) > 1 or download_attachments)
+
+    def record_receipt_decision(page):
+        if receipt_sources and (decision := receipt_decision_from_transcriptions(receipt_sources, page)):
+            field, entry = decision
+            receipt_decisions.setdefault(field, []).append(entry)
 
     def download_links(links):
         nonlocal attachment_reads
@@ -83,9 +88,7 @@ def read_pages(urls, cookie_file=None, directory=None, download=False, inspect_s
                     path = directory / f'page-{index}.json'
                     path.write_text(json.dumps(content, ensure_ascii=False), encoding='utf-8')
                     if receipt_sources and isinstance(content, dict) and 'lines' in content:
-                        plans, rejected = receipt_decisions_from_transcriptions(receipt_sources, [{**content, 'url': final_url}])
-                        receipt_plans.extend(plans)
-                        receipt_rejections.extend(rejected)
+                        record_receipt_decision({**content, 'url': final_url})
                     if isinstance(content, dict):
                         preview = {key: (value[:2] if isinstance(value, list) else value) for key, value in content.items()}
                     else:
@@ -124,10 +127,7 @@ def read_pages(urls, cookie_file=None, directory=None, download=False, inspect_s
                     raise ValueError('Phản hồi là tệp. Dùng read_web với download=true để lưu tệp.')
                 html = body.decode(headers.get_content_charset() or 'utf-8', errors='replace')
                 page = parse_page(html, final_url)
-                if receipt_sources:
-                    plans, rejected = receipt_decisions_from_transcriptions(receipt_sources, [page])
-                    receipt_plans.extend(plans)
-                    receipt_rejections.extend(rejected)
+                record_receipt_decision(page)
                 if listing_rows and (rows := listing_rows.get(url)):
                     page['listing_rows'] = rows
                     if inherit_listing_fields and final_url == url and len(rows) == 1:
@@ -171,11 +171,7 @@ def read_pages(urls, cookie_file=None, directory=None, download=False, inspect_s
         except (OSError, ValueError, LookupError) as error:
             pages.append({'url': url, 'error': type(error).__name__, 'message': str(error)[:500]})
     report = {'ok': any({'data_path', 'file_path', 'json_path'}.intersection(page) for page in pages),
-              'pages': pages, 'helper_dir': str(directory)}
-    if receipt_plans:
-        report['receipt_plans'] = receipt_plans
-    if receipt_rejections:
-        report['receipt_rejections'] = receipt_rejections
+              'pages': pages, 'helper_dir': str(directory), **receipt_decisions}
     pdfs = {item['file_path'] for page in pages for item in (page, *page.get('attachments', ()))
             if item.get('file_path', '').casefold().endswith('.pdf')}
     if pdfs:

@@ -20,6 +20,7 @@ from .programs.json_output import (
     stock_count_report_script,
     with_receipt_rejections,
 )
+from .programs.service_readback import verified_record_count
 from .python_source import strip_shell_terminator, valid_python_source
 
 if TYPE_CHECKING:
@@ -31,7 +32,6 @@ RECONCILIATION_RULE_VALUE_LIMIT = 80
 VISUAL_ORDER_ROW_LIMIT = 32
 VISUAL_ORDER_TEXT_LIMIT = 240
 STOCK_ADJUSTMENTS = re.compile(r"^HARNESS_STOCK_ADJUSTMENTS=(\{[^\n]*\})$", re.MULTILINE)
-VERIFIED_REPORT_RECORDS = re.compile(r"^HARNESS_VERIFIED_RECORDS=([1-9]\d*)$", re.MULTILINE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,5 +226,5 @@ def _record_stock_report(result: dict, basis: str) -> None:
 
 
 def _record_verified_update(result: dict) -> None:
-    if result.get("ok") and (match := VERIFIED_REPORT_RECORDS.search(result.get("stdout", ""))):
-        result["verified_report_records"] = int(match[1])
+    if result.get("ok") is True and (count := verified_record_count(result.get("stdout", ""))):
+        result["verified_report_records"] = count

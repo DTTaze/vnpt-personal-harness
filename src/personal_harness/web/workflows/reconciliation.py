@@ -87,7 +87,7 @@ async def _apply_reviewed_update(run: RunState, script: str) -> bool:
 def _request_reconciliation_readback(run: RunState, execution: dict) -> None:
     diagnostic = execution.get("stderr") or execution.get("stdout") or ""
     run.gateway.pending_reminder = (
-        "Đã thử form từ báo cáo. Đọc lại trạng thái và thư đã gửi trước khi thử phần thiếu. "
+        "Đã thử cập nhật từ báo cáo. Đọc lại trạng thái và thư đã gửi trước khi thử phần thiếu. "
         + diagnostic[-RECONCILIATION_FAILURE_EXCERPT:]
     )
 

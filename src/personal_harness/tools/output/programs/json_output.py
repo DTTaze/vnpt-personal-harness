@@ -2,6 +2,7 @@
 
 from personal_harness.tools.output.programs.json_publication import JSON_REPORT_WRITER
 from personal_harness.tools.output.programs.json_validation import JSON_OUTPUT_CHECK
+from personal_harness.tools.output.programs.service_readback import SERVICE_READBACK
 from personal_harness.tools.output.programs.web_reconciliation import (
     RECONCILIATION_FACTS,
     WEB_SCRIPT_SETUP,
@@ -41,6 +42,7 @@ print(f'Đã ghi {path}: {content[:2000]}')
 
 UPDATE_WEB_STATE = (
     JSON_OUTPUT_CHECK
+    + SERVICE_READBACK
     + WEB_SCRIPT_SETUP
     + """
 original = path.read_bytes()
@@ -49,6 +51,7 @@ requirements = json.loads(sys.argv[5])
 shape = output_shape(report, requirements)
 if shape['status'] != 'ok':
     raise ValueError(f'Báo cáo sai cấu trúc JSON của đề: {shape}')
+expected_decisions = saved_report_decisions(report, requirements)
 namespace['report'] = report
 if sys.argv[2] and len(sys.argv) > 7:
     from task_web import AUTO_CONFIRM_POSTS
@@ -59,17 +62,15 @@ if sys.argv[2] and len(sys.argv) > 7:
                           if field.get('type', '').lower() not in {'button', 'submit'}}
                 if fields:
                     AUTO_CONFIRM_POSTS.setdefault(form['url'], []).append(fields)
-exec(compile(sys.argv[3], script_path, 'exec'), namespace)
-verified = namespace.get('verified_records')
-if isinstance(verified, dict) and isinstance(requirements, dict) and (container := requirements.get('container_key')):
-    entries = report[container]
-    fields = set(requirements.get('entry_enums', ()))
-    fields.update(field for field in requirements['entry_fields'] if field in {'reason_code', 'ma_ly_do'})
-    if (entries and fields and verified.keys() == entries.keys() and all(
-        isinstance(saved, dict) and saved == {field: entries[key][field] for field in fields}
-        for key, saved in verified.items()
-    ) and path.read_bytes() == original):
-        print(f'HARNESS_VERIFIED_RECORDS={len(verified)}', flush=True)
+verified_count = 0
+try:
+    exec(compile(sys.argv[3], script_path, 'exec'), namespace)
+    if expected_decisions and path.read_bytes() == original:
+        verified_count = matching_decision_count(expected_decisions, namespace.get('verified_records'))
+finally:
+    if expected_decisions:
+        print('')
+        print(f'{VERIFIED_RECORDS_MARKER}{verified_count}', flush=True)
 """
 )
 

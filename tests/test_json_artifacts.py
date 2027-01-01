@@ -193,3 +193,23 @@ class JsonArtifactTests(unittest.TestCase):
 
             self.assertEqual(printed[-1].args, (4,))
             self.assertEqual(output.read_bytes(), original)
+
+    def test_web_update_compares_readback_to_decisions_before_the_script_runs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "report.json"
+            original = b'{"records":{"R-01":{"status":"REJECTED","reason_code":"RULE"}}}\n'
+            output.write_bytes(original)
+            program = _local_report_program(UPDATE_WEB_STATE, root)
+            shape = {
+                "container_key": "records", "key_prefix": "R-",
+                "entry_fields": ["status", "reason_code"],
+                "entry_enums": {"status": ["ACCEPTED", "REJECTED"]},
+            }
+            normalized_readback = 'report["records"]["R-01"]["reason_code"] = "NORMALIZED"'
+            for preparation, count in (("", 1), (normalized_readback, 0)):
+                with self.subTest(preparation=preparation):
+                    code = f'{preparation}\nverified_records = report["records"]'
+                    printed = _run_program(program, ["update", str(output), "", code, "{}", json.dumps(shape)])
+                    self.assertEqual(printed[-1].args, (f"HARNESS_VERIFIED_RECORDS={count}",))
+                    self.assertEqual(output.read_bytes(), original)

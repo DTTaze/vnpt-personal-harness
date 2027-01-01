@@ -68,6 +68,23 @@ class JsonOutputTests(IsolatedAsyncioTestCase):
         self.assertNotIn("untrusted", environment.exec.await_args.args[0])
         self.assertEqual(environment.exec.await_args.kwargs["timeout_sec"], 90)
 
+    async def test_update_uses_only_the_final_readback_summary(self):
+        for stdout, expected in (
+            ("HARNESS_VERIFIED_RECORDS=2\nĐã đọc lại.\nHARNESS_VERIFIED_RECORDS=5\n", 5),
+            ("HARNESS_VERIFIED_RECORDS=2\nHARNESS_VERIFIED_RECORDS=0\n", None),
+            ("HARNESS_VERIFIED_RECORDS=2\nBản ghi vẫn thiếu.\n", None),
+        ):
+            with self.subTest(stdout=stdout):
+                _, result = await run_tool(
+                    _environment(stdout),
+                    _call("update_web_state", {"script": "verified_records = {}"}),
+                    json_outputs=(REPORT,),
+                    web_helper=HELPER,
+                )
+
+                self.assertIs(result["ok"], True)
+                self.assertEqual(result.get("verified_report_records"), expected)
+
     async def test_update_requires_observed_service_and_a_unique_implied_path(self):
         for options, extra in (
             ({"json_outputs": (REPORT,)}, {}),

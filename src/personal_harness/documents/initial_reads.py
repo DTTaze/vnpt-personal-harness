@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
-import shlex
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from personal_harness.agent.trajectory import record_source_step
 
-from .receipt_tables import filtered_purchase_table
+from .csv_output import purchase_table_command
+from .purchase_tables import filtered_purchase_table
+from .report_writes import write_document_output
 from .source_listing import SOURCE_IMAGE_LIMIT, SOURCE_PDF_LIMIT, SOURCE_PDF_PAGES
 from .visual_frames import ObservedImage, checkpoints_and_result
 
@@ -127,39 +128,15 @@ async def save_initial_purchase_table(run: RunState, observation: InitialObserva
     if not output.casefold().endswith(".csv"):
         return False
     rows = filtered_purchase_table(run.instruction, observation.result)
-    if rows is None:
+    if not rows:
         return False
 
-    writer = SimpleNamespace(
-        name="write_outputs", arguments=json.dumps({"command": _purchase_table_command(output, rows)})
-    )
-    _, written = await run.run_tool(
-        run.environment,
-        writer,
-        expected_outputs=outputs.expected_outputs,
-        json_requirements=outputs.output_requirements,
-    )
-    checks = written.get("output_checks", [])
+    written = await write_document_output(run, purchase_table_command(output, rows))
+    if written.get("ok"):
+        run.context.metadata["stop_reason"] = "purchase_table_verified"
     record_source_step(
         run,
         "Lọc toàn bộ bảng PDF và đọc lại CSV đã lưu.",
-        {"purchase_rows": len(rows), "output_checks": checks},
+        {"purchase_rows": len(rows), "output_checks": written.get("output_checks", []), "ok": written.get("ok")},
     )
-    if not written.get("ok"):
-        return False
-    run.context.metadata["stop_reason"] = "purchase_table_verified"
-    run.context.metadata["output_checks"] = checks
-    return True
-
-
-def _purchase_table_command(output: str, rows: list) -> str:
-    script = (
-        "import csv\nfrom pathlib import Path\n"
-        f"rows = {rows!r}\npath = Path({output!r})\npath.parent.mkdir(parents=True, exist_ok=True)\n"
-        "with path.open('w', encoding='utf-8', newline='') as stream:\n"
-        "    csv.writer(stream).writerows(rows)\n"
-        "with path.open(encoding='utf-8', newline='') as stream:\n"
-        "    if list(csv.reader(stream)) != [[code, name, str(amount)] for code, name, amount in rows]:\n"
-        "        raise ValueError('CSV readback mismatch')\n"
-    )
-    return shlex.join(["python3", "-X", "utf8", "-c", script])
+    return written.get("ok") is True

@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-import json
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
+from .csv_output import receipt_field_update_command
 from .receipt_tables import (
     receipt_number_matches,
     receipt_number_observation,
     receipt_payer_observation,
-    receipt_payer_update_command,
     receipt_reason_observation,
     receipt_workbook_command,
     receipt_workbook_rows,
 )
+from .report_writes import write_document_output
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, ToolState, TurnState
@@ -88,21 +87,11 @@ def _review_payer_names(documents: DocumentEvidence, turn: TurnState, sources: l
 async def _write_reviewed_payers(run: RunState, tool: ToolState, corrections: dict) -> None:
     outputs = run.outputs
     documents = run.documents
-    command = receipt_payer_update_command(outputs.expected_outputs[0], corrections)
-    writer = SimpleNamespace(
-        name="write_outputs",
-        arguments=json.dumps({"command": command, "timeout_sec": RECEIPT_PAYER_WRITE_TIMEOUT_SECONDS}),
-    )
-    _, written = await run.run_tool(
-        run.environment,
-        writer,
-        expected_outputs=outputs.expected_outputs,
-        json_requirements=outputs.json_requirements,
-    )
+    command = receipt_field_update_command(outputs.expected_outputs[0], "nguoi_nop", corrections)
+    written = await write_document_output(run, command, timeout_seconds=RECEIPT_PAYER_WRITE_TIMEOUT_SECONDS)
     tool.result["receipt_payer_readback"] = {"numbers": sorted(corrections), "result": written}
     if not written.get("ok"):
         return
-    _remember_output_checks(run, written)
     documents.receipt_review_written.update(corrections)
     if (
         all(
@@ -130,17 +119,7 @@ async def write_retail_receipt_workbook(run: RunState, tool: ToolState) -> None:
     if not rows:
         return
     command = receipt_workbook_command(run.outputs.expected_outputs[0], scope, rows)
-    writer = SimpleNamespace(
-        name="write_outputs",
-        arguments=json.dumps({"command": command, "timeout_sec": RETAIL_WORKBOOK_WRITE_TIMEOUT_SECONDS}),
-    )
-    _, written = await run.run_tool(run.environment, writer, expected_outputs=run.outputs.expected_outputs)
+    written = await write_document_output(run, command, timeout_seconds=RETAIL_WORKBOOK_WRITE_TIMEOUT_SECONDS)
     tool.result["retail_receipt_workbook"] = written
     if written.get("ok"):
-        _remember_output_checks(run, written)
         run.context.metadata["stop_reason"] = "workbook_values_verified"
-
-
-def _remember_output_checks(run: RunState, written: dict) -> None:
-    run.context.metadata["output_checks"] = written["output_checks"]
-    run.outputs.output_check_current = True

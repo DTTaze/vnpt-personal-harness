@@ -10,10 +10,9 @@ from personal_harness.desktop.workflows.credit.decisions import (
     CREDIT_REPORT_REVIEW_MARKER,
     credit_readback_report_script,
 )
-from personal_harness.documents.receipt_tables import (
-    receipt_field_update_command,
-    unambiguous_receipt_reasons,
-)
+from personal_harness.documents.csv_output import receipt_field_update_command
+from personal_harness.documents.receipt_tables import unambiguous_receipt_reasons
+from personal_harness.documents.report_writes import write_document_output
 
 from .output_review import inspect_run_outputs
 from .trajectory import add_step
@@ -24,6 +23,7 @@ if TYPE_CHECKING:
 STOCK_RESTORE_MIN_SECONDS = 4
 JSON_REPORT_MIN_SECONDS = 8
 RECEIPT_CORRECTION_MIN_SECONDS = 15
+RECEIPT_CORRECTION_TIMEOUT_SECONDS = 10
 FINAL_OUTPUT_CHECK_MIN_SECONDS = 8
 
 
@@ -104,19 +104,12 @@ async def _apply_receipt_reason_corrections(run: RunState) -> None:
 
     outputs = run.outputs
     command = receipt_field_update_command(outputs.expected_outputs[0], "ly_do", corrections)
-    writer = SimpleNamespace(
-        name="write_outputs", arguments=json.dumps({"command": command, "timeout_sec": 10})
-    )
-    _, written = await run.run_tool(
-        run.environment,
-        writer,
-        expected_outputs=outputs.expected_outputs,
-        json_requirements=outputs.json_requirements,
-    )
-    _record_final_write(
-        run,
+    written = await write_document_output(run, command, timeout_seconds=RECEIPT_CORRECTION_TIMEOUT_SECONDS)
+    add_step(
+        run.history.trajectory,
+        "system",
         "Đối chiếu lý do nộp trên ảnh và đọc lại CSV.",
-        {"receipt_reason_readback": {"numbers": sorted(corrections), "ok": written.get("ok")}},
+        extra={"receipt_reason_readback": {"numbers": sorted(corrections), "ok": written.get("ok")}},
     )
 
 

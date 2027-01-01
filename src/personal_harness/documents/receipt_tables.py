@@ -5,82 +5,13 @@ import re
 import shlex
 import unicodedata
 from collections import Counter
-from datetime import date
 
 from personal_harness.tools.reader_program.runner import READER_PROGRAM
 
-PURCHASE_HEADER = re.compile(r"mã\s+tên hàng\s+số lượng\s+ngày mua\s+thành tiền(?:\s*\(đ\))?", re.IGNORECASE)
-PURCHASE_ROW = re.compile(
-    r"(?P<code>[\w.-]+)\s+(?P<name>\S.*?)\s+(?P<quantity>[0-9]+)\s+"
-    r"(?P<day>[0-9]{2})/(?P<month>[0-9]{2})/(?P<year>[0-9]{4})\s+"
-    r"(?P<amount>[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+)\s*đ?",
-    re.IGNORECASE,
-)
 RECEIPT_ADDRESS_SUFFIX = re.compile(
     r"\s+\((?:địa chỉ\s*:\s*[^()]+|(?:số\s+)?[0-9]+[A-Z]?(?:[/\-][0-9]+[A-Z]?)*\s+[^(),]+,\s*[^()]+)\)\s*$",
     re.IGNORECASE,
 )
-
-
-def filtered_purchase_table(instruction, document):
-    """Return the projected rows only when the complete table and request are unambiguous."""
-    request = instruction.casefold()
-    selection = re.search(
-        r"lọc các dòng thỏa cả hai điều kiện\s*:\s*ngày mua trong tháng\s+(\d{1,2})/(\d{4})"
-        r"\s+và số lượng từ\s+(\d+)\s+trở lên(?:\s*\(cột số lượng\))?\s*\.",
-        request,
-    )
-    if not (
-        selection
-        and re.search(r"\bmỗi dòng một mặt hàng theo khuôn\s+`ma,ten,gia`", request)
-        and re.search(r"`ma` là mã hàng,\s*`ten` là tên hàng", request)
-        and re.search(r"`gia` là số nguyên ở cột thành tiền", request)
-        and re.search(r"\bkhông cần dòng tiêu đề\b", request)
-        and document.get("ok")
-        and document.get("format") == "pdf"
-        and not document.get("ocr")
-        and document.get("page") == document.get("start_line") == document.get("start_column") == 1
-        and document.get("end_page") == document.get("page_count")
-        and not any(document.get(key) for key in ("next_line", "next_column", "next_page", "truncated_lines"))
-    ):
-        return None
-    month, year, minimum = map(int, selection.groups())
-    if not 1 <= month <= 12 or year == 0:
-        return None
-
-    rows, seen_headers = [], 0
-    active = False
-    title = None
-    for raw in document.get("lines", ()):
-        line = raw.strip()
-        if not line:
-            continue
-        if PURCHASE_HEADER.fullmatch(line):
-            seen_headers += 1
-            active = True
-        elif active:
-            if line == title:
-                active = False
-                continue
-            if not (record := PURCHASE_ROW.fullmatch(line)):
-                return None
-            fields = record.groupdict()
-            try:
-                day = date(int(fields["year"]), int(fields["month"]), int(fields["day"]))
-            except ValueError:
-                return None
-            rows.append((fields, day))
-        elif not seen_headers and title is None:
-            title = line
-        else:
-            return None
-    if not active or not rows or seen_headers != document["page_count"]:
-        return None
-    return [
-        (row["code"], row["name"], int(row["amount"].replace(".", "")))
-        for row, day in rows
-        if (day.year, day.month) == (year, month) and int(row["quantity"]) >= minimum
-    ]
 
 
 def receipt_workbook_scope(instruction):
@@ -252,49 +183,6 @@ def receipt_reason_observation(text):
     return reason
 
 
-RECEIPT_FIELD_WRITER = """
-import csv
-import json
-import sys
-from pathlib import Path
-from tempfile import TemporaryDirectory
-
-path = Path(sys.argv[1])
-field = sys.argv[2]
-values = json.loads(sys.argv[3])
-encoding = 'utf-8-sig' if path.read_bytes().startswith(bytes.fromhex('efbbbf')) else 'utf-8'
-with path.open(encoding=encoding, newline='') as source:
-    reader = csv.DictReader(source, strict=True)
-    fields = reader.fieldnames
-    rows = list(reader)
-if (field not in {'nguoi_nop', 'ly_do'} or not fields or len(set(fields)) != len(fields)
-        or not {'so_phieu', field} <= set(fields)):
-    raise ValueError('Thiếu cột số phiếu hoặc cột cần đối chiếu trong CSV.')
-if any(set(row) != set(fields) or None in row.values() for row in rows):
-    raise ValueError('CSV có dòng thiếu hoặc thừa ô.')
-matches = {number: [row for row in rows if row['so_phieu'] == number] for number in values}
-if any(len(items) != 1 for items in matches.values()):
-    raise ValueError('Cần đúng một dòng CSV cho mỗi số phiếu được đọc lại.')
-for number, value in values.items():
-    matches[number][0][field] = value
-with TemporaryDirectory(dir=path.parent, prefix='.harness-payer-') as directory:
-    staged = Path(directory) / path.name
-    with staged.open('w', encoding=encoding, newline='') as target:
-        writer = csv.DictWriter(target, fieldnames=fields)
-        writer.writeheader()
-        writer.writerows(rows)
-    with staged.open(encoding=encoding, newline='') as source:
-        reader = csv.DictReader(source, strict=True)
-        if reader.fieldnames != fields or list(reader) != rows:
-            raise ValueError('Đọc lại CSV không khớp.')
-    staged.replace(path)
-"""
-
-
-def receipt_payer_update_command(output, names):
-    return receipt_field_update_command(output, "nguoi_nop", names)
-
-
 def unambiguous_receipt_reasons(
     source_numbers: dict[str, str], observed_reasons: dict[str, set[str]]
 ) -> dict[str, str]:
@@ -305,18 +193,3 @@ def unambiguous_receipt_reasons(
             (reason,) = reasons
             corrections[number] = reason
     return corrections
-
-
-def receipt_field_update_command(output, field, values):
-    return shlex.join(
-        [
-            "python3",
-            "-X",
-            "utf8",
-            "-c",
-            RECEIPT_FIELD_WRITER,
-            output,
-            field,
-            json.dumps(values, ensure_ascii=False),
-        ]
-    )

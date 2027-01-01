@@ -47,6 +47,23 @@ def finalization_run(seconds):
 
 
 class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
+    async def test_verified_receipt_correction_satisfies_the_final_readback(self):
+        run = finalization_run(16)
+        run.stock.basis_path = None
+        run.task.verified_credit_report = False
+        run.task.web_task.delivery_receipts = False
+        checks = [{"path": path, "status": "ok"} for path in run.outputs.expected_outputs]
+        run.run_tool.return_value = {}, {"ok": True, "output_checks": checks}
+
+        with patch("personal_harness.agent.final_outputs.inspect_run_outputs", new_callable=AsyncMock) as inspect:
+            await finalize_outputs(run)
+
+        run.run_tool.assert_awaited_once()
+        inspect.assert_not_awaited()
+        self.assertTrue(run.outputs.output_check_current)
+        self.assertEqual(run.context.metadata["output_checks"], checks)
+        self.assertTrue(run.history.trajectory["steps"][-1]["extra"]["receipt_reason_readback"]["ok"])
+
     async def test_final_readback_checks_a_package_without_a_report(self):
         run = finalization_run(10)
         package = "/app/output/package"
@@ -100,7 +117,7 @@ class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
         for call in calls[:3]:
             self.assertIs(call.kwargs["json_requirements"], run.outputs.output_requirements)
         csv_call = calls[-1]
-        self.assertIs(csv_call.kwargs["json_requirements"], run.outputs.json_requirements)
+        self.assertIs(csv_call.kwargs["json_requirements"], run.outputs.output_requirements)
         writer = shlex.split(json.loads(csv_call.args[1].arguments)["command"])
         self.assertEqual(json.loads(writer[-1]), {"1": "Đã đối chiếu"})
         stock, receipt, credit, correction = [step["extra"] for step in run.history.trajectory["steps"]]

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
-from personal_harness.agent.run_state import ToolState, TurnState
+from personal_harness.agent.run_state import OutputProgress, ToolState, TurnState
 from personal_harness.desktop.runtime_state import CorrespondenceEvidence
 from personal_harness.documents.runtime_state import DocumentEvidence
 from personal_harness.documents.transcription import observe_transcription
@@ -30,6 +30,11 @@ PNG = base64.b64encode(PNG_BYTES).decode("ascii")
 
 
 def _run():
+    outputs = OutputProgress(output_review_used=True)
+    outputs.expected_outputs = [OUTPUT]
+    outputs.json_outputs = ()
+    outputs.json_requirements = {}
+    outputs.output_requirements = {OUTPUT: {"standard_csv": True}}
     return SimpleNamespace(
         agent=SimpleNamespace(options=SimpleNamespace(desktop_trace_frames=False)),
         correspondence=CorrespondenceEvidence(),
@@ -51,12 +56,7 @@ def _run():
         ),
         history=SimpleNamespace(batch_write_confirmed=False),
         gateway=SimpleNamespace(pending_reminder=""),
-        outputs=SimpleNamespace(
-            expected_outputs=[OUTPUT],
-            json_requirements={OUTPUT: ["so_phieu"]},
-            output_check_current=False,
-            output_review_used=True,
-        ),
+        outputs=outputs,
         instruction="Đọc chứng từ từ nguồn trong đề với phiên `/app/fixture.session`.",
         environment=object(),
         time=SimpleNamespace(deadline=200, clock=lambda: 20),
@@ -317,7 +317,15 @@ class TranscriptionObservationTests(IsolatedAsyncioTestCase):
         await observe_transcription(run, turn, second)
         run.run_tool.assert_not_awaited()
         run.time.deadline = 66
-        run.run_tool.return_value = {}, {"ok": True, "output_checks": [{"status": "ok"}]}
+        run.run_tool.return_value = {}, {"ok": True, "output_checks": [{"path": OUTPUT, "status": "ok"}]}
+        await observe_transcription(run, turn, second)
+        self.assertNotIn("stop_reason", run.context.metadata)
+        self.assertFalse(run.outputs.output_check_current)
+        self.assertFalse(second.result["retail_receipt_workbook"]["ok"])
+
+        run.run_tool.return_value = {}, {"ok": True, "output_checks": [
+            {"path": run.outputs.expected_outputs[0], "status": "ok"},
+        ]}
         await observe_transcription(run, turn, second)
         args = json.loads(run.run_tool.await_args.args[1].arguments)
         self.assertEqual(

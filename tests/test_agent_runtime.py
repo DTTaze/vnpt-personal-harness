@@ -2883,22 +2883,37 @@ Ghi báo cáo `{report}`:
         async def serve_read_or_write(environment, function, **options):
             arguments = json.loads(function.arguments)
             if function.name == "read_document":
-                return arguments, document
+                return arguments, read_document
             self.assertEqual(function.name, "write_outputs")
             self.assertEqual(options["expected_outputs"], [output])
             program = shlex.split(arguments["command"])[-1]
             self.assertIn(repr([("P1", "Hộp giấy", 1250)]), program)
-            return arguments, {"ok": True, "output_checks": checks}
+            return arguments, {"ok": True, "output_checks": readback}
 
-        with patch("personal_harness.minimal_harness.run_tool", side_effect=serve_read_or_write) as tool:
-            requests, trace = await self.run_agent([], SimpleNamespace(), turns=1, instruction=task)
+        for read_document, readback in (
+            (document, checks),
+            (document, [{"path": source, "status": "ok"}]),
+            ({**document, "lines": [document["lines"][0], *document["lines"][2:]]}, None),
+        ):
+            matched = readback == checks
+            with self.subTest(readback=readback):
+                environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+                    return_code=0, stdout=json.dumps(checks),
+                )))
+                with patch("personal_harness.minimal_harness.run_tool", side_effect=serve_read_or_write) as tool:
+                    requests, trace = await self.run_agent(
+                        [self.response()], environment, turns=1, instruction=task,
+                    )
 
-        self.assertEqual([call.args[1].name for call in tool.await_args_list], ["read_document", "write_outputs"])
-        requests.assert_not_awaited()
-        self.assertEqual(trace["extra"]["run_metadata"]["stop_reason"], "purchase_table_verified")
-        self.assertEqual(trace["extra"]["run_metadata"]["output_checks"], checks)
-        self.assertEqual(trace["steps"][-2]["extra"]["initial_read"]["tool"], "read_document")
-        self.assertEqual(trace["steps"][-1]["extra"]["purchase_rows"], 1)
+                expected_calls = ["read_document", "write_outputs"] if readback else ["read_document"]
+                self.assertEqual([call.args[1].name for call in tool.await_args_list], expected_calls)
+                self.assertEqual(requests.await_count, 0 if matched else 1)
+                self.assertEqual(trace["extra"]["run_metadata"]["stop_reason"],
+                                 "purchase_table_verified" if matched else "model_finished")
+                self.assertEqual(trace["extra"]["run_metadata"]["output_checks"], checks)
+                self.assertEqual(trace["steps"][1]["extra"]["initial_read"]["tool"], "read_document")
+                if readback:
+                    self.assertEqual(trace["steps"][2]["extra"]["purchase_rows"], 1)
 
     async def test_handwritten_sources_are_recorded_one_full_image_at_a_time(self):
         first, second = '/app/files/form-a.png', '/app/files/form-b.png'

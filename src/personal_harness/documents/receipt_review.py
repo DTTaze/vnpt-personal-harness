@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from personal_harness.agent.automatic_outputs import write_checked_outputs
+
 from .csv_output import receipt_field_update_command
 from .receipt_tables import (
     receipt_number_matches,
@@ -13,7 +15,6 @@ from .receipt_tables import (
     receipt_workbook_command,
     receipt_workbook_rows,
 )
-from .report_writes import write_document_output
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, ToolState, TurnState
@@ -88,7 +89,7 @@ async def _write_reviewed_payers(run: RunState, tool: ToolState, corrections: di
     outputs = run.outputs
     documents = run.documents
     command = receipt_field_update_command(outputs.expected_outputs[0], "nguoi_nop", corrections)
-    written = await write_document_output(run, command, timeout_seconds=RECEIPT_PAYER_WRITE_TIMEOUT_SECONDS)
+    written = await write_checked_outputs(run, command, timeout_seconds=RECEIPT_PAYER_WRITE_TIMEOUT_SECONDS)
     tool.result["receipt_payer_readback"] = {"numbers": sorted(corrections), "result": written}
     if not written.get("ok"):
         return
@@ -119,7 +120,7 @@ async def write_retail_receipt_workbook(run: RunState, tool: ToolState) -> None:
     if not rows:
         return
     command = receipt_workbook_command(run.outputs.expected_outputs[0], scope, rows)
-    written = await write_document_output(run, command, timeout_seconds=RETAIL_WORKBOOK_WRITE_TIMEOUT_SECONDS)
+    written = await write_checked_outputs(run, command, timeout_seconds=RETAIL_WORKBOOK_WRITE_TIMEOUT_SECONDS)
     tool.result["retail_receipt_workbook"] = written
     if written.get("ok"):
         run.context.metadata["stop_reason"] = "workbook_values_verified"

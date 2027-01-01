@@ -3,7 +3,10 @@ from unittest import TestCase
 
 from personal_harness.agent.run_state import RunState, TurnState
 from personal_harness.agent.turns.tool_selection import select_turn_tools
-from personal_harness.spreadsheets.review import EXPANSION_NOTE_FIELDS
+from personal_harness.spreadsheets.review import (
+    EXPANSION_NOTE_FIELDS,
+    NumericExpansionReview,
+)
 from personal_harness.web.transport.tool_schemas import STOCK_REPORT_TOOL
 
 
@@ -82,7 +85,7 @@ class ToolSelectionTests(TestCase):
     def test_expansion_review_precedes_tree_review_and_web_output(self):
         run = selection_run()
         run.tree.protected_plan = {"ready": True}
-        run.outputs.expansion_review = ({}, ["Ghi chú gốc"])
+        run.outputs.expansion_review = NumericExpansionReview({}, ("Ghi chú gốc",))
         turn = selection_turn("build_json", reviewing_expansion=True, build_now=True)
 
         select_turn_tools(run, turn)

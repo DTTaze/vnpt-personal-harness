@@ -31,7 +31,7 @@ SOURCE = r"""def write_reviewed_updates(plan):
         latest = max(when for when, _, _ in entries)
         choices = [(row, value) for when, row, value in entries if when == latest]
         row, value = choices[0]
-        if any(other != value for _, other in choices[1:]):
+        if any(not same_saved_value(other, value) for _, other in choices[1:]):
             raise ValueError(f'Nhiều phiếu cùng ngày với kết quả khác nhau tại các dòng {[r for r, _ in choices]!r}.')
         cell = target.cell(target_rows[key][0], plan['target_value_column'])
         updates.append((cell, value, row))

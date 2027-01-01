@@ -15,8 +15,12 @@ from personal_harness.agent.run_state import (
     TurnState,
 )
 from personal_harness.agent.tool_calls.completion import check_tool_completion
-from personal_harness.agent.tool_calls.execution import process_tool_calls
+from personal_harness.agent.tool_calls.execution import (
+    finish_tool_turn,
+    process_tool_calls,
+)
 from personal_harness.agent.tool_calls.transcript import record_tool_result
+from personal_harness.spreadsheets.review import NumericExpansionReview
 from personal_harness.web.evidence.delivery import DeliveryEvidence
 from personal_harness.web.workflows.delivery import (
     apply_api_receipt_batch,
@@ -27,11 +31,13 @@ REPORT = "/app/output/report.json"
 ORDER_URL = "http://fixture.test/orders/"
 LISTING = "http://fixture.test/approval/pending"
 COOKIE = "/app/fixture.session"
-OUTPUT_CHECKS = [{"path": REPORT, "workbook_values_verified": True}]
+WORKBOOK = "/app/output/report.xlsx"
+OUTPUT_CHECKS = [{"path": WORKBOOK, "status": "ok", "workbook_values_verified": True}]
 
 
 def _run(directory):
     outputs = OutputProgress(output_check_current=True)
+    outputs.expected_outputs = [WORKBOOK]
     outputs.json_outputs = (REPORT,)
     outputs.json_requirements = {REPORT: ["records"]}
     outputs.output_requirements = {REPORT: ["report"]}
@@ -178,7 +184,7 @@ class ToolTranscriptTests(IsolatedAsyncioTestCase):
 
             execute.assert_awaited_once()
             self.assertIsNone(action)
-            self.assertEqual(run.outputs.expansion_review, ({"column": "B"}, ["keep", "review"]))
+            self.assertEqual(run.outputs.expansion_review, NumericExpansionReview({"column": "B"}, ("keep", "review")))
             assistant, *replies = run.history.messages
             self.assertEqual(
                 [call["id"] for call in assistant["tool_calls"]], [reply["tool_call_id"] for reply in replies]
@@ -217,6 +223,26 @@ class ToolTranscriptTests(IsolatedAsyncioTestCase):
 
 
 class VerifiedArtifactTests(IsolatedAsyncioTestCase):
+    async def test_workbook_completion_requires_verified_values_on_the_actual_destination(self):
+        for checks in (
+            None,
+            [None],
+            [{**OUTPUT_CHECKS[0], "path": REPORT}],
+            [{**OUTPUT_CHECKS[0], "status": "unreadable_file"}],
+            [{**OUTPUT_CHECKS[0], "workbook_values_verified": 1}],
+            [*OUTPUT_CHECKS, *OUTPUT_CHECKS],
+        ):
+            with self.subTest(checks=checks), TemporaryDirectory() as directory:
+                run = _run(directory)
+                turn = _turn(run)
+                run.task.workbook.plan = "reviewed_updates"
+                run.outputs.output_check_current = False
+                tool = _tool("write_outputs", {"ok": True, "output_checks": checks}, {"reviewed_updates": {}})
+
+                self.assertIsNone(await check_tool_completion(run, turn, tool))
+                self.assertFalse(run.outputs.output_check_current)
+                self.assertNotIn("stop_reason", run.context.metadata)
+
     async def test_workbook_completion_requires_readback_and_respects_group_steps(self):
         with TemporaryDirectory() as directory:
             run = _run(directory)
@@ -252,9 +278,25 @@ class VerifiedArtifactTests(IsolatedAsyncioTestCase):
 
             run.time.deadline = 70
             self.assertIs(await check_tool_completion(run, turn, tool), LoopAction.BREAK)
-            self.assertEqual(run.outputs.expansion_review, ({"column": "B"}, ["check"]))
+            self.assertEqual(run.outputs.expansion_review, NumericExpansionReview({"column": "B"}, ("check",)))
             self.assertIs(await check_tool_completion(run, turn, tool), LoopAction.BREAK)
             self.assertEqual(run.context.metadata["numeric_expansion_review"], "verified")
+            self.assertIsNone(run.outputs.expansion_review)
+
+    def test_failed_expansion_revision_does_not_claim_stale_workbook_evidence(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn(run)
+            turn.reviewing_expansion = True
+            run.outputs.expansion_review = NumericExpansionReview({}, ("check",))
+            run.context.metadata["output_checks"] = OUTPUT_CHECKS
+            run.outputs.output_check_current = False
+
+            self.assertIs(finish_tool_turn(run, turn), LoopAction.BREAK)
+
+            self.assertEqual(run.context.metadata["numeric_expansion_review"], "write_failed")
+            self.assertEqual(run.context.metadata["stop_reason"], "output_unverified")
+            self.assertIsNone(run.outputs.expansion_review)
 
     async def test_reconciliation_updates_only_observed_form_pages_and_persists_confirmation(self):
         with TemporaryDirectory() as directory:

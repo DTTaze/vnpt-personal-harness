@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from personal_harness.spreadsheets.review import valid_expansion_review
+from personal_harness.spreadsheets.readback import finish_unconfirmed_expansion_review
 
 from ..run_state import LoopAction
 from ..settings import MODEL_REQUEST_TIMEOUT_SECONDS, SERVICE_OUTPUT_RESERVE_SECONDS
@@ -24,10 +24,11 @@ async def handle_completion(run: RunState, turn: TurnState) -> LoopAction | None
     )
     review = run.outputs.expansion_review
     incomplete = turn.finish_reason in INCOMPLETE_FINISH_REASONS
-    if review and (incomplete or not valid_expansion_review(turn.calls, review)):
-        run.context.metadata["numeric_expansion_review"] = "incomplete"
-        run.context.metadata["stop_reason"] = "workbook_values_verified"
-        return LoopAction.BREAK
+    if review:
+        turn.reviewed_expansion_arguments = None if incomplete else review.revision_arguments(turn.calls)
+        if turn.reviewed_expansion_arguments is None:
+            finish_unconfirmed_expansion_review(run, "incomplete")
+            return LoopAction.BREAK
     if turn.choice is None or incomplete:
         return _recover_incomplete_reply(run, turn)
 

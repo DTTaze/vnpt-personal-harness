@@ -40,14 +40,10 @@ def prepare_tool_request(run: RunState, turn: TurnState, tool: ToolState) -> Non
     tool.quotation_inputs = None
     tool.verified_correspondence_plan = None
     tool.execution_function = tool.call.function
-    if turn.reviewing_expansion:
-        tool.arguments = json.loads(tool.call.function.arguments)
-        tool.arguments["numeric_expansion"] = {
-            **run.outputs.expansion_review[0],
-            **tool.arguments["numeric_expansion"],
-        }
+    if turn.reviewed_expansion_arguments is not None:
         tool.execution_function = SimpleNamespace(
-            name=tool.call.function.name, arguments=json.dumps(tool.arguments, ensure_ascii=False)
+            name=tool.call.function.name,
+            arguments=json.dumps(turn.reviewed_expansion_arguments, ensure_ascii=False),
         )
 
     _protect_tree_plan(run, turn, tool)

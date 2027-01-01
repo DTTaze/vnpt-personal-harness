@@ -18,6 +18,7 @@ from personal_harness.desktop.runtime_state import (
 )
 from personal_harness.documents.runtime_state import DocumentEvidence
 from personal_harness.operations.runtime_state import TreeEvidence
+from personal_harness.spreadsheets.review import NumericExpansionReview
 from personal_harness.web.runtime_state import (
     ReviewedBatches,
     StockEvidence,
@@ -125,24 +126,36 @@ class ModelResponseTests(IsolatedAsyncioTestCase):
 
     async def test_workbook_review_requires_a_complete_valid_call_before_retry_or_dispatch(self):
         plan = {"target_sheet": "Report"}
-        for finish, supplied in (
-            ("length", {"keep_notes": ["note"], "exclude_notes": []}),
-            ("stop", {"keep_notes": ["unknown"], "exclude_notes": []}),
+        for finish, arguments in (
+            ("length", {"numeric_expansion": {"keep_notes": ["note"], "exclude_notes": []}}),
+            ("stop", {"numeric_expansion": {"keep_notes": ["unknown"], "exclude_notes": []}}),
+            ("stop", {"numeric_expansion": {"keep_notes": ["note"], "exclude_notes": ["note"]}}),
+            ("stop", {"numeric_expansion": {"keep_notes": [], "exclude_notes": ["note"], "target_sheet": "Source"}}),
+            ("stop", {"numeric_expansion": {"keep_notes": [], "exclude_notes": ["note"]}, "timeout_sec": True}),
         ):
-            with self.subTest(finish=finish, supplied=supplied):
+            with self.subTest(finish=finish, arguments=arguments):
                 run = _run()
-                run.outputs.expansion_review = plan, ["note"]
-                turn = _turn(_tool("write_outputs", {"numeric_expansion": supplied}), finish_reason=finish)
+                run.outputs.expansion_review = NumericExpansionReview(plan, ("note",))
+                run.outputs.expected_outputs = ["/app/output/report.xlsx"]
+                run.outputs.output_check_current = True
+                run.context.metadata["output_checks"] = [{
+                    "path": run.outputs.expected_outputs[0], "status": "ok", "workbook_values_verified": True,
+                }]
+                turn = _turn(_tool("write_outputs", arguments), finish_reason=finish)
                 self.assertIs(await handle_completion(run, turn), LoopAction.BREAK)
                 self.assertEqual(run.context.metadata["stop_reason"], "workbook_values_verified")
                 self.assertEqual(run.context.metadata["numeric_expansion_review"], "incomplete")
+                self.assertIsNone(run.outputs.expansion_review)
 
         run = _run()
-        run.outputs.expansion_review = plan, ["note"]
+        run.outputs.expansion_review = NumericExpansionReview(plan, ("note",))
         turn = _turn(
             _tool("write_outputs", {"numeric_expansion": {"keep_notes": ["note"], "exclude_notes": []}})
         )
         self.assertIsNone(await handle_completion(run, turn))
+        self.assertEqual(turn.reviewed_expansion_arguments, {
+            "numeric_expansion": {**plan, "keep_notes": ["note"], "exclude_notes": []},
+        })
 
     async def test_accepted_response_updates_review_attempts_and_clears_gateway_recovery(self):
         run = _run()

@@ -6,11 +6,11 @@ import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
+from personal_harness.agent.automatic_outputs import write_checked_outputs
 from personal_harness.agent.trajectory import record_source_step
 
 from .csv_output import purchase_table_command
 from .purchase_tables import filtered_purchase_table
-from .report_writes import write_document_output
 from .source_listing import SOURCE_IMAGE_LIMIT, SOURCE_PDF_LIMIT, SOURCE_PDF_PAGES
 from .visual_frames import ObservedImage, checkpoints_and_result
 
@@ -131,7 +131,7 @@ async def save_initial_purchase_table(run: RunState, observation: InitialObserva
     if not rows:
         return False
 
-    written = await write_document_output(run, purchase_table_command(output, rows))
+    written = await write_checked_outputs(run, purchase_table_command(output, rows))
     if written.get("ok"):
         run.context.metadata["stop_reason"] = "purchase_table_verified"
     record_source_step(

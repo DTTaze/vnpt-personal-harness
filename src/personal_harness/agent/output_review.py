@@ -40,6 +40,13 @@ def has_verified_outputs(run: RunState) -> bool:
     return output_checks_passed(checks)
 
 
+def remember_verified_output_checks(run: RunState, checks: list[dict]) -> None:
+    run.context.metadata["output_checks"] = checks
+    run.outputs.output_issues = []
+    run.outputs.outputs_changed = False
+    run.outputs.output_check_current = True
+
+
 def output_review_context(outputs: OutputProgress) -> OutputToolContext:
     requirements = package_json_requirements(outputs.output_requirements, outputs.package_output)
     if path := outputs.package_check_path:

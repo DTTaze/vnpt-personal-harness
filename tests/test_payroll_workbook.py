@@ -220,6 +220,7 @@ class PayrollPreparationTests(IsolatedAsyncioTestCase):
                 run.gateway.api_key = ""
                 run.task.workbook = WorkbookTask(reads=[SimpleNamespace(name="read_table")], requirements={})
                 run.outputs.expected_outputs = [DESTINATION]
+                run.outputs.json_outputs = ()
                 run.outputs.output_requirements = {}
                 run.sources.prepared = workbook_observations()
                 run.history.trajectory = {"steps": []}
@@ -232,7 +233,12 @@ class PayrollPreparationTests(IsolatedAsyncioTestCase):
                 writer.assert_awaited_once()
                 self.assertEqual(writer.await_args.args[1].name, "write_outputs")
                 recorded = json.loads(run.history.path.read_text(encoding="utf-8"))
-                self.assertEqual(recorded["steps"][0]["extra"]["payroll_workbook"], result)
+                written = recorded["steps"][0]["extra"]["payroll_workbook"]
+                if result is verified or not result["ok"]:
+                    self.assertEqual(written, result)
+                else:
+                    self.assertFalse(written["ok"])
+                    self.assertEqual(written["output_checks"], [{"path": DESTINATION, "status": "check_unavailable"}])
                 metadata = recorded["extra"]["run_metadata"]
                 self.assertEqual(
                     metadata.get("stop_reason"), "payroll_workbook_verified" if result is verified else None

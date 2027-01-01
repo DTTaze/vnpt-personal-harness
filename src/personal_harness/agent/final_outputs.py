@@ -12,8 +12,8 @@ from personal_harness.desktop.workflows.credit.decisions import (
 )
 from personal_harness.documents.csv_output import receipt_field_update_command
 from personal_harness.documents.receipt_tables import unambiguous_receipt_reasons
-from personal_harness.documents.report_writes import write_document_output
 
+from .automatic_outputs import write_checked_outputs
 from .output_review import inspect_run_outputs
 from .trajectory import add_step
 
@@ -104,7 +104,7 @@ async def _apply_receipt_reason_corrections(run: RunState) -> None:
 
     outputs = run.outputs
     command = receipt_field_update_command(outputs.expected_outputs[0], "ly_do", corrections)
-    written = await write_document_output(run, command, timeout_seconds=RECEIPT_CORRECTION_TIMEOUT_SECONDS)
+    written = await write_checked_outputs(run, command, timeout_seconds=RECEIPT_CORRECTION_TIMEOUT_SECONDS)
     add_step(
         run.history.trajectory,
         "system",

@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from harbor.agents.agent_auth_resolution import ResolvedModelConnection
 from harbor.agents.base import BaseAgent
@@ -38,6 +38,9 @@ from personal_harness.web.task_profile import WebTask
 
 from .deadline import RunDeadline
 from .gateway.budget import GatewayBudget
+
+if TYPE_CHECKING:
+    from personal_harness.spreadsheets.review import NumericExpansionReview
 
 
 class LoopAction(Enum):
@@ -116,7 +119,7 @@ class Conversation:
 
 @dataclass(slots=True, repr=False)
 class OutputProgress:
-    expansion_review: Any = None
+    expansion_review: NumericExpansionReview | None = None
     expected_outputs: list[str] = field(init=False)
     json_builder_succeeded: bool = False
     json_outputs: tuple[str, ...] = field(init=False)
@@ -189,6 +192,7 @@ class TurnState:
     document_visual_review: Any = field(init=False)
     execution_mode: bool = field(init=False)
     execution_request: Any = field(init=False)
+    reviewed_expansion_arguments: dict | None = None
     finish_reason: Any = field(init=False)
     function_name: Any = field(init=False)
     general_review: Any = field(init=False)

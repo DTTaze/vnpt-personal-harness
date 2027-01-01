@@ -1,4 +1,4 @@
-"""Require destination checks for every automatic document output write."""
+"""Run automatic output writers and accept their verified destinations."""
 
 from __future__ import annotations
 
@@ -6,17 +6,18 @@ import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
-from personal_harness.agent.output_review import output_review_context
 from personal_harness.tools.output.checks import (
     match_output_checks,
     output_checks_passed,
 )
 
+from .output_review import output_review_context, remember_verified_output_checks
+
 if TYPE_CHECKING:
-    from personal_harness.agent.run_state import RunState
+    from .run_state import RunState
 
 
-async def write_document_output(run: RunState, command: str, *, timeout_seconds: int | None = None) -> dict:
+async def write_checked_outputs(run: RunState, command: str, *, timeout_seconds: int | None = None) -> dict:
     arguments: dict[str, str | int] = {"command": command}
     if timeout_seconds is not None:
         arguments["timeout_sec"] = timeout_seconds
@@ -43,8 +44,5 @@ async def write_document_output(run: RunState, command: str, *, timeout_seconds:
             "message": "Chưa xác nhận đủ kết quả kiểm tra cho các tệp đích.",
             "output_checks": checks,
         }
-    run.context.metadata["output_checks"] = checks
-    outputs.output_issues = []
-    outputs.outputs_changed = False
-    outputs.output_check_current = True
+    remember_verified_output_checks(run, checks)
     return {**written, "output_checks": checks}

@@ -99,7 +99,7 @@ def _choose_priority_tools(run: RunState, turn: TurnState) -> bool:
 
 def _request_expansion_review(run: RunState, turn: TurnState) -> None:
     outputs = run.outputs
-    _, notes = outputs.expansion_review
+    notes = outputs.expansion_review.notes
     writer = output_writer_tool_for(outputs.expected_outputs, workbook_plan="numeric_expansion")
     parameters = writer["function"]["parameters"]
     plan = parameters["properties"]["numeric_expansion"]

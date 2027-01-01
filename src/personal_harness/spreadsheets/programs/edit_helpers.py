@@ -135,6 +135,10 @@ def workbook_values(book):
             if (value := workbook_cell_value(cell)) is not None}
 
 
+def same_saved_value(actual, expected):
+    return (type(actual) is bool) == (type(expected) is bool) and actual == expected
+
+
 def workbook_merged_column(sheet, column):
     labels = {}
     for region in sheet.merged_cells.ranges:

@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import re
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
-from personal_harness.agent.output_review import has_verified_outputs
+from personal_harness.agent.automatic_outputs import write_checked_outputs
 from personal_harness.agent.run_state import LoopAction
 from personal_harness.agent.trajectory import record_source_step
 
@@ -68,25 +66,10 @@ def _complete_note_profile(profile: dict, sheet: str, final_row: int) -> bool:
 
 
 async def _write_payroll(run: RunState, command: str) -> LoopAction | None:
-    outputs = run.outputs
-    writer = SimpleNamespace(
-        name="write_outputs",
-        arguments=json.dumps({"command": command, "timeout_sec": PAYROLL_WRITE_TIMEOUT_SECONDS}),
-    )
-    _, written = await run.run_tool(
-        run.environment,
-        writer,
-        expected_outputs=outputs.expected_outputs,
-        json_requirements=outputs.output_requirements,
-    )
-    metadata = run.context.metadata
-    outputs.output_check_current = bool(written.get("ok"))
-    if outputs.output_check_current:
-        metadata["output_checks"] = written.get("output_checks") or []
-    verified = has_verified_outputs(run)
-    outputs.output_check_current = verified
+    written = await write_checked_outputs(run, command, timeout_seconds=PAYROLL_WRITE_TIMEOUT_SECONDS)
+    verified = written.get("ok") is True
     if verified:
-        metadata["stop_reason"] = "payroll_workbook_verified"
+        run.context.metadata["stop_reason"] = "payroll_workbook_verified"
     record_source_step(
         run,
         "Nối bảng công và làm thêm theo mã nhân viên, tính và đọc lại bảng lương.",

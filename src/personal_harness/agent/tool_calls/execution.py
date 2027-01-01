@@ -17,6 +17,7 @@ from personal_harness.documents.visual_observation import (
     capture_web_ocr_preview,
     observe_images,
 )
+from personal_harness.spreadsheets.readback import finish_unconfirmed_expansion_review
 from personal_harness.web.evidence.write_observation import observe_service_writes
 from personal_harness.web.workflows.delivery import apply_html_receipt_batch
 
@@ -53,8 +54,7 @@ def finish_tool_turn(run: RunState, turn: TurnState) -> LoopAction | None:
     if run.context.metadata.get("stop_reason") in VERIFIED_SERVICE_OUTPUT_REASONS:
         return LoopAction.BREAK
     if turn.reviewing_expansion:
-        run.context.metadata["numeric_expansion_review"] = "write_failed"
-        run.context.metadata["stop_reason"] = "workbook_values_verified"
+        finish_unconfirmed_expansion_review(run, "write_failed")
         return LoopAction.BREAK
     if turn.reconciliation_verified:
         run.context.metadata["stop_reason"] = "web_records_verified"

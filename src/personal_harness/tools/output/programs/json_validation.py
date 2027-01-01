@@ -1,10 +1,34 @@
-"""Validate the requested JSON shape."""
+"""Validate the requested JSON shape inside the task container."""
 
-JSON_OUTPUT_CHECK = """
-import csv
-import json
-import re
-from datetime import date
+from .json_report_evidence import JSON_REPORT_EVIDENCE
+
+JSON_OUTPUT_CHECK = JSON_REPORT_EVIDENCE + """
+import math
+
+RECORD_SHAPE_FIELDS = {
+    'key_prefix', 'container_key', 'entry_fields', 'entry_enums', 'entry_dates',
+    'entry_integers', 'entry_lists', 'root_lists', 'listing_scope', 'dated_references', 'invoice_indexes',
+}
+
+
+def read_report_json(data):
+    def unique_members(pairs):
+        members = {}
+        for key, value in pairs:
+            if key in members:
+                raise ValueError(f'Phát hiện trùng khóa JSON {key!r}.')
+            members[key] = value
+        return members
+
+    def finite_number(raw):
+        number = float(raw)
+        if not math.isfinite(number):
+            raise ValueError(f'Số JSON phải hữu hạn. Đã nhận {raw}.')
+        return number
+
+    return json.loads(data.decode('utf-8-sig'), object_pairs_hook=unique_members,
+                      parse_constant=finite_number, parse_float=finite_number)
+
 
 def valid_iso_date(value, nullable):
     if value is None:
@@ -16,185 +40,138 @@ def valid_iso_date(value, nullable):
     except ValueError:
         return False
 
-def ledger_rows_through_cutoff(rule):
-    cutoff = date.fromisoformat(rule['cutoff'])
-    with open(rule['path'], encoding='utf-8-sig', newline='') as stream:
-        for row in csv.DictReader(stream, delimiter=rule['delimiter']):
-            try:
-                posted = date.fromisoformat(row[rule['date_column']])
-            except (TypeError, ValueError):
-                continue
-            if posted <= cutoff:
-                yield row
-
-def dated_references(records, rule):
-    eligible = {row[rule['reference_column']] for row in ledger_rows_through_cutoff(rule)}
-    invalid = {}
-    for key, entry in records.items():
-        values = entry[rule['field']]
-        unknown = [value for value in values if not isinstance(value, str) or value not in eligible]
-        if unknown or len(set(value for value in values if isinstance(value, str))) != len(values):
-            invalid[key] = unknown[:8]
-    return invalid
-
-def observed_record_rows(rule, *, named=False):
-    with open(rule['path'], encoding='utf-8') as stream:
-        source = json.load(stream)
-    if rule.get('format') == 'json_items':
-        rows = source['items']
-        if source.get('nextOffset') is not None or source['total'] != len(rows):
-            return {}
-        records = {}
-        for row in rows:
-            identifier = row['id']
-            if (isinstance(identifier, str) and identifier.startswith(rule['key_prefix'])
-                    and row['department'].strip().casefold() == rule['scope_value']
-                    and row['status'].strip().casefold() == rule['state']):
-                fields = {'nội dung': row['purpose'], 'số tiền': str(row['amount'])}
-                records[identifier] = fields if named else list(fields.values())
-        return records
-    tables = source['tables']
-    table = tables[rule['table_index']]
-    headers = [header.strip().casefold() for header in table['headers']]
-    scope_col = headers.index(rule['scope_column'])
-    state_col = headers.index(rule['state_column'])
-    records = {}
-    for row in table['rows']:
-        if len(row) != len(headers):
-            continue
-        if row[scope_col].strip().casefold() != rule['scope_value'] or row[state_col].strip().casefold() != rule['state']:
-            continue
-        matches = [cell.strip() for cell in row if cell.strip().startswith(rule['key_prefix'])
-                   and len(cell.split()) == 1]
-        if len(matches) == 1:
-            records[matches[0]] = dict(zip(headers, row)) if named else row
-    return records
-
-def invoice_identity(invoice):
-    header = invoice['header']
-    return (invoice['seller'].get('mst'), header.get('khhdon'), header.get('shdon')), header.get('sopo')
-
-def row_tokens(cells):
-    return set(re.findall(r'[\\w-]+', ' '.join(cells)))
-
-def invoice_matches(cells, invoices):
-    tokens = row_tokens(cells)
-    for invoice in invoices:
-        key, order = invoice_identity(invoice)
-        if all(key) and order in tokens and key[-1] in tokens:
-            yield invoice
-
-def voucher_settlements(rule):
-    if not {'listing_scope', 'dated_references', 'invoice_indexes'} <= rule.keys():
-        return {}
-    ledger = rule['dated_references']
-    if not ledger.get('electronic_invoice_keys'):
-        return {}
-    columns = ('mst_ban', 'ky_hieu', 'so_hoa_don')
-    required = {*columns, 'trang_thai', 'loai', 'so_tien'}
-    totals = {}
-    for row in ledger_rows_through_cutoff(ledger):
-        if not required <= row.keys():
-            return {}
-        if row['trang_thai'] != 'DA_GHI_SO' or row['loai'] not in {'CHI', 'DAO'}:
-            continue
-        key = tuple(row[column] for column in columns)
-        total, refs = totals.setdefault(key, [0, []])
-        try:
-            totals[key][0] = total + (1 if row['loai'] == 'CHI' else -1) * int(row['so_tien'])
-        except (TypeError, ValueError):
-            return {}
-        refs.append(row[ledger['reference_column']])
-    invoices = {}
-    for index in rule['invoice_indexes']:
-        with open(index, encoding='utf-8') as stream:
-            pages = json.load(stream)
-        for page in pages:
-            for asset in page.get('attachments', ()):
-                if not (invoice := asset.get('invoice')):
-                    continue
-                header = invoice['header']
-                key = (invoice['seller'].get('mst'), header.get('khhdon'), header.get('shdon'))
-                order = header.get('sopo')
-                if all(key) and order:
-                    invoices[page['url'], asset['url']] = invoice
-    result = {}
-    for record, row in observed_record_rows(rule['listing_scope']).items():
-        matches = {(invoice_identity(i)[0], i['payment'].get('tgtttbso')) for i in invoice_matches(row, invoices.values())}
-        if len(matches) != 1:
-            continue
-        key, amount = matches.pop()
-        total, refs = totals.get(key, (0, []))
-        try:
-            result[record] = {'remaining': int(amount) - total, 'references': refs}
-        except (TypeError, ValueError):
-            continue
-    return result
 
 def output_shape(content, required):
-    if isinstance(required, dict) and 'key_prefix' in required:
-        container = required.get('container_key')
-        if container is not None:
-            root_keys = set(required.get('root_keys', [container]))
-            missing = sorted(root_keys - (content.keys() if isinstance(content, dict) else set()))
-            if missing:
-                return {'status': 'missing_keys', 'missing_keys': missing}
-            if unexpected := sorted(content.keys() - root_keys, key=str):
-                return {'status': 'unexpected_keys', 'unexpected_keys': unexpected}
-            if invalid_lists := [key for key in required.get('root_lists', ()) if not isinstance(content[key], list)]:
-                return {'status': 'invalid_lists', 'fields': invalid_lists}
-            content = content[container]
-        prefix, fields = required['key_prefix'], set(required['entry_fields'])
-        if not isinstance(content, dict):
-            return {'status': 'invalid_entries', 'key_prefix': prefix, 'entry_fields': sorted(fields)}
-        enums = required.get('entry_enums', {})
-        dates = required.get('entry_dates', {})
-        integers = required.get('entry_integers', ())
-        arrays = required.get('entry_lists', ())
-        invalid = [str(key) for key, value in content.items()
-                   if not isinstance(key, str) or not key.startswith(prefix) or len(key) == len(prefix)
-                   or key == prefix + '...' or not isinstance(value, dict) or value.keys() != fields
-                   or any(not any(type(value[field]) is type(option) and value[field] == option for option in options)
-                          for field, options in enums.items())
-                   or any(not valid_iso_date(value[field], nullable) for field, nullable in dates.items())
-                   or any(type(value[field]) is not int for field in integers)
-                   or any(not isinstance(value[field], list) for field in arrays)]
-        if invalid:
-            return {'status': 'invalid_entries', 'key_prefix': prefix, 'entry_fields': sorted(fields),
-                    'invalid_keys': invalid[:12]}
-        if (scope := required.get('listing_scope')) and (missing := observed_record_rows(scope).keys() - content.keys()):
-            return {'status': 'missing_observed_records', 'missing': sorted(missing)[:32]}
-        if (rule := required.get('dated_references')) and (invalid_references := dated_references(content, rule)):
-            return {'status': 'invalid_ledger_references', 'field': rule['field'], 'cutoff': rule['cutoff'],
-                    'invalid_references': dict(list(invalid_references.items())[:12])}
-        if len(integers) == 1 and 'dated_references' in required:
-            amount_field, = integers
-            refs_field = required['dated_references']['field']
-            invalid = [key for key, values in voucher_settlements(required).items() if key in content
-                       and (content[key][amount_field] != values['remaining']
-                            or sorted(content[key][refs_field]) != sorted(values['references']))]
-            if invalid:
-                return {'status': 'invalid_ledger_totals', 'invalid_keys': invalid[:32]}
-        return {'status': 'ok', 'entry_count': len(content)} if container else {'status': 'ok'}
-    keys = required['root_keys'] if isinstance(required, dict) else required
+    if isinstance(required, dict):
+        if required.keys() & RECORD_SHAPE_FIELDS:
+            return record_report_shape(content, required)
+        if required and 'root_keys' not in required:
+            return invalid_report_requirements('root_keys')
+        return object_key_issue(content, required.get('root_keys', ())) or catalog_shape(content, required)
+    return object_key_issue(content, required) or {'status': 'ok'}
+
+
+def field_names(value):
+    return isinstance(value, (list, tuple)) and all(isinstance(item, str) for item in value)
+
+
+def invalid_report_requirements(*fields):
+    return {'status': 'invalid_requirements', 'fields': list(fields)}
+
+
+def object_key_issue(content, keys):
+    if not field_names(keys):
+        return invalid_report_requirements('root_keys')
     missing = [key for key in keys if not isinstance(content, dict) or key not in content]
     if missing:
         return {'status': 'missing_keys', 'missing_keys': missing}
     if keys and (unexpected := sorted(set(content) - set(keys), key=str)):
         return {'status': 'unexpected_keys', 'unexpected_keys': unexpected}
-    if isinstance(required, dict):
-        codes = set(required.get('catalog_codes', ()))
-        def valid_code(code):
-            if not isinstance(code, str) or not code.strip():
-                return False
-            if codes:
-                return code in codes
-            return (code.strip().casefold() not in {'không', 'none'}
-                    and not code.casefold().endswith(('.pdf', '.docx', '.xlsx', '.csv', '.png', '.jpg', '.jpeg', '.zip')))
+    return None
 
-        invalid = [key for key in required['catalog_fields'] if not isinstance(content.get(key), list)
-                   or any(not valid_code(code) for code in content[key])]
-        if invalid:
-            return {'status': 'invalid_catalog_codes', 'fields': invalid, 'catalog_codes': sorted(codes)}
+
+def catalog_shape(content, required):
+    fields = required.get('catalog_fields', ())
+    if not field_names(fields):
+        return invalid_report_requirements('catalog_fields')
+    if not fields:
+        return {'status': 'ok'}
+    codes = required.get('catalog_codes', ())
+    if not field_names(codes):
+        return invalid_report_requirements('catalog_codes')
+    allowed_codes = set(codes)
+    invalid = [key for key in fields if not isinstance(content, dict) or not isinstance(content.get(key), list)
+               or any(not valid_catalog_code(code, allowed_codes) for code in content[key])]
+    if invalid:
+        return {'status': 'invalid_catalog_codes', 'fields': invalid, 'catalog_codes': sorted(allowed_codes)}
     return {'status': 'ok'}
+
+
+def valid_catalog_code(code, allowed_codes):
+    if not isinstance(code, str) or not code.strip():
+        return False
+    if allowed_codes:
+        return code in allowed_codes
+    return (code.strip().casefold() not in {'không', 'none'}
+            and not code.casefold().endswith(('.pdf', '.docx', '.xlsx', '.csv', '.png', '.jpg', '.jpeg', '.zip')))
+
+
+def record_report_shape(content, required):
+    if issue := record_requirements_issue(required):
+        return issue
+    container = required.get('container_key')
+    records = content
+    if container is not None:
+        if issue := record_root_issue(content, container, required):
+            return issue
+        records = content[container]
+    if issue := record_entries_issue(records, required):
+        return issue
+    if issue := report_evidence_issue(records, required):
+        return issue
+    return {'status': 'ok', 'entry_count': len(records)} if container else {'status': 'ok'}
+
+
+def record_requirements_issue(required):
+    prefix, names = required.get('key_prefix'), required.get('entry_fields')
+    if not isinstance(prefix, str) or not prefix:
+        return invalid_report_requirements('key_prefix')
+    if not field_names(names):
+        return invalid_report_requirements('entry_fields')
+    fields = set(names)
+    for name in ('entry_integers', 'entry_lists'):
+        typed_fields = required.get(name, ())
+        if not field_names(typed_fields) or not set(typed_fields) <= fields:
+            return invalid_report_requirements(name)
+    enums = required.get('entry_enums', {})
+    if (not isinstance(enums, dict) or not enums.keys() <= fields
+            or any(not isinstance(options, (list, tuple)) for options in enums.values())):
+        return invalid_report_requirements('entry_enums')
+    dates = required.get('entry_dates', {})
+    if (not isinstance(dates, dict) or not dates.keys() <= fields
+            or any(type(nullable) is not bool for nullable in dates.values())):
+        return invalid_report_requirements('entry_dates')
+    return None
+
+
+def record_root_issue(content, container, required):
+    if not isinstance(container, str):
+        return invalid_report_requirements('container_key')
+    root_keys = required.get('root_keys', (container,))
+    if not field_names(root_keys) or container not in root_keys:
+        return invalid_report_requirements('root_keys')
+    root_lists = required.get('root_lists', ())
+    if not field_names(root_lists) or not set(root_lists) <= set(root_keys) - {container}:
+        return invalid_report_requirements('root_lists')
+    if issue := object_key_issue(content, sorted(set(root_keys))):
+        return issue
+    if invalid_lists := [name for name in root_lists if not isinstance(content[name], list)]:
+        return {'status': 'invalid_lists', 'fields': invalid_lists}
+    return None
+
+
+def record_entries_issue(records, required):
+    prefix, fields = required['key_prefix'], set(required['entry_fields'])
+    details = {'status': 'invalid_entries', 'key_prefix': prefix, 'entry_fields': sorted(fields)}
+    if not isinstance(records, dict):
+        return details
+
+    enums = required.get('entry_enums', {})
+    dates = required.get('entry_dates', {})
+    integers = required.get('entry_integers', ())
+    arrays = required.get('entry_lists', ())
+
+    def valid_entry(key, entry):
+        return (isinstance(key, str) and key.startswith(prefix) and key not in (prefix, prefix + '...')
+                and isinstance(entry, dict) and entry.keys() == fields
+                and all(any(type(entry[field]) is type(option) and entry[field] == option for option in options)
+                        for field, options in enums.items())
+                and all(valid_iso_date(entry[field], nullable) for field, nullable in dates.items())
+                and all(type(entry[field]) is int for field in integers)
+                and all(isinstance(entry[field], list) for field in arrays))
+
+    invalid = [str(key) for key, entry in records.items() if not valid_entry(key, entry)]
+    if invalid:
+        return {**details, 'invalid_keys': invalid[:12]}
+    return None
 """

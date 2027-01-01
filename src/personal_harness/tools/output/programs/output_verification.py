@@ -80,8 +80,7 @@ for name in sys.argv[2:]:
         elif not path.is_file():
             record['status'] = 'missing_file'
         elif path.suffix.lower() == '.json':
-            with path.open(encoding='utf-8-sig') as stream:
-                record.update(output_shape(json.load(stream), shape))
+            record.update(output_shape(read_report_json(path.read_bytes()), shape))
         elif isinstance(shape, dict) and 'workbook_source' in shape:
             record.update(workbook_shape(path, shape))
         elif isinstance(shape, dict) and shape.get('standard_csv'):

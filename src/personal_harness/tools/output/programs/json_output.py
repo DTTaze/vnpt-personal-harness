@@ -32,10 +32,15 @@ shape = output_shape(result, requirements)
 if shape['status'] != 'ok':
     raise ValueError(f'Kết quả sai cấu trúc JSON của đề: {shape}')
 content = json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2)
+serialized = (content + '\\n').encode('utf-8')
 path.parent.mkdir(parents=True, exist_ok=True)
 with tempfile.TemporaryDirectory(dir=path.parent) as directory:
     temporary = Path(directory) / path.name
-    temporary.write_text(content + '\\n', encoding='utf-8')
+    temporary.write_bytes(serialized)
+    saved = temporary.read_bytes()
+    if saved != serialized:
+        raise OSError('Đọc lại tệp JSON tạm không khớp dữ liệu vừa ghi.')
+    read_report_json(saved)
     temporary.replace(path)
 print(f'Đã ghi {path}: {content[:2000]}')
 """
@@ -46,8 +51,8 @@ UPDATE_WEB_STATE = (
     JSON_OUTPUT_CHECK
     + WEB_SCRIPT_SETUP
     + """
-original = path.read_text(encoding='utf-8')
-report = json.loads(original)
+original = path.read_bytes()
+report = read_report_json(original)
 requirements = json.loads(sys.argv[5])
 shape = output_shape(report, requirements)
 if shape['status'] != 'ok':
@@ -71,7 +76,7 @@ if isinstance(verified, dict) and isinstance(requirements, dict) and (container 
     if (entries and fields and verified.keys() == entries.keys() and all(
         isinstance(saved, dict) and saved == {field: entries[key][field] for field in fields}
         for key, saved in verified.items()
-    ) and path.read_text(encoding='utf-8') == original):
+    ) and path.read_bytes() == original):
         print(f'HARNESS_VERIFIED_RECORDS={len(verified)}', flush=True)
 """
 )

@@ -1415,7 +1415,8 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
             read = namespace['observed_record_rows']
             self.assertEqual(read(rule, named=True), {'ID-1': {'nội dung': 'Invoice 0001', 'số tiền': '18'}})
             path.write_text(json.dumps({**payload, 'nextOffset': 2}), encoding='utf-8')
-            self.assertEqual(read(rule, named=True), {})
+            with self.assertRaisesRegex(ValueError, 'chưa được tải đầy đủ'):
+                read(rule, named=True)
 
     def test_json_reconciliation_discovers_prefixes_only_from_visible_client_routes(self):
         origin = 'https://example.test/start'

@@ -24,7 +24,7 @@ from .settings import MODEL_REQUEST_TIMEOUT_SECONDS
 from .source_reads import read_initial_sources
 from .startup import configure_task, start_trajectory
 from .tool_calls.execution import process_tool_calls
-from .trajectory import write_trajectory
+from .trajectory import persist_trajectory
 from .turns.context import prepare_model_context
 from .turns.guidance import (
     add_output_guidance,
@@ -64,14 +64,12 @@ async def run_turn(run: RunState, turn: TurnState) -> LoopAction | None:
 
 async def run_agent(run: RunState, client_factory) -> None:
     timing = run.time
-    context = run.context
     configure_task(run)
     start_trajectory(run)
 
-    wall_watcher = None
     try:
         async with (
-            timing.timeout,
+            timing.enforce(),
             client_factory(
                 api_key=run.gateway.api_key,
                 base_url=run.gateway.connection.resolved_base_url,
@@ -80,30 +78,29 @@ async def run_agent(run: RunState, client_factory) -> None:
             ) as client,
         ):
             run.gateway.client = client
-            wall_watcher = asyncio.create_task(timing.monitor())
-            await prepare_tree_sources(run)
-            action = await read_initial_sources(run)
-            if action is not None:
-                return
-            action = await prepare_web_sources(run)
-            if action is not None:
-                return
-            await prepare_desktop_sources(run)
-            prepare_receipt_reports(run)
-            for index in range(1, run.agent.max_turns + 1):
-                action = await run_turn(run, TurnState(index))
-                if action is LoopAction.BREAK:
-                    break
-                if action is LoopAction.CONTINUE:
-                    continue
-            await finalize_outputs(run)
+            await _run_task(run)
     except TimeoutError:
         if not timing.timeout.expired():
             raise
-        context.metadata["stop_reason"] = "time_budget"
+        run.context.metadata["stop_reason"] = "time_budget"
+    except asyncio.CancelledError:
+        run.context.metadata["stop_reason"] = "cancelled"
+        raise
     finally:
-        if wall_watcher is not None:
-            wall_watcher.cancel()
-            await asyncio.gather(wall_watcher, return_exceptions=True)
-        context.metadata["elapsed_wall_seconds"] = round(timing.elapsed_wall_seconds(), 3)
-        write_trajectory(run.history.path, run.history.trajectory, context, run.gateway.api_key)
+        run.context.metadata["elapsed_wall_seconds"] = round(timing.elapsed_wall_seconds(), 3)
+        persist_trajectory(run)
+
+
+async def _run_task(run: RunState) -> None:
+    await prepare_tree_sources(run)
+    if await read_initial_sources(run) is not None:
+        return
+    if await prepare_web_sources(run) is not None:
+        return
+    await prepare_desktop_sources(run)
+    prepare_receipt_reports(run)
+
+    for index in range(1, run.agent.max_turns + 1):
+        if await run_turn(run, TurnState(index)) is LoopAction.BREAK:
+            break
+    await finalize_outputs(run)

@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-from personal_harness.agent.task_sources import SIGNER_REQUEST, initial_reads
+from personal_harness.agent.task_sources import SIGNER_REQUEST, initial_document_reads
 
 from .receipt_tables import receipt_workbook_scope
 
@@ -46,7 +46,7 @@ def analyze_document_task(
             )
         )
     ):
-        document_reads = initial_reads(instruction, local_documents=True, image_limit=document_image_limit)
+        document_reads = initial_document_reads(instruction, image_limit=document_image_limit)
     document_workflow = bool(document_reads)
     retail_receipts = (
         receipt_workbook_scope(instruction)

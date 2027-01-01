@@ -155,7 +155,7 @@ class InitialWebReadsTests(unittest.IsolatedAsyncioTestCase):
             environment=object(), run_tool=AsyncMock(return_value=(expanded, result)),
         )
         with (
-            patch("personal_harness.agent.source_reads.initial_reads", return_value=[scheduled]),
+            patch("personal_harness.agent.source_reads.initial_web_reads", return_value=[scheduled]),
             patch("personal_harness.agent.source_reads.record_initial_frames"),
             patch("personal_harness.agent.source_reads.record_system_step") as trace,
         ):

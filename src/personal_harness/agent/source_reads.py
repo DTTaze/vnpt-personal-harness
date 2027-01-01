@@ -32,7 +32,7 @@ from personal_harness.web.initial_reads import (
 )
 
 from .run_state import LoopAction
-from .task_sources import initial_reads
+from .task_sources import initial_document_reads, initial_web_reads
 from .trajectory import record_system_step
 
 if TYPE_CHECKING:
@@ -107,11 +107,13 @@ def _initial_read_calls(run: RunState) -> list[SimpleNamespace]:
     if task.local_desktop:
         return [
             call
-            for call in initial_reads(run.instruction, local_documents=True)
+            for call in initial_document_reads(run.instruction)
             if call.name == "read_document"
         ]
-    if task.app_write or task.web_task.enabled:
-        return initial_reads(run.instruction, web_workflow=task.web_task.enabled)
+    if task.web_task.enabled:
+        return initial_web_reads(run.instruction)
+    if task.app_write:
+        return initial_document_reads(run.instruction, require_entry_url=True)
     return task.workbook.reads or task.document_task.reads
 
 

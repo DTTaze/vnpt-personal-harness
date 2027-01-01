@@ -32,3 +32,18 @@ class InventoryOrchestrationTests(unittest.IsolatedAsyncioTestCase):
             ('read_web', {'urls': ['https://app.local:8443/admin'], 'cookie_file': '/app/.session', 'inspect_scripts': True}),
             ('view_image', {'path': '/app/files/form 1.png'}),
         ])
+
+    def test_preflight_excludes_a_session_on_a_line_the_instruction_disallows(self):
+        instruction = (
+            'Mở https://app.local/admin.\n'
+            'Không dùng phiên trong `/app/old.session`.\n'
+            'Đọc dữ liệu từ `/app/files/source.pdf`.\n'
+        )
+        for web_workflow in (False, True):
+            with self.subTest(web_workflow=web_workflow):
+                reads = initial_reads(instruction, web_workflow=web_workflow)
+                self.assertEqual([tool.name for tool in reads], ['read_document'])
+
+                reads = initial_reads(instruction + 'Dùng `/app/active.session`.', web_workflow=web_workflow)
+                self.assertEqual([tool.name for tool in reads], ['read_document', 'read_web'])
+                self.assertEqual(json.loads(reads[1].arguments)['cookie_file'], '/app/active.session')

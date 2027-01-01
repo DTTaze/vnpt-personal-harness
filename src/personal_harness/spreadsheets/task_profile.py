@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-from personal_harness.agent.task_sources import initial_reads
+from personal_harness.agent.task_sources import initial_workbook_reads
 from personal_harness.tools.output.requirements import workbook_output_requirements
 
 
@@ -34,7 +34,7 @@ def analyze_workbook(
     workbook_outputs = bool(expected_outputs) and all(
         path.lower().endswith((".xlsx", ".xlsm")) for path in expected_outputs
     )
-    reads = initial_reads(instruction, spreadsheet=True) if file_workflow and workbook_outputs else []
+    reads = initial_workbook_reads(instruction) if file_workflow and workbook_outputs else []
     sources = [json.loads(read.arguments)["path"] for read in reads if read.name == "read_table"]
     requirements = workbook_output_requirements(instruction, expected_outputs, sources)
     edits = len(expected_outputs) == 1 and any(scope["same_sheets"] for scope in requirements.values())

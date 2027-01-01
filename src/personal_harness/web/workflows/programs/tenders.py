@@ -2,21 +2,6 @@
 
 from personal_harness.web.workflows.programs.shop import SHOP_HTML_PROGRAM
 
-TENDER_ENTRYPOINT = """
-import json, runpy, subprocess, sys
-
-runtime = runpy.run_path(sys.argv[1])
-runtime['tender_reader'] = runpy.run_path(sys.argv[5]) if sys.argv[5] else {}
-exec(sys.argv[2], runtime)
-try:
-    operation = {'collect': 'collect_tender', 'apply': 'apply_tender'}[sys.argv[3]]
-    result = runtime[operation](**json.loads(sys.argv[4]))
-except (OSError, LookupError, OverflowError, TypeError, ValueError, subprocess.SubprocessError) as error:
-    result = {'ok': False, 'error': type(error).__name__, 'message': str(error)[:600]}
-print(json.dumps(result, ensure_ascii=False))
-"""
-
-
 TENDER_PROGRAM = (
     SHOP_HTML_PROGRAM
     + r"""

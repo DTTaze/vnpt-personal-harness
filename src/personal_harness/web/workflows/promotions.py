@@ -1,15 +1,9 @@
 """Scoped calculation and verified HTML writes for order discounts."""
 
-import json
 import re
-import shlex
 
-from personal_harness.tools.container import exec_in_container
-from personal_harness.web.transport.command_output import WebCommandOutput
-from personal_harness.web.workflows.programs.promotions import (
-    DISCOUNT_ENTRYPOINT,
-    DISCOUNT_PROGRAM,
-)
+from .execution import WorkflowProgram, run_workflow_command
+from .programs.promotions import DISCOUNT_PROGRAM
 
 DISCOUNT_CHECKS = (
     "unknown_code",
@@ -101,24 +95,13 @@ def discount_policy(documents):
     return {"text": text, "codes": codes}
 
 
+_DISCOUNTS_WORKFLOW = WorkflowProgram(
+    DISCOUNT_PROGRAM,
+    {"collect": "collect_discounts", "apply": "apply_discounts"},
+)
+
+
 async def run_discounts(environment, helper, operation, **arguments):
-    command = shlex.join(
-        [
-            "python3",
-            "-X",
-            "utf8",
-            "-c",
-            DISCOUNT_ENTRYPOINT,
-            helper + "/task_web.py",
-            DISCOUNT_PROGRAM,
-            operation,
-            json.dumps(arguments, ensure_ascii=False),
-        ]
-    )
-    try:
-        result = await exec_in_container(environment, command, 65)
-        if response := WebCommandOutput.capture(result).json_response():
-            return response
-    except (TimeoutError, ValueError):
-        pass
-    return {"ok": False, "error": "discount_tool_failed", "terminal": operation == "apply"}
+    command = _DISCOUNTS_WORKFLOW.command(helper, operation, arguments)
+    result = await run_workflow_command(environment, command, 65)
+    return result or {"ok": False, "error": "discount_tool_failed", "terminal": operation == "apply"}

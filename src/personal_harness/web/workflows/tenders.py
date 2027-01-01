@@ -2,19 +2,14 @@
 
 import json
 import re
-import shlex
 from types import SimpleNamespace
 
 from personal_harness.documents.visual_frames import ObservedImage
-from personal_harness.tools.container import exec_in_container
-from personal_harness.tools.reader_program.runner import READER_PROGRAM
 from personal_harness.tools.runtime import run_tool
 from personal_harness.web.evidence.sources import observed_pages
-from personal_harness.web.transport.command_output import WebCommandOutput
-from personal_harness.web.workflows.programs.tenders import (
-    TENDER_ENTRYPOINT,
-    TENDER_PROGRAM,
-)
+
+from .execution import WorkflowProgram, run_workflow_command
+from .programs.tenders import TENDER_PROGRAM
 
 
 def tender_scope(instruction, output, entry, package, labels):
@@ -81,35 +76,25 @@ TENDER_TOOL = {
 }
 
 
+_TENDERS_WORKFLOW = WorkflowProgram(
+    TENDER_PROGRAM,
+    {"collect": "collect_tender", "apply": "apply_tender"},
+    reader_kind="tender",
+)
+
+
 async def run_tenders(environment, helper, operation, **arguments):
+    failure = {"ok": False, "error": "tender_tool_failed", "terminal": operation == "apply"}
+    reader_path = ""
     try:
-        reader_path = ""
         if operation == "collect":
-            install = shlex.join(["python3", "-X", "utf8", "-c", TENDER_READER_INSTALL, READER_PROGRAM])
-            reader = await exec_in_container(environment, install, 10)
-            if reader.return_code != 0:
+            reader_path = await _TENDERS_WORKFLOW.install_reader(environment)
+            if reader_path is None:
                 return {"ok": False, "error": "tender_reader_install_failed"}
-            reader_path = reader.stdout.strip()
-        command = shlex.join(
-            [
-                "python3",
-                "-X",
-                "utf8",
-                "-c",
-                TENDER_ENTRYPOINT,
-                helper + "/task_web.py",
-                TENDER_PROGRAM,
-                operation,
-                json.dumps(arguments, ensure_ascii=False),
-                reader_path,
-            ]
-        )
-        result = await exec_in_container(environment, command, 80)
-        if response := WebCommandOutput.capture(result).json_response():
-            return response
+        command = _TENDERS_WORKFLOW.command(helper, operation, arguments, reader_path=reader_path)
     except (TimeoutError, ValueError):
-        pass
-    return {"ok": False, "error": "tender_tool_failed", "terminal": operation == "apply"}
+        return failure
+    return await run_workflow_command(environment, command, 80) or failure
 
 
 async def prepare_tender(environment, helper, scope, prepared, cookie, trace):
@@ -176,14 +161,3 @@ def complete_tender_index(index):
         and not index.get("unindexed_files")
         and all(not item.get("unread") for item in index["documents"])
     )
-
-
-TENDER_READER_INSTALL = """
-import sys
-from tempfile import NamedTemporaryFile
-
-with NamedTemporaryFile(mode='w', encoding='utf-8', dir='/tmp', prefix='tender-reader-',
-                        suffix='.py', delete=False) as reader:
-    reader.write(sys.argv[1])
-    print(reader.name)
-"""

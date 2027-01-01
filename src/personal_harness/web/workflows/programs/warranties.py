@@ -2,21 +2,6 @@
 
 from personal_harness.web.workflows.programs.shop import SHOP_HTML_PROGRAM
 
-WARRANTY_ENTRYPOINT = """
-import json, runpy, subprocess, sys
-
-runtime = runpy.run_path(sys.argv[1])
-runtime['warranty_reader'] = runpy.run_path(sys.argv[4]) if sys.argv[4] else {}
-exec(sys.argv[2], runtime)
-try:
-    result = runtime[{'collect': 'collect_warranties', 'apply': 'apply_warranties'}[sys.argv[3]]](
-        **json.loads(sys.argv[5]))
-except (OSError, KeyError, LookupError, TypeError, ValueError, subprocess.SubprocessError) as error:
-    result = {'ok': False, 'error': type(error).__name__, 'message': str(error)[:600]}
-print(json.dumps(result, ensure_ascii=False))
-"""
-
-
 WARRANTY_PROGRAM = (
     SHOP_HTML_PROGRAM
     + r"""

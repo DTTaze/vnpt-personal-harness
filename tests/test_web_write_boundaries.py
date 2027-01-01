@@ -1,10 +1,18 @@
 import json
+import shlex
+import subprocess
+import sys
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from personal_harness.tools.runtime import run_tool
+from personal_harness.web.workflows.execution import WorkflowProgram
 from personal_harness.web.workflows.refunds import run_refunds
+from personal_harness.web.workflows.tenders import run_tenders
+from personal_harness.web.workflows.warranties import run_warranties
 
 PLAN_PATH = "/tmp/web-plan-test.json"
 
@@ -182,3 +190,44 @@ class WebWriteBoundaryTests(unittest.IsolatedAsyncioTestCase):
         environment = SimpleNamespace(exec=AsyncMock(return_value=process))
 
         self.assertEqual(await run_refunds(environment, "/tmp/web", "apply"), response)
+
+    async def test_workflow_stops_when_reader_installation_has_no_workflow_path(self):
+        cases = (
+            (run_tenders, {"ok": False, "error": "tender_reader_install_failed"}),
+            (run_warranties, {"ok": False, "message": "Không nạp được công cụ đọc tem trong container."}),
+        )
+        for run, expected in cases:
+            for stdout in (None, "/tmp/reader.py\n"):
+                with self.subTest(workflow=run.__name__, stdout=stdout):
+                    process = SimpleNamespace(return_code=0, stdout=stdout)
+                    environment = SimpleNamespace(exec=AsyncMock(return_value=process))
+
+                    self.assertEqual(await run(environment, "/tmp/web", "collect"), expected)
+                    environment.exec.assert_awaited_once()
+
+
+class WebWorkflowProgramTests(unittest.TestCase):
+    def test_launcher_loads_the_reader_before_dispatching_the_named_operation(self):
+        program = WorkflowProgram(
+            "def collect(record):\n"
+            "    return {'ok': True, 'record': record, 'session': session, 'reader': tender_reader['marker']}\n",
+            {"collect": "collect"},
+            reader_kind="tender",
+        )
+        record = {"description": "Đợt 'A'\nDòng 2"}
+        with TemporaryDirectory(prefix="workflow test ") as directory:
+            helper = Path(directory, "task_web.py")
+            helper.write_text("session = 'test session'\n", encoding="utf-8")
+            reader = Path(directory, "tender-reader-sample.py")
+            reader.write_text("marker = 'reader loaded'\n", encoding="utf-8")
+            invocation = program.command(directory, "collect", {"record": record}, reader_path=str(reader))
+            _, *arguments = shlex.split(invocation)
+
+            result = subprocess.run(
+                [sys.executable, *arguments], check=True, capture_output=True, encoding="utf-8", timeout=10,
+            )
+
+        self.assertEqual(
+            json.loads(result.stdout),
+            {"ok": True, "record": record, "session": "test session", "reader": "reader loaded"},
+        )

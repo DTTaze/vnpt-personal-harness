@@ -1,16 +1,10 @@
 """Review a department's pending requests using the published web interface."""
 
-import json
 import re
-import shlex
 from datetime import date, datetime, timedelta
 
-from personal_harness.tools.container import exec_in_container
-from personal_harness.web.transport.command_output import WebCommandOutput
-from personal_harness.web.workflows.programs.approval import (
-    REVIEW_ENTRYPOINT,
-    REVIEW_PROGRAM,
-)
+from .execution import WorkflowProgram, run_workflow_command
+from .programs.approval import REVIEW_PROGRAM
 
 MONEY = r"(?:\d{1,3}(?:[.,]\d{3})+|\d+)"
 
@@ -313,24 +307,14 @@ APPROVAL_TOOL = {
 }
 
 
+_APPROVAL_WORKFLOW = WorkflowProgram(
+    REVIEW_PROGRAM,
+    {"collect": "collect_review", "apply": "apply_saved_review"},
+)
+
+
 async def run_approval(environment, helper, operation, **arguments):
-    command = shlex.join(
-        [
-            "python3",
-            "-X",
-            "utf8",
-            "-c",
-            REVIEW_ENTRYPOINT,
-            helper + "/task_web.py",
-            REVIEW_PROGRAM,
-            operation,
-            json.dumps(arguments, ensure_ascii=False),
-        ]
-    )
-    try:
-        result = await exec_in_container(environment, command, 65 if operation == "collect" else 45)
-        if response := WebCommandOutput.capture(result).json_response():
-            return response
-    except (TimeoutError, ValueError):
-        pass
-    return {"ok": False, "error": "approval_tool_failed"}
+    command = _APPROVAL_WORKFLOW.command(helper, operation, arguments)
+    timeout_seconds = 65 if operation == "collect" else 45
+    result = await run_workflow_command(environment, command, timeout_seconds)
+    return result or {"ok": False, "error": "approval_tool_failed"}

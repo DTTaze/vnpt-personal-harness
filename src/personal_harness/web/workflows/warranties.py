@@ -1,16 +1,9 @@
 """Review warranty requests with scoped local evidence and verified web updates."""
 
-import json
 import re
-import shlex
 
-from personal_harness.tools.container import exec_in_container
-from personal_harness.tools.reader_program.runner import READER_PROGRAM
-from personal_harness.web.transport.command_output import WebCommandOutput
-from personal_harness.web.workflows.programs.warranties import (
-    WARRANTY_ENTRYPOINT,
-    WARRANTY_PROGRAM,
-)
+from .execution import WorkflowProgram, run_workflow_command
+from .programs.warranties import WARRANTY_PROGRAM
 
 WARRANTY_PROMPT = (
     "Chép nguyên văn serial của từng tem được liệt kê trong serials_to_read. "
@@ -88,43 +81,22 @@ def warranty_scope(instruction, output, entry):
     return {"entry": entry, "output": output, "today": today[1], "require_mark": "✓" in instruction}
 
 
-READER_INSTALL = """
-import sys
-from pathlib import Path
-from tempfile import NamedTemporaryFile
-
-with NamedTemporaryFile(dir='/tmp', prefix='warranty-reader-', suffix='.py', delete=False) as file:
-    Path(file.name).write_text(sys.argv[1], encoding='utf-8')
-    print(file.name)
-"""
+_WARRANTIES_WORKFLOW = WorkflowProgram(
+    WARRANTY_PROGRAM,
+    {"collect": "collect_warranties", "apply": "apply_warranties"},
+    reader_kind="warranty",
+)
 
 
 async def run_warranties(environment, helper, operation, **arguments):
+    failure = {"ok": False, "error": "warranty_tool_failed", "terminal": operation == "apply"}
     reader_path = ""
     try:
         if operation == "collect":
-            install = shlex.join(["python3", "-X", "utf8", "-c", READER_INSTALL, READER_PROGRAM])
-            result = await exec_in_container(environment, install, 10)
-            if result.return_code != 0:
+            reader_path = await _WARRANTIES_WORKFLOW.install_reader(environment)
+            if reader_path is None:
                 return {"ok": False, "message": "Không nạp được công cụ đọc tem trong container."}
-            reader_path = result.stdout.strip()
-        command = shlex.join(
-            [
-                "python3",
-                "-X",
-                "utf8",
-                "-c",
-                WARRANTY_ENTRYPOINT,
-                helper + "/task_web.py",
-                WARRANTY_PROGRAM,
-                operation,
-                reader_path,
-                json.dumps(arguments, ensure_ascii=False),
-            ]
-        )
-        result = await exec_in_container(environment, command, 110 if operation == "collect" else 70)
-        if response := WebCommandOutput.capture(result).json_response():
-            return response
+        command = _WARRANTIES_WORKFLOW.command(helper, operation, arguments, reader_path=reader_path)
     except (TimeoutError, ValueError):
-        pass
-    return {"ok": False, "error": "warranty_tool_failed", "terminal": operation == "apply"}
+        return failure
+    return await run_workflow_command(environment, command, 110 if operation == "collect" else 70) or failure

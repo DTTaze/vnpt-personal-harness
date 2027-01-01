@@ -2,16 +2,12 @@
 
 import json
 import re
-import shlex
 from types import SimpleNamespace
 
-from personal_harness.tools.container import exec_in_container
 from personal_harness.tools.runtime import run_tool
-from personal_harness.web.transport.command_output import WebCommandOutput
-from personal_harness.web.workflows.programs.orders import (
-    ORDER_ENTRYPOINT,
-    ORDER_PROGRAM,
-)
+
+from .execution import WorkflowProgram, run_workflow_command
+from .programs.orders import ORDER_PROGRAM
 
 
 def order_scope(instruction, day, output, labels):
@@ -168,27 +164,16 @@ def order_tool_for(evidence, policy):
     return {**ORDER_TOOL, "function": {**function, "parameters": {**parameters, "properties": fields}}}
 
 
+_ORDERS_WORKFLOW = WorkflowProgram(
+    ORDER_PROGRAM,
+    {"collect": "collect_orders", "evidence": "order_evidence", "apply": "apply_orders"},
+)
+
+
 async def run_orders(environment, helper, operation, **arguments):
-    command = shlex.join(
-        [
-            "python3",
-            "-X",
-            "utf8",
-            "-c",
-            ORDER_ENTRYPOINT,
-            helper + "/task_web.py",
-            ORDER_PROGRAM,
-            operation,
-            json.dumps(arguments, ensure_ascii=False),
-        ]
-    )
-    try:
-        result = await exec_in_container(environment, command, 50)
-        if response := WebCommandOutput.capture(result).json_response():
-            return response
-    except (TimeoutError, ValueError):
-        pass
-    return {"ok": False, "error": "order_tool_failed", "terminal": operation == "apply"}
+    command = _ORDERS_WORKFLOW.command(helper, operation, arguments)
+    result = await run_workflow_command(environment, command, 50)
+    return result or {"ok": False, "error": "order_tool_failed", "terminal": operation == "apply"}
 
 
 def delivery_policy(documents):

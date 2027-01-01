@@ -1,19 +1,5 @@
 """Container program for the web orders workflow."""
 
-ORDER_ENTRYPOINT = """
-import json, runpy, sys
-
-runtime = runpy.run_path(sys.argv[1])
-exec(sys.argv[2], runtime)
-try:
-    result = runtime[{'collect': 'collect_orders', 'evidence': 'order_evidence', 'apply': 'apply_orders'}[sys.argv[3]]](
-        **json.loads(sys.argv[4]))
-except (OSError, KeyError, LookupError, TypeError, ValueError) as error:
-    result = {'ok': False, 'error': type(error).__name__, 'message': str(error)[:600]}
-print(json.dumps(result, ensure_ascii=False))
-"""
-
-
 ORDER_PROGRAM = r'''
 from collections import Counter, defaultdict
 

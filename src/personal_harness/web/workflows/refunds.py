@@ -1,15 +1,9 @@
 """Collect and verify scoped refunds through the shop's published interface."""
 
-import json
 import re
-import shlex
 
-from personal_harness.tools.container import exec_in_container
-from personal_harness.web.transport.command_output import WebCommandOutput
-from personal_harness.web.workflows.programs.refunds import (
-    REFUND_ENTRYPOINT,
-    REFUND_PROGRAM,
-)
+from .execution import WorkflowProgram, run_workflow_command
+from .programs.refunds import REFUND_PROGRAM
 
 REFUND_PROMPT = (
     "Công cụ đã đối chiếu SKU theo cụm sản phẩm trong yêu cầu hoàn và trích câu mô tả của từng SKU. "
@@ -118,24 +112,13 @@ def refund_policy(documents):
     }
 
 
+_REFUNDS_WORKFLOW = WorkflowProgram(
+    REFUND_PROGRAM,
+    {"collect": "collect_refunds", "apply": "apply_refunds"},
+)
+
+
 async def run_refunds(environment, helper, operation, **arguments):
-    command = shlex.join(
-        [
-            "python3",
-            "-X",
-            "utf8",
-            "-c",
-            REFUND_ENTRYPOINT,
-            helper + "/task_web.py",
-            REFUND_PROGRAM,
-            operation,
-            json.dumps(arguments, ensure_ascii=False),
-        ]
-    )
-    try:
-        result = await exec_in_container(environment, command, 65)
-        if response := WebCommandOutput.capture(result).json_response():
-            return response
-    except (TimeoutError, ValueError):
-        pass
-    return {"ok": False, "error": "refund_tool_failed", "terminal": operation == "apply"}
+    command = _REFUNDS_WORKFLOW.command(helper, operation, arguments)
+    result = await run_workflow_command(environment, command, 65)
+    return result or {"ok": False, "error": "refund_tool_failed", "terminal": operation == "apply"}

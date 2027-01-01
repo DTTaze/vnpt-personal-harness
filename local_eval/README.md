@@ -74,7 +74,7 @@ Bộ chấm kiểm số phiếu giao và các dòng hàng của phiếu nhập. 
 | `evidence_missing`, `reference_insufficient` | Thiếu dữ liệu thu được hoặc ground truth để cho điểm. |
 | `run_error`, `run_missing`, `task_mismatch`, `ambiguous_run` | Lượt chạy lỗi, chưa hoàn thành, sai checksum hoặc có nhiều lượt hoàn tất. |
 
-`score-progress.json` cập nhật khi Harbor lưu thêm trial. Khi job kết thúc, `score.json` lưu mã băm bộ quy tắc và manifest ground truth, chi tiết từng điều kiện, các lần thử của từng task, thời gian pha agent và lỗi API ghi trong trajectory. So sánh baseline và bản cuối trên cùng bộ mã băm. Lệnh trả mã thoát 0 khi mọi task được chọn đều đạt 1, mã 1 nếu còn task sai hoặc chưa chấm được, hoặc mã lỗi của runner khi runner thất bại.
+`score-progress.json` cập nhật khi Harbor lưu thêm hoặc thay kết quả trial. Nếu các tệp kết quả thay đổi trong lúc tính điểm, lần lấy mẫu tiếp theo sẽ tính lại. Khi job kết thúc, `score.json` lưu mã băm bộ quy tắc và manifest ground truth, chi tiết từng điều kiện, các lần thử của từng task, thời gian pha agent và lỗi API ghi trong trajectory. So sánh baseline và bản cuối trên cùng bộ mã băm. Lệnh trả mã thoát 0 khi mọi task được chọn đều đạt 1, mã 1 nếu còn task sai hoặc chưa chấm được, hoặc mã lỗi của runner khi runner thất bại.
 
 Có thể lặp `--job` khi dùng các lượt baseline cùng cấu hình đã chạy trên các tập task bổ sung nhau. Báo cáo giữ đường dẫn của mỗi trial và đánh dấu mơ hồ nếu một task có nhiều lượt hoàn tất ở các job được chỉ định.
 

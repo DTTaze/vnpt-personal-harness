@@ -10,10 +10,12 @@ import shutil
 import subprocess
 import sys
 from contextlib import suppress
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from stat import S_ISREG
 from tempfile import NamedTemporaryFile
+from typing import NamedTuple
 from uuid import uuid4
 
 import desktop
@@ -39,6 +41,47 @@ GROUPS = {inventory.GROUP: inventory.TASKS, payments.GROUP: payments.TASKS, desk
           spreadsheets.GROUP: spreadsheets.TASKS, documents.GROUP: documents.TASKS, x11.GROUP: x11.TASKS,
           web.GROUP: web.TASKS, operations.GROUP: operations.TASKS,
           'all': TASKS}
+
+
+@dataclass(frozen=True, slots=True)
+class ScoreRequest:
+    ground_truth: Path
+    tasks: tuple[str, ...]
+    latest_completed: bool = False
+
+    def report(self, jobs: list[Path], exit_code: int | None) -> dict:
+        scores = score_jobs(jobs, self.ground_truth, self.tasks, latest_completed=self.latest_completed)
+        return {**scores, 'runner_exit_code': exit_code}
+
+
+class TrialResultVersion(NamedTuple):
+    device: int
+    inode: int
+    size: int
+    modified_ns: int
+    changed_ns: int
+
+
+@dataclass(slots=True)
+class TrialProgress:
+    job: Path
+    report_path: Path
+    request: ScoreRequest
+    _published: dict[Path, TrialResultVersion] = field(default_factory=dict, init=False)
+
+    def update(self) -> None:
+        results = _trial_result_versions(self.job)
+        if results == self._published:
+            return
+        try:
+            report = self.request.report([self.job], None)
+        except FileNotFoundError:
+            if _trial_result_versions(self.job) == results:
+                raise
+            return
+        if _trial_result_versions(self.job) == results:
+            write_report(self.report_path, report)
+            self._published = results
 
 
 def positive_int(value):
@@ -121,7 +164,8 @@ def stage_run(directory, args, tasks):
     return stage, snapshot
 
 
-def collect(directory, args, tasks):
+def collect(directory, args, request: ScoreRequest):
+    tasks = request.tasks
     kit, snapshot = stage_run(directory, args, tasks)
     jobs = directory / 'jobs'
     env_file = args.env_file.resolve() if args.env_file else args.kit.resolve() / '.env.team'
@@ -144,6 +188,21 @@ raise SystemExit(cli.main(exec_harbor=once))
 """]
     command = [*upstream, 'run', '-p', str(task_path), '--agent-import-path', agent,
                '-n', str(concurrency), '--env-file', str(env_file), '-o', str(jobs), '--job-name', 'public']
+    for option in _runner_options(args):
+        command.extend(('--ak', option))
+    env = {**os.environ, 'PYTHONPATH': str(snapshot), 'LITELLM_LOCAL_MODEL_COST_MAP': 'True',
+           'PYTHONDONTWRITEBYTECODE': '1'}
+    job = jobs / 'public'
+    progress = TrialProgress(job, directory / 'score-progress.json', request)
+    with subprocess.Popen(command, cwd=kit, env=env) as runner:
+        while True:
+            try:
+                return job, runner.wait(timeout=PROGRESS_POLL_SECONDS)
+            except subprocess.TimeoutExpired:
+                progress.update()
+
+
+def _runner_options(args):
     options = list(args.ak or DEFAULT_OPTIONS)
     if args.model:
         pinned = {'initial_model', 'specialist_model', 'allow_model_fallback'}
@@ -151,27 +210,10 @@ raise SystemExit(cli.main(exec_harbor=once))
             raise ValueError('--model chọn một model duy nhất. Bỏ các --ak về chọn model để chạy đối chứng.')
         options = [option for option in options if option.split('=', 1)[0] not in pinned]
         options.extend((f'initial_model={MODEL_PREFIX}{args.model}', 'allow_model_fallback=false'))
-    for option in options:
-        command.extend(('--ak', option))
-    env = {**os.environ, 'PYTHONPATH': str(snapshot), 'LITELLM_LOCAL_MODEL_COST_MAP': 'True',
-           'PYTHONDONTWRITEBYTECODE': '1'}
-    job = jobs / 'public'
-    ground_truth = args.ground_truth.resolve()
-    last_results = {}
-    with subprocess.Popen(command, cwd=kit, env=env) as runner:
-        while True:
-            try:
-                return job, runner.wait(timeout=PROGRESS_POLL_SECONDS)
-            except subprocess.TimeoutExpired:
-                results = _trial_result_versions(job)
-                if results == last_results:
-                    continue
-                report = score_jobs([job], ground_truth, tasks)
-                write_report(directory / 'score-progress.json', {**report, 'runner_exit_code': None})
-                last_results = results
+    return options
 
 
-def _trial_result_versions(job: Path) -> dict[Path, int]:
+def _trial_result_versions(job: Path) -> dict[Path, TrialResultVersion]:
     results = {}
     for path in job.glob('*/result.json'):
         try:
@@ -179,7 +221,10 @@ def _trial_result_versions(job: Path) -> dict[Path, int]:
         except FileNotFoundError:
             continue
         if S_ISREG(file_status.st_mode):
-            results[path] = file_status.st_mtime_ns
+            results[path] = TrialResultVersion(
+                file_status.st_dev, file_status.st_ino, file_status.st_size,
+                file_status.st_mtime_ns, file_status.st_ctime_ns,
+            )
     return results
 
 
@@ -240,19 +285,17 @@ def main(argv):
     args = parser.parse_args(argv[1:])
     tasks = tuple(dict.fromkeys(args.task)) if args.task else tuple(GROUPS[args.group])
     try:
-        ground_truth = args.ground_truth.resolve()
+        request = ScoreRequest(args.ground_truth.resolve(), tasks, latest_completed=getattr(args, 'latest_completed', False))
         directory = new_run(args.name)
         exit_code = 0
         if args.command == 'run':
-            job, exit_code = collect(directory, args, tasks)
+            job, exit_code = collect(directory, args, request)
             jobs = [job]
         else:
             jobs = [job.resolve() for job in args.job]
-        latest = getattr(args, 'latest_completed', False)
-        if latest:
+        if request.latest_completed:
             require_matching_run_options(jobs)
-        report = score_jobs(jobs, ground_truth, tasks, latest_completed=latest)
-        report['runner_exit_code'] = exit_code if args.command == 'run' else None
+        report = request.report(jobs, exit_code if args.command == 'run' else None)
         report_path = directory / 'score.json'
         write_report(report_path, report)
     except (OSError, ValueError) as error:

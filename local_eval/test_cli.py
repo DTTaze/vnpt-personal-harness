@@ -53,12 +53,69 @@ class LocalRunTests(unittest.TestCase):
                 patch.object(Path, 'is_file', return_value=True),
                 patch.dict(collect.__globals__, {'stage_run': MagicMock(return_value=(local, local)), 'score_jobs': score}),
             ):
-                self.assertEqual(collect(local, args, ('one', 'two')), (job, 0))
+                request = cli['ScoreRequest'](local, ('one', 'two'))
+                self.assertEqual(collect(local, args, request), (job, 0))
 
             score.assert_called_once()
             self.assertEqual(json.loads((local / 'score-progress.json').read_text(encoding='utf-8')), {
                 'total': 2, 'runner_exit_code': None,
             })
+
+    def test_progress_detects_replaced_result_with_the_same_modified_time(self):
+        cli = runpy.run_path(str(Path(__file__).with_name('track2')))
+        with TemporaryDirectory() as root:
+            local = Path(root)
+            job = local / 'jobs/public'
+            result = job / 'example__1/result.json'
+            result.parent.mkdir(parents=True)
+            result.write_bytes(b'{}')
+            report_path = local / 'score-progress.json'
+            progress = cli['TrialProgress'](job, report_path, cli['ScoreRequest'](local, ('example',)))
+            score = MagicMock(side_effect=[{'passed': 1}, {'passed': 2}])
+            with patch.dict(cli['collect'].__globals__, {'score_jobs': score}):
+                progress.update()
+                original = result.stat()
+                replacement = result.with_name('replacement.json')
+                replacement.write_bytes(b'[]')
+                os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
+                replacement.replace(result)
+                self.assertEqual(result.stat().st_mtime_ns, original.st_mtime_ns)
+                self.assertEqual(result.stat().st_size, original.st_size)
+                progress.update()
+                progress.update()
+
+            self.assertEqual(json.loads(report_path.read_bytes()), {'passed': 2, 'runner_exit_code': None})
+            self.assertEqual(score.call_count, 2)
+
+    def test_progress_defers_a_report_when_results_change_during_evaluation(self):
+        cli = runpy.run_path(str(Path(__file__).with_name('track2')))
+        for missing in (False, True):
+            with self.subTest(missing=missing), TemporaryDirectory() as root:
+                local = Path(root)
+                job = local / 'jobs/public'
+                result = job / 'example__1/result.json'
+                result.parent.mkdir(parents=True)
+                result.write_bytes(b'{}')
+                report_path = local / 'score-progress.json'
+                report_path.write_bytes(b'{"passed":0}\n')
+                progress = cli['TrialProgress'](job, report_path, cli['ScoreRequest'](local, ('example',)))
+
+                def result_changed(*args, watched_result=result, retry_missing=missing, **kwargs):
+                    if watched_result.read_bytes() != b'{}':
+                        return {'passed': 2}
+                    watched_result.write_bytes(b'{"retried":true}')
+                    if retry_missing:
+                        raise FileNotFoundError(watched_result)
+                    return {'passed': 1}
+
+                score = MagicMock(side_effect=result_changed)
+                with patch.dict(cli['collect'].__globals__, {'score_jobs': score}):
+                    progress.update()
+                    self.assertEqual(report_path.read_bytes(), b'{"passed":0}\n')
+                    progress.update()
+
+                self.assertEqual(json.loads(report_path.read_bytes()), {'passed': 2, 'runner_exit_code': None})
+                self.assertEqual(score.call_count, 2)
 
     def test_single_pass_changes_only_infrastructure_retries(self):
         cli = runpy.run_path(str(Path(__file__).with_name('track2')))
@@ -69,7 +126,7 @@ class LocalRunTests(unittest.TestCase):
                 cli['collect'].__globals__, {'stage_run': MagicMock(return_value=(local, local))},
             ):
                 popen.return_value.__enter__.return_value.wait.return_value = 0
-                cli['collect'](local, args, ('one',))
+                cli['collect'](local, args, cli['ScoreRequest'](local, ('one',)))
             command = popen.call_args.args[0]
             runner = MagicMock()
             runner.cli.main.side_effect = lambda exec_harbor: exec_harbor(
@@ -86,7 +143,7 @@ class LocalRunTests(unittest.TestCase):
             runs = [Path(root) / name for name in ('first', 'retry')]
             jobs = [run / 'jobs/public' for run in runs]
             models = ['vnptai-hackathon-2026/v-flash', 'vnptai-hackathon-2026/v-swift']
-            for run, job in zip(runs, jobs):
+            for run, job in zip(runs, jobs, strict=True):
                 job.mkdir(parents=True)
                 (run / 'agent-source.sha256').write_text('source', encoding='ascii')
                 (job / 'config.json').write_text(json.dumps(config), encoding='utf-8')
@@ -160,7 +217,8 @@ class LocalRunTests(unittest.TestCase):
                 collect.__globals__, {'stage_run': MagicMock(return_value=(local, local)),
                                       'score_jobs': MagicMock(return_value={'total': 2})},
             ):
-                self.assertEqual(collect(local, args, ('one', 'two')), (job, 0))
+                request = cli['ScoreRequest'](local, ('one', 'two'))
+                self.assertEqual(collect(local, args, request), (job, 0))
             command = popen.call_args.args[0]
             self.assertEqual(command[command.index('-n') + 1], '2')
             self.assertIn('initial_model=vnptai-hackathon-2026/v-flash', command)

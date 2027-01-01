@@ -75,9 +75,9 @@ def configure_task(run: RunState) -> None:
     task = run.task
     gateway.connection = run.agent.model_connection
     gateway.api_key = gateway.connection.api_key
-    gateway.model = gateway.connection.model_id
+    connected_model = gateway.connection.model_id
     models = VNPT_MODELS.intersection(name.strip() for name in os.environ.get("VNPTAI_MODELS", "").split(","))
-    if gateway.model not in models or not gateway.api_key or not gateway.connection.resolved_base_url:
+    if connected_model not in models or not gateway.api_key or not gateway.connection.resolved_base_url:
         raise ValueError("Track 2 chưa cung cấp cấu hình gateway và model hợp lệ.")
 
     task.task_text = run.instruction.casefold()
@@ -190,8 +190,8 @@ def configure_task(run: RunState) -> None:
     )
     task.credit_pending_status = quoted_pending_status(run.instruction) if task.credit_review else None
 
-    gateway.model, gateway.initial_reason, gateway.specialist, gateway.recovery_models = select_models(
-        gateway.model,
+    gateway.model_configuration = select_models(
+        connected_model,
         models,
         run.agent.options,
         desktop=task.desktop,
@@ -203,6 +203,7 @@ def configure_task(run: RunState) -> None:
 
 def start_trajectory(run: RunState) -> None:
     history = run.history
+    models = run.gateway.model_configuration
     outputs = run.outputs
     task = run.task
     history.system_prompt = workbook_system_prompt(task.workbook, outputs.expected_outputs, task.task_text)
@@ -223,8 +224,8 @@ def start_trajectory(run: RunState) -> None:
         "gateway_retries": 0,
         "max_turns": run.agent.max_turns,
         "enable_thinking": run.agent.options.enable_thinking,
-        "specialist_model": run.gateway.specialist,
-        "initial_model_reason": run.gateway.initial_reason,
+        "specialist_model": models.specialist,
+        "initial_model_reason": models.initial_reason,
         "requests_by_model": {},
     }
     history.path = run.agent.logs_dir / "trajectory.json"
@@ -304,7 +305,7 @@ def start_trajectory(run: RunState) -> None:
     history.trajectory = {
         "schema_version": "ATIF-v1.8",
         "session_id": run.agent.session_id,
-        "agent": {"name": run.agent.name(), "version": run.agent.version(), "model_name": run.gateway.model},
+        "agent": {"name": run.agent.name(), "version": run.agent.version(), "model_name": models.initial_model},
         "steps": [],
     }
     add_step(history.trajectory, "user", run.instruction)

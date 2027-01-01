@@ -11,14 +11,18 @@ WORKBOOK_TOOL_CONTEXT_CHARS = 12_000
 WEB_TOOL_CONTEXT_CHARS = 16_000
 WEB_SCRIPT_CONTEXT_CHARS = 10_000
 REMOTE_TOOL_CONTEXT_CHARS = 12_000
+DEFAULT_HISTORY_IMAGES = 4
 
 SOLVE_CONTEXT_TOOLS = frozenset({
     "read_document",
     "read_web",
+    "read_web_rows",
     "read_text",
     "read_table",
     "ocr_image",
     "view_image",
+    "index_pdfs",
+    "view_pdf_matches",
     "record_image_text",
     "record_rules",
     "build_json",
@@ -34,7 +38,7 @@ WEB_SCRIPT_ARGUMENTS = {
 def bounded_messages(
     messages: list[dict],
     *,
-    image_limit: int = 4,
+    image_limit: int = DEFAULT_HISTORY_IMAGES,
     tool_char_limit: int = TOOL_CONTEXT_CHARS,
     remote: bool = False,
     web: bool = False,

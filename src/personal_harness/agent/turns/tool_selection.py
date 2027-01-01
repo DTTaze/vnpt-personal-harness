@@ -79,8 +79,7 @@ def _validate_required_tool(turn: TurnState) -> None:
 
 
 def _response_token_limit(run: RunState, turn: TurnState) -> int:
-    batches = run.batches
-    if batches.approval_batch or batches.order_batch or batches.shop_batch or turn.reviewing_expansion:
+    if run.batches.has_prepared_batch or turn.reviewing_expansion:
         return 4096
     if run.task.remote_desktop and turn.phase == "work" and not turn.recovering_response:
         return 4096

@@ -34,6 +34,17 @@ class TurnHistoryTests(TestCase):
 
         self.assertEqual(selected, [*task, *rule, *read])
 
+    def test_solving_context_keeps_web_row_batches_and_pdf_evidence(self):
+        task = [{"role": "system", "content": "Instructions"}, {"role": "user", "content": "Build a report"}]
+        reads = [
+            *tool_turn("read_web_rows", '{"batch_index":{"path":"/tmp/rows.json"}}', call_id="rows"),
+            *tool_turn("index_pdfs", '{"index_path":"/tmp/pdfs.json"}', call_id="index"),
+            *tool_turn("view_pdf_matches", '{"path":"/tmp/review.png"}', call_id="review"),
+        ]
+        exploration = tool_turn("run_shell", "Speculation", call_id="shell")
+
+        self.assertEqual(solving_messages([*task, *reads, *exploration]), [*task, *reads])
+
     def test_each_tool_reply_uses_its_own_turn_to_determine_retention_priority(self):
         policy = tool_turn("read_document", "Policy. " * 700)
         shell_turns = [message for _ in range(5) for message in tool_turn("run_shell", "Output. " * 900)]

@@ -40,6 +40,7 @@ from .deadline import RunDeadline
 from .gateway.budget import GatewayBudget
 
 if TYPE_CHECKING:
+    from personal_harness.agent.gateway.routing import ModelConfiguration
     from personal_harness.spreadsheets.review import NumericExpansionReview
 
 
@@ -57,15 +58,12 @@ class GatewayState:
     client: AsyncOpenAI = field(init=False)
     connection: ResolvedModelConnection = field(init=False)
     consecutive_gateway_errors: int = 0
-    initial_reason: str = field(init=False)
     local_execution_without_reasoning: bool = False
-    model: str = field(init=False)
+    model_configuration: ModelConfiguration = field(init=False)
     pending_reminder: str = ""
     recovering_length: bool = False
     recovering_timeout: bool = False
-    recovery_models: tuple[str, ...] = field(init=False)
-    specialist: str | None = field(init=False)
-    timed_out_models: set = field(default_factory=set)
+    timed_out_models: set[str] = field(default_factory=set)
     truncation_streak: int = 0
     web_execution_without_reasoning: bool = False
 
@@ -180,12 +178,12 @@ class TurnState:
     calls: list[ChatCompletionMessageFunctionToolCall] = field(init=False)
     choice: Any = field(init=False)
     close_action: tuple | None = field(init=False)
-    compacted: Any = field(init=False)
+    compacted: int = field(init=False)
     completion_options: dict = field(init=False)
     config_written: Any = field(init=False)
     content: Any = field(init=False)
     correspondence_action: Any = field(init=False)
-    correspondence_report_due: Any = field(init=False)
+    correspondence_report_due: bool = field(init=False)
     credit_queue_departure: tuple | None = field(init=False)
     credit_request_for: Any = field(init=False)
     crop_candidates: list = field(init=False)
@@ -208,25 +206,25 @@ class TurnState:
     phase: str = field(init=False)
     plan_now: Any = field(init=False)
     planned_web_build: Any = field(init=False)
-    quotation_report_due: Any = field(init=False)
+    quotation_report_due: bool = field(init=False)
     read_reasons: bool = field(init=False)
     reconciliation_ready: Any = field(init=False)
     reconciliation_repair: Any = field(init=False)
     reconciliation_rules_due: Any = field(init=False)
     reconciliation_sources: dict = field(init=False)
     reconciliation_verified: bool = field(init=False)
-    recovering_response: Any = field(init=False)
+    recovering_response: bool = field(init=False)
     refine_payers: Any = field(init=False)
     refine_reasons: Any = field(init=False)
     remaining: int = field(init=False)
     reminders: list = field(init=False)
     repair_mail_plan: Any = field(init=False)
     repeated_root: Any = field(init=False)
-    report_images: Any = field(init=False)
+    report_images: list[dict] = field(init=False)
     report_shape: Any = field(init=False)
-    request_history: Any = field(init=False)
+    request_history: list[dict] = field(init=False)
     request_messages: list[dict] = field(init=False)
-    request_model: Any = field(init=False)
+    request_model: str = field(init=False)
     request_timeout: int = field(init=False)
     request_tools: list[dict] = field(init=False)
     required_tool: str | None = field(init=False)
@@ -234,8 +232,8 @@ class TurnState:
     review_image_paths: tuple = field(init=False)
     review_now: Any = field(init=False)
     reviewing_expansion: bool = field(init=False)
-    route_reason: Any = field(init=False)
-    saved_checkpoints: Any = field(init=False)
+    route_reason: str = field(init=False)
+    saved_checkpoints: dict | None = field(init=False)
     seconds_left: int = field(init=False)
     service_report_due: Any = field(init=False)
     started: Any = field(init=False)
@@ -243,10 +241,10 @@ class TurnState:
     stock_adjustments_without_ack: Any = field(init=False)
     stock_draft_due: bool = field(init=False)
     stock_report_due: Any = field(init=False)
-    structured_correspondence_tool: Any = field(init=False)
+    structured_correspondence_tool: dict | None = field(init=False)
     structured_stock_due: bool = field(init=False)
-    thinking_allowed: Any = field(init=False)
-    tool_chars: Any = field(init=False)
+    thinking_allowed: bool = field(init=False)
+    tool_chars: int = field(init=False)
     transcribe_now: Any = field(init=False)
     tree_writer_required: str | None = None
     unread_handwritten: Any = field(init=False)

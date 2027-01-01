@@ -62,6 +62,10 @@ class ReviewedBatches:
     shop_repair: str = ""
     shop_terminal_kind: str | None = None
 
+    @property
+    def has_prepared_batch(self) -> bool:
+        return bool(self.approval_batch or self.order_batch or self.shop_batch)
+
 
 @dataclass(slots=True, repr=False)
 class StockEvidence:

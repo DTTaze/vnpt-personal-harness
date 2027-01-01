@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import tarfile
 import tempfile
 import time
@@ -298,6 +299,17 @@ class TreeIndexTests(unittest.TestCase):
                     if dx == dy:
                         rows[dy+i][dx+i] = 0
         self.assertEqual(scope["mark_matrix"](rows), ["-+", "++"])
+
+    def test_mark_readers_reject_invalid_grayscale_images(self):
+        subprocess = Mock()
+        scope = {"re": re, "subprocess": subprocess}
+        exec(MARK_PROGRAM, scope)
+
+        for pgm in (b"P5\n0 0\n255\n", b"P5\n5 0\n255\n", b"P5\n2 2\n255\n\x00"):
+            with self.subTest(pgm=pgm):
+                subprocess.run.return_value.stdout = pgm
+                self.assertEqual(scope["read_matrix"]("scan.png"), [])
+                self.assertEqual(scope["read_marked_rows"]("scan.png"), [])
 
     def test_normalized_length_covers_the_whole_grouped_value(self):
         scope = {"__name__": "reader"}

@@ -65,36 +65,41 @@ def pdf_mark_boxes(image):
         return []
     components = [tuple(map(int, match.groups())) for match in re.finditer(
         r'(\d+)x(\d+)\+(\d+)\+(\d+)\s+[\d.]+,[\d.]+\s+(\d+)\s+gray\(0\)', objects)]
-    boxes = [(x, y, w, h) for w, h, x, y, area in components
-             if 12 <= w <= 80 and 0.8 * w <= h <= 1.2 * w and 0.15 * w * h <= area <= 0.5 * w * h]
+    checkbox_frames = [(left, top, width, height) for width, height, left, top, area in components
+                       if 12 <= width <= 80 and 0.8 * width <= height <= 1.2 * width
+                       and 0.15 * width * height <= area <= 0.5 * width * height]
 
-    def aligned(first, second):
-        x, y, width, height = first
-        other_x, other_y, other_width, _ = second
-        return (abs(x - other_x) < width * 0.15 and abs(width - other_width) < width * 0.2
-                and height * 0.9 < abs(y - other_y) < height * 8)
+    def in_same_mark_column(frame, neighbor):
+        left, top, width, height = frame
+        neighbor_left, neighbor_top, neighbor_width, _ = neighbor
+        return (abs(left - neighbor_left) < width * 0.15 and abs(width - neighbor_width) < width * 0.2
+                and height * 0.9 < abs(top - neighbor_top) < height * 8)
 
     marked = []
-    for box in boxes:
-        x, y, w, h = box
-        if not any(aligned(box, other) for other in boxes):
+    for frame in checkbox_frames:
+        if not any(in_same_mark_column(frame, neighbor) for neighbor in checkbox_frames):
             continue
-        inner = [(iw, ih, ix, iy) for iw, ih, ix, iy, _ in components
-                 if 0.32 * w < iw <= 0.81 * w and 0.30 * h < ih <= 0.82 * h
-                 and x + 0.08 * w <= ix and ix + iw <= x + 0.92 * w
-                 and y + 0.08 * h <= iy and iy + ih <= y + 0.92 * h]
-        if len(inner) != 1:
+        frame_left, frame_top, frame_width, frame_height = frame
+        inner_components = [(width, height, left, top) for width, height, left, top, _ in components
+                            if 0.32 * frame_width < width <= 0.81 * frame_width
+                            and 0.30 * frame_height < height <= 0.82 * frame_height
+                            and frame_left + 0.08 * frame_width <= left
+                            and left + width <= frame_left + 0.92 * frame_width
+                            and frame_top + 0.08 * frame_height <= top
+                            and top + height <= frame_top + 0.92 * frame_height]
+        if len(inner_components) != 1:
             continue
-        iw, ih, ix, iy = inner[0]
+        ink_width, ink_height, ink_left, ink_top = inner_components[0]
+        crop_geometry = f'{ink_width}x{ink_height}+{ink_left}+{ink_top}'
         try:
-            crop = subprocess.run([converter, str(image), '-crop', f'{iw}x{ih}+{ix}+{iy}', '+repage',
+            crop = subprocess.run([converter, str(image), '-crop', crop_geometry, '+repage',
                                    '-colorspace', 'Gray', '-depth', '8', 'gray:-'], capture_output=True, timeout=4, check=True)
         except (OSError, subprocess.SubprocessError):
             continue
-        if len(crop.stdout) != iw * ih or not (status := boxed_mark(crop.stdout, iw, ih)):
+        if len(crop.stdout) != ink_width * ink_height or not (status := boxed_mark(crop.stdout, ink_width, ink_height)):
             continue
-        marked.append({'mark': status, 'box': list(box)})
-    paired = [item for item in marked if any(aligned(item['box'], other['box']) for other in marked)]
+        marked.append({'mark': status, 'box': list(frame)})
+    paired = [item for item in marked if any(in_same_mark_column(item['box'], other['box']) for other in marked)]
     return sorted(paired, key=lambda item: (item['box'][1], item['box'][0]))
 
 

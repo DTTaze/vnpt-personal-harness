@@ -197,55 +197,60 @@ def screen_pixels(png):
 
 def nearby_text_field(rgb, width, height, x, y, *, native_select=False, arrow=False, form_labels=False):
     """Find a light input with a visible border at the requested row."""
-    def pixel(px, py):
-        start = 3 * (py * width + px)
-        return rgb[start:start + 3]
+    def pixel(column, row):
+        offset = 3 * (row * width + column)
+        return rgb[offset:offset + 3]
 
-    def border(color):
+    def is_border_color(color):
         red, green, blue = color
         return (min(color) >= 105 and (110 if native_select else 150) <= (red + green + blue) / 3 <= 230
                 and max(color) - min(color) <= 95 and red <= blue + 20)
 
-    left, right = max(1, x - 100), min(width - 1, x + (520 if form_labels else 240))
-    upper, lower = max(1, y - 34), min(height - 1, y + 35)
+    scan_left, scan_right = max(1, x - 100), min(width - 1, x + (520 if form_labels else 240))
+    scan_top, scan_bottom = max(1, y - 34), min(height - 1, y + 35)
     edges = []
-    for row in range(upper, lower):
-        start = None
-        for col in range(left, right + 1):
-            color = pixel(col, row)
-            if col < right and border(color):
-                start = col if start is None else start
-            elif start is not None:
-                if col - start >= (40 if native_select else 60):
-                    edges.append((row, start, col - 1))
-                start = None
+    for row in range(scan_top, scan_bottom):
+        span_start = None
+        for column in range(scan_left, scan_right + 1):
+            color = pixel(column, row)
+            if column < scan_right and is_border_color(color):
+                span_start = column if span_start is None else span_start
+            elif span_start is not None:
+                if column - span_start >= (40 if native_select else 60):
+                    edges.append((row, span_start, column - 1))
+                span_start = None
 
     candidates = []
-    for top, x0, x1 in edges:
-        if top >= y or not x - 24 <= x0 <= x + (380 if form_labels else 72):
+    for top, field_left, field_right in edges:
+        if top >= y or not x - 24 <= field_left <= x + (380 if form_labels else 72):
             continue
-        for bottom, bx0, bx1 in edges:
-            if not y < bottom or not 15 <= bottom - top <= 58 or abs(bx0 - x0) > 3 or abs(bx1 - x1) > 5:
-                continue
-            if not all(border(pixel(x0, row)) or border(pixel(x0 - 1, row))
-                       for row in (top + 4, (top + bottom) // 2, bottom - 4)):
-                continue
-            if (arrow or form_labels and x0 > x + 72) and not all(
-                border(pixel(x1, row)) or border(pixel(x1 + 1, row)) for row in (top + 4, (top + bottom) // 2, bottom - 4)
-            ):
+        for bottom, bottom_left, bottom_right in edges:
+            if (bottom <= y or not 15 <= bottom - top <= 58
+                    or abs(bottom_left - field_left) > 3 or abs(bottom_right - field_right) > 5):
                 continue
             middle = (top + bottom) // 2
-            if native_select:
-                marks = (pixel(px, py) for px in range(x1 - 13, x1 - 2) for py in range(middle - 3, middle + 4))
-                if sum(max(color) < 100 for color in marks) < 4:
-                    continue
-            sample_x = (x0 + 6, (x0 + x1) // 2, x1 - 5) if native_select else (x0 + 6, x0 + 26, x0 + 53)
-            sample = [pixel(px, py) for px in sample_x for py in (top + 3, bottom - 3)]
-            if sum(min(color) >= 238 for color in sample) < 5:
+            side_rows = (top + 4, middle, bottom - 4)
+            if not all(is_border_color(pixel(field_left, row)) or is_border_color(pixel(field_left - 1, row))
+                       for row in side_rows):
                 continue
-            if not arrow and x0 + 2 < x < x1 - 2:
+            if (arrow or (form_labels and field_left > x + 72)) and not all(
+                is_border_color(pixel(field_right, row)) or is_border_color(pixel(field_right + 1, row))
+                for row in side_rows
+            ):
+                continue
+            if native_select:
+                arrow_pixels = (pixel(column, row) for column in range(field_right - 13, field_right - 2)
+                                for row in range(middle - 3, middle + 4))
+                if sum(max(color) < 100 for color in arrow_pixels) < 4:
+                    continue
+            sample_columns = ((field_left + 6, (field_left + field_right) // 2, field_right - 5) if native_select
+                              else (field_left + 6, field_left + 26, field_left + 53))
+            interior_samples = [pixel(column, row) for column in sample_columns for row in (top + 3, bottom - 3)]
+            if sum(min(color) >= 238 for color in interior_samples) < 5:
+                continue
+            if not arrow and field_left + 2 < x < field_right - 2:
                 return None
-            candidates.append((top, x0, bottom, x1))
+            candidates.append((top, field_left, bottom, field_right))
     if not candidates:
         return None
     if form_labels:
@@ -254,8 +259,8 @@ def nearby_text_field(rgb, width, height, x, y, *, native_select=False, arrow=Fa
             candidates = nearby
         elif max(box[1] for box in candidates) >= min(box[3] for box in candidates):
             return None
-    top, x0, bottom, x1 = min(candidates, key=lambda box: (abs(box[1] - x), box[2] - box[0]))
-    return [x1 - 8 if arrow else x0 + 12, (top + bottom) // 2]
+    top, field_left, bottom, field_right = min(candidates, key=lambda box: (abs(box[1] - x), box[2] - box[0]))
+    return [field_right - 8 if arrow else field_left + 12, (top + bottom) // 2]
 
 
 def screen_image(path, *, region, coordinates, labels, label_language='eng', crop_labels=False, max_labels=48,

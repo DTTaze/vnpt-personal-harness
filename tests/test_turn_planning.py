@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 from personal_harness.agent.run_state import LoopAction, OutputProgress, TurnState
 from personal_harness.agent.turns.planning import plan_turn
 from personal_harness.operations.runtime_state import TreeEvidence
+from personal_harness.web.evidence.reconciliation import requires_reconciliation_report
 from personal_harness.web.runtime_state import StockEvidence, WebEvidence
 
 REPORT = "/app/output/report.json"
@@ -96,7 +97,7 @@ class TurnPlanningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(run.outputs.output_issues, issues)
         self.assertFalse(run.outputs.outputs_changed)
         self.assertFalse(turn.verified_outputs)
-        self.assertTrue(turn.verify_web_report)
+        self.assertTrue(requires_reconciliation_report(run))
         self.assertTrue(turn.reconciliation_repair)
 
     async def test_time_reserve_only_stops_a_turn_with_verified_outputs(self):

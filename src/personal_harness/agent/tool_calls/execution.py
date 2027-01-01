@@ -87,7 +87,7 @@ async def process_tool(run: RunState, turn: TurnState, tool: ToolState) -> LoopA
     tool.result["duration_ms"] = tool.elapsed_ms(run.time.clock())
     observe_service_writes(run, tool)
     observe_images(run, turn, tool)
-    await observe_source_reads(run, turn, tool)
+    await observe_source_reads(run, tool)
     await observe_transcription(run, turn, tool)
     await apply_html_receipt_batch(run, tool)
     record_tool_result(run, turn, tool)

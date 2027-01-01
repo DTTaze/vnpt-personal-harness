@@ -12,6 +12,7 @@ from personal_harness.operations.tree.turn_policy import (
     GENERIC_TREE_WRITERS,
     required_tree_writer,
 )
+from personal_harness.web.evidence.reconciliation import requires_reconciliation_report
 from personal_harness.web.evidence.sources import observed_mail_table
 
 if TYPE_CHECKING:
@@ -28,7 +29,7 @@ OUTPUT_WRITER_TOOLS = {
 
 def prepare_tool_request(run: RunState, turn: TurnState, tool: ToolState) -> None:
     tool.web_report_required = (
-        turn.verify_web_report and not (turn.verified_outputs and run.outputs.output_check_current)
+        requires_reconciliation_report(run) and not (turn.verified_outputs and run.outputs.output_check_current)
     ) or (turn.structured_stock_due and not run.stock.basis_path)
     _apply_observed_defaults(run, tool)
     if run.task.remote_desktop and (

@@ -40,7 +40,9 @@ def _run(directory):
     outputs = OutputProgress(output_check_current=True)
     outputs.expected_outputs = [WORKBOOK]
     outputs.json_outputs = (REPORT,)
-    outputs.json_requirements = {REPORT: ["records"]}
+    outputs.json_requirements = {
+        REPORT: {"key_prefix": "RE-", "container_key": "records", "listing_scope": {"url": LISTING}},
+    }
     outputs.output_requirements = {REPORT: ["report"]}
     return SimpleNamespace(
         context=AgentContext(metadata={}),
@@ -80,7 +82,6 @@ def _turn(run):
     turn.reconciliation_verified = False
     turn.reviewing_expansion = False
     turn.reconciliation_sources = {"observed": ["RE-12"]}
-    turn.report_shape = {"key_prefix": "RE-", "container_key": "records", "listing_scope": {"url": LISTING}}
     turn.step = {"tool_calls": [], "observation": {"results": []}, "extra": {}}
     run.history.trajectory["steps"].append(turn.step)
     return turn
@@ -511,7 +512,7 @@ class VerifiedArtifactTests(IsolatedAsyncioTestCase):
         with TemporaryDirectory() as directory:
             run = _run(directory)
             turn = _turn(run)
-            turn.report_shape["listing_scope"]["format"] = "json_items"
+            run.outputs.single_json_shape["listing_scope"]["format"] = "json_items"
             run.web.reconciliation_routes = {
                 ("http", "fixture.test"): {"/route-z", "/route-a"},
                 ("http", "other.test"): {"/foreign"},
@@ -529,6 +530,18 @@ class VerifiedArtifactTests(IsolatedAsyncioTestCase):
             self.assertFalse(turn.reconciliation_verified)
             self.assertTrue(run.gateway.pending_reminder.endswith("x" * 647 + "END"))
             self.assertNotIn("x" * 648, run.gateway.pending_reminder)
+
+    async def test_reconciliation_does_not_update_service_without_a_listing_scope(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn(run)
+            del run.outputs.single_json_shape["listing_scope"]
+            tool = _tool("build_reconciliation_report", {"ok": True})
+
+            self.assertIsNone(await check_tool_completion(run, turn, tool))
+
+            run.run_tool.assert_not_awaited()
+            self.assertFalse(turn.reconciliation_verified)
 
     async def test_direct_reconciliation_verification_requires_observed_service_writes(self):
         with TemporaryDirectory() as directory:

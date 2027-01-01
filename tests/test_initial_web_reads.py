@@ -41,7 +41,7 @@ class InitialWebReadsTests(unittest.IsolatedAsyncioTestCase):
         web.reconciliation_pdf_seen = True
         run = SimpleNamespace(
             web=web,
-            outputs=SimpleNamespace(json_outputs=("/app/output/report.json",), shape={}),
+            outputs=SimpleNamespace(single_json_shape={}),
             environment=object(),
             sources=SimpleNamespace(prepared=[]),
         )

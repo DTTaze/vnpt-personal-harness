@@ -15,8 +15,8 @@ from personal_harness.web.transport.reads import prefetch_reconciliation_json
 from .compaction import compact_web_observation
 from .reconciliation import (
     json_stock_listing,
-    pending_report_scope,
     reconciliation_api_reads,
+    remember_pending_report_scope,
 )
 from .sources import remember_web_batch, saved_web_sources
 
@@ -61,12 +61,11 @@ async def collect_price_and_invoice_sources(run: RunState) -> None:
                 web.price_sources["records"][name] = records
             pointers = compact_web_observation(batch)
             sources.prepared.append({"tool": "read_web", "arguments": arguments, "result": pointers})
-    if web.reconciliation_pdf_seen and len(outputs.json_outputs) == 1 and web.helper:
-        outputs.shape = outputs.json_requirements.get(outputs.json_outputs[0])
+    if web.reconciliation_pdf_seen and web.helper and (shape := outputs.single_json_shape) is not None:
         for url, source in list(web.sources.items()):
             routes = web.reconciliation_routes.get(urlsplit(url)[:2], ())
             requests = reconciliation_api_reads(url, routes)
-            if not isinstance(outputs.shape, dict) or "listing_scope" in outputs.shape or not requests:
+            if "listing_scope" in shape or not requests:
                 continue
             cookie = source.get("cookie_file")
             prefetched = await prefetch_reconciliation_json(
@@ -86,10 +85,8 @@ async def collect_price_and_invoice_sources(run: RunState) -> None:
                 if not batch.get("ok"):
                     continue
                 pages = batch["pages"]
-                if "listing_scope" not in outputs.shape and (
-                    scope := pending_report_scope(run.instruction, outputs.shape, pages)
-                ):
-                    outputs.shape["listing_scope"] = scope
+                if remember_pending_report_scope(run.instruction, shape, pages) and outputs.output_check_current:
+                    outputs.note_output_change()
                 web.reconciliation_stock_listing = (
                     json_stock_listing(pages) or web.reconciliation_stock_listing
                 )

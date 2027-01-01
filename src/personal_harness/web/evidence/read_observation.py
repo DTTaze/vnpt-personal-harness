@@ -10,14 +10,16 @@ from .attachments import link_web_pdf_index, web_pdf_batch
 from .compaction import WEB_READ_TOOLS
 from .mail import inbox_day_rows, prefetch_inbox_day
 from .reconciliation import (
+    bind_report_invoice_indexes,
+    invoice_batch_paths,
     json_stock_listing,
-    pending_report_scope,
+    remember_pending_report_scope,
     remember_script_routes,
 )
 from .sources import remember_web_batch, saved_web_sources
 
 if TYPE_CHECKING:
-    from personal_harness.agent.run_state import RunState, ToolState, TurnState
+    from personal_harness.agent.run_state import RunState, ToolState
 
 INBOX_PREFETCH_RESERVE_SECONDS = 80
 INBOX_ATTACHMENT_RESERVE_SECONDS = 180
@@ -25,15 +27,15 @@ ATTACHMENT_IMAGE_RESERVE_SECONDS = 30
 MAX_RECENT_PDF_BATCHES = 6
 
 
-async def observe_web_read(run: RunState, turn: TurnState, tool: ToolState) -> None:
+async def observe_web_read(run: RunState, tool: ToolState) -> None:
     name = tool.call.function.name
     if name in WEB_READ_TOOLS and tool.result.get("ok"):
-        await _record_read_pages(run, turn, tool)
+        await _record_read_pages(run, tool)
     if name == "index_pdfs" and run.web.pdf_batches:
         await _record_attachment_index(run, tool)
 
 
-async def _record_read_pages(run: RunState, turn: TurnState, tool: ToolState) -> None:
+async def _record_read_pages(run: RunState, tool: ToolState) -> None:
     web = run.web
     result = tool.result
     web.helper = result["helper_dir"]
@@ -49,9 +51,11 @@ async def _record_read_pages(run: RunState, turn: TurnState, tool: ToolState) ->
     web.tables.update(page["url"] for page in pages if page.get("tables"))
     web.sources.update(saved_web_sources(pages, cookie, web.sources))
     if run.task.web_task.reconcile_xml:
-        _remember_reconciliation_sources(run, turn.report_shape, pages)
+        _remember_reconciliation_sources(run, pages)
     if not result.get("reused_prefetch"):
         remember_fresh_read_batches(run, tool.arguments, result)
+        if run.task.web_task.reconcile_xml:
+            bind_report_invoice_indexes(run.outputs, invoice_batch_paths(web.record_batches))
     remember_attachment_batch(run, result)
 
 
@@ -87,15 +91,13 @@ def remember_attachment_batch(run: RunState, result: dict) -> None:
         run.web.pdf_batches[batch["directory"]] = batch
 
 
-def _remember_reconciliation_sources(run: RunState, report_shape: dict | None, pages: list[dict]) -> None:
+def _remember_reconciliation_sources(run: RunState, pages: list[dict]) -> None:
     web = run.web
     remember_script_routes(web.reconciliation_routes, pages)
-    if not isinstance(report_shape, dict):
+    shape = run.outputs.single_json_shape if run.outputs.has_single_json_report else None
+    if shape is None:
         return
-    if "listing_scope" not in report_shape and (
-        scope := pending_report_scope(run.instruction, report_shape, pages)
-    ):
-        report_shape["listing_scope"] = scope
+    if remember_pending_report_scope(run.instruction, shape, pages):
         run.outputs.note_output_change()
     web.reconciliation_stock_listing = json_stock_listing(pages) or web.reconciliation_stock_listing
 

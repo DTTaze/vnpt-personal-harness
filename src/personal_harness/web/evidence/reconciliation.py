@@ -1,9 +1,49 @@
 """Use observed service records and documented routes for reconciliation."""
 
+from __future__ import annotations
+
 import json
 import re
 from datetime import datetime
+from typing import TYPE_CHECKING
 from urllib.parse import urljoin, urlsplit
+
+if TYPE_CHECKING:
+    from personal_harness.agent.run_state import OutputProgress, RunState
+
+
+def invoice_batch_paths(batches: dict[str, dict]) -> tuple[str, ...]:
+    return tuple(path for path, batch in batches.items() if batch.get("invoices"))
+
+
+def bind_report_invoice_indexes(outputs: OutputProgress, invoice_paths: tuple[str, ...]) -> None:
+    shape = outputs.single_json_shape if outputs.has_single_json_report else None
+    if (
+        invoice_paths
+        and shape is not None
+        and {"listing_scope", "dated_references"} <= shape.keys()
+        and shape.get("invoice_indexes") != invoice_paths
+    ):
+        shape["invoice_indexes"] = invoice_paths
+        outputs.note_output_change()
+
+
+def requires_reconciliation_report(run: RunState) -> bool:
+    task = run.task.web_task
+    if not (task.reconcile_xml and task.service_write and run.outputs.has_single_json_report):
+        return False
+    shape = run.outputs.single_json_shape
+    return shape is not None and bool(shape.keys() & {"dated_references", "listing_scope"})
+
+
+def remember_pending_report_scope(instruction: str, shape: dict | None, pages: list[dict]) -> bool:
+    if shape is None or "listing_scope" in shape:
+        return False
+    scope = pending_report_scope(instruction, shape, pages)
+    if scope is None:
+        return False
+    shape["listing_scope"] = scope
+    return True
 
 
 def package_json_requirements(requirements, package):
@@ -201,6 +241,7 @@ def json_stock_listing(pages):
     for page in pages:
         sample = saved_json_sample(page) if page.get("json_path") else {}
         items = sample.get("items", [])
+        total = sample.get("total")
         if (
             isinstance(items, list)
             and items
@@ -211,7 +252,8 @@ def json_stock_listing(pages):
                 for item in items
             )
             and sample.get("nextOffset") is None
-            and type(sample.get("total")) is int
+            and type(total) is int
+            and total == len(items)
         ):
             return page["json_path"]
     return None

@@ -14,6 +14,7 @@ from personal_harness.desktop.workflows.approval_reports import (
     APPROVAL_REPORT_RESTORED_MARKER,
 )
 from personal_harness.web.evidence.delivery import DeliveryEvidence
+from personal_harness.web.evidence.reconciliation import json_stock_listing
 from personal_harness.web.evidence.write_observation import remember_web_tool_attempt
 from personal_harness.web.initial_reads import (
     prefetch_initial_inbox,
@@ -43,7 +44,9 @@ def _run():
     stock = StockEvidence()
     stock.write_scope = {"warehouse": WAREHOUSE, "reference": STOCK_REVIEW, "adjustment_url": LISTING}
     outputs = OutputProgress(output_check_current=True)
+    outputs.expected_outputs = [REPORT]
     outputs.json_outputs = (REPORT,)
+    outputs.json_requirements = {REPORT: {"container_key": "records", "key_prefix": "RE-"}}
     outputs.output_requirements = {REPORT: ["approved"]}
     outputs.package_names = set()
     return SimpleNamespace(
@@ -78,7 +81,6 @@ def _run():
 
 def _turn():
     turn = TurnState(index=2)
-    turn.report_shape = {"container_key": "records", "key_prefix": "RE-"}
     return turn
 
 
@@ -306,7 +308,7 @@ class ObservedSourceTests(IsolatedAsyncioTestCase):
                         remember_initial_web_page(run, observed)
                     else:
                         await observe_source_reads(
-                            run, _turn(), _tool("read_web", result, observed.arguments)
+                            run, _tool("read_web", result, observed.arguments)
                         )
                 self.assertEqual(
                     fetch.await_args.args[2]["cell_prefix"], {"column": 2, "value": "2026-08-15"}
@@ -320,7 +322,6 @@ class ObservedSourceTests(IsolatedAsyncioTestCase):
     async def test_read_updates_pending_scope_routes_and_fresh_batches_without_recaching_replays(self):
         run = _run()
         run.task.web_task.reconcile_xml = True
-        turn = _turn()
         inventory_page = {
             "url": ORIGIN + "/stock",
             "json_path": "/tmp/stock.json",
@@ -344,23 +345,30 @@ class ObservedSourceTests(IsolatedAsyncioTestCase):
             "batch_index": {"path": "/tmp/batch.json", "count": 2},
         }
         tool = _tool("read_web_rows", result, {"cookie_file": COOKIE})
-        await observe_source_reads(run, turn, tool)
+        await observe_source_reads(run, tool)
         self.assertFalse(run.outputs.output_check_current)
         self.assertTrue(run.outputs.outputs_changed)
-        self.assertEqual(turn.report_shape["listing_scope"]["scope_value"], "kho")
+        self.assertEqual(run.outputs.single_json_shape["listing_scope"]["scope_value"], "kho")
         self.assertEqual(run.web.reconciliation_stock_listing, "/tmp/stock.json")
         self.assertEqual(run.web.reconciliation_routes, {("http", "fixture.test"): {"/records/update"}})
         self.assertEqual(run.web.record_batches["/tmp/batch.json"]["count"], 2)
         self.assertIs(run.web.page_batches["/tmp/batch.json"]["result"], result)
 
         replay = {**result, "reused_prefetch": True, "batch_index": {"path": "/tmp/replay.json", "count": 2}}
-        await observe_source_reads(run, turn, _tool("read_web_rows", replay))
+        await observe_source_reads(run, _tool("read_web_rows", replay))
         self.assertNotIn("/tmp/replay.json", run.web.record_batches)
         self.assertNotIn("/tmp/replay.json", run.web.page_batches)
 
+    def test_json_stock_listing_requires_the_declared_number_of_rows(self):
+        items = [{"id": "ST-31", "type": "Nhập kho", "orderId": ORDER}]
+        partial = {"json_path": "/tmp/partial.json", "sample": json.dumps({"items": items, "total": 2})}
+        complete = {"json_path": "/tmp/complete.json", "sample": json.dumps({"items": items, "total": 1})}
+
+        self.assertIsNone(json_stock_listing([partial]))
+        self.assertEqual(json_stock_listing([partial, complete]), complete["json_path"])
+
     async def test_pdf_index_links_to_saved_batch_and_failed_index_lists_recent_downloads(self):
         run = _run()
-        turn = _turn()
         run.time.deadline = 179
         run.web.pdf_batches = {f"/tmp/pdf-{number}": {"count": number} for number in range(1, 9)}
         result = {"ok": True, "path": "/tmp/pdf-8", "index_path": "/tmp/index.json"}
@@ -368,16 +376,16 @@ class ObservedSourceTests(IsolatedAsyncioTestCase):
         with patch(
             "personal_harness.web.evidence.read_observation.link_web_pdf_index", return_value=linked
         ) as join:
-            await observe_source_reads(run, turn, _tool("index_pdfs", result))
+            await observe_source_reads(run, _tool("index_pdfs", result))
             self.assertFalse(join.await_args.kwargs["recognize_images"])
             run.time.deadline = 180
-            await observe_source_reads(run, turn, _tool("index_pdfs", result))
+            await observe_source_reads(run, _tool("index_pdfs", result))
             self.assertTrue(join.await_args.kwargs["recognize_images"])
         self.assertIs(result["attachment_index"], linked)
         self.assertEqual(result["duration_ms"], 1000)
         self.assertEqual(join.await_args.args[1], {"count": 8})
         failed = {"ok": False, "error": "not_found"}
-        await observe_source_reads(run, turn, _tool("index_pdfs", failed))
+        await observe_source_reads(run, _tool("index_pdfs", failed))
         self.assertEqual([batch["count"] for batch in failed["downloaded_pdf_batches"]], [3, 4, 5, 6, 7, 8])
 
     async def test_saved_web_plan_and_repair_status_depend_on_the_reported_result(self):
@@ -386,7 +394,7 @@ class ObservedSourceTests(IsolatedAsyncioTestCase):
         run.task.web_task.mail_plan_day = DAY.isoformat()
         run.context.metadata["mail_plan_repair_requested"] = True
         await observe_source_reads(
-            run, turn, _tool("record_web_plan", {"ok": False, "error": "outdated_mail_reply"})
+            run, _tool("record_web_plan", {"ok": False, "error": "outdated_mail_reply"})
         )
         self.assertTrue(run.web.mail_plan_needs_repair)
         self.assertIsNone(run.web.plan_path)
@@ -399,11 +407,11 @@ class ObservedSourceTests(IsolatedAsyncioTestCase):
         remember_web_tool_attempt(run, turn, "record_web_plan")
         self.assertTrue(run.web.mail_plan_repair_attempted)
         await observe_source_reads(
-            run, turn, _tool("record_web_plan", {"ok": False, "error": "outdated_mail_reply"})
+            run, _tool("record_web_plan", {"ok": False, "error": "outdated_mail_reply"})
         )
         self.assertFalse(run.web.mail_plan_needs_repair)
         await observe_source_reads(
-            run, turn, _tool("record_web_plan", {"ok": True, "path": "/tmp/mail-plan.json"})
+            run, _tool("record_web_plan", {"ok": True, "path": "/tmp/mail-plan.json"})
         )
         self.assertEqual(run.web.plan_path, "/tmp/mail-plan.json")
         self.assertTrue(run.context.metadata["web_plan_recorded"])
@@ -426,12 +434,11 @@ class ObservedSourceTests(IsolatedAsyncioTestCase):
 
     async def test_approval_report_scope_restores_only_when_all_attempted_records_were_verified(self):
         run = _run()
-        turn = _turn()
         run.task.approval_department = "Kho"
         run.desktop.approval_readbacks = {"PC-21": ("approved", 125_000)}
         run.desktop.approval_attempted = {"PC-21", "PC-22"}
         tool = _tool("build_json", {"ok": True})
-        await observe_source_reads(run, turn, tool)
+        await observe_source_reads(run, tool)
         run.run_tool.assert_not_awaited()
 
         run.desktop.approval_attempted.remove("PC-22")
@@ -439,9 +446,9 @@ class ObservedSourceTests(IsolatedAsyncioTestCase):
             ({}, {"ok": True}),
             ({}, {"ok": True, "stdout": APPROVAL_REPORT_RESTORED_MARKER}),
         ]
-        await observe_source_reads(run, turn, tool)
+        await observe_source_reads(run, tool)
         self.assertIsNone(run.desktop.saved_approval_report)
-        await observe_source_reads(run, turn, tool)
+        await observe_source_reads(run, tool)
         self.assertEqual(run.desktop.saved_approval_report["da_duyet"], ["PC-21"])
         self.assertEqual(tool.result["approval_report_readback"]["tong_tien_duyet"], 125_000)
         arguments = json.loads(run.run_tool.await_args.args[1].arguments)
@@ -450,11 +457,10 @@ class ObservedSourceTests(IsolatedAsyncioTestCase):
 
     async def test_shell_json_targets_package_catalog_and_rules_feed_later_verification(self):
         run = _run()
-        turn = _turn()
         shell = _tool(
             "run_shell", {"ok": True, "truncated": True}, {"command": "open('/tmp/facts.json', 'w')"}
         )
-        await observe_source_reads(run, turn, shell)
+        await observe_source_reads(run, shell)
         self.assertEqual(run.gateway.truncation_streak, 1)
         self.assertEqual(shell.result["json_write_target"], "/tmp/facts.json")
 
@@ -468,11 +474,11 @@ class ObservedSourceTests(IsolatedAsyncioTestCase):
                 "F03    Báo cáo    02_finance.xlsx",
             ],
         }
-        await observe_source_reads(run, turn, _tool("read_document", catalog))
+        await observe_source_reads(run, _tool("read_document", catalog))
         self.assertEqual(run.outputs.package_names, {("G01", "01_business.pdf"), ("F03", "02_finance.xlsx")})
         self.assertFalse(run.outputs.output_check_current)
         run.desktop.observed_desktop_documents.add("Quy chế")
-        await observe_source_reads(run, turn, _tool("record_rules", {"ok": True}))
+        await observe_source_reads(run, _tool("record_rules", {"ok": True}))
         self.assertTrue(run.outputs.rules_recorded)
         self.assertEqual(run.desktop.recorded_desktop_documents, {"Quy chế"})
         self.assertEqual(run.desktop.observed_desktop_documents, set())

@@ -132,11 +132,17 @@ class OutputProgress:
     package_names: set = field(init=False)
     package_output: tuple = ()
     rules_recorded: bool = False
-    shape: Any = field(init=False)
 
     @property
     def has_single_json_report(self) -> bool:
         return len(self.expected_outputs) == len(self.json_outputs) == 1
+
+    @property
+    def single_json_shape(self) -> dict | None:
+        if len(self.json_outputs) != 1:
+            return None
+        shape = self.json_requirements.get(self.json_outputs[0])
+        return shape if isinstance(shape, dict) else None
 
     @property
     def package_check_path(self) -> str | None:
@@ -221,7 +227,6 @@ class TurnState:
     repair_mail_plan: Any = field(init=False)
     repeated_root: Any = field(init=False)
     report_images: list[dict] = field(init=False)
-    report_shape: Any = field(init=False)
     required_tool: str | None = None
     resolve_payers: bool = field(init=False)
     review_image_paths: tuple = field(init=False)
@@ -239,7 +244,6 @@ class TurnState:
     tree_writer_required: str | None = None
     unread_handwritten: Any = field(init=False)
     verified_outputs: Any = field(init=False)
-    verify_web_report: Any = field(init=False)
     web_json_due: Any = field(init=False)
     web_plan_required: Any = field(init=False)
     web_record_build_due: Any = field(init=False)

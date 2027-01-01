@@ -42,6 +42,7 @@ def _run(remaining_time=200):
     outputs = OutputProgress()
     outputs.expected_outputs = []
     outputs.json_outputs = ()
+    outputs.json_requirements = {}
     outputs.output_requirements = {}
     outputs.package_output = ()
     return SimpleNamespace(
@@ -52,7 +53,7 @@ def _run(remaining_time=200):
             local_desktop=False,
             customer_correspondence=False,
             remote_json_workflow=False,
-            web_task=SimpleNamespace(enabled=False, service_write=False),
+            web_task=SimpleNamespace(enabled=False, reconcile_xml=False, service_write=False),
         ),
         gateway=GatewayState(),
         outputs=outputs,
@@ -98,7 +99,6 @@ def _turn(*, remaining=2):
     turn.crop_candidates = []
     turn.correspondence_report_due = False
     turn.stock_adjustments_without_ack = False
-    turn.verify_web_report = False
     return turn
 
 
@@ -312,13 +312,16 @@ class NoToolResponseTests(IsolatedAsyncioTestCase):
             with self.subTest(checks=checks):
                 run = _run()
                 turn = _turn()
-                run.outputs.expected_outputs = [REPORT, OTHER]
+                run.outputs.expected_outputs = [REPORT]
+                run.outputs.json_outputs = (REPORT,)
+                run.outputs.json_requirements = {REPORT: {"listing_scope": {}}}
+                run.outputs.package_output = (OTHER, {("R1", "output.json")}, {}, False)
                 run.outputs.output_check_current = True
                 if checks is not None:
                     run.context.metadata["output_checks"] = checks
                 run.web.helper = "/tmp/web-fixture"
                 run.web.record_batches["/tmp/batch.json"] = {}
-                turn.verify_web_report = True
+                run.task.web_task.reconcile_xml = run.task.web_task.service_write = True
 
                 self.assertFalse(has_verified_outputs(run))
                 self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.BREAK)
@@ -351,6 +354,8 @@ class NoToolResponseTests(IsolatedAsyncioTestCase):
     async def test_verified_web_report_prompts_for_readback_once(self):
         run = _run(131)
         run.outputs.expected_outputs = [REPORT]
+        run.outputs.json_outputs = (REPORT,)
+        run.outputs.json_requirements = {REPORT: {"listing_scope": {}}}
         run.outputs.output_check_current = True
         run.outputs.output_review_used = True
         run.context.metadata["output_checks"] = [GOOD_CHECK]
@@ -358,7 +363,7 @@ class NoToolResponseTests(IsolatedAsyncioTestCase):
         run.web.record_batches["/tmp/batch.json"] = {}
         run.web.state_update_attempted = True
         turn = _turn()
-        turn.verify_web_report = True
+        run.task.web_task.reconcile_xml = run.task.web_task.service_write = True
 
         self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.CONTINUE)
         self.assertTrue(run.web.readback_retry_used)

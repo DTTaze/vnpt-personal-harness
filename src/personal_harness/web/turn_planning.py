@@ -9,6 +9,12 @@ from personal_harness.agent.settings import (
     SERVICE_OUTPUT_RESERVE_SECONDS,
 )
 
+from .evidence.reconciliation import (
+    bind_report_invoice_indexes,
+    invoice_batch_paths,
+    requires_reconciliation_report,
+)
+
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, TurnState
 
@@ -28,21 +34,9 @@ RECONCILIATION_REPAIR_STATUSES = {
 
 
 def prepare_web_report_scope(run: RunState, turn: TurnState) -> None:
-    outputs = run.outputs
-    web = run.web
-    turn.invoice_batches = tuple(path for path, batch in web.record_batches.items() if batch.get("invoices"))
-    turn.report_shape = (
-        outputs.json_requirements.get(outputs.json_outputs[0]) if outputs.has_single_json_report else None
-    )
-    if (
-        run.task.web_task.reconcile_xml
-        and turn.invoice_batches
-        and isinstance(turn.report_shape, dict)
-        and {"listing_scope", "dated_references"} <= turn.report_shape.keys()
-        and turn.report_shape.get("invoice_indexes") != turn.invoice_batches
-    ):
-        turn.report_shape["invoice_indexes"] = turn.invoice_batches
-        outputs.note_output_change()
+    turn.invoice_batches = invoice_batch_paths(run.web.record_batches)
+    if run.task.web_task.reconcile_xml:
+        bind_report_invoice_indexes(run.outputs, turn.invoice_batches)
 
 
 def plan_stock_reporting(run: RunState, turn: TurnState) -> None:
@@ -68,12 +62,6 @@ def plan_stock_reporting(run: RunState, turn: TurnState) -> None:
 def plan_web_output_review(run: RunState, turn: TurnState) -> None:
     task = run.task.web_task
     web = run.web
-    turn.verify_web_report = (
-        task.reconcile_xml
-        and task.service_write
-        and isinstance(turn.report_shape, dict)
-        and bool(turn.report_shape.keys() & {"dated_references", "listing_scope"})
-    )
     turn.web_write_review = task.enabled and task.service_write and turn.review_now
     turn.app_state_pending = (
         task.enabled
@@ -198,13 +186,13 @@ def _reconciliation_sources(run: RunState, invoice_batches: tuple[str, ...]) -> 
 
 def _reconciliation_rules_due(run: RunState, turn: TurnState) -> bool:
     web = run.web
-    shape = turn.report_shape
+    shape = run.outputs.single_json_shape if run.outputs.has_single_json_report else None
     sources = turn.reconciliation_sources
     return (
-        turn.verify_web_report
+        requires_reconciliation_report(run)
         and not turn.verified_outputs
         and web.reconciliation_rules_attempts < MAX_RECONCILIATION_RULE_ATTEMPTS
-        and isinstance(shape, dict)
+        and shape is not None
         and {"invoice_indexes", "listing_scope"} <= shape.keys()
         and {"invoice_batches", "pdf_index", "stock_batches"} <= sources.keys()
         and (

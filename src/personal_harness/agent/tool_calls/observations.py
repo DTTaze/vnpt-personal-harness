@@ -22,7 +22,7 @@ from personal_harness.web.workflows.delivery import observe_delivery_result
 from personal_harness.web.workflows.stock import observe_stock_result
 
 if TYPE_CHECKING:
-    from ..run_state import RunState, ToolState, TurnState
+    from ..run_state import RunState, ToolState
 
 JSON_REPORT_BUILDERS = frozenset({"build_json", "build_reconciliation_report"})
 REPAIRABLE_SCRIPT_WRITERS = frozenset({"build_json", "update_web_state"})
@@ -41,9 +41,9 @@ async def observe_tool_result(run: RunState, tool: ToolState) -> None:
     remember_desktop_tool_evidence(run, tool)
 
 
-async def observe_source_reads(run: RunState, turn: TurnState, tool: ToolState) -> None:
+async def observe_source_reads(run: RunState, tool: ToolState) -> None:
     _remember_shell_result(run, tool)
-    await observe_web_read(run, turn, tool)
+    await observe_web_read(run, tool)
     observe_web_plan(run, tool)
     _remember_package_catalog(run, tool)
     _remember_json_report(run, tool)

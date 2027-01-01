@@ -22,15 +22,8 @@ RECONCILIATION_FAILURE_EXCERPT = 650
 
 async def finish_reconciliation_write(run: RunState, turn: TurnState, tool: ToolState) -> bool:
     name = tool.call.function.name
-    if (
-        name == "build_reconciliation_report"
-        and tool.result.get("ok")
-        and run.time.deadline - run.time.clock() > SERVICE_OUTPUT_RESERVE_SECONDS
-        and (reply := reconciliation_reply_options(run.instruction, turn.report_shape["key_prefix"]))
-    ):
-        script = _reviewed_update_script(run.web, turn.report_shape, reply)
-        await _apply_reviewed_update(run, turn, script)
-        return turn.reconciliation_verified
+    if name == "build_reconciliation_report" and tool.result.get("ok") is True:
+        return await _apply_built_report(run, turn)
     if (
         run.task.web_task.reconcile_xml
         and name == "update_web_state"
@@ -40,6 +33,25 @@ async def finish_reconciliation_write(run: RunState, turn: TurnState, tool: Tool
         _mark_verified(run, turn, tool.result["verified_report_records"])
         return True
     return False
+
+
+async def _apply_built_report(run: RunState, turn: TurnState) -> bool:
+    if run.time.deadline - run.time.clock() <= SERVICE_OUTPUT_RESERVE_SECONDS:
+        return False
+    shape = run.outputs.single_json_shape
+    if shape is None or not isinstance(listing := shape.get("listing_scope"), dict) or not listing:
+        return False
+    prefix, container = shape.get("key_prefix"), shape.get("container_key")
+    if not all(isinstance(value, str) and value for value in (prefix, container)):
+        return False
+    reply = reconciliation_reply_options(run.instruction, prefix)
+    if reply is None:
+        return False
+    script = _reviewed_update_script(run.web, shape, reply)
+    if script is None:
+        return False
+    await _apply_reviewed_update(run, turn, script)
+    return turn.reconciliation_verified
 
 
 async def _apply_reviewed_update(run: RunState, turn: TurnState, script: str) -> None:
@@ -84,11 +96,13 @@ def _mark_verified(run: RunState, turn: TurnState, records: int) -> None:
     turn.reconciliation_verified = True
 
 
-def _reviewed_update_script(web: WebEvidence, report: dict, reply: tuple[list[str], str]) -> str:
+def _reviewed_update_script(web: WebEvidence, report: dict, reply: tuple[list[str], str]) -> str | None:
     entries = f"report[{report['container_key']!r}]"
     listing = report["listing_scope"]
     if listing.get("format") == "json_items":
-        url = listing["url"]
+        url = listing.get("url")
+        if not isinstance(url, str) or not url:
+            return None
         routes = sorted(web.reconciliation_routes.get(urlsplit(url)[:2], ()))
         return (
             "from task_web import apply_reviewed_json_approvals\n"

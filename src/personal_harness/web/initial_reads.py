@@ -19,8 +19,8 @@ from .evidence.read_observation import (
 from .evidence.reconciliation import (
     ledger_reference_rule,
     observed_price_sources,
-    pending_report_scope,
     reconciliation_listing_reads,
+    remember_pending_report_scope,
     remember_script_routes,
 )
 from .evidence.sources import named_web_links, remember_web_batch, saved_web_sources
@@ -84,14 +84,9 @@ def remember_initial_web_page(run: RunState, observation: InitialObservation) ->
         web.price_sources = observed_price_sources(pages)
     if task.reconcile_xml:
         remember_script_routes(web.reconciliation_routes, pages)
-        if len(outputs.json_outputs) == 1:
-            outputs.shape = outputs.json_requirements.get(outputs.json_outputs[0])
-            if (
-                isinstance(outputs.shape, dict)
-                and "listing_scope" not in outputs.shape
-                and (scope := pending_report_scope(run.instruction, outputs.shape, pages))
-            ):
-                outputs.shape["listing_scope"] = scope
+        changed = remember_pending_report_scope(run.instruction, outputs.single_json_shape, pages)
+        if changed and outputs.output_check_current:
+            outputs.note_output_change()
     web.sources.update(saved_web_sources(pages, arguments.get("cookie_file"), web.sources))
     remember_fresh_read_batches(run, arguments, result)
     remember_attachment_batch(run, result)
@@ -99,13 +94,11 @@ def remember_initial_web_page(run: RunState, observation: InitialObservation) ->
 
 async def read_initial_reconciliation_details(run: RunState, pages: list[dict]) -> None:
     web = run.web
-    outputs = run.outputs
-    if not (
-        web.reconciliation_pdf_seen and len(outputs.json_outputs) == 1 and isinstance(outputs.shape, dict)
-    ):
+    shape = run.outputs.single_json_shape
+    if not web.reconciliation_pdf_seen or shape is None:
         return
     context = ToolContext(web=WebToolContext(sources=web.sources, inherit_listing_fields=True))
-    for selection, filters in reconciliation_listing_reads(pages, outputs.shape.get("listing_scope")):
+    for selection, filters in reconciliation_listing_reads(pages, shape.get("listing_scope")):
         request = ToolRequest(run.environment, "read_web_rows", selection, context)
         details = await read_observed_rows(request, cell_filters=filters)
         record_system_step(
@@ -144,15 +137,15 @@ async def read_initial_reconciliation_details(run: RunState, pages: list[dict]) 
 
 def _record_ledger_rule(run: RunState, table: dict) -> None:
     outputs = run.outputs
-    if len(outputs.json_outputs) != 1:
-        return
-    outputs.shape = outputs.json_requirements.get(outputs.json_outputs[0])
+    shape = outputs.single_json_shape
     if (
-        isinstance(outputs.shape, dict)
-        and "dated_references" not in outputs.shape
-        and (rule := ledger_reference_rule(run.instruction, outputs.shape, table))
+        shape is not None
+        and "dated_references" not in shape
+        and (rule := ledger_reference_rule(run.instruction, shape, table))
     ):
-        outputs.shape["dated_references"] = rule
+        shape["dated_references"] = rule
+        if outputs.output_check_current:
+            outputs.note_output_change()
         run.context.metadata["ledger_reference_cutoff"] = rule["cutoff"]
         history = run.history
         history.system_prompt += (

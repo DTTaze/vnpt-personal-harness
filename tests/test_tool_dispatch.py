@@ -10,6 +10,7 @@ from personal_harness.operations.skills import VerifiedPlan
 from personal_harness.operations.tree.archive_manifest import ArchiveManifest
 from personal_harness.tools.context import WebWriteGate
 from personal_harness.tools.runtime import run_tool
+from personal_harness.web.evidence.read_observation import observe_web_read
 
 REPORT = "/app/output/report.json"
 INBOX = {"result": {"inbox_batch": {"count": 2}}}
@@ -22,6 +23,7 @@ def observed_run(tool_runner):
     )
     run.outputs.expected_outputs = [REPORT]
     run.outputs.json_outputs = (REPORT,)
+    run.outputs.json_requirements = {}
     run.outputs.output_requirements = {}
     run.outputs.package_output = ()
     run.outputs.output_check_current = True
@@ -36,6 +38,7 @@ def observed_run(tool_runner):
         attachment_rows=False,
         delivery_receipts=False,
         reconcile_xml=False,
+        service_write=False,
         mail_labels=(),
         mail_plan_day=None,
     )
@@ -43,14 +46,14 @@ def observed_run(tool_runner):
     run.desktop.x11_reject_marks = []
     run.desktop.x11_document_field = None
     run.stock.write_scope = None
+    run.web.inbox_day = None
     run.web.prefetched_inbox = INBOX.copy()
     run.web.page_batches = LISTINGS.copy()
     return run
 
 
-def dispatch_turn(*, plan_required=False, report_required=False):
+def dispatch_turn(*, plan_required=False):
     turn = TurnState(1)
-    turn.verify_web_report = report_required
     turn.verified_outputs = False
     turn.structured_stock_due = False
     turn.structured_correspondence_tool = None
@@ -155,7 +158,10 @@ class ToolDispatchTests(IsolatedAsyncioTestCase):
         ):
             with self.subTest(gate=gate, plan_required=plan_required):
                 run = observed_run(run_tool)
-                turn = dispatch_turn(plan_required=plan_required, report_required=report_required)
+                turn = dispatch_turn(plan_required=plan_required)
+                if report_required:
+                    run.task.web_task.reconcile_xml = run.task.web_task.service_write = True
+                    run.outputs.json_requirements = {REPORT: {"listing_scope": {}}}
                 tool = model_tool("submit_web_json", {"url": "https://example.test/save", "body": {}})
 
                 prepare_tool_request(run, turn, tool)
@@ -165,6 +171,64 @@ class ToolDispatchTests(IsolatedAsyncioTestCase):
                 self.assertEqual(run.web.prefetched_inbox, INBOX)
                 self.assertEqual(run.web.page_batches, LISTINGS)
                 run.environment.exec.assert_not_awaited()
+
+    async def test_listing_learned_by_a_read_gates_a_write_in_the_same_turn(self):
+        run = observed_run(run_tool)
+        run.instruction = "Duyệt hồ sơ đang chờ duyệt của **Kho**."
+        run.task.web_task.reconcile_xml = run.task.web_task.enabled = run.task.web_task.service_write = True
+        shape = {"container_key": "records", "key_prefix": "RE-"}
+        run.outputs.json_requirements = {REPORT: shape}
+        turn = dispatch_turn()
+        reading = model_tool("read_web_rows", {})
+        reading.arguments = {}
+        reading.result = {
+            "ok": True,
+            "helper_dir": "/tmp/web",
+            "pages": [{
+                "url": "https://example.test/list",
+                "data_path": "/tmp/list.json",
+                "tables": [{"index": 0, "headers": ["Bộ phận", "Tình trạng"], "sample_rows": [["RE-12", "Kho"]]}],
+            }],
+        }
+
+        await observe_web_read(run, reading)
+        writing = model_tool("submit_web_json", {"url": "https://example.test/save", "body": {}})
+        prepare_tool_request(run, turn, writing)
+        await execute_tool(run, turn, writing)
+
+        self.assertEqual(shape["listing_scope"]["scope_value"], "kho")
+        self.assertEqual(writing.result["error"], WebWriteGate.REPORT_REQUIRED.value)
+        run.environment.exec.assert_not_awaited()
+
+    async def test_a_new_invoice_index_invalidates_a_verified_report_before_the_next_write(self):
+        run = observed_run(run_tool)
+        run.task.web_task.reconcile_xml = run.task.web_task.enabled = run.task.web_task.service_write = True
+        prior, new = "/tmp/old-invoices.json", "/tmp/new-invoices.json"
+        shape = {"listing_scope": {}, "dated_references": {}, "invoice_indexes": (prior,)}
+        run.outputs.json_requirements = {REPORT: shape}
+        run.web.record_batches[prior] = {"invoices": True}
+        turn = dispatch_turn()
+        turn.verified_outputs = True
+        reading = model_tool("read_web_rows", {})
+        reading.arguments = {}
+        reading.result = {
+            "ok": True,
+            "helper_dir": "/tmp/web",
+            "batch_index": {"path": new, "count": 1},
+            "pages": [{
+                "url": "https://example.test/invoice",
+                "attachments": [{"file_path": "/tmp/invoice.xml", "invoice": {"number": "INV-12"}}],
+            }],
+        }
+
+        await observe_web_read(run, reading)
+        writing = model_tool("submit_web_json", {"url": "https://example.test/save", "body": {}})
+        prepare_tool_request(run, turn, writing)
+        await execute_tool(run, turn, writing)
+
+        self.assertEqual(shape["invoice_indexes"], (prior, new))
+        self.assertEqual(writing.result["error"], WebWriteGate.REPORT_REQUIRED.value)
+        run.environment.exec.assert_not_awaited()
 
     async def test_dispatched_web_write_expires_cached_listings_before_execution(self):
         runner = AsyncMock(return_value=({}, {"ok": False, "error": "timeout"}))

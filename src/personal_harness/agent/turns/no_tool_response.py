@@ -6,6 +6,7 @@ import json
 from typing import TYPE_CHECKING
 
 from personal_harness.desktop.runtime_state import MAX_CORRESPONDENCE_REPORT_ATTEMPTS
+from personal_harness.web.evidence.reconciliation import requires_reconciliation_report
 
 from ..output_review import has_verified_outputs, refresh_output_checks
 from ..run_state import LoopAction
@@ -195,7 +196,7 @@ def _resume_stock_readback(run: RunState, turn: TurnState) -> bool:
 def _resume_web_readback(run: RunState, turn: TurnState) -> bool:
     web = run.web
     report_ready_for_readback = (
-        turn.verify_web_report
+        requires_reconciliation_report(run)
         and not run.outputs.output_issues
         and web.helper
         and web.record_batches

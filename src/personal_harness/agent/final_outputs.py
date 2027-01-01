@@ -12,10 +12,15 @@ from personal_harness.desktop.workflows.credit.decisions import (
 )
 from personal_harness.documents.csv_output import receipt_field_update_command
 from personal_harness.documents.receipt_tables import unambiguous_receipt_reasons
+from personal_harness.tools.output.checks import OUTPUT_CHECK_TIMEOUT_SECONDS
 
 from .automatic_outputs import write_checked_outputs
-from .output_review import inspect_run_outputs
-from .trajectory import persist_trajectory, record_system_step
+from .output_review import (
+    output_check_was_unavailable,
+    refresh_output_checks,
+    retry_unavailable_output_checks,
+)
+from .trajectory import record_system_step
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState
@@ -24,7 +29,6 @@ STOCK_RESTORE_MIN_SECONDS = 4
 JSON_REPORT_MIN_SECONDS = 8
 RECEIPT_CORRECTION_MIN_SECONDS = 15
 RECEIPT_CORRECTION_TIMEOUT_SECONDS = 10
-FINAL_OUTPUT_CHECK_MIN_SECONDS = 8
 
 
 async def finalize_outputs(run: RunState) -> None:
@@ -113,15 +117,14 @@ async def _apply_receipt_reason_corrections(run: RunState) -> None:
 
 
 async def _verify_final_artifacts(run: RunState) -> None:
-    outputs = run.outputs
-    if (
-        outputs.paths_to_check
-        and not outputs.output_check_current
-        and _has_time_left(run, FINAL_OUTPUT_CHECK_MIN_SECONDS)
-    ):
-        outputs.output_issues = await inspect_run_outputs(run)
-        outputs.output_check_current = True
-        persist_trajectory(run)
+    if run.outputs.needs_output_check:
+        read_back = refresh_output_checks
+    elif output_check_was_unavailable(run):
+        read_back = retry_unavailable_output_checks
+    else:
+        return
+    if _has_time_left(run, OUTPUT_CHECK_TIMEOUT_SECONDS):
+        await read_back(run)
 
 
 def _has_time_left(run: RunState, reserve_seconds: int) -> bool:
@@ -144,5 +147,5 @@ async def _build_final_report(run: RunState, arguments: dict, *, web_helper: str
 
 
 def _record_final_write(run: RunState, message: str, evidence: dict) -> None:
-    run.outputs.output_check_current = False
+    run.outputs.invalidate_output_check()
     record_system_step(run, message, evidence)

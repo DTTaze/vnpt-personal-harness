@@ -13,38 +13,60 @@ from personal_harness.tools.output.checks import (
 )
 from personal_harness.web.evidence.reconciliation import package_json_requirements
 
-from .trajectory import add_step
+from .trajectory import record_system_step
 
 if TYPE_CHECKING:
     from .run_state import OutputProgress, RunState
 
 
-async def inspect_run_outputs(run: RunState) -> list[dict]:
+async def refresh_output_checks(run: RunState) -> None:
+    checks = await _read_output_checks(run, run.outputs.paths_to_check)
+    _publish_output_checks(run, checks)
+
+
+async def retry_unavailable_output_checks(run: RunState) -> None:
+    current = _current_output_checks(run)
+    unavailable = [check["path"] for check in current if check["status"] == CHECK_UNAVAILABLE]
+    retried = await _read_output_checks(run, unavailable)
+    by_path = {check["path"]: check for check in retried}
+    _publish_output_checks(run, [by_path.get(check["path"], check) for check in current])
+
+
+async def _read_output_checks(run: RunState, paths: list[str]) -> list[dict]:
     review = output_review_context(run.outputs)
-    results = await check_outputs(run.environment, review.expected_paths, review.requirements)
-    run.context.metadata["output_checks"] = results
-    add_step(
-        run.history.trajectory,
-        "system",
-        "Kiểm tra tệp đầu ra trong container.",
-        extra={"output_checks": results},
-    )
-    return [entry for entry in results if entry["status"] not in {"ok", CHECK_UNAVAILABLE}]
+    return await check_outputs(run.environment, paths, review.requirements)
+
+
+def _publish_output_checks(run: RunState, checks: list[dict]) -> None:
+    _remember_output_checks(run, checks)
+    record_system_step(run, "Kiểm tra tệp đầu ra trong container.", {"output_checks": checks})
 
 
 def has_verified_outputs(run: RunState) -> bool:
-    outputs = run.outputs
-    if not outputs.output_check_current:
+    if not run.outputs.output_check_current:
         return False
-    checks = match_output_checks(outputs.paths_to_check, run.context.metadata.get("output_checks"))
-    return output_checks_passed(checks)
+    return output_checks_passed(_current_output_checks(run))
+
+
+def output_check_was_unavailable(run: RunState) -> bool:
+    return run.outputs.output_check_current and bool(run.context.metadata.get("output_checks")) and any(
+        check["status"] == CHECK_UNAVAILABLE for check in _current_output_checks(run)
+    )
 
 
 def remember_verified_output_checks(run: RunState, checks: list[dict]) -> None:
-    run.context.metadata["output_checks"] = checks
-    run.outputs.output_issues = []
+    _remember_output_checks(run, checks)
     run.outputs.outputs_changed = False
+
+
+def _remember_output_checks(run: RunState, checks: list[dict]) -> None:
+    run.context.metadata["output_checks"] = checks
+    run.outputs.output_issues = [check for check in checks if check["status"] not in {"ok", CHECK_UNAVAILABLE}]
     run.outputs.output_check_current = True
+
+
+def _current_output_checks(run: RunState) -> list[dict]:
+    return match_output_checks(run.outputs.paths_to_check, run.context.metadata.get("output_checks"))
 
 
 def output_review_context(outputs: OutputProgress) -> OutputToolContext:

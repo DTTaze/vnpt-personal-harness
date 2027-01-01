@@ -42,8 +42,7 @@ def prepare_web_report_scope(run: RunState, turn: TurnState) -> None:
         and turn.report_shape.get("invoice_indexes") != turn.invoice_batches
     ):
         turn.report_shape["invoice_indexes"] = turn.invoice_batches
-        outputs.output_check_current = False
-        outputs.outputs_changed = True
+        outputs.note_output_change()
 
 
 def plan_stock_reporting(run: RunState, turn: TurnState) -> None:

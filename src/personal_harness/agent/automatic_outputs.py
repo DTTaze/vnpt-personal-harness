@@ -24,8 +24,7 @@ async def write_checked_outputs(run: RunState, command: str, *, timeout_seconds:
     writer = SimpleNamespace(name="write_outputs", arguments=json.dumps(arguments))
     outputs = run.outputs
     review = output_review_context(outputs)
-    outputs.output_check_current = False
-    outputs.outputs_changed = True
+    outputs.note_output_change()
     _, written = await run.run_tool(
         run.environment,
         writer,

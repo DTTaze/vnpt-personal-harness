@@ -55,8 +55,7 @@ def prepare_tool_request(run: RunState, turn: TurnState, tool: ToolState) -> Non
         _prepare_quotation_report(run, tool)
     name = tool.call.function.name
     if not tool.rejection and (name in OUTPUT_WRITER_TOOLS or name == run.tree.plan_writer):
-        run.outputs.output_check_current = False
-        run.outputs.outputs_changed = True
+        run.outputs.note_output_change()
     tool.shell_call = name == "run_shell"
 
 

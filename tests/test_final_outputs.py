@@ -76,7 +76,7 @@ class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
         checks = [{"path": path, "status": "ok"} for path in run.outputs.expected_outputs]
         run.run_tool.return_value = {}, {"ok": True, "output_checks": checks}
 
-        with patch("personal_harness.agent.final_outputs.inspect_run_outputs", new_callable=AsyncMock) as inspect:
+        with patch("personal_harness.agent.output_review.check_outputs") as inspect:
             await finalize_outputs(run)
 
         run.run_tool.assert_awaited_once()
@@ -112,6 +112,58 @@ class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["steps"][-1]["extra"]["output_checks"], missing)
         self.assertEqual(saved["extra"]["run_metadata"]["output_checks"], missing)
 
+    async def test_final_readback_retries_an_unavailable_check_when_time_allows(self):
+        for seconds, should_retry in ((8, False), (9, True)):
+            with self.subTest(seconds=seconds):
+                run = finalization_run(seconds, self.directory)
+                run.stock.basis_path = None
+                run.task.verified_credit_report = False
+                run.task.web_task.delivery_receipts = False
+                run.documents.receipt_reasons.clear()
+                prior_check = {"path": RECEIPTS, "status": "ok", "row_count": 42}
+                run.context.metadata["output_checks"] = [
+                    prior_check,
+                    {"path": REPORT, "status": "check_unavailable"},
+                ]
+                report_check = {"path": REPORT, "status": "ok"}
+                run.environment = SimpleNamespace(
+                    exec=AsyncMock(return_value=SimpleNamespace(return_code=0, stdout=json.dumps([report_check]))),
+                )
+
+                await finalize_outputs(run)
+
+                self.assertEqual(run.environment.exec.await_count, int(should_retry))
+                run.run_tool.assert_not_awaited()
+                if should_retry:
+                    command = shlex.split(run.environment.exec.await_args.args[0])
+                    self.assertEqual(command[6:], [REPORT])
+                    checks = [prior_check, report_check]
+                    self.assertEqual(run.context.metadata["output_checks"], checks)
+                    saved = json.loads(run.history.path.read_text(encoding="utf-8"))
+                    self.assertEqual(saved["steps"][-1]["extra"]["output_checks"], checks)
+                else:
+                    self.assertEqual(run.context.metadata["output_checks"][-1]["status"], "check_unavailable")
+
+    async def test_unavailable_final_readback_records_uncertainty_after_one_attempt(self):
+        run = finalization_run(20, self.directory)
+        run.stock.basis_path = None
+        run.task.verified_credit_report = False
+        run.task.web_task.delivery_receipts = False
+        run.documents.receipt_reasons.clear()
+        unavailable = [{"path": path, "status": "check_unavailable"} for path in run.outputs.expected_outputs]
+        run.context.metadata["output_checks"] = unavailable
+        run.environment = SimpleNamespace(
+            exec=AsyncMock(return_value=SimpleNamespace(return_code=0, stdout="[]")),
+        )
+
+        await finalize_outputs(run)
+
+        run.environment.exec.assert_awaited_once()
+        run.run_tool.assert_not_awaited()
+        self.assertEqual(run.outputs.output_issues, [])
+        saved = json.loads(run.history.path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["steps"][-1]["extra"]["output_checks"], unavailable)
+
     async def test_final_checks_follow_all_writes_and_use_the_declared_output_contract(self):
         run = finalization_run(30, self.directory)
         run.documents.receipt_source_numbers.update(second="2", second_copy="2", third="3")
@@ -123,13 +175,15 @@ class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
             ({}, {"ok": True}),
         ]
 
-        async def inspect(state):
-            self.assertIs(state, run)
+        async def inspect(environment, paths, requirements):
+            self.assertIs(environment, run.environment)
+            self.assertEqual(paths, run.outputs.expected_outputs)
+            self.assertEqual(requirements, run.outputs.output_requirements)
             self.assertEqual(run.run_tool.await_count, 4)
             self.assertFalse(run.outputs.output_check_current)
-            return []
+            return [{"path": path, "status": "ok"} for path in paths]
 
-        with patch("personal_harness.agent.final_outputs.inspect_run_outputs", side_effect=inspect) as check:
+        with patch("personal_harness.agent.output_review.check_outputs", side_effect=inspect) as check:
             await finalize_outputs(run)
 
         calls = run.run_tool.await_args_list
@@ -144,13 +198,14 @@ class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(csv_call.kwargs["json_requirements"], run.outputs.output_requirements)
         writer = shlex.split(json.loads(csv_call.args[1].arguments)["command"])
         self.assertEqual(json.loads(writer[-1]), {"1": "Đã đối chiếu"})
-        stock, receipt, credit, correction = [step["extra"] for step in run.history.trajectory["steps"]]
+        stock, receipt, credit, correction, readback = [step["extra"] for step in run.history.trajectory["steps"]]
         self.assertEqual(stock["stock_report_basis"], STOCK_BASIS)
         self.assertFalse(receipt["receipt_report"]["ok"])
         self.assertFalse(credit["credit_report_readback"]["written"])
         self.assertEqual(correction["receipt_reason_readback"]["numbers"], ["1"])
         self.assertTrue(run.outputs.output_check_current)
-        check.assert_awaited_once_with(run)
+        self.assertEqual(readback["output_checks"], run.context.metadata["output_checks"])
+        check.assert_awaited_once()
 
     async def test_finalization_respects_each_remaining_time_threshold(self):
         for seconds, expected, checks in (
@@ -163,7 +218,7 @@ class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(seconds=seconds):
                 run = finalization_run(seconds, self.directory)
                 with patch(
-                    "personal_harness.agent.final_outputs.inspect_run_outputs", new_callable=AsyncMock
+                    "personal_harness.agent.output_review.check_outputs", return_value=[]
                 ) as check:
                     await finalize_outputs(run)
 
@@ -176,7 +231,7 @@ class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
         run.task.web_task.delivery_receipts = False
         run.credit.saved_decisions.clear()
         run.documents.receipt_reasons.clear()
-        with patch("personal_harness.agent.final_outputs.inspect_run_outputs", new_callable=AsyncMock) as check:
+        with patch("personal_harness.agent.output_review.check_outputs") as check:
             await finalize_outputs(run)
 
         run.run_tool.assert_not_awaited()

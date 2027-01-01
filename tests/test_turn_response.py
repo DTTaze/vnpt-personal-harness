@@ -236,7 +236,7 @@ class NoToolResponseTests(IsolatedAsyncioTestCase):
         turn.resolve_payers = True
         turn.pending_payers = (IMAGE,)
         turn.required_tool = "record_image_text"
-        with patch("personal_harness.agent.turns.no_tool_response.inspect_run_outputs") as inspect:
+        with patch("personal_harness.agent.output_review.check_outputs") as inspect:
             self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.CONTINUE)
             self.assertTrue(run.tree.config_review_retried)
             self.assertIn("settings.env", run.gateway.pending_reminder)
@@ -274,17 +274,17 @@ class NoToolResponseTests(IsolatedAsyncioTestCase):
         turn = _turn()
         with (
             patch(
-                "personal_harness.agent.turns.no_tool_response.inspect_run_outputs",
+                "personal_harness.agent.output_review.check_outputs",
                 return_value=[MISSING_CHECK],
             ) as inspect,
-            patch("personal_harness.agent.turns.no_tool_response.persist_trajectory") as persist,
+            patch("personal_harness.agent.trajectory.persist_trajectory") as persist,
         ):
             self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.CONTINUE)
             self.assertTrue(run.outputs.output_repair_used)
             self.assertFalse(run.correspondence.resume_requested)
             self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.CONTINUE)
             self.assertTrue(run.correspondence.resume_requested)
-        inspect.assert_awaited_once_with(run)
+        inspect.assert_awaited_once_with(run.environment, [REPORT], {})
         persist.assert_called_once_with(run)
         self.assertEqual(run.history.messages, [{"role": "assistant", "content": turn.content}])
         self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.BREAK)
@@ -329,7 +329,7 @@ class NoToolResponseTests(IsolatedAsyncioTestCase):
         run.outputs.expected_outputs = [REPORT]
         run.environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(return_code=0, stdout='[]')))
 
-        with patch("personal_harness.agent.turns.no_tool_response.persist_trajectory"):
+        with patch("personal_harness.agent.trajectory.persist_trajectory"):
             self.assertIs(await handle_completion(run, _turn(), TEXT_REPLY), LoopAction.BREAK)
 
         self.assertEqual(run.context.metadata["stop_reason"], "output_unverified")

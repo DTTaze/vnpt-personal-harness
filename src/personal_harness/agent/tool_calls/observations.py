@@ -76,8 +76,7 @@ def _remember_package_catalog(run: RunState, tool: ToolState) -> None:
         and (catalog := document_package_catalog(tool.result))
     ):
         run.outputs.package_names.update(catalog.items())
-        run.outputs.output_check_current = False
-        run.outputs.outputs_changed = True
+        run.outputs.note_output_change()
         tool.result["package_catalog"] = catalog
 
 

@@ -58,7 +58,7 @@ def planning_run(seconds, **web_options):
             batch_report_requested=False,
             repeat_blocked=False,
             path=None,
-            trajectory={},
+            trajectory={"steps": []},
         ),
         context=SimpleNamespace(metadata={"output_checks": [{"path": REPORT, "status": "ok"}]}),
         quotations=SimpleNamespace(reply_verified=False),
@@ -76,16 +76,17 @@ class TurnPlanningTests(unittest.IsolatedAsyncioTestCase):
         turn = TurnState(1)
         issues = [{"path": REPORT, "status": "missing_observed_records"}]
 
-        async def inspect(state):
-            self.assertIs(state, run)
+        async def inspect(environment, paths, requirements):
+            self.assertIs(environment, run.environment)
+            self.assertEqual(paths, [REPORT])
+            self.assertEqual(requirements, {})
             self.assertEqual(shape["invoice_indexes"], (INVOICE_BATCH,))
             self.assertFalse(run.outputs.output_check_current)
-            state.context.metadata["output_checks"] = issues
             return issues
 
         with (
-            patch("personal_harness.agent.turns.planning.inspect_run_outputs", side_effect=inspect) as check,
-            patch("personal_harness.agent.turns.planning.persist_trajectory") as trace,
+            patch("personal_harness.agent.output_review.check_outputs", side_effect=inspect) as check,
+            patch("personal_harness.agent.trajectory.persist_trajectory") as trace,
         ):
             action = await plan_turn(run, turn)
 
@@ -93,6 +94,7 @@ class TurnPlanningTests(unittest.IsolatedAsyncioTestCase):
         check.assert_awaited_once()
         trace.assert_called_once_with(run)
         self.assertEqual(run.outputs.output_issues, issues)
+        self.assertFalse(run.outputs.outputs_changed)
         self.assertFalse(turn.verified_outputs)
         self.assertTrue(turn.verify_web_report)
         self.assertTrue(turn.reconciliation_repair)

@@ -53,7 +53,7 @@ class _ReceiptBatch:
             metadata["service_write_responses"] = writes["total"]
         if result.get("ok"):
             metadata["stop_reason"] = self.stop_reason
-            run.outputs.output_check_current = False
+            run.outputs.invalidate_output_check()
         elif writes:
             run.gateway.pending_reminder = self.incomplete_write_reminder
 

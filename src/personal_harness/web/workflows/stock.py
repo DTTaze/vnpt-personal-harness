@@ -44,7 +44,7 @@ async def _apply_stock_report(run: RunState, tool: ToolState, inputs: dict) -> N
     stock.acknowledged_stock_adjustments.update(read_back.get("saved", {}))
     if read_back.get("verified"):
         run.context.metadata["stop_reason"] = "stock_count_verified"
-        run.outputs.output_check_current = False
+        run.outputs.invalidate_output_check()
     else:
         run.gateway.pending_reminder = (
             "Đọc phần đã lưu và phần còn thiếu trong stock_adjustment_batch. "

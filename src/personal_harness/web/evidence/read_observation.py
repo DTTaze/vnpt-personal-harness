@@ -96,8 +96,7 @@ def _remember_reconciliation_sources(run: RunState, report_shape: dict | None, p
         scope := pending_report_scope(run.instruction, report_shape, pages)
     ):
         report_shape["listing_scope"] = scope
-        run.outputs.output_check_current = False
-        run.outputs.outputs_changed = True
+        run.outputs.note_output_change()
     web.reconciliation_stock_listing = json_stock_listing(pages) or web.reconciliation_stock_listing
 
 

@@ -153,6 +153,17 @@ class OutputProgress:
             return [*self.expected_outputs, path]
         return self.expected_outputs
 
+    @property
+    def needs_output_check(self) -> bool:
+        return not self.output_check_current and bool(self.paths_to_check)
+
+    def invalidate_output_check(self) -> None:
+        self.output_check_current = False
+
+    def note_output_change(self) -> None:
+        self.invalidate_output_check()
+        self.outputs_changed = True
+
 
 @dataclass(slots=True, repr=False)
 class SourceReads:

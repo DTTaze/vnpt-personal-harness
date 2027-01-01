@@ -13,9 +13,8 @@ from personal_harness.web.turn_planning import (
     prepare_web_report_scope,
 )
 
-from ..output_review import has_verified_outputs, inspect_run_outputs
+from ..output_review import has_verified_outputs, refresh_output_checks
 from ..settings import OUTPUT_AUDIT_TURN, SERVICE_OUTPUT_RESERVE_SECONDS
-from ..trajectory import persist_trajectory
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, TurnState
@@ -37,7 +36,8 @@ async def plan_turn(run: RunState, turn: TurnState) -> LoopAction | None:
     plan_stock_reporting(run, turn)
 
     if _output_check_due(run, turn, write_reserve_started):
-        await _verify_outputs(run)
+        await refresh_output_checks(run)
+        run.outputs.outputs_changed = False
     turn.verified_outputs = has_verified_outputs(run)
     if run.quotations.reply_verified and turn.verified_outputs:
         run.context.metadata["stop_reason"] = "quotation_reply_verified"
@@ -72,8 +72,7 @@ def _write_reserve_started(run: RunState) -> bool:
 def _output_check_due(run: RunState, turn: TurnState, write_reserve_started: bool) -> bool:
     outputs = run.outputs
     return (
-        bool(outputs.paths_to_check)
-        and not outputs.output_check_current
+        outputs.needs_output_check
         and (
             turn.remaining <= OUTPUT_AUDIT_REMAINING_TURNS
             or outputs.outputs_changed
@@ -82,14 +81,6 @@ def _output_check_due(run: RunState, turn: TurnState, write_reserve_started: boo
             or turn.stock_report_due
         )
     )
-
-
-async def _verify_outputs(run: RunState) -> None:
-    outputs = run.outputs
-    outputs.output_issues = await inspect_run_outputs(run)
-    outputs.output_check_current = True
-    outputs.outputs_changed = False
-    persist_trajectory(run)
 
 
 def _has_repeated_output_root(run: RunState) -> bool:

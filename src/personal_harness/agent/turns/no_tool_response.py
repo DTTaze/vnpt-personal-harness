@@ -7,10 +7,9 @@ from typing import TYPE_CHECKING
 
 from personal_harness.desktop.runtime_state import MAX_CORRESPONDENCE_REPORT_ATTEMPTS
 
-from ..output_review import has_verified_outputs, inspect_run_outputs
+from ..output_review import has_verified_outputs, refresh_output_checks
 from ..run_state import LoopAction
 from ..settings import SERVICE_OUTPUT_RESERVE_SECONDS
-from ..trajectory import persist_trajectory
 
 if TYPE_CHECKING:
     from ..run_state import RunState, TurnState
@@ -24,10 +23,8 @@ async def handle_no_tool_response(run: RunState, turn: TurnState) -> LoopAction:
         return LoopAction.CONTINUE
 
     outputs = run.outputs
-    if outputs.paths_to_check and not outputs.output_check_current:
-        outputs.output_issues = await inspect_run_outputs(run)
-        outputs.output_check_current = True
-        persist_trajectory(run)
+    if outputs.needs_output_check:
+        await refresh_output_checks(run)
 
     if turn.remaining and _resume_after_output_check(run, turn):
         return LoopAction.CONTINUE

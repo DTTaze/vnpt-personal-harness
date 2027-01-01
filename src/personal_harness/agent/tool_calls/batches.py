@@ -133,7 +133,7 @@ async def _apply_approval(run: RunState, turn: TurnState, tool: ToolState) -> bo
 
 def _record_reviewed_result(run: RunState, turn: TurnState, tool: ToolState) -> None:
     ToolTurnTranscript(run.history.messages, turn.step).append_result(tool)
-    run.outputs.output_check_current = False
+    run.outputs.invalidate_output_check()
     turn.reconciliation_verified = tool.result.get("ok", False)
 
 

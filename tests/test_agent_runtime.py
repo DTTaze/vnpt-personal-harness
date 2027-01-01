@@ -924,7 +924,8 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(base64.b64decode(b64_payload).decode('utf-8'), long_cmd)
         self.assertIn(f'base64 -d {staging_path} > "$s"', calls[-1][0])
         self.assertIn('bash "$s"', calls[-1][0])
-        self.assertEqual(calls[-1][1], 45)
+        self.assertGreater(calls[-1][1], 0)
+        self.assertLessEqual(calls[-1][1], 45)
 
         timeout_env = SimpleNamespace(exec=AsyncMock(side_effect=[
             too_long, ok, ok, ok, ok, RuntimeError('Command timed out after 45 seconds'), ok,

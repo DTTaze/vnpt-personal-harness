@@ -11,6 +11,7 @@ from ..reader_program import (
     mail_rows,
     page_collection,
     preamble,
+    receipt_preview,
     receipts,
     reviewed_writes,
     stock_counts,
@@ -33,6 +34,7 @@ WEB_READER_PROGRAM = (
     + reviewed_writes.SOURCE
     + stock_ledger.SOURCE
     + stock_reports.SOURCE
+    + receipt_preview.SOURCE
     + receipts.SOURCE
     + mail_evidence.SOURCE
     + page_collection.SOURCE

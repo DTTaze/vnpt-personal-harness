@@ -488,24 +488,15 @@ def apply_receipt_html_batch(plans, codes, refusals, cookie):
     audited, saved = {}, {}
     for plan in plans:
         form = plan['form_arguments']
-        fields = form['fields']
-        warehouse = fields.get('kho_nhap') or fields.get('warehouse_id') or fields['MOI[KHO]']
+        warehouse = receipt_form_warehouse(form['fields'])
         key = plan['delivery'], plan['order']
         operation = f'receive:{key[1]}:{key[0]}'
         response = submit_form(**form, cookie_file=cookie, capture_forms=True, operation_key=operation)
         if confirmation := response.get('confirmation'):
-            tables = confirmation['preview']
-            quantities = {f'Số lượng nhập {sku}': str(row['to_receive']) for sku, row in plan['lines'].items()
-                          if row['to_receive'] > 0}
-            expected = {'Số chứng từ': key[1], 'Số phiếu giao hàng': key[0], 'Kho nhập': warehouse, **quantities}
-            rows = tables[0] if len(tables) == 1 else ()
-            visible = dict(rows) if all(len(row) == 2 for row in rows) else {}
-            if (len(visible) != len(rows) or visible.pop('Ghi chú', '') != '' or visible != expected
-                    or confirmation['page_url'] != form['form_url'] or confirmation['form_url'] != form['form_url']
-                    or confirmation['fields']):
+            reviewed = verified_receipt_confirmation(confirmation, form, {(plan['order'], plan['delivery']): plan})
+            if not reviewed or reviewed['fields']:
                 raise ValueError(f'Bản xem trước phiếu {key[0]} khác số liệu đã đối chiếu.')
-            response = submit_form(confirmation['page_url'], confirmation['fields'], form_url=confirmation['form_url'],
-                                   captured_page=confirmation['captured_page'], cookie_file=cookie, capture_forms=True,
+            response = submit_form(**reviewed, cookie_file=cookie, capture_forms=True,
                                    operation_key=operation + ':confirm')
             if response.get('confirmation'):
                 raise ValueError(f'Phiếu {key[0]} còn bước xác nhận cần kiểm tra.')

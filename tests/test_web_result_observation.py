@@ -258,6 +258,30 @@ class WebWriteObservationTests(IsolatedAsyncioTestCase):
         self.assertIs(run.delivery.preview, valid)
         self.assertEqual(run.delivery.saved_delivery_receipts, {})
 
+    async def test_receipt_confirmation_checks_reviewed_lines_and_keeps_only_readable_previews(self):
+        run = _run()
+        arguments = _stage_receipt(run)
+        plan = run.delivery.plans[ORDER, DELIVERY]
+        plan["form_arguments"]["fields"] = {"MOI[KHO]": WAREHOUSE, f"NHAP[{SKU}]": "4"}
+        run.run_tool.return_value = {}, {"ok": False}
+        malformed = _receipt_preview()
+        malformed["preview"][0].append([None, "3"])
+        truncated = dict(_receipt_preview(), preview_truncated=True)
+        wrong_quantity = _receipt_preview("4")
+        for confirmation, pending in [(malformed, None), (truncated, truncated), (wrong_quantity, wrong_quantity)]:
+            with self.subTest(confirmation=confirmation):
+                run.delivery.preview = None
+                await observe_tool_result(
+                    run, _tool("submit_web_form", {"ok": True, "confirmation": confirmation}, arguments)
+                )
+                run.run_tool.assert_not_awaited()
+                self.assertIs(run.delivery.preview, pending)
+
+        await observe_tool_result(
+            run, _tool("submit_web_form", {"ok": True, "confirmation": _receipt_preview()}, arguments)
+        )
+        run.run_tool.assert_awaited_once()
+
     async def test_write_gate_notice_and_desktop_bookkeeping_keep_their_evidence(self):
         run = _run()
         run.web.record_build_attempted = True

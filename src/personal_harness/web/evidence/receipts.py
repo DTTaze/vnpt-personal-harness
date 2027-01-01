@@ -4,6 +4,10 @@ import re
 from collections.abc import Iterable, Iterator
 from urllib.parse import urljoin, urlsplit
 
+from ..reader_program.receipt_preview import (
+    receipt_confirmation_form,
+    receipt_preview_tables,
+)
 from .reconciliation import remember_script_routes
 
 
@@ -122,48 +126,9 @@ def receipt_api_routes(pages):
     return routes
 
 
-def verified_receipt_confirmation(confirmation, submitted, plans):
-    if not isinstance(confirmation, dict) or not isinstance(submitted.get("fields"), dict):
-        return None
-    if not all(isinstance(confirmation.get(key), str) for key in ("page_url", "form_url", "captured_page")):
-        return None
-    tables = confirmation.get("preview", ())
-    rows = [row for table in tables for row in table]
-    if len(tables) != 1 or any(len(row) != 2 for row in rows):
-        return None
-    preview = dict(rows)
-    if len(preview) != len(rows):
-        return None
-    key = preview.get("Số chứng từ"), preview.get("Số phiếu giao hàng")
-    plan = plans.get(key, {})
-    if not (suggested := plan.get("form_arguments")) or not confirmation.get("captured_page"):
-        return None
-    action = suggested["form_url"]
-    if (
-        confirmation["page_url"] != action
-        or confirmation["form_url"] != action
-        or urljoin(submitted.get("page_url", ""), submitted.get("form_url", "")) != action
-    ):
-        return None
-    fields = suggested["fields"]
-    warehouse = fields.get("kho_nhap", fields.get("warehouse_id"))
-    quantities = {
-        f"Số lượng nhập {field.partition('_')[2]}": value
-        for field, value in fields.items()
-        if field.startswith(("nhap_", "qty_"))
-    }
-    if not warehouse or not quantities:
-        return None
-    expected = {
-        "Số chứng từ": key[0],
-        "Kho nhập": warehouse,
-        "Số phiếu giao hàng": key[1],
-        **quantities,
-    }
-    if "Ghi chú" in preview:
-        expected["Ghi chú"] = " ".join(
-            submitted["fields"].get("ghi_chu", submitted["fields"].get("note", "")).split()
-        )
-    if preview != expected or not isinstance(confirmation.get("fields"), dict):
-        return None
-    return {field: confirmation[field] for field in ("page_url", "form_url", "captured_page", "fields")}
+def has_receipt_preview(confirmation: object) -> bool:
+    return receipt_confirmation_form(confirmation) is not None and any(
+        len(row) == 2 and row[0].casefold().startswith("số lượng nhập ")
+        for table in receipt_preview_tables(confirmation)
+        for row in table
+    )

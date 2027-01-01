@@ -587,6 +587,50 @@ class WebReaderTests(unittest.TestCase):
         self.assertEqual(requests, [(editor, None), (action, [('amount', '25')]),
                                     (action, [('proof', 'server-token'), ('amount', '25')])])
 
+    def test_html_receipt_batch_checks_the_preview_before_confirming_and_reads_the_saved_receipt(self):
+        order_url = 'https://example.test/orders/PO-1'
+        action = order_url + '/receive'
+        definitions = [['Kho nhận', 'Kho chính (WH-1)'], ['Nhà cung cấp', 'VND-1 - Vendor'],
+                       ['Mã số thuế', '1234567890']]
+        items = {'headers': ['SKU', 'Số đặt', 'Đã nhận', 'Còn lại', 'Đơn giá'],
+                 'rows': [['SKU-1', '3', '0', '3', '100']]}
+        form = {'url': action, 'method': 'POST', 'submit_labels': ['Lập phiếu nhập'],
+                'fields': [{'name': name, 'type': 'text'} for name in ('delivery_ref', 'warehouse_id', 'qty_SKU-1')]}
+        initial = {'url': order_url, 'definitions': definitions, 'forms': [form], 'tables': [items]}
+        before = self.reader['receipt_order_rows'](initial)
+        plan = self.reader['plan_capped_receipt'](before, {'SKU-1': {'counted': 3, 'damaged': 0}})
+        plan.update(order='PO-1', delivery='DL-1', page_url=order_url,
+                    html_order={'before': before, 'supplier': {'tax': '1234567890', 'name': 'Vendor'}},
+                    form_arguments=self.reader['observed_receipt_form'](initial, 'DL-1', plan))
+        saved = {**initial, 'tables': [
+            {**items, 'rows': [['SKU-1', '3', '3', '0', '100']]},
+            {'headers': ['Số CT', 'Loại', 'Kho', 'Số phiếu giao', 'Tổng số lượng', 'Hủy bởi'],
+             'rows': [['RP-1', 'Nhập kho', 'WH-1', 'DL-1', '3', '']]},
+        ]}
+        preview = [['Số chứng từ', 'PO-1'], ['Số phiếu giao hàng', 'DL-1'], ['Kho nhập', 'WH-1'],
+                   ['Số lượng nhập SKU-1', '3']]
+        codes = {'damaged': 'D', 'excess': 'E', 'shortage': 'S'}
+        batch = self.reader['apply_receipt_html_batch']
+        for rows in (preview, preview + [preview[-1]] * 7, preview + [preview[-1]]):
+            with self.subTest(rows=len(rows)):
+                summary = self.reader['summarize_form_preview']([{'rows': rows}])
+                self.assertEqual(summary.get('preview_truncated', False), len(rows) > 10)
+                confirmation = dict(summary, page_url=action, form_url=action, fields={},
+                                    captured_page='/tmp/web-response-receipt.json')
+                fetch = MagicMock(side_effect=[initial, saved])
+                submit = MagicMock(side_effect=[{'confirmation': confirmation}, {}])
+                with patch.dict(self.reader, {'fetch_page': fetch, 'submit_form': submit}):
+                    if rows == preview:
+                        self.assertEqual(batch([plan], codes, {}, None)['tong_gia_tri_nhap'], 300)
+                        self.assertEqual(submit.call_count, 2)
+                        self.assertEqual(submit.call_args.kwargs['operation_key'], 'receive:PO-1:DL-1:confirm')
+                        self.assertEqual(fetch.call_count, 2)
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'Bản xem trước phiếu DL-1'):
+                            batch([plan], codes, {}, None)
+                        self.assertEqual(submit.call_count, 1)
+                        self.assertEqual(fetch.call_count, 1)
+
     def test_downloads_only_same_origin_attachment_links_and_keeps_the_original_name(self):
         home = 'https://example.test/message/1'
         download = 'https://example.test/download?id=3'

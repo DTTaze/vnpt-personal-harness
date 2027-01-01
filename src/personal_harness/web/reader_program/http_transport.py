@@ -191,6 +191,15 @@ def fetch_html(url, cookie_file=None, *, method='GET', data=None, allow_repeat=F
     return html, final_url
 
 
+def summarize_form_preview(tables):
+    all_rows = [table['rows'] for table in tables]
+    preview = [[[cell[:160] for cell in row[:6]] for row in rows[:10]] for rows in all_rows[:3]]
+    summary = {'preview': preview}
+    if preview != all_rows:
+        summary['preview_truncated'] = True
+    return summary
+
+
 def fetch_page(url, cookie_file=None, *, method='GET', data=None, allow_repeat=False, capture_forms=False,
                operation_key=None):
     """Read an HTML page or submit a form the task has requested."""
@@ -213,10 +222,7 @@ def fetch_page(url, cookie_file=None, *, method='GET', data=None, allow_repeat=F
                 fields = {field['name']: field.get('value', '') for field in buttons}
                 page['confirmation'] = {
                     'page_url': final_url, 'form_url': form['url'], 'captured_page': output.name,
-                    'fields': fields,
-                    'preview': [[
-                        [cell[:160] for cell in row[:6]] for row in table['rows'][:10]
-                    ] for table in page['tables'][:3]],
+                    'fields': fields, **summarize_form_preview(page['tables']),
                 }
                 if auto_confirm and form['url'] == url and preview_matches_submission(page, data, AUTO_CONFIRM_POSTS[url]):
                     confirmation = page['confirmation']

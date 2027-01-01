@@ -10,9 +10,10 @@ from typing import TYPE_CHECKING
 from personal_harness.agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
 from personal_harness.agent.task_sources import COOKIE_PATH
 
-from ..evidence.receipts import observed_receipt_lookup, verified_receipt_confirmation
+from ..evidence.receipts import has_receipt_preview, observed_receipt_lookup
 from ..evidence.sources import saved_web_sources
 from ..evidence.write_observation import record_service_write_responses
+from ..reader_program.receipt_preview import verified_receipt_confirmation
 from ..transport.reads import collect_web_pages
 
 if TYPE_CHECKING:
@@ -81,21 +82,13 @@ async def observe_delivery_result(run: RunState, tool: ToolState) -> None:
     name = tool.call.function.name
     if name == "submit_web_form" and tool.result.get("ok"):
         confirmation = tool.result.get("confirmation")
-        if confirmation and _shows_receipt_quantities(confirmation):
+        if has_receipt_preview(confirmation):
             delivery.preview = confirmation
             await _confirm_reviewed_receipt(run, tool, confirmation)
         elif delivery.preview and tool.arguments.get("captured_page") == delivery.preview["captured_page"]:
             delivery.preview = None
     if delivery.codes:
         delivery.record_saved_receipt(name, tool.result)
-
-
-def _shows_receipt_quantities(confirmation: dict) -> bool:
-    return any(
-        len(row) == 2 and row[0].casefold().startswith("số lượng nhập ")
-        for table in confirmation["preview"]
-        for row in table
-    )
 
 
 async def _confirm_reviewed_receipt(run: RunState, tool: ToolState, confirmation: dict) -> None:

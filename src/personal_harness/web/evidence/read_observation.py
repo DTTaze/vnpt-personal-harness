@@ -7,7 +7,8 @@ from typing import TYPE_CHECKING
 from personal_harness.agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
 from personal_harness.agent.turns.history import WEB_READ_TOOLS
 
-from .mail import inbox_day_rows, link_web_pdf_index, prefetch_inbox_day, web_pdf_batch
+from .attachments import link_web_pdf_index, web_pdf_batch
+from .mail import inbox_day_rows, prefetch_inbox_day
 from .reconciliation import (
     json_stock_listing,
     pending_report_scope,

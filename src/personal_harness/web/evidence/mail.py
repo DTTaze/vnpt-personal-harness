@@ -1,13 +1,12 @@
 """Collect inbox evidence and connect attachments to source messages."""
 
-import asyncio
 import json
 import re
-import shlex
 from types import SimpleNamespace
 
 from personal_harness.tools.runtime import run_tool
 
+from .attachments import link_web_pdf_index, web_pdf_batch
 from .sources import saved_web_sources
 
 
@@ -45,84 +44,6 @@ def inbox_day_rows(pages, day, *, attachments):
                             }
                         )
     return candidates[0] if len(candidates) == 1 else None
-
-
-def web_pdf_batch(result):
-    if batch := result.get("pdf_batch"):
-        images = list(
-            dict.fromkeys(
-                path
-                for page in result["pages"]
-                for attachment in page.get("attachments", ())
-                if (path := attachment.get("file_path"))
-                and path.casefold().endswith((".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"))
-            )
-        )[:4]
-        single_page = result["pages"][0].get("data_path") if len(result["pages"]) == 1 else None
-        return {
-            **batch,
-            "helper_dir": result["helper_dir"],
-            "batch_index": result.get("batch_index"),
-            "images": images,
-            "possible_mail_listing": single_page,
-        }
-    return None
-
-
-async def link_web_pdf_index(environment, batch, indexed, *, recognize_images=False, mail_list_path=None):
-    if not (batch and batch["count"] and batch.get("batch_index") and indexed.get("index_path")):
-        return {}
-    image_records = {}
-    if recognize_images and batch["images"] and not indexed.get("ocr_error"):
-        reads = [
-            SimpleNamespace(
-                name="ocr_image",
-                arguments=json.dumps({"path": path, "visual_check": True}),
-            )
-            for path in batch["images"]
-        ]
-        try:
-            async with asyncio.timeout(12):
-                results = await asyncio.gather(*(run_tool(environment, read) for read in reads))
-        except TimeoutError:
-            pass
-        else:
-            for args, result in results:
-                if not (result.get("ok") and result.get("lines")):
-                    continue
-                record = {"source": "ocr", "text": "\n".join(result["lines"])[:1800]}
-                if marked := result.get("marked_rows"):
-                    record["marked_rows"] = [{**row, "text": row["text"][:200]} for row in marked[:10]]
-                image_records[args["path"]] = record
-    command = shlex.join(
-        [
-            "python3",
-            "-X",
-            "utf8",
-            "-c",
-            (
-                "import json,sys; sys.path.insert(0,sys.argv[1]); "
-                "from task_web import save_web_attachment_index; "
-                "print(json.dumps(save_web_attachment_index(*sys.argv[2:4], json.loads(sys.argv[4]), sys.argv[5]), ensure_ascii=False))"
-            ),
-            batch["helper_dir"],
-            batch["batch_index"]["path"],
-            indexed["index_path"],
-            json.dumps(image_records, ensure_ascii=False),
-            mail_list_path or batch["possible_mail_listing"] or "",
-        ]
-    )
-    join = SimpleNamespace(name="run_shell", arguments=json.dumps({"command": command, "timeout_sec": 12}))
-    _, combined = await run_tool(environment, join)
-    if combined.get("ok"):
-        try:
-            index = json.loads(combined["stdout"])
-        except (KeyError, ValueError):
-            pass
-        else:
-            if isinstance(index, dict) and index.get("path"):
-                return index
-    return {}
 
 
 async def prefetch_inbox_day(environment, result, arguments, cookie_file, *, index_attachments=False):

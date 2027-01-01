@@ -87,3 +87,9 @@ MAIL_EVIDENCE_QUERY = (
     "from task_web import read_mail_evidence; "
     "print(json.dumps(read_mail_evidence(sys.argv[2], json.loads(sys.argv[3])), ensure_ascii=False))"
 )
+
+ATTACHMENT_INDEX_PROGRAM = (
+    "import json,sys; sys.path.insert(0,sys.argv[1]); "
+    "from task_web import save_web_attachment_index; "
+    "print(json.dumps(save_web_attachment_index(*sys.argv[2:4], json.loads(sys.argv[4]), sys.argv[5]), ensure_ascii=False))"
+)

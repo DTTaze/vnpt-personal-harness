@@ -6,15 +6,17 @@ import shlex
 from collections.abc import KeysView
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin
 
 from personal_harness.tools.container import exec_in_container
 from personal_harness.tools.context import ToolRequest, WebToolContext
 from personal_harness.tools.shell import with_stock_write_scope
 
+from ..evidence.forms import observed_forms, post_forms_with_fields
 from ..evidence.mail_fields import mail_field_issues
 from .command_output import WebCommandOutput
 from .errors import WebWriteRejected
+from .origins import WebOrigin, observed_cookie, sources_at_origin, web_origin
 from .tool_schemas import WEB_OPERATION_KEY_MAX_LENGTH, WEB_URL_MAX_LENGTH
 from .write_programs import WEB_WRITE_ENTRYPOINT
 
@@ -24,25 +26,11 @@ WEB_FORM_MAX_FIELD_VALUE = 10_000
 WEB_SUBMIT_MAX_BYTES = 48_000
 WEB_SUBMIT_TIMEOUT_SECONDS = 35
 
-type WebOrigin = tuple[str, str, int]
-
-
 @dataclass(frozen=True, slots=True)
 class PreparedWebSubmission:
     command: str
     cookie_file: str | None
     form_origin: WebOrigin | None
-
-
-def web_origin(url: str) -> WebOrigin:
-    parsed = urlsplit(url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None:
-        raise ValueError("Cần URL HTTP(S) tuyệt đối của ứng dụng.")
-    return (
-        parsed.scheme,
-        parsed.hostname,
-        parsed.port or (443 if parsed.scheme == "https" else 80),
-    )
 
 
 async def submit_web(request: ToolRequest) -> dict:
@@ -94,14 +82,14 @@ def _prepare_web_submission(request: ToolRequest) -> PreparedWebSubmission:
     sources = web.sources or {}
     try:
         origin = web_origin(page_url)
-        candidates = {url: source for url, source in sources.items() if web_origin(url) == origin}
         action = urljoin(page_url, form_url) if form_url is not None else None
         if action is not None and web_origin(action) != origin:
             raise ValueError("Action của form phải cùng origin với trang đã đọc.")
     except ValueError as error:
         raise WebWriteRejected(str(error)) from error
+    candidates = sources_at_origin(sources, origin)
     captured_page = arguments.get("captured_page")
-    observed = action is None or page_url in sources or captured_page
+    observed = action is None or page_url in candidates or captured_page
     if not (web.helper and candidates and observed):
         raise WebWriteRejected("Dùng read_web mở trang liên quan của ứng dụng trước.", code="unobserved_form")
 
@@ -111,8 +99,8 @@ def _prepare_web_submission(request: ToolRequest) -> PreparedWebSubmission:
             page_url = observed_page
             arguments = {**arguments, "page_url": page_url, "form_url": action}
     preferred = candidates.get(page_url, {})
-    cookie_file = preferred.get("cookie_file") or next(
-        (item["cookie_file"] for item in candidates.values() if item.get("cookie_file")),
+    cookie_file = observed_cookie(preferred) or next(
+        (cookie for source in candidates.values() if (cookie := observed_cookie(source))),
         None,
     )
     try:
@@ -169,10 +157,8 @@ def _page_with_matching_form(action: str, fields: KeysView[str], candidates: dic
     matching = {
         url
         for url, source in candidates.items()
-        for form in source.get("forms", ())
-        if form["url"] == action
-        and form["method"] == "POST"
-        and fields <= {field["name"] for field in form["fields"]}
+        for form in post_forms_with_fields(source.get("forms"))
+        if form["url"] == action and fields <= {field["name"] for field in form["fields"]}
     }
     return matching.pop() if len(matching) == 1 else None
 
@@ -190,17 +176,20 @@ def _submission_observation(process: WebCommandOutput, stock_scope: dict | None)
 
 
 def _remember_response_form(web: WebToolContext, submission: PreparedWebSubmission, result: dict) -> None:
-    if not (result.get("ok") and result.get("forms") and web.sources is not None):
+    if result.get("ok") is not True or result.get("http_write_replays"):
         return
-    if result.get("http_write_replays"):
+    forms = observed_forms(result.get("forms"))
+    if not forms:
         return
-    url = result.get("url", "")
+    url = result.get("url")
+    if not isinstance(url, str):
+        return
     try:
         response_origin = web_origin(url)
-    except (TypeError, ValueError):
+    except ValueError:
         return
     if response_origin == submission.form_origin:
-        web.remember_form_response(url, submission.cookie_file, result["forms"])
+        web.remember_form_response(url, submission.cookie_file, forms)
 
 
 def is_web_write_attempt(name, arguments):

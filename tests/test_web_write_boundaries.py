@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from personal_harness.tools.runtime import run_tool
+from personal_harness.web.evidence.sources import observed_post_forms, saved_web_sources
 from personal_harness.web.workflows.execution import WorkflowProgram
 from personal_harness.web.workflows.refunds import run_refunds
 from personal_harness.web.workflows.tenders import run_tenders
@@ -76,6 +77,56 @@ class WebWriteBoundaryTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result["error"], "invalid_arguments")
         environment.exec.assert_not_awaited()
+
+    async def test_submit_uses_the_complete_form_when_other_summaries_are_partial(self):
+        page = "https://inventory.test/records"
+        listing = "https://inventory.test/listing"
+        action = "https://inventory.test/confirm"
+        incomplete = {"method": "POST", "submit_labels": ["Xác nhận"]}
+        complete = {"method": "POST", "url": action, "fields": [{"name": "amount"}]}
+        forms = [None, incomplete, {**complete, "fields": [{"name": 5}]}, complete]
+        sources = saved_web_sources([
+            {"url": page, "data_path": "/tmp/record.json"},
+            {"url": listing, "data_path": "/tmp/listing.json", "forms": forms},
+        ], "/tmp/session.txt")
+        sources["missing-origin"] = {"cookie_file": "/tmp/old-session.txt"}
+        response = {"ok": True, "url": action, "forms": forms}
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout=json.dumps(response), stderr="",
+        )))
+        arguments = {"page_url": page, "form_url": "/confirm", "fields": {"amount": "100"}}
+        call = SimpleNamespace(name="submit_web_form", arguments=json.dumps(arguments))
+
+        _, result = await run_tool(environment, call, web_helper="/tmp/web", web_sources=sources)
+
+        self.assertIs(result["ok"], True)
+        payload = json.loads(shlex.split(environment.exec.await_args.args[0])[-1])
+        self.assertEqual(payload["page_url"], listing)
+        self.assertEqual(payload["cookie_file"], "/tmp/session.txt")
+        self.assertEqual(sources[action]["forms"], [incomplete, complete])
+        self.assertEqual(observed_post_forms(sources), [
+            {"page_url": action, "form_url": action, "fields": ["amount"]},
+        ])
+
+    async def test_read_inherits_a_matching_session_when_cached_sources_are_malformed(self):
+        url = "https://inventory.test/records"
+        sources = {
+            "invalid cached URL": {"cookie_file": "/tmp/stale-session.txt"},
+            url: {"cookie_file": []},
+            "https://inventory.test/listing": {"cookie_file": "/tmp/session.txt"},
+        }
+        result = {"ok": True, "helper_dir": "/tmp/web", "pages": [{"url": url}]}
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout=json.dumps(result), stderr="",
+        )))
+        call = SimpleNamespace(name="read_web", arguments=json.dumps({"urls": [url]}))
+
+        arguments, observation = await run_tool(environment, call, web_sources=sources)
+
+        self.assertIs(observation["ok"], True)
+        self.assertEqual(arguments["cookie_file"], "/tmp/session.txt")
+        command_payload = json.loads(shlex.split(environment.exec.await_args.args[0])[-1])
+        self.assertEqual(command_payload["cookie_file"], "/tmp/session.txt")
 
     async def test_web_plan_checks_reply_freshness_when_every_sender_is_covered(self):
         sender = "buyer@example.test"

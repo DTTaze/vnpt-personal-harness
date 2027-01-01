@@ -13,6 +13,7 @@ from personal_harness.agent.settings import (
 )
 from personal_harness.agent.trajectory import persist_trajectory, record_system_step
 
+from ..evidence.forms import observed_forms
 from ..evidence.reconciliation_sources import ReconciliationSources
 from ..evidence.sources import reconciliation_reply_options
 from ..evidence.write_observation import (
@@ -116,7 +117,7 @@ def _reviewed_update_script(web: WebEvidence, report: dict, reply: tuple[list[st
     form_pages = [
         url
         for url, source in web.sources.items()
-        if source.get("data_path") and any(form["method"] == "POST" for form in source.get("forms", ()))
+        if source.get("data_path") and any(form["method"] == "POST" for form in observed_forms(source.get("forms")))
     ]
     return (
         "from task_web import apply_reviewed_forms\n"

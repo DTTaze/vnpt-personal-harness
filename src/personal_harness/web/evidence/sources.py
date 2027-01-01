@@ -3,6 +3,7 @@
 import re
 from urllib.parse import urlsplit
 
+from .forms import observed_forms, post_forms_with_fields
 from .reconciliation import saved_json_sample
 
 
@@ -16,8 +17,8 @@ def saved_web_sources(pages, cookie_file, previous=None):
         paths = {key: page[key] for key in ("data_path", "json_path") if key in page}
         if paths:
             sources[page["url"]] = {**paths, "cookie_file": cookie_file}
-            if page.get("forms"):
-                sources[page["url"]]["forms"] = page["forms"]
+            if forms := observed_forms(page.get("forms")):
+                sources[page["url"]]["forms"] = forms
             if page.get("tables"):
                 sources[page["url"]]["tables"] = [
                     table["index"] for table in page["tables"] if "index" in table
@@ -108,9 +109,7 @@ def remember_web_batch(batches, result):
 def observed_post_forms(sources, *, limit=6):
     forms = {}
     for page_url, source in reversed(sources.items()):
-        for form in source.get("forms", ()):
-            if form["method"] != "POST":
-                continue
+        for form in post_forms_with_fields(source.get("forms")):
             fields = [field["name"] for field in form["fields"] if field.get("type", "").lower() != "hidden"]
             signature = tuple(dict.fromkeys(re.sub(r"\[[^\]]*\d[^\]]*\]", "[]", field) for field in fields))
             labels = tuple(form.get("submit_labels", ()))

@@ -4,6 +4,7 @@ import re
 from collections.abc import Iterable, Iterator
 from urllib.parse import urljoin, urlsplit
 
+from .forms import observed_forms
 from .reconciliation import remember_script_routes
 
 
@@ -100,8 +101,8 @@ def saved_receipt_observation(result, plans):
     if not saved.get("ok") or not saved.get("captured_page") or saved.get("confirmation"):
         return None
     if not any(
-        form.get("method") == "POST" and "Hủy phiếu nhập" in form.get("submit_labels", ())
-        for form in saved.get("forms", ())
+        form["method"] == "POST" and "Hủy phiếu nhập" in form.get("submit_labels", ())
+        for form in observed_forms(saved.get("forms"))
     ):
         return None
     body = saved.get("text", "")

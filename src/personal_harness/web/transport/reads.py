@@ -11,8 +11,8 @@ from personal_harness.tools.output.programs.web_reconciliation import (
 from personal_harness.tools.parameters import invalid_arguments, valid_field
 from personal_harness.web.transport.tool_schemas import WEB_PAGINATION
 
+from .origins import observed_cookie, sources_at_origin, web_origin
 from .read_programs import MAIL_EVIDENCE_QUERY, WEB_ENTRYPOINT, WEB_READER_PAYLOAD
-from .writes import web_origin
 
 _PAGE_READ_TIMEOUT_SECONDS = 60
 _RECONCILIATION_READ_TIMEOUT_SECONDS = 45
@@ -127,14 +127,14 @@ def normalize_web_read(arguments: dict, sources: dict | None) -> dict:
         return arguments
     try:
         origins = {web_origin(url) for url in urls}
-        cookies = {
-            source["cookie_file"]
-            for url, source in sources.items()
-            if source.get("cookie_file") and web_origin(url) in origins
-        }
     except ValueError:
         return arguments
-    if len(origins) == len(cookies) == 1:
+    if len(origins) != 1:
+        return arguments
+    (origin,) = origins
+    candidates = sources_at_origin(sources, origin)
+    cookies = {cookie_file for source in candidates.values() if (cookie_file := observed_cookie(source))}
+    if len(cookies) == 1:
         return {**arguments, "cookie_file": cookies.pop()}
     return arguments
 

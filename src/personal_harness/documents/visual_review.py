@@ -124,7 +124,7 @@ def _transcription_due(run: RunState, turn: TurnState) -> bool:
     documents = run.documents
     return (
         task.image_transcription
-        and not run.sources.single_pdf
+        and not documents.initial_sources.single_document_read
         and documents.image_observed
         and not documents.transcription_saved_for_batch
         and not turn.write_due

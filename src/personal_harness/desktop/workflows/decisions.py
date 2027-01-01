@@ -4,12 +4,20 @@ import json
 import re
 import unicodedata
 from itertools import pairwise
+from typing import TYPE_CHECKING
 
 from personal_harness.desktop.interaction.actions import (
     remote_action_list,
     valid_action,
 )
 from personal_harness.desktop.workflows.confirmations import _fold_confirmation
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
+
+    from personal_harness.desktop.runtime_state import DesktopEvidence
+
+MAX_POLICY_REJECT_MARKS = 4
 
 
 def decision_button(text):
@@ -195,6 +203,17 @@ def observed_x11_table_maximum(frame, instruction):
     }
 
 
+def remember_decision_policy(desktop: "DesktopEvidence", policy: str, reason_codes: "Collection[str]") -> None:
+    normalized_policy = policy.casefold()
+    desktop.x11_running_balance |= all(term in normalized_policy for term in ("số dư", "theo thứ tự", "còn lại"))
+    desktop.x11_reject_marks.extend(
+        mark for mark in rejected_document_marks(policy, reason_codes) if mark not in desktop.x11_reject_marks
+    )
+    desktop.x11_reject_marks = desktop.x11_reject_marks[:MAX_POLICY_REJECT_MARKS]
+    if desktop.x11_document_field is None:
+        desktop.x11_document_field = required_document_field(policy, reason_codes)
+
+
 def rejected_document_marks(policy, codes):
     def tokens(text):
         plain = "".join(
@@ -215,7 +234,7 @@ def rejected_document_marks(policy, codes):
         mark = {"text": phrase, **({"reason": reasons[0]} if len(reasons) == 1 else {})}
         if mark not in marks:
             marks.append(mark)
-    return marks[:4]
+    return marks[:MAX_POLICY_REJECT_MARKS]
 
 
 def required_document_field(policy, codes):

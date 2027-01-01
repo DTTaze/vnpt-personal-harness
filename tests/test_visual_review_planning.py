@@ -44,7 +44,6 @@ def visual_run(**document_options):
         ),
         documents=DocumentEvidence(),
         outputs=SimpleNamespace(expected_outputs=[OUTPUT], json_outputs=()),
-        sources=SimpleNamespace(single_pdf=False),
         gateway=SimpleNamespace(consecutive_gateway_errors=0, truncation_streak=0),
         history=SimpleNamespace(system_prompt="Hướng dẫn chung."),
         agent=SimpleNamespace(max_turns=16),

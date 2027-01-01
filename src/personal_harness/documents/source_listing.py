@@ -13,7 +13,7 @@ from personal_harness.tools.file_schemas import PATH
 from personal_harness.tools.parameters import valid_field
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
 
     from harbor.environments.base import BaseEnvironment
 
@@ -57,6 +57,17 @@ def source_listing_call(directories: Sequence[str]) -> SimpleNamespace:
     return SimpleNamespace(name="run_shell", arguments=json.dumps({
         "command": command, "timeout_sec": _LIST_TIMEOUT_SECONDS,
     }))
+
+
+def partition_document_paths(paths: Iterable[str]) -> tuple[list[str], list[str]]:
+    pdf_paths = []
+    other_paths = []
+    for path in paths:
+        if path.casefold().endswith(".pdf"):
+            pdf_paths.append(path)
+        else:
+            other_paths.append(path)
+    return pdf_paths, other_paths
 
 
 async def read_source_listing(environment: BaseEnvironment, command: str) -> dict:

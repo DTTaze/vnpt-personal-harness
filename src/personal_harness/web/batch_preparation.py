@@ -17,7 +17,7 @@ from .workflows.orders import prepare_orders
 from .workflows.tenders import prepare_tender
 
 if TYPE_CHECKING:
-    from personal_harness.agent.run_state import RunState, SourceReads
+    from personal_harness.agent.run_state import RunState
 
     from .task_profile import ShopTransaction
 
@@ -60,10 +60,10 @@ async def _prepare_approval(run: RunState) -> dict | None:
         return None
 
     sources = run.sources
-    policies = _observed_policies(sources)
+    policies = _observed_policies(sources.prepared)
     if not (
         policies
-        and len(policies) == sources.named_pdfs
+        and len(policies) == len(run.documents.initial_sources.pdf_paths)
         and all(policy.get("lines") and not policy.get("next_args") for policy in policies)
     ):
         return None
@@ -125,8 +125,8 @@ async def _prepare_tender_batch(run: RunState, transaction: ShopTransaction, coo
 
 
 async def _prepare_policy_batch(run: RunState, transaction: ShopTransaction, cookie: str) -> PreparedShopBatch | None:
-    policies = _observed_policies(run.sources)
-    if not transaction.read_rules or len(policies) != run.sources.named_pdfs:
+    policies = _observed_policies(run.sources.prepared)
+    if not transaction.read_rules or len(policies) != len(run.documents.initial_sources.pdf_paths):
         return None
     rules = transaction.read_rules(policies)
     if not rules:
@@ -154,8 +154,10 @@ async def _prepare_policy_batch(run: RunState, transaction: ShopTransaction, coo
 
 
 async def _prepare_warranty_batch(run: RunState, transaction: ShopTransaction, cookie: str) -> PreparedShopBatch | None:
-    policies = _observed_policies(run.sources)
-    if not (snapshot := _warranty_snapshot(run.sources, policies)):
+    prepared = run.sources.prepared
+    policies = _observed_policies(prepared)
+    named_pdfs = len(run.documents.initial_sources.pdf_paths)
+    if not (snapshot := _warranty_snapshot(prepared, policies, named_pdfs)):
         return None
     batch = await transaction.run_operation(
         run.environment, run.web.helper, "collect",
@@ -172,21 +174,21 @@ async def _prepare_warranty_batch(run: RunState, transaction: ShopTransaction, c
     )
 
 
-def _warranty_snapshot(sources: SourceReads, policies: list[dict]) -> str | None:
+def _warranty_snapshot(prepared: list[dict], policies: list[dict], named_pdfs: int) -> str | None:
     snapshots = [
         read["result"]["snapshot_path"]
-        for read in sources.prepared
+        for read in prepared
         if read["tool"] == "read_table" and read["result"].get("snapshot_path")
     ]
     listed_pdfs = {
         path
-        for read in sources.prepared
+        for read in prepared
         for path in read["result"].get("source_paths", ())
         if path.casefold().endswith(".pdf")
     }
     if (
         len(snapshots) == 1
-        and len(policies) >= sources.named_pdfs
+        and len(policies) >= named_pdfs
         and listed_pdfs <= {policy.get("path") for policy in policies}
     ):
         return snapshots[0]
@@ -217,8 +219,8 @@ async def _read_warranty_images(run: RunState, candidates: object) -> list[dict]
     return images
 
 
-def _observed_policies(sources: SourceReads) -> list[dict]:
-    return [read["result"] for read in sources.prepared if read["tool"] == "read_document"]
+def _observed_policies(prepared: list[dict]) -> list[dict]:
+    return [read["result"] for read in prepared if read["tool"] == "read_document"]
 
 
 def _prepared_shop_source(batch: dict | None) -> str | None:

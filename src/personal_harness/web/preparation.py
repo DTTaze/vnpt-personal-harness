@@ -164,6 +164,6 @@ def prepare_receipt_reports(run: RunState) -> None:
         }
         delivery.sources.update(
             item
-            for item in sources.source_names
+            for item in run.documents.initial_sources.other_paths
             if re.search(r"\.(?:png|jpe?g|tiff?|webp|bmp)$", item, re.IGNORECASE)
         )

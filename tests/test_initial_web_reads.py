@@ -1,8 +1,11 @@
+import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from personal_harness.agent.source_reads import InitialObservation
+from personal_harness.agent.run_state import SourceReads
+from personal_harness.agent.source_reads import InitialObservation, read_initial_sources
+from personal_harness.documents.runtime_state import DocumentEvidence
 from personal_harness.web.evidence.reconciliation_sources import ReconciliationSources
 from personal_harness.web.initial_reads import (
     observe_initial_reconciliation,
@@ -12,6 +15,36 @@ from personal_harness.web.runtime_state import WebEvidence
 
 
 class InitialWebReadsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_tender_index_uses_expanded_options_without_modifying_the_scheduled_call(self):
+        original = {"path": "/app/files/tender/", "max_pages": 3}
+        scheduled = SimpleNamespace(name="index_pdfs", arguments=json.dumps(original))
+        expanded = {**original, "row_layout": True, "max_pages": 6}
+        result = {"ok": True, "index_path": "/tmp/tender-index.json"}
+        transaction = SimpleNamespace(kind="tender", scope={"directory": "/app/files/tender"})
+        run = SimpleNamespace(
+            task=SimpleNamespace(
+                local_desktop=False, app_write=False, screen_decisions=False,
+                document_task=SimpleNamespace(enabled=False, retail_receipts=None),
+                web_task=SimpleNamespace(
+                    enabled=True, stock_count_window=None, reconcile_xml=False, shop_transaction=transaction,
+                ),
+            ),
+            tree=SimpleNamespace(contact_sheets={}),
+            sources=SourceReads(), documents=DocumentEvidence(), instruction="Đọc hồ sơ dự thầu.",
+            environment=object(), run_tool=AsyncMock(return_value=(expanded, result)),
+        )
+        with (
+            patch("personal_harness.agent.source_reads.initial_reads", return_value=[scheduled]),
+            patch("personal_harness.agent.source_reads.record_initial_frames"),
+            patch("personal_harness.agent.source_reads.record_system_step") as trace,
+        ):
+            self.assertIsNone(await read_initial_sources(run))
+
+        dispatched = run.run_tool.await_args.args[1]
+        self.assertEqual(json.loads(dispatched.arguments), expanded)
+        self.assertEqual(json.loads(scheduled.arguments), original)
+        self.assertEqual(trace.call_args.args[2]["initial_read"]["arguments"], expanded)
+
     def test_reconciliation_keeps_a_complete_order_index_after_an_incomplete_observation(self):
         web = WebEvidence()
         run = SimpleNamespace(web=web, task=SimpleNamespace(web_task=SimpleNamespace(reconcile_xml=True)))

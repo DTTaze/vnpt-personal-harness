@@ -173,11 +173,8 @@ class SourceReads:
     detail_images: list[str] = field(default_factory=list)
     directories: list[str] = field(default_factory=list)
     initial_picture: bool = field(init=False)
-    named_pdfs: int = field(init=False)
     prepared: list[dict] = field(default_factory=list)
-    single_pdf: bool = field(init=False)
-    source_images: list = field(init=False)
-    source_names: set[str] = field(init=False)
+    source_images: list[dict] = field(default_factory=list)
 
 
 @dataclass(slots=True, repr=False)

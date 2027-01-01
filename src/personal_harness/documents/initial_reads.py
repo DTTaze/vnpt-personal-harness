@@ -11,7 +11,12 @@ from personal_harness.agent.trajectory import record_system_step
 
 from .csv_output import purchase_table_command
 from .purchase_tables import filtered_purchase_table
-from .source_listing import SOURCE_IMAGE_LIMIT, SOURCE_PDF_LIMIT, SOURCE_PDF_PAGES
+from .source_listing import (
+    SOURCE_IMAGE_LIMIT,
+    SOURCE_PDF_LIMIT,
+    SOURCE_PDF_PAGES,
+    partition_document_paths,
+)
 from .visual_frames import ObservedImage, checkpoints_and_result
 
 if TYPE_CHECKING:
@@ -20,21 +25,20 @@ if TYPE_CHECKING:
 
 
 def follow_listed_documents(run: RunState, paths: list[str]) -> list[SimpleNamespace]:
-    sources = run.sources
+    documents = run.documents
+    initial = documents.initial_sources
     task = run.task.document_task
     run.context.metadata["source_document_batch_size"] = len(paths)
-    unread = [path for path in paths if path not in sources.source_names]
-    pdfs = [path for path in unread if path.casefold().endswith(".pdf")]
-    images = [path for path in unread if not path.casefold().endswith(".pdf")]
+    named_paths = initial.pdf_paths | initial.other_paths
+    pdfs, images = partition_document_paths(path for path in paths if path not in named_paths)
     if task.handwritten:
-        run.documents.listed_handwritten_images.update(images)
+        documents.listed_handwritten_images.update(images)
     if task.retail_receipts:
-        run.documents.retail_images.update(images)
+        documents.retail_images.update(images)
 
-    named_images = len(sources.source_names) - sources.named_pdfs
     image_limit = task.image_limit if task.enabled else SOURCE_IMAGE_LIMIT
-    pdf_capacity = max(0, SOURCE_PDF_LIMIT - sources.named_pdfs)
-    image_capacity = max(0, image_limit - named_images)
+    pdf_capacity = max(0, SOURCE_PDF_LIMIT - len(initial.pdf_paths))
+    image_capacity = max(0, image_limit - len(initial.other_paths))
     calls = [
         SimpleNamespace(name="read_document", arguments=json.dumps({"path": path, "max_pages": SOURCE_PDF_PAGES}))
         for path in pdfs[:pdf_capacity]
@@ -53,7 +57,7 @@ def follow_document_pages(run: RunState, observation: InitialObservation) -> lis
         return []
 
     requests = []
-    if run.sources.single_pdf:
+    if run.documents.initial_sources.single_document_read:
         if result.get("hint"):
             requests.extend({"page": page} for page in sorted({1, last_page}))
         if run.task.document_task.review_signer:
@@ -122,7 +126,7 @@ def _initial_image_caption(image: ObservedImage, section: str | None, *, show_si
 
 async def save_initial_purchase_table(run: RunState, observation: InitialObservation) -> bool:
     outputs = run.outputs
-    if not run.sources.single_pdf or len(outputs.expected_outputs) != 1:
+    if not run.documents.initial_sources.single_document_read or len(outputs.expected_outputs) != 1:
         return False
     output = outputs.expected_outputs[0]
     if not output.casefold().endswith(".csv"):

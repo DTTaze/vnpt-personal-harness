@@ -6,6 +6,7 @@ import shlex
 import sys
 import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -2835,25 +2836,27 @@ Ghi báo cáo `{report}`:
                 self.assertEqual(trace['steps'][1]['extra']['initial_read']['result']['error'], 'read_failed')
                 self.assertNotIn('source_document_batch_size', trace['extra']['run_metadata'])
 
-    async def test_initial_listing_deduplicates_paths_and_clamps_the_pdf_budget(self):
+    async def test_initial_listing_counts_named_sources_in_both_read_budgets(self):
         target = '/app/output/report.txt'
-        seed = '/app/files/source.pdf'
-        listed = ['/app/files/scans/duplicate.png', '/app/files/scans/duplicate.png']
-        listed += ['/app/files/scans/other-a.pdf', '/app/files/scans/other-b.pdf', '/app/files/scans/other-c.pdf']
+        named_pdf = '/app/files/scans/source.PDF'
+        named_image = '/app/files/scans/source.PNG'
+        pdfs = [f'/app/files/scans/other-{index}.pdf' for index in range(3)]
+        images = [f'/app/files/scans/image-{index}.png' for index in range(4)]
+        listed = [named_pdf, named_image, images[0], *pdfs, *images]
         result = SimpleNamespace(return_code=0, stdout='{"ok":true}', stderr='')
         listing = SimpleNamespace(return_code=0, stdout=json.dumps(listed), stderr='')
         check = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': target, 'status': 'ok'}]))
-        environment = SimpleNamespace(exec=AsyncMock(side_effect=[result, listing, result, result, result, check]))
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[result, result, listing, *([result] * 5), check]))
 
         _, trace = await self.run_agent(
             [self.response()], environment, turns=1,
-            instruction=f'Đọc `{seed}` và ảnh trong `/app/files/scans/`. Ghi `{target}`.',
+            instruction=f'Đọc `{named_pdf}`, `{named_image}` và ảnh trong `/app/files/scans/`. Ghi `{target}`.',
         )
 
         reads = [step['extra']['initial_read'] for step in trace['steps'] if 'initial_read' in step.get('extra', {})]
         self.assertEqual([read['arguments']['path'] for read in reads if 'path' in read['arguments']],
-                         [seed, listed[2], listed[3], listed[0]])
-        self.assertEqual(trace['extra']['run_metadata']['source_document_batch_size'], 4)
+                         [named_pdf, named_image, *pdfs[:2], *images[:3]])
+        self.assertEqual(trace['extra']['run_metadata']['source_document_batch_size'], 9)
 
     async def test_local_scanned_pdf_prefetches_and_labels_the_boundary_pages(self):
         source = '/app/files/source.pdf'
@@ -2925,15 +2928,15 @@ Ghi báo cáo `{report}`:
         }
         checks = [{"path": output, "status": "ok"}]
 
-        async def serve_read_or_write(environment, function, **options):
+        async def serve_read_or_write(environment, function, *, pdf_response, output_checks, **options):
             arguments = json.loads(function.arguments)
             if function.name == "read_document":
-                return arguments, read_document
+                return arguments, pdf_response
             self.assertEqual(function.name, "write_outputs")
             self.assertEqual(options["expected_outputs"], [output])
             program = shlex.split(arguments["command"])[-1]
             self.assertIn(repr([("P1", "Hộp giấy", 1250)]), program)
-            return arguments, {"ok": True, "output_checks": readback}
+            return arguments, {"ok": True, "output_checks": output_checks}
 
         for read_document, readback in (
             (document, checks),
@@ -2945,7 +2948,8 @@ Ghi báo cáo `{report}`:
                 environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
                     return_code=0, stdout=json.dumps(checks),
                 )))
-                with patch("personal_harness.minimal_harness.run_tool", side_effect=serve_read_or_write) as tool:
+                respond = partial(serve_read_or_write, pdf_response=read_document, output_checks=readback)
+                with patch("personal_harness.minimal_harness.run_tool", side_effect=respond) as tool:
                     requests, trace = await self.run_agent(
                         [self.response()], environment, turns=1, instruction=task,
                     )

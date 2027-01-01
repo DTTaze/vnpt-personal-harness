@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 from harbor.models.agent.context import AgentContext
 
+from personal_harness.documents.runtime_state import DocumentEvidence
 from personal_harness.web.batch_preparation import prepare_shop_batch
 from personal_harness.web.runtime_state import ReviewedBatches
 from personal_harness.web.task_profile import ShopTransaction
@@ -36,9 +37,9 @@ def warranty_run(directory, image_results):
         task=SimpleNamespace(web_task=SimpleNamespace(shop_transaction=transaction)),
         web=SimpleNamespace(helper="/tmp/web"),
         batches=ReviewedBatches(),
+        documents=DocumentEvidence(),
         sources=SimpleNamespace(
             prepared=[{"tool": "read_table", "result": {"snapshot_path": "/tmp/ledger.json"}}],
-            named_pdfs=0,
             source_images=[{"type": "text", "text": "Ảnh nguồn ban đầu"}],
         ),
         environment=object(),

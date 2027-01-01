@@ -10,7 +10,6 @@ from urllib.parse import urljoin
 
 from personal_harness.tools.container import exec_in_container
 from personal_harness.tools.context import ToolRequest, WebToolContext
-from personal_harness.tools.shell import with_stock_write_scope
 
 from ..evidence.forms import observed_forms, post_forms_with_fields
 from ..evidence.mail_fields import mail_field_issues
@@ -18,6 +17,7 @@ from .command_output import WebCommandOutput
 from .errors import WebWriteRejected
 from .origins import WebOrigin, observed_cookie, sources_at_origin, web_origin
 from .tool_schemas import WEB_OPERATION_KEY_MAX_LENGTH, WEB_URL_MAX_LENGTH
+from .write_context import with_stock_write_scope
 from .write_programs import WEB_WRITE_ENTRYPOINT
 
 WEB_FORM_MAX_FIELDS = 100
@@ -164,12 +164,11 @@ def _page_with_matching_form(action: str, fields: KeysView[str], candidates: dic
 
 
 def _submission_observation(process: WebCommandOutput, stock_scope: dict | None) -> dict:
-    observation = process.json_response() or {
+    observation = process.observation({
         "ok": False,
         "error": "write_failed",
         "message": (process.stderr or process.stdout or "Đọc lại trạng thái ứng dụng.")[-500:],
-    }
-    observation.update(process.write_evidence())
+    })
     if not (stock_scope and process.writes and not process.replays):
         observation.pop("stock_saved_adjustments", None)
     return observation

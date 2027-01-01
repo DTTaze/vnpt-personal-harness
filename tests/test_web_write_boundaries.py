@@ -240,7 +240,24 @@ class WebWriteBoundaryTests(unittest.IsolatedAsyncioTestCase):
         )
         environment = SimpleNamespace(exec=AsyncMock(return_value=process))
 
-        self.assertEqual(await run_refunds(environment, "/tmp/web", "apply"), response)
+        result = await run_refunds(environment, "/tmp/web", "apply")
+
+        self.assertEqual({key: result[key] for key in response}, response)
+        self.assertEqual(result["http_write_responses"], {"total": 1, "sample": ["POST /records HTTP 201"]})
+        self.assertEqual(result["http_write_replays"], {"total": 1, "sample": ["POST /records"]})
+
+    async def test_workflow_keeps_write_evidence_even_when_the_process_cannot_return_json(self):
+        process = SimpleNamespace(
+            return_code=1, stdout="partly complete", stderr="HARNESS_WEB_WRITE=POST /records HTTP 201\nfailed",
+        )
+        environment = SimpleNamespace(exec=AsyncMock(return_value=process))
+
+        result = await run_refunds(environment, "/tmp/web", "apply")
+
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["terminal"])
+        self.assertEqual(result["error"], "refund_tool_failed")
+        self.assertEqual(result["http_write_responses"], {"total": 1, "sample": ["POST /records HTTP 201"]})
 
     async def test_workflow_stops_when_reader_installation_has_no_workflow_path(self):
         cases = (

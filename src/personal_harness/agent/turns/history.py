@@ -2,7 +2,7 @@
 
 import json
 
-from personal_harness.tools.shell import excerpt
+from personal_harness.tools.text_output import excerpt
 
 from .tool_history import ToolHistory, assistant_tool_calls
 

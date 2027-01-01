@@ -1,54 +1,19 @@
-"""Run shell commands within the task container and record write evidence."""
+"""Run a validated Bash request in the task container."""
 
-import json
 import re
 import shlex
-from enum import Enum
 
 from personal_harness.tools.container import EXCEL_DEPENDENCIES, exec_in_container
+from personal_harness.tools.parameters import invalid_arguments
 from personal_harness.web.transport.command_output import WebCommandOutput
+from personal_harness.web.transport.write_context import with_stock_write_scope
+
+from .shell_output import ShellCapture, shell_observation
 
 MIN_SHELL_TIMEOUT_SECONDS = 1
 DEFAULT_SHELL_TIMEOUT_SECONDS = 60
 MAX_SHELL_TIMEOUT_SECONDS = 120
-SHELL_OUTPUT_LIMITS = {"stdout": 4000, "stderr": 1600}
-SAVED_SHELL_SCRIPT = r"HARNESS_SCRIPT=/tmp/harness-write-[a-zA-Z0-9]+\.sh"
-SAVED_PYTHON_SCRIPT = r"HARNESS_PYTHON_SCRIPT=/tmp/harness-python-[\w-]+\.py"
-
-
-class ShellCapture(Enum):
-    OUTPUT = "output"
-    SAVED_SHELL = "saved_shell"
-    SCOPED_WORKBOOK = "scoped_workbook"
-    SAVED_PYTHON = "saved_python"
-
-    @property
-    def saves_shell_script(self) -> bool:
-        return self in (ShellCapture.SAVED_SHELL, ShellCapture.SCOPED_WORKBOOK)
-
-    @property
-    def script_marker(self) -> str | None:
-        if self.saves_shell_script:
-            return SAVED_SHELL_SCRIPT
-        if self is ShellCapture.SAVED_PYTHON:
-            return SAVED_PYTHON_SCRIPT
-        return None
-
-
-def excerpt(value, limit):
-    if len(value) <= limit:
-        return value
-    tail = limit // 4
-    head = limit - tail
-    return f"{value[:head]}\n[… đã lược {len(value) - limit} ký tự …]\n{value[-tail:]}"
-
-
-def with_stock_write_scope(command, scope):
-    if scope:
-        return (
-            f"export VNPT_HARNESS_STOCK_SCOPE={shlex.quote(json.dumps(scope, ensure_ascii=False))}\n{command}"
-        )
-    return command
+_WEB_HELPER_PATH = re.compile(r"/tmp/harness-web-[a-zA-Z0-9_-]+")
 
 
 async def run_shell(
@@ -56,50 +21,17 @@ async def run_shell(
     arguments,
     *,
     capture: ShellCapture = ShellCapture.OUTPUT,
-    web_helper="",
+    web_helper: str | None = "",
     stock_write_scope=None,
 ):
     command = arguments.get("command")
-    timeout_sec = arguments.get("timeout_sec", DEFAULT_SHELL_TIMEOUT_SECONDS)
-    if (
-        not isinstance(command, str)
-        or not command.strip()
-        or "\x00" in command
-        or set(arguments) - {"command", "timeout_sec"}
-    ):
-        return {
-            "ok": False,
-            "error": "invalid_arguments",
-            "message": "command phải là script Bash hợp lệ.",
-        }
-    if (
-        type(timeout_sec) is not int
-        or not MIN_SHELL_TIMEOUT_SECONDS <= timeout_sec <= MAX_SHELL_TIMEOUT_SECONDS
-    ):
-        return {
-            "ok": False,
-            "error": "invalid_arguments",
-            "message": "timeout_sec phải từ 1 đến 120.",
-        }
-    if capture.saves_shell_script:
-        command = (
-            "script=$(mktemp /tmp/harness-write-XXXXXXXX.sh) || exit 1\n"
-            f"printf '%s\\n' {shlex.quote(command)} > \"$script\" || exit 1\n"
-            'printf "HARNESS_SCRIPT=%s\\n" "$script"\n'
-            'bash "$script"'
-        )
-    # Reuse the copy installed by read_table in the same container.
-    command = (
-        f"if [ -d {shlex.quote(EXCEL_DEPENDENCIES)} ]; then\n"
-        f'  export PYTHONPATH="{EXCEL_DEPENDENCIES}${{PYTHONPATH:+:$PYTHONPATH}}"\n'
-        f"fi\n{command}"
-    )
-    if re.fullmatch(r"/tmp/harness-web-[a-zA-Z0-9_-]+", web_helper):
-        command = f'export PYTHONPATH="{web_helper}${{PYTHONPATH:+:$PYTHONPATH}}"\n{command}'
+    timeout_seconds = arguments.get("timeout_sec", DEFAULT_SHELL_TIMEOUT_SECONDS)
+    if issue := _shell_argument_issue(arguments.keys(), command, timeout_seconds):
+        return invalid_arguments(issue)
+
+    command = _shell_command(command, capture, web_helper)
     try:
-        result = await exec_in_container(
-            environment, with_stock_write_scope(command, stock_write_scope), timeout_sec
-        )
+        result = await exec_in_container(environment, with_stock_write_scope(command, stock_write_scope), timeout_seconds)
     except TimeoutError:
         return {
             "ok": False,
@@ -107,36 +39,40 @@ async def run_shell(
             "error": "timeout",
             "message": "Lệnh hết thời gian chờ. Nếu lệnh có thể đã ghi dữ liệu, kiểm tra trạng thái trước khi thử lại.",
         }
+    return shell_observation(WebCommandOutput.capture(result), capture)
 
-    process = WebCommandOutput.capture(result)
-    output = {"ok": process.exit_code == 0, "exit_code": process.exit_code}
-    truncated = []
-    for field, limit in SHELL_OUTPUT_LIMITS.items():
-        value = getattr(process, field)
-        if field == "stdout" and (pattern := capture.script_marker):
-            marker, separator, rest = value.partition("\n")
-            if separator and re.fullmatch(pattern, marker):
-                output["script_path"] = marker.split("=", 1)[1]
-                value = rest
-        if field == "stdout" and capture is ShellCapture.SCOPED_WORKBOOK:
-            stdout, separator, record = value.rstrip().rpartition("\nHARNESS_WORKBOOK_CHECK=")
-            if separator:
-                try:
-                    output["workbook_check"] = json.loads(record)
-                except ValueError:
-                    pass
-                value = stdout
-        output[field] = excerpt(value, limit)
-        output[f"{field}_chars"] = len(value)
-        if len(value) > limit:
-            truncated.append(field)
-    output.update(process.write_evidence())
-    if truncated:
-        output["truncated"] = truncated
-        output["hint"] = (
-            "Parse trong container và chỉ in các trường cần dùng. Với HTML một dòng, head theo dòng vẫn trả cả bảng."
-        )
-    return output
+
+def _shell_argument_issue(keys, command, timeout_seconds) -> str | None:
+    if not isinstance(command, str) or not command.strip() or "\x00" in command or keys - {"command", "timeout_sec"}:
+        return "command phải là script Bash hợp lệ."
+    if (
+        type(timeout_seconds) is not int
+        or not MIN_SHELL_TIMEOUT_SECONDS <= timeout_seconds <= MAX_SHELL_TIMEOUT_SECONDS
+    ):
+        return "timeout_sec phải từ 1 đến 120."
+    return None
+
+
+def _shell_command(command: str, capture: ShellCapture, web_helper: str | None) -> str:
+    if capture.saves_shell_script:
+        command = _save_shell_script(command)
+    command = (
+        f"if [ -d {shlex.quote(EXCEL_DEPENDENCIES)} ]; then\n"
+        f'  export PYTHONPATH="{EXCEL_DEPENDENCIES}${{PYTHONPATH:+:$PYTHONPATH}}"\n'
+        f"fi\n{command}"
+    )
+    if isinstance(web_helper, str) and _WEB_HELPER_PATH.fullmatch(web_helper):
+        command = f'export PYTHONPATH="{web_helper}${{PYTHONPATH:+:$PYTHONPATH}}"\n{command}'
+    return command
+
+
+def _save_shell_script(command: str) -> str:
+    return (
+        "script=$(mktemp /tmp/harness-write-XXXXXXXX.sh) || exit 1\n"
+        f"printf '%s\\n' {shlex.quote(command)} > \"$script\" || exit 1\n"
+        'printf "HARNESS_SCRIPT=%s\\n" "$script"\n'
+        'bash "$script"'
+    )
 
 
 SHELL_TOOL = {

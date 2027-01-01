@@ -74,7 +74,7 @@ from personal_harness.tools.output.requirements import (
 )
 from personal_harness.tools.output.tool_schemas import json_tool_for
 from personal_harness.tools.runtime import run_tool
-from personal_harness.tools.shell import run_shell
+from personal_harness.tools.shell import ShellCapture, run_shell
 
 
 class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
@@ -988,6 +988,41 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertEqual(result['stdout'], 'calculated\n')
         self.assertEqual(result['stderr'], 'NameError: bad name\n')
+
+    async def test_shell_keeps_incomplete_receipts_as_diagnostics(self):
+        stdout = 'HARNESS_WEB_WRITE=POST  HTTP 204\nHARNESS_WEB_WRITE=\nHARNESS_WEB_WRITE'
+        stderr = 'HARNESS_WEB_REPLAY=POST \nHARNESS_WEB_WRITE=POST /records HTTP 503\n'
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=1, stdout=stdout, stderr=stderr,
+        )))
+
+        output = await run_shell(environment, {'command': 'printf fixture'}, web_helper=None)
+
+        self.assertEqual(output['http_write_responses'], {'total': 1, 'sample': ['POST  HTTP 204']})
+        self.assertEqual(output['http_write_replays'], {'total': 1, 'sample': ['POST']})
+        self.assertEqual(output['stdout'], 'HARNESS_WEB_WRITE=\nHARNESS_WEB_WRITE')
+        self.assertEqual(output['stderr'], 'HARNESS_WEB_WRITE=POST /records HTTP 503\n')
+
+    async def test_shell_workbook_check_accepts_a_single_record_and_keeps_a_broken_record_visible(self):
+        path = '/tmp/harness-write-Fixture1.sh'
+        workbook = '/app/output/book.xlsx'
+        check = {'path': workbook, 'status': 'ok'}
+        environment = SimpleNamespace(exec=AsyncMock())
+        cases = ((json.dumps(check), True), (json.dumps({'path': workbook}), False), ('{"path":', False))
+        for record, valid in cases:
+            with self.subTest(record=record):
+                line = f'HARNESS_WORKBOOK_CHECK={record}\r\n'
+                environment.exec.return_value = SimpleNamespace(
+                    return_code=0, stdout=f'HARNESS_SCRIPT={path}\r\n{line}', stderr='',
+                )
+                result = await run_shell(environment, {'command': 'printf fixture'}, capture=ShellCapture.SCOPED_WORKBOOK)
+                self.assertEqual(result['script_path'], path)
+                if valid:
+                    self.assertEqual(result['workbook_check'], check)
+                    self.assertEqual(result['stdout'], '')
+                else:
+                    self.assertNotIn('workbook_check', result)
+                    self.assertEqual(result['stdout'], line)
 
     async def test_harbor_docker_timeout_is_available_as_a_tool_result(self):
         environment = SimpleNamespace(exec=AsyncMock(side_effect=RuntimeError('Command timed out after 60 seconds')))

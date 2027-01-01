@@ -210,4 +210,8 @@ class ApprovalRuntimeTests(unittest.IsolatedAsyncioTestCase):
         outcome = {'ok': True, 'verified': {'R-7': 350}}
         process = SimpleNamespace(return_code=0, stdout='HARNESS_WEB_WRITE=POST /reviews HTTP 200\n' + json.dumps(outcome))
         environment = SimpleNamespace(exec=AsyncMock(return_value=process))
-        self.assertEqual(await run_approval(environment, '/tmp/read-web', 'apply', entries=[]), outcome)
+        result = await run_approval(environment, '/tmp/read-web', 'apply', entries=[])
+        self.assertEqual(result, {
+            **outcome,
+            'http_write_responses': {'total': 1, 'sample': ['POST /reviews HTTP 200']},
+        })

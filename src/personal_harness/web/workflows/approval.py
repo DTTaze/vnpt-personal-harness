@@ -316,5 +316,6 @@ _APPROVAL_WORKFLOW = WorkflowProgram(
 async def run_approval(environment, helper, operation, **arguments):
     command = _APPROVAL_WORKFLOW.command(helper, operation, arguments)
     timeout_seconds = 65 if operation == "collect" else 45
-    result = await run_workflow_command(environment, command, timeout_seconds)
-    return result or {"ok": False, "error": "approval_tool_failed"}
+    return await run_workflow_command(
+        environment, command, timeout_seconds, failure={"ok": False, "error": "approval_tool_failed"},
+    )

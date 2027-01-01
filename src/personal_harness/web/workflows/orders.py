@@ -172,8 +172,8 @@ _ORDERS_WORKFLOW = WorkflowProgram(
 
 async def run_orders(environment, helper, operation, **arguments):
     command = _ORDERS_WORKFLOW.command(helper, operation, arguments)
-    result = await run_workflow_command(environment, command, 50)
-    return result or {"ok": False, "error": "order_tool_failed", "terminal": operation == "apply"}
+    failure = {"ok": False, "error": "order_tool_failed", "terminal": operation == "apply"}
+    return await run_workflow_command(environment, command, 50, failure=failure)
 
 
 def delivery_policy(documents):

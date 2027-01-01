@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from personal_harness.agent.run_state import ToolTurnAction
 from personal_harness.agent.settings import WEB_RECORDS_VERIFIED
+from personal_harness.web.evidence.write_observation import observe_service_writes
 from personal_harness.web.workflows.approval import run_approval
 from personal_harness.web.workflows.orders import run_orders
 from personal_harness.web.workflows.promotions import DISCOUNT_CHECKS
@@ -33,6 +34,7 @@ async def apply_reviewed_batch(run: RunState, turn: TurnState, tool: ToolState) 
     else:
         return None
 
+    observe_service_writes(run, tool)
     ToolTurnTranscript(run.history.messages, turn.step).append_result(tool)
     run.outputs.invalidate_output_check()
     action = ToolTurnAction.END_BATCH

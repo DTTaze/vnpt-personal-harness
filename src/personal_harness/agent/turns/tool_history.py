@@ -2,7 +2,7 @@
 
 import json
 
-from personal_harness.tools.shell import excerpt
+from personal_harness.tools.text_output import excerpt
 from personal_harness.web.evidence.compaction import (
     WEB_READ_TOOLS,
     compact_web_reply,

@@ -99,4 +99,5 @@ async def run_warranties(environment, helper, operation, **arguments):
         command = _WARRANTIES_WORKFLOW.command(helper, operation, arguments, reader_path=reader_path)
     except (TimeoutError, ValueError):
         return failure
-    return await run_workflow_command(environment, command, 110 if operation == "collect" else 70) or failure
+    timeout_seconds = 110 if operation == "collect" else 70
+    return await run_workflow_command(environment, command, timeout_seconds, failure=failure)

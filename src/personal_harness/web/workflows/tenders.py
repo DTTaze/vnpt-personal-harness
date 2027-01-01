@@ -94,7 +94,7 @@ async def run_tenders(environment, helper, operation, **arguments):
         command = _TENDERS_WORKFLOW.command(helper, operation, arguments, reader_path=reader_path)
     except (TimeoutError, ValueError):
         return failure
-    return await run_workflow_command(environment, command, 80) or failure
+    return await run_workflow_command(environment, command, 80, failure=failure)
 
 
 async def prepare_tender(environment, helper, scope, prepared, cookie, trace):

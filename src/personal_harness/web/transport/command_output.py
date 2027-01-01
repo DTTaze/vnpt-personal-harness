@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -13,6 +14,10 @@ _WRITE_RECEIPT = "HARNESS_WEB_WRITE"
 _REPLAY_RECEIPT = "HARNESS_WEB_REPLAY"
 _MAX_RECEIPT_CHARS = 300
 _MAX_SAMPLE_RECEIPTS = 8
+_RECEIPT_PAYLOADS = {
+    _WRITE_RECEIPT: re.compile(r"POST (?:/[^\s]*)? HTTP 2[0-9]{2}"),
+    _REPLAY_RECEIPT: re.compile(r"POST(?: /[^\s]*)?"),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,13 +64,17 @@ class WebCommandOutput:
             )
         return evidence
 
+    def observation(self, failure: dict) -> dict:
+        return {**(self.json_response() or failure), **self.write_evidence()}
+
 
 def _separate_receipts(stream: str, receipts: dict[str, list[str]]) -> str:
     lines = []
     for line in stream.splitlines(keepends=True):
-        prefix, _, detail = line.partition("=")
-        if prefix in receipts:
-            receipts[prefix].append(detail.strip()[:_MAX_RECEIPT_CHARS])
+        prefix, separator, detail = line.partition("=")
+        pattern = _RECEIPT_PAYLOADS.get(prefix)
+        if separator and pattern and pattern.fullmatch(payload := detail.strip()):
+            receipts[prefix].append(payload[:_MAX_RECEIPT_CHARS])
         else:
             lines.append(line)
     return "".join(lines)

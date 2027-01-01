@@ -45,9 +45,11 @@ class WorkflowProgram:
         return None
 
 
-async def run_workflow_command(environment: BaseEnvironment, command: str, timeout_seconds: int) -> dict | None:
+async def run_workflow_command(
+    environment: BaseEnvironment, command: str, timeout_seconds: int, *, failure: dict,
+) -> dict:
     try:
         result = await exec_in_container(environment, command, timeout_seconds)
     except (TimeoutError, ValueError):
-        return None
-    return WebCommandOutput.capture(result).json_response()
+        return failure
+    return WebCommandOutput.capture(result).observation(failure)

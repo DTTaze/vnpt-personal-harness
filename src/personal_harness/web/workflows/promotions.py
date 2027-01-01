@@ -103,5 +103,5 @@ _DISCOUNTS_WORKFLOW = WorkflowProgram(
 
 async def run_discounts(environment, helper, operation, **arguments):
     command = _DISCOUNTS_WORKFLOW.command(helper, operation, arguments)
-    result = await run_workflow_command(environment, command, 65)
-    return result or {"ok": False, "error": "discount_tool_failed", "terminal": operation == "apply"}
+    failure = {"ok": False, "error": "discount_tool_failed", "terminal": operation == "apply"}
+    return await run_workflow_command(environment, command, 65, failure=failure)

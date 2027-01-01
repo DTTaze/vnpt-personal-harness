@@ -59,7 +59,7 @@ def _run(directory):
         time=SimpleNamespace(clock=lambda: 20, deadline=200),
         task=SimpleNamespace(
             web_task=SimpleNamespace(
-                enabled=True, delivery_receipts=False, reconcile_xml=False, verify_plan=False
+                enabled=True, delivery_receipts=False, reconcile_xml=False, service_write=False, verify_plan=False
             ),
             workbook=SimpleNamespace(plan=None, merged_group_steps=False),
         ),
@@ -375,17 +375,23 @@ class ToolTranscriptTests(IsolatedAsyncioTestCase):
     async def test_reviewed_approval_terminal_result_ends_run_and_records_the_reason(self):
         with TemporaryDirectory() as directory:
             run = _run(directory)
+            run.task.web_task.service_write = True
             turn = _turn(run)
             run.batches.approval_batch = {"review_path": "/tmp/list.json", "policy_checks": {}}
             run.batches.approval_cookie = COOKIE
             turn.calls = [_call("apply_approval_batch", arguments='{"entries":[]}'), _call("read_web", id="pending")]
-            result = {"ok": False, "terminal": True, "message": "Trạng thái đã đổi."}
+            result = {
+                "ok": False, "terminal": True, "message": "Trạng thái đã đổi.",
+                "http_write_responses": {"total": 1, "sample": ["POST /decisions HTTP 201"]},
+            }
 
             with patch("personal_harness.agent.tool_calls.batches.run_approval", return_value=result):
                 self.assertIs(await process_tool_calls(run, turn), LoopAction.BREAK)
 
             trace = _read_trace(run)
             self.assertEqual(trace["extra"]["run_metadata"]["stop_reason"], "approval_state_mismatch")
+            self.assertEqual(trace["extra"]["run_metadata"]["service_write_responses"], 1)
+            self.assertIn("Đọc lại trạng thái", run.gateway.pending_reminder)
             completed, skipped = trace["steps"][0]["observation"]["results"]
             self.assertEqual(json.loads(completed["content"]), result)
             self.assertEqual(json.loads(skipped["content"])["error"], "tool_call_skipped")

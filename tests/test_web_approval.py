@@ -21,6 +21,14 @@ class WebApprovalTests(unittest.TestCase):
         exec(WEB_READER_PROGRAM, self.runtime)
         exec(REVIEW_PROGRAM, self.runtime)
 
+    def test_approval_readback_accepts_grouped_amounts_and_rejects_ambiguous_values(self):
+        amount = self.runtime['amount_value']
+        self.assertEqual(amount('1.234.567 đồng'), 1_234_567)
+        self.assertEqual(amount(0), 0)
+        for value in ('1.234,567 đồng', '-300 đ', -300, 300.0, True):
+            with self.subTest(value=value):
+                self.assertIsNone(amount(value))
+
     def test_scope_requires_department_pending_state_and_explicit_report(self):
         request = '''Hãy xử lý **tất cả yêu cầu hoàn ứng đang chờ duyệt của Bộ phận Vận hành** trên ứng dụng.
 Đối chiếu PDF đính kèm với hồ sơ nhân sự theo quy chế. Duyệt đúng số tiền, từ chối đúng mã lý do.

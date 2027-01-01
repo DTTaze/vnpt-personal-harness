@@ -91,6 +91,15 @@ class WebPromotionTests(unittest.TestCase):
                          {'method': 'percent', 'value': '20.5', 'cap': 10000, 'start': '2026-02-01',
                           'end': '2026-02-15', 'limit': 3, 'minimum': 4000, 'combine': False, 'excluded': ['vở']})
 
+    def test_shop_amount_requires_consistent_thousands_groups(self):
+        currency = self.runtime['currency']
+        for value in ('1.234.567 đồng', '1,234,567 VND', '1 234 567 ₫'):
+            with self.subTest(value=value):
+                self.assertEqual(currency(value), 1_234_567)
+        for value in ('1.234,567 đ', '1 234.567 VND', '1,25 đ'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                currency(value)
+
     def data(self):
         orders = {
             'ORD-1': {'customer': 'An', 'customer_key': 'a', 'phase': 'Mới', 'day': '2026-02-01',
@@ -123,6 +132,28 @@ class WebPromotionTests(unittest.TestCase):
         self.assertEqual(calculate(data, POLICY, CODES, DISCOUNT_CHECKS)[0][0]['amount'], 400)
         with self.assertRaises(ValueError):
             calculate(data, {**POLICY, 'priority': POLICY['priority'][::-1]}, CODES, DISCOUNT_CHECKS)
+
+    def test_discount_floors_the_exact_amount_and_compares_calendar_days(self):
+        data = self.data()
+        data['requests'] = data['requests'][:1]
+        order = data['orders']['ORD-1']
+        order['day'] = '01/02/2026'
+        expected = 10**30 + 1
+        order['items'] = [['PEN', 'Bút', 8 * expected + 7, 1]]
+        data['campaigns']['PEN20'].update(value='12.5', cap=None)
+
+        plan, report, saved = self.runtime['checked_discount_plan'](data, POLICY, CODES, DISCOUNT_CHECKS)
+
+        self.assertEqual(report, {})
+        self.assertEqual(plan[0]['amount'], expected)
+        self.assertEqual(saved['ORD-1'], {'PEN20': expected})
+
+    def test_discount_rejects_missing_calculation_semantics_in_saved_evidence(self):
+        for change in ({'method': 'unknown', 'value': 400}, {'cap': True}, {'value': 'NaN'}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                data = self.data()
+                data['campaigns']['PEN20'].update(change)
+                self.runtime['checked_discount_plan'](data, POLICY, CODES, DISCOUNT_CHECKS)
 
     def test_free_shipping_can_share_an_order_and_fixed_discount_is_limited_to_eligible_goods(self):
         data = self.data()

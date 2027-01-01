@@ -15,6 +15,7 @@ HISTORY_COLUMNS = (('Đơn bán', 'Đơn', 'Số CT'), ('Tình trạng', 'Trạn
 DISCOUNT_FIELDS = (('code', 'amount'), ('ma_giam_gia', 'so_tien_giam'), ('MOI[MA_GG]', 'MOI[TIEN_GG]'))
 ORDER_LABELS = ('Đơn hàng', 'Đơn bán', 'Chứng từ bán')
 CANCELED = {'đã hủy', 'đã huỷ', 'hu', 'cancelled', 'canceled'}
+DECIMAL_PERCENTAGE = r'[0-9]+(?:[.,][0-9]+)?'
 
 
 def read_ticket(page, ticket):
@@ -85,8 +86,8 @@ def read_campaign(page, code, *, require_active=True):
     rate = definition(values, 'Mức giảm')
     cap_value = values.get('giảm tối đa', '-')
     cap = None if cap_value in ('-', '—', 'Không giới hạn') else currency(cap_value)
-    if kind == 'giảm theo %' and re.fullmatch(r'[0-9]+(?:[.,][0-9]+)?\s*%', rate):
-        method, value = 'percent', rate.rstrip('% ').replace(',', '.')
+    if kind == 'giảm theo %' and (percentage := re.fullmatch(rf'({DECIMAL_PERCENTAGE})\s*%', rate)):
+        method, value = 'percent', percentage[1].replace(',', '.')
     elif kind == 'giảm số tiền':
         method, value = 'fixed', currency(rate)
     elif kind == 'miễn phí vận chuyển':
@@ -131,6 +132,36 @@ def collect_discounts(scope, cookie):
     return {'ok': True, 'source': output.name, 'evidence': data}
 
 
+def discount_amount(campaign, eligible_subtotal, shipping):
+    method, value, cap = campaign['method'], campaign['value'], campaign['cap']
+    if method == 'percent' and isinstance(value, str) and re.fullmatch(DECIMAL_PERCENTAGE, value):
+        numerator, denominator = Decimal(value.replace(',', '.')).as_integer_ratio()
+        amount = eligible_subtotal * numerator // (100 * denominator)
+    elif method == 'fixed' and type(value) is int and value >= 0:
+        amount = min(value, eligible_subtotal)
+    elif method == 'shipping' and all(type(item) is int and item >= 0 for item in (value, shipping)):
+        amount = min(value, shipping)
+    else:
+        raise ValueError('Hình thức hoặc mức giảm đã lưu không hợp lệ.')
+    if cap is None:
+        return amount
+    if type(cap) is not int or cap < 0:
+        raise ValueError('Mức giảm tối đa đã lưu phải là số nguyên không âm.')
+    return min(amount, cap)
+
+
+def eligible_discount_subtotal(items, excluded_groups):
+    subtotal = 0
+    has_eligible_item = False
+    for _, group, unit_price, quantity in items:
+        if type(unit_price) is not int or unit_price < 0 or type(quantity) is not int or quantity <= 0:
+            raise ValueError('Đơn giá và số lượng đã lưu phải là số nguyên hợp lệ.')
+        if group.casefold() not in excluded_groups:
+            subtotal += unit_price * quantity
+            has_eligible_item = True
+    return subtotal, has_eligible_item
+
+
 def checked_discount_plan(data, policy, expected_codes, expected_checks):
     priority = policy['priority']
     if (policy['supported'] is not True or policy['date_basis'] not in ('order_date', 'today')
@@ -149,9 +180,14 @@ def checked_discount_plan(data, policy, expected_codes, expected_checks):
         ):
             raise ValueError(f'Chưa xác minh người yêu cầu hoặc trạng thái đơn {order_id}.')
         campaign = campaigns[code]
-        subtotal = sum(price * qty for _, group, price, qty in order['items']
-                       if group.casefold() not in campaign['excluded'])
-        day = order['day'] if policy['date_basis'] == 'order_date' else parse_calendar_date(data['scope']['today']).isoformat()
+        eligible_subtotal, has_eligible_item = eligible_discount_subtotal(order['items'], campaign['excluded'])
+        comparison_date = parse_calendar_date(
+            order['day'] if policy['date_basis'] == 'order_date' else data['scope']['today']
+        )
+        campaign_start = parse_calendar_date(campaign['start'])
+        campaign_end = parse_calendar_date(campaign['end'])
+        if campaign_start > campaign_end:
+            raise ValueError(f'Khoảng hiệu lực đã lưu của mã {code} không hợp lệ.')
         prior = {other for other, status, used in order['history']
                  if used == code and other != order_id and status.casefold() not in CANCELED}
         if order['customer_key']:
@@ -160,10 +196,11 @@ def checked_discount_plan(data, policy, expected_codes, expected_checks):
                          and data['orders'][other]['phase'].casefold() not in CANCELED)
         existing = planned[order_id]
         failures = {
-            'unknown_code': False, 'before_start': day < campaign['start'], 'after_end': day > campaign['end'],
+            'unknown_code': False, 'before_start': comparison_date < campaign_start,
+            'after_end': comparison_date > campaign_end,
             'usage_limit': campaign['limit'] is not None and len(prior) >= campaign['limit'],
-            'excluded_groups': all(group.casefold() in campaign['excluded'] for _, group, _, _ in order['items']),
-            'minimum_subtotal': subtotal < campaign['minimum'],
+            'excluded_groups': not has_eligible_item,
+            'minimum_subtotal': eligible_subtotal < campaign['minimum'],
             'cannot_combine': bool(not campaign['combine'] and
                                    any(campaigns[used]['method'] != 'shipping' for used in existing)),
         }
@@ -171,15 +208,7 @@ def checked_discount_plan(data, policy, expected_codes, expected_checks):
         if reason:
             report[key] = {'status': 'REFUSED', 'discount_vnd': 0, 'reason_code': reason}
             continue
-        method, value, cap = campaign['method'], campaign['value'], campaign['cap']
-        if method == 'percent':
-            amount = int(Decimal(value) * subtotal / 100)
-        elif method == 'fixed':
-            amount = min(value, subtotal)
-        else:
-            amount = min(value, order['shipping'])
-        if cap is not None:
-            amount = min(amount, cap)
+        amount = discount_amount(campaign, eligible_subtotal, order['shipping'])
         if amount <= 0 or not order['form'] or code in existing:
             raise ValueError(f'Không đủ bằng chứng để áp mã {code} vào đơn {order_id}.')
         plan.append({**entry, 'amount': amount, 'before': dict(existing)})

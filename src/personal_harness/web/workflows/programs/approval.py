@@ -1,6 +1,8 @@
 """Container program for the web approval workflow."""
 
-REVIEW_PROGRAM = r"""
+from .amounts import DISPLAY_AMOUNT_PROGRAM
+
+REVIEW_PROGRAM = DISPLAY_AMOUNT_PROGRAM + r"""
 from concurrent.futures import ThreadPoolExecutor
 import subprocess
 
@@ -195,12 +197,8 @@ def collect_json_listing(entry, pages, cookie, pending):
 
 def amount_value(value):
     if type(value) is int:
-        return value
-    if isinstance(value, str):
-        value = re.sub(r'\s*(?:đồng|VND|đ|₫)\s*$', '', value.strip(), flags=re.I)
-        if re.fullmatch(r'(?:[0-9]+|[0-9]{1,3}(?:[., ][0-9]{3})+)', value):
-            return int(re.sub(r'[^0-9]', '', value))
-    return None
+        return value if value >= 0 else None
+    return parse_display_amount(value)
 
 
 def state_fields(definitions):

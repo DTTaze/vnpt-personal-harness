@@ -1,6 +1,8 @@
 """Container program for the web shop workflow."""
 
-SHOP_HTML_PROGRAM = r"""
+from .amounts import DISPLAY_AMOUNT_PROGRAM
+
+SHOP_HTML_PROGRAM = DISPLAY_AMOUNT_PROGRAM + r"""
 class ShopPage(PageParser):
     def __init__(self, url):
         super().__init__(url, include_hidden=True)
@@ -122,10 +124,10 @@ def locate_records(listing, keys, cookie):
 
 
 def currency(value):
-    value = re.sub(r'\s*(?:đ|₫|VND)\s*$', '', value.strip(), flags=re.I)
-    if not re.fullmatch(r'(?:[0-9]+|[0-9]{1,3}(?:[., ][0-9]{3})+)', value):
+    amount = parse_display_amount(value)
+    if amount is None:
         raise ValueError(f'Số tiền hoặc số lượng không hợp lệ: {value!r}')
-    return int(re.sub(r'[., ]', '', value))
+    return amount
 
 
 def page_defs(page):

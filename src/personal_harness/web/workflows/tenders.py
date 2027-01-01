@@ -5,9 +5,11 @@ import re
 import shlex
 from types import SimpleNamespace
 
+from personal_harness.documents.visual_frames import ObservedImage
 from personal_harness.tools.container import exec_in_container
 from personal_harness.tools.reader_program.runner import READER_PROGRAM
 from personal_harness.tools.runtime import run_tool
+from personal_harness.web.evidence.sources import observed_pages
 from personal_harness.web.workflows.programs.tenders import (
     TENDER_ENTRYPOINT,
     TENDER_PROGRAM,
@@ -111,7 +113,7 @@ async def run_tenders(environment, helper, operation, **arguments):
 
 
 async def prepare_tender(environment, helper, scope, prepared, cookie, trace):
-    pages = [page for read in prepared if read["tool"] == "read_web" for page in read["result"]["pages"]]
+    pages = observed_pages(prepared)
     indices = [
         read
         for read in prepared
@@ -152,14 +154,14 @@ async def prepare_tender(environment, helper, scope, prepared, cookie, trace):
         _, result = await run_tool(
             environment, SimpleNamespace(name="view_image", arguments=json.dumps(args))
         )
-        encoded = result.pop("image_base64", None)
+        image = ObservedImage.take(result, item["path"])
         trace("Đọc trang phụ lục hoặc tài liệu không có lớp chữ.", {"mail": item["mail"], **result})
-        if not encoded:
+        if image is None or result.get("ok") is False:
             return None, []
         images.extend(
             [
                 {"type": "text", "text": f"{item['role']} · {item['mail']} · {item['name']}"},
-                {"type": "image_url", "image_url": {"url": f"data:{result['media_type']};base64,{encoded}"}},
+                image.image_part(),
             ]
         )
     return {**batch, "cookie": cookie}, images

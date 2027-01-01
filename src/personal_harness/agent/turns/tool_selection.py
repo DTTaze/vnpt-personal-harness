@@ -133,16 +133,16 @@ def _request_expansion_review(run: RunState, turn: TurnState) -> None:
 
 def _choose_batch_tools(run: RunState, turn: TurnState) -> bool:
     batches = run.batches
-    if batches.shop_batch:
-        turn.request_tools = [batches.shop_tool]
-        turn.function_name = batches.shop_tool["function"]["name"]
-        _require_tool(turn, turn.function_name)
+    if shop := batches.shop_batch:
+        transaction = shop.transaction
+        turn.request_tools = [transaction.tool]
+        _require_tool(turn, transaction.tool_name)
         turn.request_messages = [
-            {"role": "system", "content": batches.shop_prompt + batches.shop_repair},
-            {"role": "user", "content": batches.shop_source},
+            {"role": "system", "content": transaction.prompt + batches.shop_repair},
+            {"role": "user", "content": shop.prompt_source},
         ]
-        if batches.shop_images:
-            turn.request_messages.append({"role": "user", "content": batches.shop_images})
+        if shop.images:
+            turn.request_messages.append({"role": "user", "content": shop.images})
     elif batches.order_batch:
         turn.request_tools = [order_tool_for(batches.order_batch["evidence"], batches.order_batch["policy"])]
         _require_tool(turn, "apply_order_batch")

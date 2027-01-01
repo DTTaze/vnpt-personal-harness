@@ -65,8 +65,8 @@ def finish_tool_turn(run: RunState, turn: TurnState) -> LoopAction | None:
     if run.batches.order_terminal:
         run.context.metadata["stop_reason"] = "order_state_mismatch"
         return LoopAction.BREAK
-    if run.batches.shop_terminal:
-        run.context.metadata["stop_reason"] = f"{run.batches.shop_kind}_state_mismatch"
+    if run.batches.shop_terminal_kind:
+        run.context.metadata["stop_reason"] = f"{run.batches.shop_terminal_kind}_state_mismatch"
         return LoopAction.BREAK
     if turn.images:
         run.history.messages.append({"role": "user", "content": turn.images})

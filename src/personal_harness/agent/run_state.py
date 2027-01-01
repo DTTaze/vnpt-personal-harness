@@ -194,7 +194,6 @@ class TurnState:
     execution_request: Any = field(init=False)
     reviewed_expansion_arguments: dict | None = None
     finish_reason: Any = field(init=False)
-    function_name: Any = field(init=False)
     general_review: Any = field(init=False)
     image_limit: int = field(init=False)
     images: list[dict] = field(init=False)

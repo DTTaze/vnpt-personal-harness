@@ -6,6 +6,10 @@ from urllib.parse import urlsplit
 from .reconciliation import saved_json_sample
 
 
+def observed_pages(reads: list[dict]) -> list[dict]:
+    return [page for read in reads if read["tool"] == "read_web" for page in read["result"]["pages"]]
+
+
 def saved_web_sources(pages, cookie_file, previous=None):
     sources = {}
     for page in pages:

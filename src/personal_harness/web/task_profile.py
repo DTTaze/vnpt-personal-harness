@@ -1,8 +1,10 @@
 """Identify web workflows and declared evidence requirements."""
 
+from __future__ import annotations
+
 import re
 from dataclasses import dataclass
-from datetime import date
+from typing import TYPE_CHECKING, Literal
 
 from personal_harness.agent.task_sources import (
     COOKIE_PATH,
@@ -41,6 +43,24 @@ from .workflows.warranties import (
     warranty_scope,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+    from datetime import date
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ShopTransaction:
+    kind: Literal["discount", "refund", "warranty", "tender"]
+    scope: dict
+    run_operation: Callable[..., Awaitable[dict]]
+    tool: dict
+    prompt: str
+    read_rules: Callable[[list[dict]], dict | None] | None = None
+
+    @property
+    def tool_name(self) -> str:
+        return self.tool["function"]["name"]
+
 
 @dataclass(frozen=True)
 class WebTask:
@@ -62,7 +82,7 @@ class WebTask:
     stock_write_scope: dict | None
     approval: dict | None
     sales: dict | None
-    shop_transaction: tuple | None
+    shop_transaction: ShopTransaction | None
 
 
 def analyze_web_task(
@@ -119,45 +139,11 @@ def analyze_web_task(
         if web_workflow and service_write and len(json_outputs) == len(expected_outputs) == 1
         else None
     )
-    shop_transaction = None
-    if web_workflow and service_write and len(json_outputs) == len(expected_outputs) == 1:
-        entry = TASK_URL.search(instruction)[0].rstrip(".,;)")
-        if scope := discount_scope(instruction, json_outputs[0], entry):
-            shop_transaction = (
-                "discount",
-                scope,
-                discount_policy,
-                run_discounts,
-                DISCOUNT_TOOL,
-                DISCOUNT_PROMPT,
-            )
-        elif scope := refund_scope(instruction, json_outputs[0], entry):
-            shop_transaction = (
-                "refund",
-                scope,
-                refund_policy,
-                run_refunds,
-                REFUND_TOOL,
-                REFUND_PROMPT,
-            )
-        elif scope := warranty_scope(instruction, json_outputs[0], entry):
-            shop_transaction = (
-                "warranty",
-                scope,
-                None,
-                run_warranties,
-                WARRANTY_TOOL,
-                WARRANTY_PROMPT,
-            )
-        elif scope := tender_scope(instruction, json_outputs[0], entry, package_path, mail_labels):
-            shop_transaction = (
-                "tender",
-                scope,
-                None,
-                run_tenders,
-                TENDER_TOOL,
-                TENDER_PROMPT,
-            )
+    shop_transaction = (
+        _declared_shop_transaction(instruction, json_outputs[0], package_path, mail_labels)
+        if web_workflow and service_write and len(json_outputs) == len(expected_outputs) == 1
+        else None
+    )
     return WebTask(
         enabled=web_workflow,
         visual_marks=web_visual_marks,
@@ -179,3 +165,28 @@ def analyze_web_task(
         sales=sales,
         shop_transaction=shop_transaction,
     )
+
+
+def _declared_shop_transaction(
+    instruction: str, output: str, package_path: str | None, mail_labels: tuple[str, ...]
+) -> ShopTransaction | None:
+    entry = TASK_URL.search(instruction)[0].rstrip(".,;)")
+    if scope := discount_scope(instruction, output, entry):
+        return ShopTransaction(
+            kind="discount", scope=scope, run_operation=run_discounts, tool=DISCOUNT_TOOL,
+            prompt=DISCOUNT_PROMPT, read_rules=discount_policy,
+        )
+    if scope := refund_scope(instruction, output, entry):
+        return ShopTransaction(
+            kind="refund", scope=scope, run_operation=run_refunds, tool=REFUND_TOOL,
+            prompt=REFUND_PROMPT, read_rules=refund_policy,
+        )
+    if scope := warranty_scope(instruction, output, entry):
+        return ShopTransaction(
+            kind="warranty", scope=scope, run_operation=run_warranties, tool=WARRANTY_TOOL, prompt=WARRANTY_PROMPT,
+        )
+    if scope := tender_scope(instruction, output, entry, package_path, mail_labels):
+        return ShopTransaction(
+            kind="tender", scope=scope, run_operation=run_tenders, tool=TENDER_TOOL, prompt=TENDER_PROMPT,
+        )
+    return None

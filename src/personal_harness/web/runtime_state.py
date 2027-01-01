@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .task_profile import ShopTransaction
 
 
 @dataclass(slots=True, repr=False)
@@ -37,6 +40,16 @@ class WebEvidence:
     write_blocked_by_plan: bool = False
 
 
+@dataclass(frozen=True, slots=True, repr=False, kw_only=True)
+class PreparedShopBatch:
+    transaction: ShopTransaction
+    source_path: str
+    cookie_file: str
+    prompt_source: str
+    images: list[dict] = field(default_factory=list)
+    rules: dict = field(default_factory=dict)
+
+
 @dataclass(slots=True, repr=False)
 class ReviewedBatches:
     approval_batch: Any = None
@@ -45,17 +58,9 @@ class ReviewedBatches:
     order_batch: Any = None
     order_repair: str = ""
     order_terminal: bool = False
-    run_shop: Any = field(init=False)
-    shop_batch: Any = None
-    shop_cookie: Any = field(init=False)
-    shop_images: list = field(default_factory=list)
-    shop_kind: Any = field(init=False)
-    shop_prompt: Any = field(init=False)
+    shop_batch: PreparedShopBatch | None = None
     shop_repair: str = ""
-    shop_rules: Any = field(init=False)
-    shop_source: Any = field(init=False)
-    shop_terminal: bool = False
-    shop_tool: Any = field(init=False)
+    shop_terminal_kind: str | None = None
 
 
 @dataclass(slots=True, repr=False)

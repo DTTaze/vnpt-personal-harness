@@ -66,7 +66,7 @@ def _run(directory):
         ),
         delivery=DeliveryEvidence(),
         sources=SimpleNamespace(prepared=[]),
-        batches=SimpleNamespace(approval_terminal=False, order_terminal=False, shop_terminal=False),
+        batches=SimpleNamespace(approval_terminal=False, order_terminal=False, shop_terminal_kind=None),
         environment=object(),
         run_tool=AsyncMock(),
     )
@@ -220,6 +220,24 @@ class ToolTranscriptTests(IsolatedAsyncioTestCase):
             result = trace["steps"][0]["observation"]["results"][0]
             self.assertEqual(json.loads(result["content"]), {"ok": True, "verified": 1})
             self.assertEqual(trace["extra"]["run_metadata"]["verified_approval_records"], 1)
+
+    async def test_reviewed_approval_rejects_malformed_arguments_before_calling_the_writer(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn(run)
+            run.batches.shop_batch = None
+            run.batches.order_batch = None
+            run.batches.approval_batch = {"review_path": "/tmp/list.json", "policy_checks": {}}
+            run.batches.approval_cookie = COOKIE
+            turn.calls = [_call("apply_approval_batch", arguments='{"entries":')]
+
+            with patch("personal_harness.agent.tool_calls.batches.run_approval", return_value={"ok": False}) as write:
+                await process_tool_calls(run, turn)
+
+            write.assert_not_awaited()
+            step = _read_trace(run)["steps"][0]
+            self.assertEqual(step["tool_calls"][0]["arguments"], {})
+            self.assertFalse(json.loads(step["observation"]["results"][0]["content"])["ok"])
 
 
 class VerifiedArtifactTests(IsolatedAsyncioTestCase):

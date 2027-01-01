@@ -8,210 +8,230 @@ from typing import TYPE_CHECKING
 
 from personal_harness.agent.task_sources import COOKIE_PATH
 from personal_harness.agent.trajectory import record_system_step
+from personal_harness.documents.visual_frames import ObservedImage
 
+from .evidence.sources import observed_pages
+from .runtime_state import PreparedShopBatch
 from .workflows.approval import filing_deadlines, reimbursement_checks, run_approval
 from .workflows.orders import prepare_orders
 from .workflows.tenders import prepare_tender
 
 if TYPE_CHECKING:
-    from personal_harness.agent.run_state import RunState
+    from personal_harness.agent.run_state import RunState, SourceReads
+
+    from .task_profile import ShopTransaction
+
+WARRANTY_IMAGE_LIMIT = 4
 
 
-async def prepare_sales_and_approvals(run: RunState, general_sources: list) -> list | dict:
+async def prepare_sales_and_approvals(run: RunState) -> list | dict:
+    sales = await _prepare_sales(run)
+    approval = await _prepare_approval(run)
+    return approval or sales or run.sources.prepared
+
+
+async def _prepare_sales(run: RunState) -> dict | None:
+    scope = run.task.web_task.sales
+    if not (scope and run.web.helper):
+        return None
+
+    def trace_order_preparation(message, result):
+        record_system_step(run, message, {"order_preparation": result})
+
     sources = run.sources
-    task = run.task
-    web = run.web
-    batches = run.batches
-    if task.web_task.sales and web.helper:
+    batch, images = await prepare_orders(
+        run.environment,
+        run.web.helper,
+        scope,
+        sources.prepared,
+        COOKIE_PATH.search(run.instruction)[1],
+        trace_order_preparation,
+    )
+    run.batches.order_batch = batch
+    if not batch:
+        return None
+    sources.source_images.extend(images)
+    return {key: batch[key] for key in ("evidence", "policy", "policies")}
 
-        def trace_order_preparation(message, result):
-            record_system_step(run, message, {"order_preparation": result})
 
-        batches.order_batch, attachment_images = await prepare_orders(
-            run.environment,
-            web.helper,
-            task.web_task.sales,
-            sources.prepared,
-            COOKIE_PATH.search(run.instruction)[1],
-            trace_order_preparation,
-        )
-        if batches.order_batch:
-            general_sources = {key: batches.order_batch[key] for key in ("evidence", "policy", "policies")}
-            sources.source_images.extend(attachment_images)
-    if task.web_task.approval and web.helper:
-        policies = [read["result"] for read in sources.prepared if read["tool"] == "read_document"]
-        if (
-            len(policies) == sources.named_pdfs
-            and policies
-            and all(policy.get("lines") and not policy.get("next_args") for policy in policies)
-        ):
-            pages = [
-                page
-                for read in sources.prepared
-                if read["tool"] == "read_web"
-                for page in read["result"]["pages"]
-            ]
-            batches.approval_cookie = COOKIE_PATH.search(run.instruction)[1]
-            batch = await run_approval(
-                run.environment,
-                web.helper,
-                "collect",
-                scope=task.web_task.approval,
-                pages=pages,
-                cookie=batches.approval_cookie,
-            )
-            if batch.get("ok"):
-                batches.approval_batch = batch
-                batch["filing_deadlines"] = filing_deadlines(policies, batch["records"])
-                batch["policy_checks"] = reimbursement_checks(
-                    policies, batch["records"], batch["filing_deadlines"]
-                )
-                general_sources = {"policies": policies, "scoped_review": batch}
-            record_system_step(
-                run,
-                "Đọc danh sách, hồ sơ và PDF trong phạm vi duyệt.",
-                {
-                    "approval_scope": task.web_task.approval,
-                    "result": batch,
-                },
-            )
-    return general_sources
+async def _prepare_approval(run: RunState) -> dict | None:
+    scope = run.task.web_task.approval
+    if not (scope and run.web.helper):
+        return None
+
+    sources = run.sources
+    policies = _observed_policies(sources)
+    if not (
+        policies
+        and len(policies) == sources.named_pdfs
+        and all(policy.get("lines") and not policy.get("next_args") for policy in policies)
+    ):
+        return None
+
+    cookie = COOKIE_PATH.search(run.instruction)[1]
+    run.batches.approval_cookie = cookie
+    batch = await run_approval(
+        run.environment,
+        run.web.helper,
+        "collect",
+        scope=scope,
+        pages=observed_pages(sources.prepared),
+        cookie=cookie,
+    )
+    if batch.get("ok"):
+        records = batch["records"]
+        deadlines = filing_deadlines(policies, records)
+        batch["filing_deadlines"] = deadlines
+        batch["policy_checks"] = reimbursement_checks(policies, records, deadlines)
+        run.batches.approval_batch = batch
+    record_system_step(
+        run,
+        "Đọc danh sách, hồ sơ và PDF trong phạm vi duyệt.",
+        {"approval_scope": scope, "result": batch},
+    )
+    return {"policies": policies, "scoped_review": batch} if batch.get("ok") else None
 
 
 async def prepare_shop_batch(run: RunState) -> None:
-    sources = run.sources
-    task = run.task
-    web = run.web
-    batches = run.batches
-    if task.web_task.shop_transaction and task.web_task.shop_transaction[0] == "tender" and web.helper:
-        batches.shop_kind, scope, _, batches.run_shop, batches.shop_tool, batches.shop_prompt = (
-            task.web_task.shop_transaction
-        )
-        batches.shop_cookie = COOKIE_PATH.search(run.instruction)[1]
+    transaction = run.task.web_task.shop_transaction
+    if not (transaction and run.web.helper):
+        return
+    cookie = COOKIE_PATH.search(run.instruction)[1]
+    if transaction.kind == "tender":
+        batch = await _prepare_tender_batch(run, transaction, cookie)
+    elif transaction.kind == "warranty":
+        batch = await _prepare_warranty_batch(run, transaction, cookie)
+    else:
+        batch = await _prepare_policy_batch(run, transaction, cookie)
 
-        def trace_tender_preparation(message, result):
-            record_system_step(run, message, {"tender_preparation": result})
+    run.batches.shop_batch = batch
+    if batch and (batch.images or transaction.kind == "tender"):
+        run.sources.source_images = batch.images
 
-        batches.shop_batch, batches.shop_images = await prepare_tender(
-            run.environment,
-            web.helper,
-            scope,
-            sources.prepared,
-            batches.shop_cookie,
-            trace_tender_preparation,
+
+async def _prepare_tender_batch(run: RunState, transaction: ShopTransaction, cookie: str) -> PreparedShopBatch | None:
+    def trace_tender_preparation(message, result):
+        record_system_step(run, message, {"tender_preparation": result})
+
+    batch, images = await prepare_tender(
+        run.environment, run.web.helper, transaction.scope, run.sources.prepared, cookie, trace_tender_preparation
+    )
+    if not (path := _prepared_shop_source(batch)):
+        return None
+    prompt = run.instruction + "\n\n" + json.dumps(batch["evidence"], ensure_ascii=False)
+    return PreparedShopBatch(
+        transaction=transaction, source_path=path, cookie_file=cookie, prompt_source=prompt, images=images,
+    )
+
+
+async def _prepare_policy_batch(run: RunState, transaction: ShopTransaction, cookie: str) -> PreparedShopBatch | None:
+    policies = _observed_policies(run.sources)
+    if not transaction.read_rules or len(policies) != run.sources.named_pdfs:
+        return None
+    rules = transaction.read_rules(policies)
+    if not rules:
+        return None
+
+    evidence = {}
+    if transaction.kind == "refund":
+        evidence["pages"] = observed_pages(run.sources.prepared)
+    batch = await transaction.run_operation(
+        run.environment, run.web.helper, "collect", scope=transaction.scope, cookie=cookie, **evidence
+    )
+    _record_shop_collection(run, transaction.kind, batch)
+    if not (path := _prepared_shop_source(batch)):
+        return None
+    prompt = run.instruction + "\n\nThể lệ đã đọc từ PDF:\n" + rules["text"]
+    if transaction.kind == "refund":
+        refund = batch["evidence"]
+        prompt += "\n\nNội dung phiếu và sản phẩm đã ghép với đơn:\n" + json.dumps(
+            {"request": refund["ticket"]["request"], "requested_items": refund["requested_items"]},
+            ensure_ascii=False,
         )
-        if batches.shop_batch:
-            batches.shop_source = (
-                run.instruction + "\n\n" + json.dumps(batches.shop_batch["evidence"], ensure_ascii=False)
-            )
-            sources.source_images = batches.shop_images
-    elif task.web_task.shop_transaction and web.helper:
-        batches.shop_kind, scope, read_rules, batches.run_shop, batches.shop_tool, batches.shop_prompt = (
-            task.web_task.shop_transaction
+    return PreparedShopBatch(
+        transaction=transaction, source_path=path, cookie_file=cookie, prompt_source=prompt, rules=rules,
+    )
+
+
+async def _prepare_warranty_batch(run: RunState, transaction: ShopTransaction, cookie: str) -> PreparedShopBatch | None:
+    policies = _observed_policies(run.sources)
+    if not (snapshot := _warranty_snapshot(run.sources, policies)):
+        return None
+    batch = await transaction.run_operation(
+        run.environment, run.web.helper, "collect",
+        scope=transaction.scope, cookie=cookie, snapshot=snapshot, documents=policies,
+    )
+    path = _prepared_shop_source(batch)
+    images = await _read_warranty_images(run, batch.get("images")) if path else None
+    _record_shop_collection(run, transaction.kind, batch)
+    if path is None or images is None:
+        return None
+    prompt = run.instruction + "\n\nCăn cứ đã đọc:\n" + json.dumps(batch["evidence"], ensure_ascii=False)
+    return PreparedShopBatch(
+        transaction=transaction, source_path=path, cookie_file=cookie, prompt_source=prompt, images=images,
+    )
+
+
+def _warranty_snapshot(sources: SourceReads, policies: list[dict]) -> str | None:
+    snapshots = [
+        read["result"]["snapshot_path"]
+        for read in sources.prepared
+        if read["tool"] == "read_table" and read["result"].get("snapshot_path")
+    ]
+    listed_pdfs = {
+        path
+        for read in sources.prepared
+        for path in read["result"].get("source_paths", ())
+        if path.casefold().endswith(".pdf")
+    }
+    if (
+        len(snapshots) == 1
+        and len(policies) >= sources.named_pdfs
+        and listed_pdfs <= {policy.get("path") for policy in policies}
+    ):
+        return snapshots[0]
+    return None
+
+
+async def _read_warranty_images(run: RunState, candidates: object) -> list[dict] | None:
+    if not isinstance(candidates, list) or len(candidates) > WARRANTY_IMAGE_LIMIT:
+        return None
+    images = []
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            return None
+        path, page, label = candidate.get("path"), candidate.get("page"), candidate.get("label")
+        if not (isinstance(path, str) and path and type(page) is int and page > 0 and isinstance(label, str)):
+            return None
+        call = SimpleNamespace(name="view_image", arguments=json.dumps({"path": path, "page": page}))
+        arguments, result = await run.run_tool(run.environment, call)
+        image = ObservedImage.take(result, path)
+        record_system_step(
+            run,
+            "Chuẩn bị ảnh xác minh bảo hành.",
+            {"initial_read": {"tool": call.name, "arguments": arguments, "result": result}, "label": label},
         )
-        policies = [read["result"] for read in sources.prepared if read["tool"] == "read_document"]
-        batches.shop_rules = (
-            read_rules(policies) if read_rules and len(policies) == sources.named_pdfs else None
-        )
-        snapshots = [
-            read["result"]["snapshot_path"]
-            for read in sources.prepared
-            if read["tool"] == "read_table" and read["result"].get("snapshot_path")
-        ]
-        listed_pdfs = {
-            item
-            for read in sources.prepared
-            for item in read["result"].get("source_paths", ())
-            if item.casefold().endswith(".pdf")
-        }
-        warranty_ready = (
-            batches.shop_kind == "warranty"
-            and len(snapshots) == 1
-            and len(policies) >= sources.named_pdfs
-            and listed_pdfs <= {policy.get("path") for policy in policies}
-        )
-        if batches.shop_rules or warranty_ready:
-            batches.shop_cookie = COOKIE_PATH.search(run.instruction)[1]
-            collect = {"scope": scope, "cookie": batches.shop_cookie}
-            if batches.shop_kind == "refund":
-                collect["pages"] = [
-                    page
-                    for read in sources.prepared
-                    if read["tool"] == "read_web"
-                    for page in read["result"]["pages"]
-                ]
-            elif batches.shop_kind == "warranty":
-                collect.update(snapshot=snapshots[0], documents=policies)
-            batch = await batches.run_shop(run.environment, web.helper, "collect", **collect)
-            if batch.get("ok"):
-                batches.shop_batch = batch
-                if batches.shop_kind == "warranty":
-                    batches.shop_source = (
-                        run.instruction
-                        + "\n\nCăn cứ đã đọc:\n"
-                        + json.dumps(
-                            batch["evidence"],
-                            ensure_ascii=False,
-                        )
-                    )
-                    if len(batch["images"]) <= 4:
-                        for candidate in batch["images"]:
-                            call = SimpleNamespace(
-                                name="view_image",
-                                arguments=json.dumps(
-                                    {
-                                        "path": candidate["path"],
-                                        "page": candidate["page"],
-                                    }
-                                ),
-                            )
-                            arguments, image = await run.run_tool(run.environment, call)
-                            encoded = image.pop("image_base64", None)
-                            record_system_step(
-                                run,
-                                "Chuẩn bị ảnh xác minh bảo hành.",
-                                {
-                                    "initial_read": {
-                                        "tool": call.name,
-                                        "arguments": arguments,
-                                        "result": image,
-                                    },
-                                    "label": candidate["label"],
-                                },
-                            )
-                            if not encoded:
-                                batches.shop_batch = None
-                                break
-                            batches.shop_images.extend(
-                                [
-                                    {"type": "text", "text": candidate["label"]},
-                                    {
-                                        "type": "image_url",
-                                        "image_url": {
-                                            "url": f"data:{image['media_type']};base64,{encoded}",
-                                        },
-                                    },
-                                ]
-                            )
-                    else:
-                        batches.shop_batch = None
-                    if batches.shop_batch and batches.shop_images:
-                        sources.source_images = batches.shop_images
-                else:
-                    batches.shop_source = (
-                        run.instruction + "\n\nThể lệ đã đọc từ PDF:\n" + batches.shop_rules["text"]
-                    )
-                if batches.shop_kind == "refund":
-                    evidence = batch["evidence"]
-                    batches.shop_source += "\n\nNội dung phiếu và sản phẩm đã ghép với đơn:\n" + json.dumps(
-                        {
-                            "request": evidence["ticket"]["request"],
-                            "requested_items": evidence["requested_items"],
-                        },
-                        ensure_ascii=False,
-                    )
-            record_system_step(
-                run,
-                "Đọc phiếu, đơn và dữ liệu nghiệp vụ trong phạm vi yêu cầu.",
-                {f"{batches.shop_kind}_preparation": batch},
-            )
+        if image is None or result.get("ok") is False:
+            return None
+        images.extend([{"type": "text", "text": label}, image.image_part()])
+    return images
+
+
+def _observed_policies(sources: SourceReads) -> list[dict]:
+    return [read["result"] for read in sources.prepared if read["tool"] == "read_document"]
+
+
+def _prepared_shop_source(batch: dict | None) -> str | None:
+    if batch and batch.get("ok"):
+        path = batch.get("source")
+        if isinstance(path, str) and path:
+            return path
+    return None
+
+
+def _record_shop_collection(run: RunState, kind: str, result: dict) -> None:
+    record_system_step(
+        run,
+        "Đọc phiếu, đơn và dữ liệu nghiệp vụ trong phạm vi yêu cầu.",
+        {f"{kind}_preparation": result},
+    )

@@ -134,10 +134,10 @@ def _schedule_initial_reads(run: RunState) -> list[SimpleNamespace]:
 
 def _scope_tender_index(run: RunState, call: SimpleNamespace) -> None:
     transaction = run.task.web_task.shop_transaction
-    if call.name != "index_pdfs" or not transaction or transaction[0] != "tender":
+    if call.name != "index_pdfs" or not transaction or transaction.kind != "tender":
         return
     arguments = json.loads(call.arguments)
-    if arguments["path"].rstrip("/") == transaction[1]["directory"].rstrip("/"):
+    if arguments["path"].rstrip("/") == transaction.scope["directory"].rstrip("/"):
         call.arguments = json.dumps({**arguments, "row_layout": True, "max_pages": 6})
 
 

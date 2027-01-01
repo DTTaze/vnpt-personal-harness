@@ -33,7 +33,7 @@ async def prepare_web_sources(run: RunState) -> LoopAction | None:
     action = await prepare_workbook_sources(run)
     if action is not None:
         return action
-    sources = await prepare_sales_and_approvals(run, run.sources.prepared)
+    sources = await prepare_sales_and_approvals(run)
     await prepare_shop_batch(run)
     add_initial_evidence(run, sources, stock)
 

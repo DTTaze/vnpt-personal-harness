@@ -204,7 +204,7 @@ def observed_visual_labels(entry, ranges, phones, passports, exemptions):
 
 
 def compact_numbers(text):
-    # Normalize inside fields only. A tab/newline can separate unrelated values.
+    # Keep tabs and line breaks as boundaries between independent fields.
     return re.sub(r'(?<!\w)\+?\d(?:[ .-]?\d){6,17}(?!\w)',
                   lambda m: re.sub(r'[ .-]', '', m.group()), text)
 

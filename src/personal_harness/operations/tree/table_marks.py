@@ -104,10 +104,10 @@ def checkbox_rows(rows):
             continue
         x0, y0 = min(xs), min(ys)
         points = [((x-x0+.5)/w, (y-y0+.5)/h) for x, y in dark]
-        # A cross has an upper-left arm, a check starts on the midline.
         box = sum(x < .14 or x > .86 or y < .14 or y > .86 for x, y in points)
         if box < w*1.3:
             continue
+        # An upper-left stroke is the extra feature that identifies a cross.
         nw = sum(.2 < x < .44 and .2 < y < .41 for x, y in points)
         ne = sum(.55 < x < .83 and .18 < y < .47 for x, y in points)
         mid = sum(.2 < x < .48 and .43 < y < .77 for x, y in points)

@@ -4,7 +4,6 @@ import json
 import re
 from pathlib import PurePosixPath
 
-# Only concrete file paths in the task's output directory are checked automatically.
 OUTPUT_PATH = re.compile(r"`(/app/output/[^`\r\n]+)`|(/app/output/[^\s`'\"<>|,;()]+)")
 
 

@@ -17,7 +17,7 @@ SOURCE = r"""def verify_saved_table(staged, expected_table):
     return {'status': 'workbook_readback_mismatch'}
 
 
-def verify_saved_review(staged, expected_values, counts):
+def verify_saved_review(staged, expected_values, verified_counts):
     with staged.open('rb') as stream:
         saved = load_workbook(stream)
         try:
@@ -28,10 +28,11 @@ def verify_saved_review(staged, expected_values, counts):
                   if not same_saved_value(actual.get((sheet, address)), value)]
     if mismatches:
         return {'status': 'workbook_readback_mismatch', 'cells': mismatches[:12]}
-    # Both phases need saved changes before the agent can finish the review.
-    if all(counts.values()):
-        return {**counts, 'workbook_values_verified': True}
-    return counts
+    reviewed_updates = verified_counts.get('reviewed_updates_verified')
+    earlier_changes = verified_counts.get('earlier_workbook_changes_verified')
+    if all(type(count) is int and count > 0 for count in (reviewed_updates, earlier_changes)):
+        return {**verified_counts, 'workbook_values_verified': True}
+    return verified_counts
 
 
 output = Path(sys.argv[1])

@@ -129,7 +129,7 @@ def select_versions(plan, source_data, folder):
         raise ValueError(f'Mẫu đích phải nằm trong {folder}.')
     if output_template.is_absolute():
         output_template = output_template.relative_to(folder)
-    # Path.suffix already includes the separator. Leave literal dots elsewhere intact.
+    # Path.suffix supplies the dot when the output template uses {ext}.
     template = str(output_template).replace('.{ext}', '{ext}')
     pattern = re.compile(plan['group_regex'], re.I)
     groups, hashes, skipped = {}, {}, []

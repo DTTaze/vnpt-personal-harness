@@ -257,24 +257,23 @@ def _checked_page_batch(result: dict) -> dict:
 def _page_read_hint(arguments: dict, helper_dir: str) -> str | None:
     if arguments.get("pagination"):
         return "Dùng json.load để đọc mảng bản ghi đầy đủ từ pages[0].records.path."
-    if not arguments.get("download"):
-        cookie_file = arguments.get("cookie_file")
-        return (
-            f"import sys; sys.path.insert(0, {helper_dir!r}); from task_web import fetch_page, fetch_json, fetch_json_pages, load_web_batch, load_web_records, read_pages, submit_form\n"
-            f"page = fetch_page(url, cookie_file={cookie_file!r})\n"
-            "# page là dict giống JSON tại data_path. Dùng page['text'], page['forms'] hoặc page['tables'].\n"
-            "# batch = read_pages(urls, cookie_file=...) tự lưu lô vào thư mục tạm. Kiểm batch['pages'] "
-            "để tìm URL lỗi, rồi dùng load_web_batch(batch['batch_index']['path']) cho các trang đã lưu. "
-            "Đặt download_attachments=True khi cần tải tệp cùng origin.\n"
-            f"page = fetch_page(form_url, cookie_file={cookie_file!r}, method='POST', data=fields)\n"
-            "# fields là dict hoặc danh sách cặp (tên trường, giá trị). Đọc lại trạng thái với GET trước khi gửi lại.\n"
-            "# submit_form(page_url, fields, form_url=form_url, cookie_file=...) giữ trường ẩn của form POST đã chọn.\n"
-            "# capture_forms=True giữ form trả về. Nếu có bước xác nhận, đọc page['forms'] rồi gọi submit_form("
-            "page['url'], fields, form_url=action, captured_page=page['captured_page'], cookie_file=...).\n"
-            "# POST giống hệt có phản hồi trước được dùng lại. Chỉ đặt allow_repeat=True khi đã kiểm tra "
-            "trạng thái và quy trình cần gửi thao tác đó thêm một lần.\n"
-            f"data = fetch_json(api_url, cookie_file={cookie_file!r})\n"
-            "# fetch_json_pages(api_url, cookie_file=..., rows_key='items', next_key='nextOffset', cursor_key='offset') đọc hết các trang.\n"
-            "# Gửi JSON theo giao diện đã kiểm tra với fetch_json(api_url, cookie_file=..., method='POST', body=payload)."
-        )
-    return None
+    if arguments.get("download"):
+        return None
+    cookie_file = arguments.get("cookie_file")
+    return (
+        "import sys\n"
+        f"sys.path.insert(0, {helper_dir!r})\n"
+        "from task_web import fetch_page, fetch_json, fetch_json_pages, load_web_batch, load_web_records, read_pages, submit_form\n"
+        f"page = fetch_page(url, cookie_file={cookie_file!r})\n"
+        f"data = fetch_json(api_url, cookie_file={cookie_file!r})\n"
+        "# page là dict giống JSON tại data_path. Dùng page['text'], page['forms'] hoặc page['tables'].\n"
+        "# read_pages tự lưu lô vào thư mục tạm. Kiểm batch['pages'] để tìm URL lỗi và dùng load_web_batch với "
+        "batch_index.path để mở các trang đã lưu. Đặt download_attachments=True khi cần tải tệp cùng origin.\n"
+        "# fetch_json_pages nhận rows_key, next_key và cursor_key từ phản hồi đã quan sát.\n"
+        "# Khi tác vụ yêu cầu ghi, dùng submit_form với action và ô nhập đã quan sát để giữ trường ẩn.\n"
+        "# Dùng capture_forms=True khi có bước xem trước. Nếu có confirmation, kiểm preview và gửi đúng "
+        "page_url, form_url, captured_page và fields của confirmation với khóa thao tác riêng.\n"
+        "# POST giống hệt có thể dùng lại phản hồi trước. Chỉ dùng allow_repeat=True sau khi GET lại trạng thái "
+        "và xác nhận quy trình cần gửi thêm một lần.\n"
+        "# Với ghi JSON, dùng fetch_json(method='POST', body=...) theo action và lược đồ đã thấy."
+    )

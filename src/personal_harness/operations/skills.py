@@ -88,6 +88,8 @@ SKILLS = {
     ),
 }
 
+_WRITERS_WITH_READBACK = frozenset({"restore_layers", "summarize_logs"})
+
 
 def duplicate_field(instruction, keys):
     """A unique nested path array in a duplicate report specifies the group field."""
@@ -108,8 +110,7 @@ def complete_plan(writer, index, result):
         except ValueError:
             return False
         return isinstance(audit, dict) and audit.get("review_unparsed") == [] and bool(audit.get("selection"))
-    # Both writers verify their on-disk output before returning success.
-    return True
+    return writer in _WRITERS_WITH_READBACK
 
 
 READ_ONLY = frozenset({"view_image", "read_document", "read_table", "ocr_image"})

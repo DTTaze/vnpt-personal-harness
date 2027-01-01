@@ -13,7 +13,7 @@ SOURCE = r"""def save_inventory(roots, named, classify):
             for name in names:
                 archive_holds.setdefault(name, []).append({'path': path, 'page': int(page)})
     if logs:
-        # Policies may be referenced by basename inside a named directory.
+        # A log task can name a policy file without its full path.
         named += [name for name in data if name.endswith('.pdf') and name not in named
                   and not data[name].get('events') and len(data[name].get('text', '')) > 900]
     for entry in data.values():

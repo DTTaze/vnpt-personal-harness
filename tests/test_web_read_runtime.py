@@ -1,3 +1,4 @@
+import ast
 import json
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
@@ -16,6 +17,20 @@ def web_tool(name, arguments):
 
 
 class WebReadRuntimeTests(IsolatedAsyncioTestCase):
+    async def test_read_usage_example_limits_executable_requests_to_reads(self):
+        url = "http://records.test/"
+        response = {"ok": True, "helper_dir": "/tmp/web", "pages": [{"url": url}]}
+        environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+            return_code=0, stdout=json.dumps(response), stderr="",
+        )))
+
+        _, result = await run_tool(environment, web_tool("read_web", {"urls": [url]}))
+
+        usage = ast.parse(result["python_usage"])
+        calls = [node for node in ast.walk(usage) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)]
+        self.assertEqual([call.func.id for call in calls], ["fetch_page", "fetch_json"])
+        self.assertTrue(all([keyword.arg for keyword in call.keywords] == ["cookie_file"] for call in calls))
+
     async def test_prefetch_requires_valid_row_arguments_before_matching_cached_request(self):
         prefetched = {
             "arguments": ROWS,

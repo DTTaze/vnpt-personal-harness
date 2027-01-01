@@ -205,7 +205,7 @@ def view_screen(display, *, region=None, coordinates=False, labels=True, prepare
                     x, y = anchor
                     matches = [item for item in matches if abs(item['center'][0] - x) <= 450
                                and 12 <= abs(item['center'][1] - y) <= 250]
-                    # Retry on a smaller image if the original OCR missed a short menu label.
+                    # Read near the open menu when the wider scan gives no usable match.
                     if not matches:
                         nearby = x11_clip_region(path, x - 250, y - 210, x + 250, y + 210)
                         matches = [item for item in x11_label_matches(path, label, nearby, whole_label=whole, menu_edge=menu_edge)

@@ -126,7 +126,7 @@ def _prepare_json_source(request: ToolRequest) -> _JsonSource:
         if not web.helper or len(request.context.outputs.json_paths) != 1 or "path" in arguments:
             raise _JsonWriteRejected(arguments, "Cần báo cáo JSON duy nhất đã lưu và nguồn ứng dụng đã đọc.")
         if "report" in arguments:
-            # The container loads the validated report from disk.
+            # Service writes use the report saved at the declared output path.
             arguments = {key: value for key, value in arguments.items() if key != "report"}
     if request.name == "build_json" and web.writes.stock_report_sources and "rows" in arguments:
         return _prepare_stock_source(arguments, web.writes.stock_report_sources, scope)

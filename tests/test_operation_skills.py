@@ -1,7 +1,9 @@
 import json
 import unittest
+from unittest.mock import patch
 
 from personal_harness.operations.skills import (
+    SKILLS,
     VerifiedPlan,
     complete_plan,
     duplicate_field,
@@ -44,6 +46,12 @@ class OperationSkillTests(unittest.TestCase):
         self.assertFalse(complete_plan("select_versions", {"partial": True}, result))
         for raw in ("", "{}", json.dumps(dict(audit, review_unparsed=["unknown"]))):
             self.assertFalse(complete_plan("select_versions", {}, dict(result, stdout=raw)))
+
+    def test_registering_a_skill_does_not_automatically_verify_its_output(self):
+        with patch.dict(SKILLS, new_writer=SKILLS["restore_layers"]):
+            self.assertFalse(complete_plan("new_writer", {}, {"ok": True}))
+        for writer in ("restore_layers", "summarize_logs"):
+            self.assertTrue(complete_plan(writer, {}, {"ok": True}))
 
     def test_revision_requires_changed_parameters_and_cannot_relax_cutoffs(self):
         name = "select_versions"

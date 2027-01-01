@@ -186,35 +186,33 @@ def interval_labels(joins, rule):
 
 
 def classify_tree(plan, source_data, report_keys=()):
-    from collections import Counter
+    from collections import Counter, defaultdict
     root = Path(plan['root'])
     rows = {str(Path(name).relative_to(root)): name for name in source_data if Path(name).is_relative_to(root)}
-    counts = Counter(Path(rel).name for rel in rows)
+    source_counts_by_name = Counter(Path(rel).name for rel in rows)
     namespace = {'data': source_data}
     script = plan.get('script') or ''
     validate_prefixes(script)
     exec(script, namespace)
     visual = plan['visual_labels']
-    # As with short keys, allow a misplaced relative path only for a one-to-one match.
-    from collections import defaultdict
-    aliases = defaultdict(list)
+    relative_label_keys_by_name = defaultdict(list)
     for key in visual:
         path = Path(key)
         if not path.is_absolute() and '..' not in path.parts:
-            aliases[path.name].append(key)
+            relative_label_keys_by_name[path.name].append(key)
     resolved = {}
     selected, excluded, files, used, unclassified = [], [], [], set(), []
     for rel, source in sorted(rows.items()):
-        short = Path(rel).name
+        basename = Path(rel).name
         if source_data[source].get('joins') and plan.get('lookup'):
             labels = interval_labels(source_data[source]['joins'], plan['lookup'])
-            used.update((source, rel, short))
-        elif source in visual or rel in visual or (counts[short] == 1 and short in visual):
-            key = source if source in visual else rel if rel in visual else short
+            used.update((source, rel, basename))
+        elif source in visual or rel in visual or (source_counts_by_name[basename] == 1 and basename in visual):
+            key = source if source in visual else rel if rel in visual else basename
             labels = visual[key]
             used.add(key)
-        elif counts[short] == 1 and len(aliases[short]) == 1:
-            key = aliases[short][0]
+        elif source_counts_by_name[basename] == 1 and len(relative_label_keys_by_name[basename]) == 1:
+            key = relative_label_keys_by_name[basename][0]
             labels = visual[key]
             used.add(key)
             resolved[key] = rel

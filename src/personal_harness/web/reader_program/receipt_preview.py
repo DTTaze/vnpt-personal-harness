@@ -91,7 +91,7 @@ def _expected_receipt_preview(plan, receipt):
 
 '''
 
-# The container runs the same source without importing the harness package.
+# Compile the same validator locally because the container receives this source without the package.
 _preview = {"urljoin": urljoin}
 exec(compile(SOURCE, "<receipt_preview>", "exec"), _preview)
 receipt_confirmation_form = _preview["receipt_confirmation_form"]

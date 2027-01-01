@@ -82,7 +82,7 @@ SOURCE = r'''def index_pdfs(directory, *, max_pages=4, terms=(), ocr=True, langu
                             with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=cache.parent) as output:
                                 json.dump({'lines': lines, 'marked_rows': marked}, output, ensure_ascii=False)
                                 output.flush()
-                                # Keep an unchanged copy until the cache entry is ready for readers.
+                                # Publish the complete OCR entry atomically and preserve any competing entry.
                                 os.link(output.name, cache)
                         except OSError:
                             pass

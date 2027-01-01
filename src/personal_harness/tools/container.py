@@ -80,7 +80,7 @@ async def _upload_chunks(
 
 
 async def _clean_up_staging(environment: BaseEnvironment, command: str) -> None:
-    # Cleanup uses part of the run's reserve and preserves the original failure or cancellation.
+    # The command deadline may have passed, so cleanup gets its own short timeout.
     with suppress(Exception):
         async with asyncio.timeout(_STAGING_CLEANUP_TIMEOUT_SECONDS):
             await environment.exec(command, timeout_sec=_STAGING_CLEANUP_TIMEOUT_SECONDS)

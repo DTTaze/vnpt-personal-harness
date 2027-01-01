@@ -6,13 +6,11 @@ from unittest.mock import patch
 
 from personal_harness.operations.log_events import (
     LOG_PROGRAM,
-    apply_maintenance,
-    explicit_level,
     log_command,
     log_tool,
-    maintenance_updates,
 )
 from personal_harness.operations.log_plan import LogPlanError, validate_log_plan
+from personal_harness.operations.log_policy import LogPolicyEvidence
 from personal_harness.operations.log_programs import LOG_REPORT_PROGRAM
 from personal_harness.operations.tree.index_program.runner import INDEX_PROGRAM
 
@@ -20,9 +18,11 @@ from personal_harness.operations.tree.index_program.runner import INDEX_PROGRAM
 class LogTests(unittest.TestCase):
     def test_single_explicit_level_excludes_examples_and_ambiguous_rules(self):
         policy = "Chỉ đếm bản ghi có mức độ chính là WARN (không tính INFO)."
-        self.assertEqual(explicit_level({"rules": policy}), "WARN")
-        self.assertIsNone(explicit_level({"rules": "Chỉ tính bản ghi có mức ERROR hoặc WARN."}))
-        self.assertIsNone(explicit_level({"a": policy, "b": "Chỉ tính bản ghi có mức INFO."}))
+        self.assertEqual(LogPolicyEvidence.from_documents([policy]).level, "WARN")
+        self.assertIsNone(
+            LogPolicyEvidence.from_documents(["Chỉ tính bản ghi có mức ERROR hoặc WARN."]).level
+        )
+        self.assertIsNone(LogPolicyEvidence.from_documents([policy, "Chỉ tính bản ghi có mức INFO."]).level)
         schema = log_tool([], "WARN")["function"]["parameters"]["properties"]["levels"]
         self.assertEqual(schema["items"]["enum"], ["WARN"])
 
@@ -33,10 +33,12 @@ class LogTests(unittest.TestCase):
             "Hủy bảo trì dịch vụ queue: Một phần khung giờ bảo trì đối với queue bị hủy."
         )
         plan = {"exempt": {"mail": [7], "jobs": [6], "queue": [3]}}
-        updates = maintenance_updates({"policy": text})
-        apply_maintenance(plan, updates)
-        apply_maintenance(plan, updates)
-        self.assertEqual(plan["exempt"], {"mail": [], "jobs": [6, 8], "queue": [3]})
+        policy = LogPolicyEvidence.from_documents([text])
+        first = policy.reconcile_plan(plan, []).arguments
+        second = policy.reconcile_plan(first, []).arguments
+        self.assertEqual(second["exempt"], {"mail": [], "jobs": [6, 8], "queue": [3]})
+        self.assertEqual(second, first)
+        self.assertEqual(plan["exempt"], {"mail": [7], "jobs": [6], "queue": [3]})
 
     def setUp(self):
         self.scope = {"Path": Path}
@@ -192,8 +194,8 @@ class LogTests(unittest.TestCase):
             published = self.scope["save_log_report"](index, report, plan)
             previous = report.read_bytes()
 
-            amended = {**plan, "exempt": {"dịch-vụ": [2.5]}}
-            apply_maintenance(amended, {"dịch-vụ": [3]})
+            policy = LogPolicyEvidence(maintenance={"dịch-vụ": [3]})
+            amended = policy.reconcile_plan({**plan, "exempt": {"dịch-vụ": [2.5]}}, []).arguments
             with self.assertRaisesRegex(LogPlanError, "exempt"):
                 log_command(str(index), "/app/output/summary.json", amended, list("abcde"))
 

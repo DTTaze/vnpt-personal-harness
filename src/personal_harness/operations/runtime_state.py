@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from .log_policy import LogPolicyEvidence
 from .tree.configuration import config_assignment_candidates
 
 if TYPE_CHECKING:
@@ -26,8 +27,7 @@ class TreeEvidence:
     direct_labels: bool = False
     inventory: dict = field(default_factory=dict)
     last_config_diff: str = ""
-    log_level: str | None = None
-    maintenance: dict = field(default_factory=dict)
+    log_policy: LogPolicyEvidence = field(default_factory=LogPolicyEvidence)
     observed_tree_sources: set[str] = field(default_factory=set)
     partial_labels: dict | None = None
     plan_saved: bool = False

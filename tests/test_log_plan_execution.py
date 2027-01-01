@@ -1,5 +1,6 @@
 import json
 import shlex
+import unicodedata
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock
@@ -7,8 +8,13 @@ from unittest.mock import AsyncMock
 from test_log_events import report_plan
 
 from personal_harness.agent.run_state import RunState, ToolState
+from personal_harness.operations.log_policy import LogPolicyEvidence
 from personal_harness.operations.skills import VerifiedPlan
 from personal_harness.operations.tree.execution import execute_tree_plan
+from personal_harness.operations.tree.preparation import (
+    TreeIndexEvidence,
+    _prepare_log_writer,
+)
 
 REPORT = "/app/output/log-report.json"
 
@@ -54,8 +60,7 @@ class LogPlanExecutionTests(IsolatedAsyncioTestCase):
 
     async def test_valid_plan_applies_observations_before_checking_and_serializing(self):
         run = log_run()
-        run.tree.log_level = "ERROR"
-        run.tree.maintenance = {"worker": None, "other": [6]}
+        run.tree.log_policy = LogPolicyEvidence(level="ERROR", maintenance={"worker": None, "other": [6]})
         run.tree.tree_transcriptions = {
             "/tmp/table.png": "| Tên phụ | Tên chuẩn | Áp dụng |\n| worker-old | worker | ✓ |",
         }
@@ -84,6 +89,62 @@ class LogPlanExecutionTests(IsolatedAsyncioTestCase):
         self.assertEqual(planned["levels"], ["ERROR"])
         self.assertEqual(planned["changes"][0]["from_time"], "08:05:00")
         self.assertEqual(planned["aliases"], {"worker-old": "worker"})
+
+    async def test_conflicting_maintenance_is_reported_without_changing_the_selected_hours(self):
+        run = log_run()
+        run.history.system_prompt = ""
+        run.history.available_tools = []
+        _prepare_log_writer(
+            run,
+            TreeIndexEvidence(
+                inventory={"index": run.tree.copy_index},
+                documents={
+                    "cancel.txt": "Hủy bảo trì dịch vụ jobs: Toàn bộ khung giờ bảo trì đối với jobs bị hủy.",
+                    "extend.txt": (
+                        "Gia hạn bảo trì dịch vụ jobs: jobs được gia hạn bảo trì thêm khung giờ 08:00.\n"
+                        "Gia hạn bảo trì dịch vụ mail: mail được gia hạn bảo trì thêm khung giờ 09:00."
+                    ),
+                },
+                classification={},
+            ),
+        )
+        tool = log_call({**report_plan(), "exempt": {"jobs": [6], "mail": [7]}})
+
+        await execute_tree_plan(run, tool)
+
+        self.assertEqual(tool.arguments["exempt"], {"jobs": [6], "mail": [7, 9]})
+        self.assertEqual(tool.result["conflicting_log_maintenance"], ["jobs"])
+        self.assertIn('["jobs"]', run.history.system_prompt)
+
+    async def test_alias_review_uses_normalized_headers_and_reports_conflicting_marks(self):
+        run = log_run()
+        headings = unicodedata.normalize("NFD", "| Hiệu lực | Tên chuẩn báo cáo | Tên phụ trong log |")
+        run.tree.tree_transcriptions = {
+            "/tmp/table.png": (
+                f"{headings}\n| --- | --- | --- |\n"
+                "| ✓ | jobs | old-jobs |\n"
+                "| ✓ | first | competing |\n"
+                "| ✓ | mail | disputed |\n"
+                "| ✗ | stale | rejected |\n"
+                "| ✓ | ignored | blank-row |\n\n"
+                "| ✓ | wrong-section | detached |"
+            ),
+            "/tmp/supplement.png": (
+                "| Tên phụ | Tên chuẩn | Áp dụng |\n| competing | second | ✓ |\n| disputed | mail | ✗ |"
+            ),
+        }
+        tool = log_call(report_plan())
+
+        await execute_tree_plan(run, tool)
+
+        self.assertEqual(tool.arguments["aliases"], {"old-jobs": "jobs", "blank-row": "ignored"})
+        self.assertEqual(
+            tool.result["conflicting_log_aliases"],
+            {
+                "competing": {"approved": ["first", "second"], "rejected": []},
+                "disputed": {"approved": ["mail"], "rejected": ["mail"]},
+            },
+        )
 
 
 def log_run():

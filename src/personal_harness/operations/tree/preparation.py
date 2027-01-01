@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING
 
 from personal_harness.agent.trajectory import record_source_step
 
-from ..log_events import explicit_level, log_tool, maintenance_updates
+from ..log_events import log_tool
+from ..log_policy import LogPolicyEvidence
 from ..skills import SKILLS, tree_intent, tree_writer
 from .configuration import CONFIG_PATH_INDEX_LIMIT, config_review, config_root
 from .guidance import (
@@ -101,14 +102,20 @@ def _prepare_log_writer(run: RunState, indexed: TreeIndexEvidence) -> None:
     history = run.history
     tree.copy_index = indexed.inventory["index"]
     tree.plan_writer = "summarize_logs"
-    tree.maintenance = maintenance_updates(indexed.documents)
-    if tree.maintenance:
+    policy = LogPolicyEvidence.from_documents(indexed.documents.values())
+    tree.log_policy = policy
+    if policy.maintenance:
         history.system_prompt += (
             " Phụ lục bảo trì đã nhận diện (null hủy toàn bộ, danh sách "
-            "là giờ cộng thêm vào lịch gốc): " + json.dumps(tree.maintenance)
+            "là giờ cộng thêm vào lịch gốc): " + json.dumps(policy.maintenance)
         )
-    tree.log_level = explicit_level(indexed.documents)
-    history.available_tools.append(log_tool(run.task.planned_keys, tree.log_level))
+    if policy.conflicting_maintenance:
+        history.system_prompt += (
+            " Có cả ghi hủy và ghi gia hạn bảo trì cho các dịch vụ "
+            + json.dumps(policy.conflicting_maintenance, ensure_ascii=False)
+            + ". Đối chiếu thời điểm và phạm vi hiệu lực trong phụ lục để chọn lịch áp dụng."
+        )
+    history.available_tools.append(log_tool(run.task.planned_keys, policy.level))
     history.system_prompt += LOG_GUIDANCE
 
 

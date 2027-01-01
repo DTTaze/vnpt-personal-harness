@@ -7,11 +7,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
-from personal_harness.operations.log_events import (
-    apply_maintenance,
-    apply_transcribed_aliases,
-    log_command,
-)
+from personal_harness.operations.log_events import log_command
 from personal_harness.operations.log_plan import LogPlanError
 from personal_harness.operations.skills import VerifiedPlan, complete_plan
 from personal_harness.operations.tree.classification import (
@@ -35,7 +31,7 @@ if TYPE_CHECKING:
 class PreparedTreeWrite:
     arguments: dict
     command: str
-    approved_aliases: dict = field(default_factory=dict)
+    observations: dict = field(default_factory=dict)
 
 
 async def execute_tree_plan(run: RunState, tool: ToolState) -> None:
@@ -64,8 +60,7 @@ async def execute_tree_plan(run: RunState, tool: ToolState) -> None:
         expected_outputs=outputs.expected_outputs,
         json_requirements=outputs.json_requirements,
     )
-    if prepared.approved_aliases:
-        tool.result["approved_log_aliases"] = prepared.approved_aliases
+    tool.result.update(prepared.observations)
     _record_tree_write(run, tool)
 
 
@@ -107,12 +102,10 @@ def _prepare_tree_write(run: RunState, arguments_json: str) -> PreparedTreeWrite
 
 def _prepare_log_write(run: RunState, arguments: dict) -> PreparedTreeWrite:
     tree = run.tree
-    if tree.log_level:
-        arguments["levels"] = [tree.log_level]
-    apply_maintenance(arguments, tree.maintenance)
-    aliases = apply_transcribed_aliases(arguments, tree.tree_transcriptions)
+    reviewed = tree.log_policy.reconcile_plan(arguments, tree.tree_transcriptions.values())
+    arguments = reviewed.arguments
     command = log_command(tree.copy_index, run.outputs.json_outputs[0], arguments, run.task.planned_keys)
-    return PreparedTreeWrite(arguments, command, aliases)
+    return PreparedTreeWrite(arguments, command, reviewed.observations)
 
 
 def _prepare_version_filters(arguments: dict, banned: list[str]) -> None:

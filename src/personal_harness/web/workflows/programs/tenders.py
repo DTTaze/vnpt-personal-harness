@@ -1,16 +1,18 @@
 """Container program for the web tenders workflow."""
 
+from personal_harness.tools.output.programs.tree_publication import (
+    TREE_REPORT_PUBLICATION,
+)
 from personal_harness.web.workflows.programs.shop import SHOP_HTML_PROGRAM
 
 TENDER_PROGRAM = (
     SHOP_HTML_PROGRAM
+    + TREE_REPORT_PUBLICATION
     + r"""
 from collections import defaultdict
 from datetime import date, timedelta
 from email.utils import parseaddr
 from urllib.parse import urldefrag
-import hashlib
-import shutil
 import unicodedata
 
 TENDER_FORMS = (
@@ -322,33 +324,39 @@ def tender_reply(data, report, cookie):
     return {'to': values[0], 'in_reply_to': values[2], 'body': body}
 
 
+def stage_tender_package(package, directory, staged_tree):
+    hashes = {}
+    checksums = set()
+    for name, original in package.items():
+        path = directory / original
+        if path.is_symlink() or path.parent != directory or not path.is_file():
+            raise ValueError('Tệp nguồn trong danh mục không còn hợp lệ.')
+        checksum = publication_file_digest(path)
+        if checksum in checksums:
+            raise ValueError('Hai hồ sơ được chọn có nội dung trùng nhau.')
+        destination = staged_tree / name
+        shutil.copyfile(path, destination)
+        if publication_file_digest(destination) != checksum:
+            raise ValueError('Tệp sao chép khác nội dung nguồn.')
+        checksums.add(checksum)
+        hashes[name] = checksum
+    return hashes
+
+
 def apply_tender(source, policy, cookie):
     data = json.loads(Path(source).read_text(encoding='utf-8'))
     package, report, basis = checked_tender_plan(data, policy)
     scope = data['scope']
-    output, directory = Path(scope['package']), Path(scope['directory'])
+    folder, report_path = Path(scope['package']), Path(scope['output'])
+    directory = Path(scope['directory'])
     verified = {}
     try:
-        output.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=output.parent, prefix='.package-') as temp:
-            stage = Path(temp) / 'files'
-            stage.mkdir()
-            checksums = set()
-            for name, original in package.items():
-                path = directory / original
-                if path.is_symlink() or path.parent != directory or not path.is_file():
-                    raise ValueError('Tệp nguồn trong danh mục không còn hợp lệ.')
-                shutil.copyfile(path, stage / name)
-                with path.open('rb') as before, (stage / name).open('rb') as after:
-                    digest = hashlib.file_digest(before, 'sha256').hexdigest()
-                    if digest in checksums or hashlib.file_digest(after, 'sha256').hexdigest() != digest:
-                        raise ValueError('Tệp sau sao chép bị trùng hoặc khác nội dung nguồn.')
-                    checksums.add(digest)
-            stage.replace(output)
-        if {path.name for path in output.iterdir()} != package.keys():
-            raise ValueError('Cây hồ sơ đọc lại khác danh mục.')
+        content = json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2)
+        report_bytes = (content + '\n').encode('utf-8')
+        with stage_tree_report(folder, report_path) as publication:
+            hashes = stage_tender_package(package, directory, publication.staged_tree)
+            publish_tree_report(publication, hashes, report_bytes)
         verified['package'] = package
-        publish_json_report(Path(scope['output']), report)
         verified['reply'] = tender_reply(data, report, cookie)
     except (OSError, KeyError, LookupError, TypeError, ValueError) as error:
         return {'ok': False, 'terminal': True, 'message': str(error)[:600], 'verified': verified, 'basis': basis}

@@ -471,10 +471,10 @@ class TreeIndexTests(unittest.TestCase):
             previous = report.read_bytes()
             plan['report'] = {'items': ['changed']}
             plan['files'] = [dict(item, target='replacement')]
-            read = Path.read_text
-            def read_bad_report(path, *args, **kwargs):
-                return '{}' if path == report else read(path, *args, **kwargs)
-            with patch.object(Path, 'read_text', read_bad_report), self.assertRaises(ValueError):
+            read = Path.read_bytes
+            def read_bad_report(path):
+                return b'{}' if path == report else read(path)
+            with patch.object(Path, 'read_bytes', read_bad_report), self.assertRaises(ValueError):
                 save()
             self.assertEqual(report.read_bytes(), previous)
             self.assertEqual((folder / 'sub/copy').read_bytes(), b'original')

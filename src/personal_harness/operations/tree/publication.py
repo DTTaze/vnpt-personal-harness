@@ -1,33 +1,16 @@
-"""Stage, publish and verify a tree and its report inside the task container."""
+"""Materialize a tree from indexed files, archive layers and a report plan."""
+
+from personal_harness.tools.output.programs.tree_publication import (
+    TREE_REPORT_PUBLICATION,
+)
 
 from .restore_program import SOURCE as RESTORE_SOURCE
 
 COPY_PROGRAM = (
     RESTORE_SOURCE
+    + TREE_REPORT_PUBLICATION
     + r"""
-import hashlib
-import json
-import os
-import shutil
 import sys
-import tempfile
-from contextlib import ExitStack
-from pathlib import Path
-from typing import NamedTuple
-
-
-class TreePublication(NamedTuple):
-    folder: Path
-    report: Path
-    tree_work: Path
-    report_work: Path
-
-
-class TreeRollbackFailed(OSError):
-    def __init__(self, publication):
-        super().__init__(
-            f'Không thể khôi phục đầy đủ. Các tệp tạm còn ở {publication.tree_work} và {publication.report_work}.'
-        )
 
 
 def materialize(index, folder, report, plan, keys, operation=None, manifest=None, protected=False, required_denials=()):
@@ -43,22 +26,12 @@ def materialize(index, folder, report, plan, keys, operation=None, manifest=None
     if not isinstance(files, list) or (not files and not has_archive):
         raise ValueError('For an empty tree, verify the rules and use run_shell.')
 
-    _prepare_tree_destinations(folder, report)
-    with ExitStack() as cleanup:
-        tree_work = Path(tempfile.mkdtemp(prefix='.harness-tree-', dir=folder.parent))
-        cleanup.callback(shutil.rmtree, tree_work)
-        report_work = Path(tempfile.mkdtemp(prefix='.harness-report-', dir=report.parent))
-        cleanup.callback(shutil.rmtree, report_work)
-        publication = TreePublication(folder, report, tree_work, report_work)
-        staged_tree = tree_work / 'tree'
-        staged_tree.mkdir()
+    with stage_tree_report(folder, report) as publication:
+        staged_tree = publication.staged_tree
         hashes = restore_layers(plan, source_data, staged_tree, required_denials) if has_archive else {}
         hashes.update(_copy_indexed_files(files, source_data, staged_tree, hashes))
-        try:
-            saved = _publish_tree(publication, hashes, data)
-        except TreeRollbackFailed:
-            cleanup.pop_all()
-            raise
+        report_bytes = json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2).encode('utf-8')
+        saved = publish_tree_report(publication, hashes, report_bytes)
     print(json.dumps({'verified': sorted(saved), 'keys': sorted(data)}))
 
 
@@ -75,16 +48,6 @@ def _prepare_tree_operation(plan, source_data, folder, keys, operation, manifest
         resolve_layers(plan, manifest)
 
 
-def _prepare_tree_destinations(folder, report):
-    for destination in (folder, report):
-        if destination.resolve() != destination or destination == Path('/app/output'):
-            raise ValueError('Invalid output path')
-    if folder in report.parents or report in folder.parents or report == folder:
-        raise ValueError('Overlapping destinations')
-    for parent in (folder.parent, report.parent):
-        parent.mkdir(parents=True, exist_ok=True)
-
-
 def _copy_indexed_files(files, source_data, staged, archive_hashes):
     hashes = {}
     for row in files:
@@ -99,69 +62,9 @@ def _copy_indexed_files(files, source_data, staged, archive_hashes):
         destination = staged / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, destination)
-        if hashlib.sha256(destination.read_bytes()).hexdigest() != expected:
+        if publication_file_digest(destination) != expected:
             raise ValueError('Source changed: ' + str(source))
         hashes[key] = expected
     return hashes
-
-
-def _publish_tree(publication, hashes, data):
-    folder, report, tree_work, report_work = publication
-    staged_tree = tree_work / 'tree'
-    draft_report = report_work / 'report'
-    previous_tree = tree_work / 'previous-tree'
-    previous_report = report_work / 'previous-report'
-    draft_report.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
-    if report.is_file():
-        shutil.copyfile(report, previous_report)
-    if folder.exists():
-        try:
-            # OverlayFS can require a copy followed by removal for a lower-layer directory.
-            shutil.move(str(folder), str(previous_tree))
-        except OSError as error:
-            if previous_tree.exists():
-                raise TreeRollbackFailed(publication) from error
-            raise
-
-    tree_published = report_published = False
-    try:
-        staged_tree.rename(folder)
-        tree_published = True
-        os.replace(draft_report, report)
-        report_published = True
-        saved = _tree_hashes(folder)
-        if saved != hashes or json.loads(report.read_text(encoding='utf-8')) != data:
-            raise ValueError('Verification failed')
-    except (OSError, ValueError):
-        _restore_tree_publication(publication, tree_published=tree_published, report_published=report_published)
-        raise
-    return saved
-
-
-def _restore_tree_publication(publication, *, tree_published, report_published):
-    folder, report, tree_work, report_work = publication
-    previous_tree = tree_work / 'previous-tree'
-    previous_report = report_work / 'previous-report'
-    try:
-        try:
-            if report_published:
-                if previous_report.exists():
-                    os.replace(previous_report, report)
-                else:
-                    report.unlink(missing_ok=True)
-        finally:
-            if tree_published:
-                folder.rename(tree_work / 'tree')
-            if previous_tree.exists():
-                shutil.move(str(previous_tree), str(folder))
-    except OSError as error:
-        raise TreeRollbackFailed(publication) from error
-
-
-def _tree_hashes(folder):
-    return {
-        str(path.relative_to(folder)): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in folder.rglob('*') if path.is_file()
-    }
 """
 )

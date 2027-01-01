@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from personal_harness.web.transport.reader import WEB_READER_PROGRAM
 from personal_harness.web.workflows.programs.tenders import TENDER_PROGRAM
@@ -14,6 +14,58 @@ class TenderTests(unittest.TestCase):
         self.runtime = {'__name__': 'tender_fixture'}
         exec(WEB_READER_PROGRAM, self.runtime)
         exec(TENDER_PROGRAM, self.runtime)
+
+    def tender_package(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        originals, package = root / 'originals', root / 'package'
+        originals.mkdir()
+        package.mkdir()
+        (package / 'old.pdf').write_bytes(b'old package bytes')
+        (originals / 'selected.pdf').write_bytes(b'approved package bytes')
+        report, source = root / 'report.json', root / 'source.json'
+        report.write_bytes(b'{"previous":true}\n')
+        data = {'scope': {'package': str(package), 'directory': str(originals), 'output': str(report)}}
+        source.write_text(json.dumps(data), encoding='utf-8')
+        plan = {'Contract.pdf': 'selected.pdf'}, {'hop_le': ['CON']}, {'opening': '2028-03-01'}
+        self.runtime.update(checked_tender_plan=Mock(return_value=plan))
+        return source, package, report
+
+    def test_apply_replaces_existing_deliverables_before_sending_a_reply(self):
+        source, package, report = self.tender_package()
+        reply = {'to': 'invite@example.com'}
+
+        def check_before_reply(data, verified_report, cookie):
+            self.assertEqual(list(package.iterdir()), [package / 'Contract.pdf'])
+            self.assertEqual((package / 'Contract.pdf').read_bytes(), b'approved package bytes')
+            self.assertEqual(json.loads(report.read_bytes()), verified_report)
+            return reply
+
+        send = Mock(side_effect=check_before_reply)
+        self.runtime['tender_reply'] = send
+        result = self.runtime['apply_tender'](source, {}, None)
+
+        self.assertIs(result['ok'], True)
+        self.assertEqual(result['verified'], {'package': {'Contract.pdf': 'selected.pdf'}, 'reply': reply})
+        send.assert_called_once()
+
+    def test_failed_package_readback_restores_previous_deliverables_before_reply(self):
+        source, package, report = self.tender_package()
+        digest = self.runtime['publication_file_digest']
+        send = Mock()
+
+        def mismatch_after_publication(path):
+            return 'different bytes' if path.parent == package else digest(path)
+
+        with patch.dict(self.runtime, publication_file_digest=mismatch_after_publication, tender_reply=send):
+            result = self.runtime['apply_tender'](source, {}, None)
+
+        self.assertIs(result['ok'], False)
+        self.assertEqual(result['verified'], {})
+        self.assertEqual((package / 'old.pdf').read_bytes(), b'old package bytes')
+        self.assertEqual(report.read_bytes(), b'{"previous":true}\n')
+        self.assertEqual(list(package.iterdir()), [package / 'old.pdf'])
+        self.assertFalse(list(package.parent.glob('.harness-*')))
+        send.assert_not_called()
 
     def test_marked_row_overrides_other_expiry_row(self):
         expiry = self.runtime['tender_expiry']

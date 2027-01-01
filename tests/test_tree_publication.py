@@ -90,19 +90,19 @@ class TreePublicationTests(TestCase):
         self.assertEqual(list(self.report.parent.iterdir()), [self.report])
 
     def test_rollback_failure_leaves_the_report_backup_and_restores_the_tree(self):
-        replace, read = os.replace, Path.read_text
+        replace, read = os.replace, Path.read_bytes
 
         def fail_report_rollback(source, destination):
             if Path(destination) == self.report and Path(source).name == "previous-report":
                 raise OSError(errno.EACCES, "Cannot restore report")
             return replace(source, destination)
 
-        def fail_report_verification(path, *args, **kwargs):
-            return "{}" if path == self.report else read(path, *args, **kwargs)
+        def fail_report_verification(path):
+            return b"{}" if path == self.report else read(path)
 
         with (
             patch("os.replace", side_effect=fail_report_rollback),
-            patch.object(Path, "read_text", fail_report_verification),
+            patch.object(Path, "read_bytes", fail_report_verification),
             self.assertRaisesRegex(OSError, re.escape(str(self.report.parent))),
         ):
             self.publish()

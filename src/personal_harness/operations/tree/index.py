@@ -5,7 +5,6 @@ import json
 import re
 import shlex
 
-from personal_harness.operations.log_events import LOG_PROGRAM
 from personal_harness.operations.tree.index_program.runner import INDEX_PROGRAM
 from personal_harness.operations.tree.table_marks import MARK_PROGRAM
 from personal_harness.tools.container import exec_in_container
@@ -31,7 +30,6 @@ async def prepare_tree(environment, roots, *, instruction="", classify=False):
         "__name__ = 'reader'\n"
         + READER_PROGRAM
         + MARK_PROGRAM
-        + LOG_PROGRAM
         + INDEX_PROGRAM
         + "\nsave_inventory(*json.loads(sys.argv[1]))"
     )

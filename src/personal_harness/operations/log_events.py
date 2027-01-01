@@ -1,10 +1,12 @@
-"""Mixed-format log parsing and model-configured daily aggregation, executed in the task."""
+"""Turn observed log policies into a scoped daily report request."""
 
 import json
 import re
 import shlex
 from collections import defaultdict
 from pathlib import PurePosixPath
+
+from .log_programs import LOG_PROGRAM, LOG_REPORT_PROGRAM
 
 
 def apply_transcribed_aliases(plan, transcriptions):
@@ -92,8 +94,8 @@ def apply_maintenance(plan, updates):
     for name, added in updates.items():
         if added is None:
             hours[name] = []
-        elif isinstance(hours.get(name, []), list):
-            hours[name] = sorted(set(map(int, hours.get(name, []))) | set(added))
+        elif isinstance(current := hours.get(name, []), list):
+            hours[name] = [*current, *(hour for hour in added if hour not in current)]
 
 
 def explicit_level(documents):
@@ -167,118 +169,6 @@ def log_tool(keys, level=None):
     }
 
 
-LOG_PROGRAM = r"""
-import json, re
-from datetime import datetime, timezone, timedelta
-from collections import Counter, defaultdict
-
-
-def offset_zone(value):
-    if value in ('UTC', 'Z', 'GMT'):
-        return timezone.utc
-    return datetime.strptime(value, '%z').tzinfo
-
-
-def parse_event(line):
-    if line.startswith('{'):
-        obj = json.loads(line)
-    elif line.startswith('ts='):
-        obj = {key: quoted or value for key, quoted, value in
-               re.findall(r'(\w+)=(?:"([^"]*)"|(\S+))', line)}
-    else:
-        m = re.fullmatch(r'(?:\[([^]]+)\]|(\S+))\s+(\w+)\s+(?:svc=)?([^\s\[\]()]+)'
-                         r'(?:\s+[\[(]([\w.-]+)[\])])?(?:\s+.*)?', line)
-        if not m:
-            raise ValueError('Unknown log record')
-        bracket, iso, level, service, code = m.groups()
-        stamp = (datetime.strptime(bracket, '%d/%m/%Y %H:%M:%S %z') if bracket
-                 else datetime.fromisoformat(iso.replace('Z', '+00:00')))
-        obj = None
-    if obj is not None:
-        raw = obj.get('timestamp') or obj['ts']
-        if re.match(r'\d\d[/-]\d\d[/-]', raw):
-            stamp = datetime.strptime(raw.replace('/', '-'), '%d-%m-%Y %H:%M:%S')
-        else:
-            stamp = datetime.fromisoformat(raw.replace('Z', '+00:00'))
-        if not stamp.tzinfo:
-            stamp = stamp.replace(tzinfo=offset_zone(obj['tz']))
-        level = obj.get('severity') or obj['level']
-        service = obj.get('service') or obj['svc']
-        code = obj.get('err_code') or obj.get('err')
-    if not stamp.tzinfo or not level or not service:
-        raise ValueError('Incomplete event')
-    return [stamp.isoformat(), level, service, code, line]
-
-
-def index_events(data):
-    counts, failed = Counter(), {}
-    for name, entry in data.items():
-        if '.log' not in Path(name).suffixes:
-            continue
-        events = []
-        for number, line in enumerate(entry.get('text', '').splitlines(), 1):
-            if not line.strip() or line[0].isspace() or line.startswith('Caused by:'):
-                continue
-            try:
-                event = parse_event(line)
-                counts[event[2]] += 1
-                events.append(event)
-            except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
-                failed.setdefault(name, []).append(number)
-        if entry.get('error'):
-            failed.setdefault(name, []).append('read error')
-        entry['events'] = events
-    return {'services': counts, 'unparsed': failed} if counts else {}
-
-
-def aggregate(data, plan):
-    zone = offset_zone(plan['offset'])
-    day = plan['date']
-    changes = sorted(plan['changes'], key=lambda c: c['from_time'])
-    covered, counts = defaultdict(set), Counter()
-    incidents, gaps, excluded = [], [], Counter()
-    exempt = {k: {int(h) for h in hours} for k, hours in plan['exempt'].items()}
-    for entry in data.values():
-        for stamp, level, raw, code, line in entry.get('events', []):
-            local = datetime.fromisoformat(stamp).astimezone(zone)
-            if local.date().isoformat() != day:
-                continue
-            name = plan['aliases'].get(raw, raw)
-            for change in changes:
-                if raw == change['alias'] and local.strftime('%H:%M:%S') >= change['from_time']:
-                    name = change['target']
-            covered[name].add(local.hour)
-            if level not in plan['levels']:
-                continue
-            if any(label and label in line for label in plan['ignore']):
-                excluded['ignored'] += 1
-            elif local.hour in exempt.get(name, ()):
-                excluded['exempt'] += 1
-            else:
-                counts[name] += 1
-                incidents.append((local.strftime('%Y-%m-%d %H:%M:%S'), name, code))
-    if not covered:
-        raise ValueError('No events on requested day, check date and offset')
-    for name, hours in sorted(covered.items()):
-        start = 0
-        for h in sorted(hours | exempt.get(name, set()) | {24}):
-            if h - start >= plan['gap_hours']:
-                gaps.append(dict(zip(plan['gap_fields'], [name, f'{day} {start:02}:00', f'{day} {h-1:02}:00'], strict=True)))
-            start = h + 1
-    events = [dict(zip(plan['event_fields'], [name, code, stamp], strict=True))
-              for stamp, name, code in sorted(incidents, key=lambda event: event[0])]
-    audit = {'excluded': excluded, 'hours_without_records': {
-        name: sorted(set(range(24)) - hours) for name, hours in covered.items()}}
-    report = dict(plan.get('extra_fields', {}))
-    for key, value in zip(plan['fields'], [day, len(events), counts, events, gaps], strict=True):
-        if key:
-            if key in report:
-                raise ValueError('Duplicate output field')
-            report[key] = value
-    return report, audit
-"""
-
-
 def log_command(index, report, plan, keys):
     path = PurePosixPath(report)
     fields = plan.get("fields")
@@ -305,35 +195,6 @@ def log_command(index, report, plan, keys):
         + payload
         + " <<'PY'\n"
         + LOG_PROGRAM
-        + r"""
-import sys
-from pathlib import Path
-import tempfile
-index, report, plan = json.loads(sys.argv[1])
-result, audit = aggregate(json.loads(Path(index).read_text()), plan)
-dest = Path(report)
-if dest.resolve() != dest:
-    raise ValueError('Unexpected output link')
-dest.parent.mkdir(parents=True, exist_ok=True)
-with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
-    draft = Path(tmp) / "report"
-    draft.write_text(json.dumps(result, ensure_ascii=False))
-    saved = json.loads(draft.read_text())
-    if saved != result:
-        raise ValueError('Report readback differs')
-    previous = Path(tmp) / "previous"
-    if dest.is_file():
-        previous.write_bytes(dest.read_bytes())
-    draft.replace(dest)
-    try:
-        if json.loads(dest.read_text()) != result:
-            raise ValueError('Saved report differs')
-    except (ValueError, OSError):
-        if previous.exists():
-            previous.replace(dest)
-        else:
-            dest.unlink(missing_ok=True)
-        raise
-print(json.dumps(dict(saved=saved, audit=audit), ensure_ascii=False))
-PY"""
+        + LOG_REPORT_PROGRAM
+        + "\nprint(json.dumps(save_log_report(*json.loads(sys.argv[1])), ensure_ascii=False))\nPY"
     )

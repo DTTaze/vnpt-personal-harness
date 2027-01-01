@@ -50,7 +50,7 @@ def extract(path, *, attributes=None):
     if path.name.endswith(('.tar.gz', '.tgz', '.tar')):
         with tarfile.open(path, 'r:*') as archive:
             return '\n'.join(member.name for member in archive if member.isfile())
-    if suffix == '.gz' or '.log' in path.suffixes:
+    if suffix == '.gz' or is_log_path(path):
         with (gzip.open(path, 'rb') if suffix == '.gz' else path.open('rb')) as stream:
             return stream.read(80001).decode('utf-8-sig')
     if suffix == '.pdf':

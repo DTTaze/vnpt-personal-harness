@@ -1,5 +1,6 @@
 """Assemble the filesystem indexing program."""
 
+from personal_harness.operations.log_programs import LOG_INDEX_PROGRAM
 from personal_harness.operations.tree.index_program import (
     archive_timeline,
     inventory,
@@ -9,5 +10,10 @@ from personal_harness.operations.tree.index_program import (
 )
 
 INDEX_PROGRAM = (
-    sources.SOURCE + archive_timeline.SOURCE + inventory.SOURCE + label_evidence.SOURCE + summary.SOURCE
+    LOG_INDEX_PROGRAM
+    + sources.SOURCE
+    + archive_timeline.SOURCE
+    + inventory.SOURCE
+    + label_evidence.SOURCE
+    + summary.SOURCE
 )

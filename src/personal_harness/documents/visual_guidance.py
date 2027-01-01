@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+from .tool_schema import IMAGE_TEXT_TOOL
+
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, TurnState
 
@@ -51,6 +53,8 @@ def add_document_reminders(run: RunState, turn: TurnState) -> None:
 
 
 def apply_visual_review_prompt(run: RunState, turn: TurnState) -> None:
+    if _needs_image_crop(turn) and not _image_crop_tools(turn):
+        return
     if turn.crop_candidates:
         _request_crop_regions(run, turn)
     elif turn.refine_payers:
@@ -61,6 +65,34 @@ def apply_visual_review_prompt(run: RunState, turn: TurnState) -> None:
         _request_reason_review(run, turn)
     elif turn.document_visual_review:
         _request_document_review(run, turn)
+
+
+def select_visual_review_tool(run: RunState, turn: TurnState) -> str | None:
+    documents = run.documents
+    if _needs_image_crop(turn):
+        image_tools = _image_crop_tools(turn)
+        if not image_tools:
+            return None
+        turn.request_tools = image_tools
+        if turn.crop_candidates:
+            documents.document_crop_rounds += 1
+            documents.document_name_crops_before_request = len(documents.document_name_crops)
+        return "view_image"
+    if turn.document_visual_review or turn.resolve_payers or turn.read_reasons:
+        turn.request_tools = [IMAGE_TEXT_TOOL]
+        documents.document_review_used = True
+        if not run.task.document_task.review_receipt_names:
+            documents.document_review_frames.clear()
+        return "record_image_text"
+    return None
+
+
+def _needs_image_crop(turn: TurnState) -> bool:
+    return bool(turn.crop_candidates or turn.refine_payers or turn.refine_reasons)
+
+
+def _image_crop_tools(turn: TurnState) -> list[dict]:
+    return [tool for tool in turn.request_tools if tool["function"]["name"] == "view_image"]
 
 
 def _request_crop_regions(run: RunState, turn: TurnState) -> None:

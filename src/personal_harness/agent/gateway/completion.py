@@ -141,10 +141,7 @@ def _admission_trace(turn: TurnState, reserved: Reservation, admission: dict) ->
         trace["desktop_checkpoint_chars"] = len(turn.saved_checkpoints["content"])
     if turn.credit_request_for:
         trace["credit_ledger_customer"] = turn.credit_request_for
-    if turn.report_images and turn.completion_options.get("tool_choice") == {
-        "type": "function",
-        "function": {"name": "build_json"},
-    }:
+    if turn.report_images and turn.required_tool == "build_json":
         trace["correspondence_certificate_images"] = len(turn.report_images) // 2
     return trace
 

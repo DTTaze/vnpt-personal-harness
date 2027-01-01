@@ -3,10 +3,12 @@ from unittest import TestCase
 
 from personal_harness.agent.run_state import RunState, TurnState
 from personal_harness.agent.turns.tool_selection import select_turn_tools
+from personal_harness.documents.visual_guidance import apply_visual_review_prompt
 from personal_harness.spreadsheets.review import (
     EXPANSION_NOTE_FIELDS,
     NumericExpansionReview,
 )
+from personal_harness.spreadsheets.tool_schemas import output_writer_tool_for
 from personal_harness.web.transport.tool_schemas import STOCK_REPORT_TOOL
 
 
@@ -96,6 +98,7 @@ class ToolSelectionTests(TestCase):
         self.assertEqual(review["required"], list(EXPANSION_NOTE_FIELDS))
         self.assertIn("Ghi chú gốc", turn.request_messages[1]["content"])
         self.assertEqual(turn.request_timeout, 30)
+        self.assertEqual(turn.completion_options["timeout"], 30)
 
     def test_protected_tree_review_keeps_the_initial_tool_scope(self):
         run = selection_run()
@@ -170,6 +173,42 @@ class ToolSelectionTests(TestCase):
 
                 self.assertIsNone(turn.required_tool)
                 self.assertEqual(turn.completion_options, options)
+
+    def test_required_choice_is_omitted_when_no_tools_can_be_sent(self):
+        run = selection_run()
+        turn = selection_turn(web_write_review=True)
+
+        select_turn_tools(run, turn)
+
+        self.assertIsNone(turn.required_tool)
+        self.assertNotIn("tool_choice", turn.completion_options)
+
+    def test_service_report_keeps_the_existing_scoped_output_writer(self):
+        run = selection_run()
+        run.task.web_task = SimpleNamespace(enabled=True, stock_count=False)
+        writer = output_writer_tool_for(run.outputs.expected_outputs, workbook_edits=True)
+        turn = selection_turn("build_json", service_report_due=True)
+        tools = [*turn.request_tools, writer]
+        turn.request_tools = tools
+
+        select_turn_tools(run, turn)
+
+        self.assertEqual(turn.request_tools, tools)
+        self.assertIs(turn.request_tools[-1], writer)
+        self.assertEqual(turn.completion_options["tool_choice"], "required")
+
+    def test_missing_visual_crop_tool_preserves_other_available_tools_and_review_attempts(self):
+        run = selection_run()
+        turn = selection_turn("build_json", crop_candidates=[{"path": "/tmp/frame.png"}], build_now=True)
+        messages = turn.request_messages[:]
+
+        apply_visual_review_prompt(run, turn)
+        select_turn_tools(run, turn)
+
+        self.assertEqual(turn.request_tools, [named_tool("build_json")])
+        self.assertEqual(turn.required_tool, "build_json")
+        self.assertEqual(run.documents.document_crop_rounds, 0)
+        self.assertEqual(turn.request_messages, messages)
 
     def test_stock_write_precedes_service_report_which_precedes_generic_state_update(self):
         for stock_count in (True, False):

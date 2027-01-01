@@ -63,6 +63,7 @@ def visual_turn(seconds, *, verified=True):
     turn.app_state_pending = False
     turn.reminders = []
     turn.request_messages = [{"role": "system", "content": "Hướng dẫn trước đó."}]
+    turn.request_tools = [{"function": {"name": "view_image"}}]
     turn.image_limit = 0
     return turn
 

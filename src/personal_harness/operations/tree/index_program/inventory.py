@@ -1,7 +1,17 @@
 """Build the observed inventory and document timeline."""
 
 SOURCE = r'''def inventory(roots, deadline, classify=False):
-    entries, unique, scans, previews = {}, {}, [], []
+    entries, partial, scans = collect_entries(roots, deadline, classify)
+    if partial or not scans:
+        return entries, partial, []
+
+    archive_names = {Path(name).name for name in entries if name.lower().endswith(ARCHIVE_SUFFIXES)}
+    previews = read_scan_pages(scans, deadline, classify, archive_names)
+    return entries, False, make_sheets(previews)
+
+
+def collect_entries(roots, deadline, classify):
+    entries, unique, scans = {}, {}, []
     for root in map(Path, roots):
         if root.name.casefold() in PRIVATE_PARTS or root.is_symlink() or not root.is_dir():
             continue
@@ -15,102 +25,114 @@ SOURCE = r'''def inventory(roots, deadline, classify=False):
                     continue
                 entry = entries[str(path)] = {}
                 try:
-                    path = safe_path(path)
-                    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-                    if digest in unique:
-                        entries[str(path)] = unique[digest]
-                        continue
-                    unique[digest] = entry
-                    entry['sha256'] = digest
-                    text = extract(path, attributes=entry if classify else None)
-                    if text is None:
-                        entry['error'] = 'binary or unindexed format'
-                        continue
-                    entry['text'] = text[:80000]
-                    if len(text) > 80000:
-                        entry['error'] = 'truncated'
-                    if path.suffix.lower() in IMAGE_FORMATS or path.suffix.lower() == '.pdf':
-                        for number, page in enumerate(entry['text'].split('\f'), 1):
-                            if not page.strip():
-                                scans.append((path, entry, number))
-                except Exception as exc:
-                    entry['error'] = type(exc).__name__
+                    source = safe_path(path)
+                    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+                except (OSError, ReadError) as error:
+                    entry['error'] = error.code if isinstance(error, ReadError) else type(error).__name__
+                    continue
+                if digest in unique:
+                    entries[str(path)] = unique[digest]
+                    continue
+                unique[digest] = entry
+                entry['sha256'] = digest
+                try:
+                    text = extract(source, attributes=entry if classify else None)
+                except SOURCE_READ_ERRORS as error:
+                    entry['error'] = error.code if isinstance(error, ReadError) else type(error).__name__
+                    continue
+                if text is None:
+                    entry['error'] = 'binary or unindexed format'
+                    continue
+                entry['text'] = text[:80000]
+                if len(text) > 80000:
+                    entry['error'] = 'truncated'
+                if source.suffix.lower() in IMAGE_FORMATS or source.suffix.lower() == '.pdf':
+                    for number, page in enumerate(entry['text'].split('\f'), 1):
+                        if not page.strip():
+                            scans.append((source, entry, number))
+    return entries, False, scans
 
-    archive_names = {Path(name).name for name in entries if name.lower().endswith(ARCHIVE_SUFFIXES)}
-    if scans:
-        try:
-            ensure_ocr('vie+eng')
-        except Exception:
-            for _, entry, _ in scans:
-                entry['error'] = 'OCR unavailable'
-            return entries, False, []
 
-        def recognize(item):
-            path, record, number = item
-            if time.monotonic() >= deadline:
-                return '', None
-            try:
-                with tempfile.TemporaryDirectory(dir=TEMP_DIR) as tmp:
-                    if not classify and path.suffix.lower() in IMAGE_FORMATS and shutil.which('convert'):
-                        try:
-                            matrix = read_matrix(path)
-                            if matrix:
-                                record['matrix'] = matrix
-                        except (OSError, ValueError, subprocess.SubprocessError):
-                            pass
-                    if path.suffix.lower() == '.pdf':
-                        path = render_pdf_page(path, number, Path(tmp) / 'p')
-                    elif shutil.which('convert'):
-                        enlarged = Path(tmp) / 'large.png'
-                        try:
-                            execute(['convert', str(path), '-resize', '1750x1750<', str(enlarged)], timeout=4)
-                            path = enlarged
-                        except (OSError, ReadError, subprocess.TimeoutExpired):
-                            pass
-                    text = execute(['tesseract', str(path), 'stdout', '-l', 'vie+eng'], timeout=8).strip()
-                    if archive_names and archive_circulation_page(text) and time.monotonic() < deadline:
-                        try:
-                            marked = read_marked_rows(path, include_cross_text=True)
-                            holds = archive_circulation_holds(text, marked, archive_names)
-                            if holds:
-                                record.setdefault('archive_holds', {})[str(number)] = holds
-                        except (OSError, ReadError, ValueError, subprocess.SubprocessError):
-                            pass
-                    if classify and time.monotonic() < deadline:
-                        try:
-                            marks = read_marked_rows(path)
-                            if marks:
-                                record.setdefault('marks', {})[str(number)] = marks
-                            elif re.search(r'hộ chiếu|xuất nhập cảnh|passport|căn cước|định danh cá nhân',
-                                           text, re.I):
-                                line_ocr = execute(['tesseract', str(path), 'stdout', '-l', 'vie+eng', '--psm', '6'],
-                                                   timeout=4).strip()
-                                if line_ocr:
-                                    record.setdefault('line_ocr', {})[str(number)] = line_ocr
-                        except (OSError, ReadError, ValueError, subprocess.SubprocessError):
-                            pass
-                    try:
-                        return text, table_preview(path)
-                    except Exception:
-                        return text, None
-            except Exception:
-                return '', None
-
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            for (path, entry, number), (text, preview) in zip(scans, pool.map(recognize, scans)):
-                if preview and len(previews) < 80:
-                    previews.append((str(path), number, preview))
-                pages = entry['text'].split('\f')
-                pages[number - 1] = text.replace('\f', '\n')
-                entry['text'] = '\f'.join(pages)
-                entry.setdefault('ocr_pages', []).append(number)
-                if not text:
-                    entry['error'] = 'unreadable scan'
+def read_scan_pages(scans, deadline, classify, archive_names):
     try:
-        sheets = make_sheets(previews)
-    except Exception:
-        sheets = []
-    return entries, False, sheets
+        ensure_ocr('vie+eng')
+    except DOCUMENT_COMMAND_ERRORS:
+        for _, entry, _ in scans:
+            entry['error'] = 'OCR unavailable'
+        return []
+
+    def recognize(item):
+        path, entry, number = item
+        return recognize_scan(path, entry, number, deadline, classify, archive_names)
+
+    previews = []
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for (path, entry, number), (text, preview) in zip(scans, pool.map(recognize, scans)):
+            if preview and len(previews) < 80:
+                previews.append((str(path), number, preview))
+            pages = entry['text'].split('\f')
+            pages[number - 1] = text.replace('\f', '\n')
+            entry['text'] = '\f'.join(pages)
+            entry.setdefault('ocr_pages', []).append(number)
+            if not text:
+                entry['error'] = 'unreadable scan'
+    return previews
+
+
+def recognize_scan(path, entry, number, deadline, classify, archive_names):
+    if time.monotonic() >= deadline:
+        return '', None
+    try:
+        with tempfile.TemporaryDirectory(dir=TEMP_DIR) as tmp:
+            image = prepare_scan_image(path, number, Path(tmp), entry, classify)
+            text = execute(['tesseract', str(image), 'stdout', '-l', 'vie+eng'], timeout=8).strip()
+            collect_scan_attributes(image, text, number, entry, deadline, classify, archive_names)
+            try:
+                return text, table_preview(image)
+            except DOCUMENT_COMMAND_ERRORS:
+                return text, None
+    except DOCUMENT_COMMAND_ERRORS:
+        return '', None
+
+
+def prepare_scan_image(path, number, folder, entry, classify):
+    if path.suffix.lower() == '.pdf':
+        return render_pdf_page(path, number, folder / 'p')
+    if not shutil.which('convert'):
+        return path
+    if not classify:
+        try:
+            if matrix := read_matrix(path):
+                entry['matrix'] = matrix
+        except DOCUMENT_COMMAND_ERRORS:
+            pass
+    enlarged = folder / 'large.png'
+    try:
+        execute(['convert', str(path), '-resize', '1750x1750<', str(enlarged)], timeout=4)
+    except DOCUMENT_COMMAND_ERRORS:
+        return path
+    return enlarged
+
+
+def collect_scan_attributes(image, text, number, entry, deadline, classify, archive_names):
+    if archive_names and archive_circulation_page(text) and time.monotonic() < deadline:
+        try:
+            marked = read_marked_rows(image, include_cross_text=True)
+            if holds := archive_circulation_holds(text, marked, archive_names):
+                entry.setdefault('archive_holds', {})[str(number)] = holds
+        except DOCUMENT_COMMAND_ERRORS:
+            pass
+    if classify and time.monotonic() < deadline:
+        try:
+            if marks := read_marked_rows(image):
+                entry.setdefault('marks', {})[str(number)] = marks
+            elif re.search(r'hộ chiếu|xuất nhập cảnh|passport|căn cước|định danh cá nhân', text, re.I):
+                line_ocr = execute(['tesseract', str(image), 'stdout', '-l', 'vie+eng', '--psm', '6'],
+                                   timeout=4).strip()
+                if line_ocr:
+                    entry.setdefault('line_ocr', {})[str(number)] = line_ocr
+        except DOCUMENT_COMMAND_ERRORS:
+            pass
 
 
 def checksum_discrepancies(data):

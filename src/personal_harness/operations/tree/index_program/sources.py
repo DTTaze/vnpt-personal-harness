@@ -1,11 +1,17 @@
 """Extract evidence from documents, tables and directories."""
 
 SOURCE = r'''
-import hashlib
 import gzip
 import tarfile
+import zlib
+from contextlib import suppress
 from datetime import date
-from concurrent.futures import ThreadPoolExecutor
+
+
+DOCUMENT_COMMAND_ERRORS = (OSError, ReadError, subprocess.SubprocessError)
+SOURCE_READ_ERRORS = DOCUMENT_COMMAND_ERRORS + (
+    UnicodeError, BadZipFile, ElementTree.ParseError, tarfile.TarError, EOFError, zlib.error
+)
 
 
 def labelled_dates(text):
@@ -28,26 +34,16 @@ def labelled_dates(text):
 def extract(path, *, attributes=None):
     suffix = path.suffix.lower()
     if suffix == '.docx':
-        return '\n'.join(read_docx(path))
-    if suffix in ('.xlsx', '.xlsm'):
-        workbook = open_excel(path, False)
         try:
-            rows = []
-            rectangular = True
-            for sheet in workbook:
-                rows.append('[' + sheet.title + ']')
-                for row in sheet.values:
-                    cells = ['' if value is None else str(value) for value in row]
-                    rectangular &= not any(re.search(r'[\t\r\n]', value) for value in cells)
-                    rows.append('\t'.join(cells))
-                    if len(rows) > 4000:
-                        return '\n'.join(rows) + '\n[truncated]'
-            if attributes is not None and rectangular:
-                attributes['rectangular_workbook'] = True
-            return '\n'.join(rows)
-        finally:
-            workbook.close()
-    if path.name.endswith(('.tar.gz', '.tgz', '.tar')):
+            return '\n'.join(read_docx(path))
+        except KeyError as error:
+            raise ReadError('invalid_document', 'DOCX thiếu word/document.xml.') from error
+    if suffix in ('.xlsx', '.xlsm'):
+        try:
+            return extract_workbook(path, attributes)
+        except (KeyError, ValueError) as error:
+            raise ReadError('invalid_document', 'Không đọc được cấu trúc bảng tính.') from error
+    if path.name.lower().endswith(ARCHIVE_SUFFIXES):
         with tarfile.open(path, 'r:*') as archive:
             return '\n'.join(member.name for member in archive if member.isfile())
     if suffix == '.gz' or is_log_path(path):
@@ -63,6 +59,26 @@ def extract(path, *, attributes=None):
     return None
 
 
+def extract_workbook(path, attributes):
+    workbook = open_excel(path, False)
+    try:
+        rows = []
+        rectangular = True
+        for sheet in workbook:
+            rows.append('[' + sheet.title + ']')
+            for row in sheet.values:
+                cells = ['' if value is None else str(value) for value in row]
+                rectangular &= not any(re.search(r'[\t\r\n]', value) for value in cells)
+                rows.append('\t'.join(cells))
+                if len(rows) > 4000:
+                    return '\n'.join(rows) + '\n[truncated]'
+        if attributes is not None and rectangular:
+            attributes['rectangular_workbook'] = True
+        return '\n'.join(rows)
+    finally:
+        workbook.close()
+
+
 def table_bounds(rows, width):
     """Find sets of horizontal rules, ignoring isolated page borders."""
     rule = re.compile(rb'[\x00-\xcd]{%d,}' % max(40, width // 6))
@@ -75,17 +91,10 @@ def table_bounds(rows, width):
 
 
 def table_preview(path):
-    raw = subprocess.run(['convert', str(path), '-resize', '760x520', '-depth', '8', 'pgm:-'],
-                         timeout=4, capture_output=True, check=True).stdout
-    header = re.match(rb'P5\s+(\d+)\s+(\d+)\s+255\s', raw)
-    if not header:
+    rows = _read_grayscale_rows(path, '760x520')
+    if not rows:
         return None
-    width, height = map(int, header.groups())
-    pixels = raw[header.end():]
-    if len(pixels) != width * height:
-        return None
-    rows = [pixels[y:y + width] for y in range(0, len(pixels), width)]
-    bounds = table_bounds(rows, width)
+    bounds = table_bounds(rows, len(rows[0]))
     if bounds:
         return [row.ljust(760, b'\xff') for row in rows[slice(*bounds)]]
 
@@ -97,21 +106,32 @@ def make_sheets(previews):
         if not rows:
             return
         with tempfile.NamedTemporaryFile(dir=TEMP_DIR, suffix='.png', delete=False) as target:
-            destination = target.name
-        execute(['convert', 'pgm:-', destination],
-                stdin=b'P5\n760 %d\n255\n' % len(rows) + b''.join(rows))
-        sheets.append({'path': destination, 'top_to_bottom': refs.copy()})
+            destination = Path(target.name)
+        written = False
+        try:
+            execute(['convert', 'pgm:-', str(destination)],
+                    stdin=b'P5\n760 %d\n255\n' % len(rows) + b''.join(rows))
+            written = True
+        finally:
+            if not written:
+                with suppress(OSError):
+                    destination.unlink(missing_ok=True)
+        sheets.append({'path': str(destination), 'top_to_bottom': refs.copy()})
         rows.clear()
         refs.clear()
     for name, number, preview in previews:
         if len(rows) + len(preview) + 5 > capacity:
-            flush()
+            try:
+                flush()
+            except DOCUMENT_COMMAND_ERRORS:
+                return sheets
         if len(sheets) >= 10:
             break
         rows.extend([b'\x55' * 760] * 5)
         rows.extend(preview)
         refs.append([name, number])
-    flush()
+    with suppress(*DOCUMENT_COMMAND_ERRORS):
+        flush()
     return sheets
 
 

@@ -5,12 +5,14 @@ import io
 import json
 import os
 import re
+import subprocess
 import tarfile
 import tempfile
 import time
 import unittest
 from pathlib import Path, PurePosixPath
 from unittest.mock import Mock, patch
+from zipfile import ZipFile
 
 from personal_harness.operations.tree.classification import (
     CLASSIFY_PROGRAM,
@@ -539,6 +541,99 @@ class TreeIndexTests(unittest.TestCase):
             self.assertEqual(entries[str(root / "a.pdf")]["ocr_pages"], [2])
             self.assertEqual(scope["execute"].call_args_list[0].args[0][-1], "-")
             self.assertEqual(len(list(root.iterdir())), 5)
+
+    def test_inventory_keeps_other_entries_when_files_cannot_be_parsed(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + MARK_PROGRAM + INDEX_PROGRAM, scope)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            scope["ROOTS"] = (root,)
+            (root / "bad.tar").write_bytes(b"broken archive")
+            (root / "bad.txt").write_bytes(b"\xff")
+            (root / "cut.log.gz").write_bytes(gzip.compress(b"lost footer")[:-8])
+            with ZipFile(root / "missing.docx", "w") as document:
+                document.writestr("unrelated.xml", "<text/>")
+            with tarfile.open(root / "valid.TAR", "w") as archive:
+                member = tarfile.TarInfo("report.txt")
+                member.size = len(b"report body")
+                archive.addfile(member, io.BytesIO(b"report body"))
+            (root / "valid.txt").write_text("text after failures", encoding="utf-8")
+
+            entries, partial, sheets = scope["inventory"]([root], time.monotonic() + 5)
+
+            self.assertFalse(partial)
+            self.assertEqual(sheets, [])
+            self.assertEqual(entries[str(root / "valid.TAR")]["text"], "report.txt")
+            self.assertEqual(entries[str(root / "valid.txt")]["text"], "text after failures")
+            self.assertEqual(
+                {Path(path).name: entry["error"] for path, entry in entries.items() if "error" in entry},
+                {"bad.tar": "ReadError", "bad.txt": "UnicodeDecodeError",
+                 "cut.log.gz": "EOFError", "missing.docx": "invalid_document"},
+            )
+            self.assertTrue(all("sha256" in entry for entry in entries.values()))
+
+            scope["extract"] = Mock(side_effect=RuntimeError("extractor defect"))
+            with self.assertRaisesRegex(RuntimeError, "extractor defect"):
+                scope["inventory"]([root], time.monotonic() + 5)
+
+    def test_inventory_keeps_pdf_text_when_render_or_preview_fails(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + MARK_PROGRAM + INDEX_PROGRAM, scope)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            source = root / "mixed.pdf"
+            source.write_bytes(b"pdf fixture")
+
+            def render_page(path, number, prefix):
+                if number == 2:
+                    raise scope["ReadError"]("page_out_of_range", "render failed")
+                return prefix.with_suffix(".png")
+
+            def run_extractor(command, **options):
+                return "existing text\f\f\f" if command[0] == "pdftotext" else "recognized text"
+
+            scope.update(
+                ROOTS=(root,), TEMP_DIR=directory, ensure_ocr=Mock(), execute=run_extractor,
+                render_pdf_page=render_page, table_preview=Mock(side_effect=subprocess.TimeoutExpired("convert", 4)),
+            )
+            entries, partial, sheets = scope["inventory"]([root], time.monotonic() + 5)
+            self.assertEqual(entries[str(source)]["text"], "existing text\f\frecognized text")
+            self.assertEqual(entries[str(source)]["ocr_pages"], [2, 3])
+            self.assertEqual(entries[str(source)]["error"], "unreadable scan")
+            self.assertFalse(partial)
+            self.assertEqual(sheets, [])
+
+            scope["table_preview"].side_effect = RuntimeError("preview defect")
+            with self.assertRaisesRegex(RuntimeError, "preview defect"):
+                scope["inventory"]([root], time.monotonic() + 5)
+
+            scope["ensure_ocr"].side_effect = scope["ReadError"]("dependency_unavailable", "missing OCR")
+            entries, partial, sheets = scope["inventory"]([root], time.monotonic() + 5)
+            self.assertEqual(entries[str(source)]["text"], "existing text\f\f")
+            self.assertEqual(entries[str(source)]["error"], "OCR unavailable")
+            self.assertFalse(partial)
+            self.assertEqual(sheets, [])
+
+    def test_preview_sheet_failure_preserves_the_first_sheet_and_cleans_partial_file(self):
+        scope = {"__name__": "reader"}
+        exec(READER_PROGRAM + MARK_PROGRAM + INDEX_PROGRAM, scope)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            generated = []
+
+            def render_sheet(command, **options):
+                destination = Path(command[-1])
+                destination.write_bytes(b"preview fixture")
+                generated.append(destination)
+                if len(generated) == 2:
+                    raise scope["ReadError"]("read_failed", "convert failed")
+
+            scope.update(TEMP_DIR=directory, execute=render_sheet)
+            preview = [b"\xff" * 760] * 800
+            sheets = scope["make_sheets"]([("first.pdf", 2, preview), ("next.pdf", 5, preview)])
+
+            self.assertEqual(sheets, [{"path": str(generated[0]), "top_to_bottom": [["first.pdf", 2]]}])
+            self.assertEqual(list(root.iterdir()), [generated[0]])
 
     def test_tables_require_more_than_page_borders(self):
         scope = {"__name__": "reader"}

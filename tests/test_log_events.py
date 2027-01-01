@@ -13,6 +13,7 @@ from personal_harness.operations.log_plan import LogPlanError, validate_log_plan
 from personal_harness.operations.log_policy import LogPolicyEvidence
 from personal_harness.operations.log_programs import LOG_REPORT_PROGRAM
 from personal_harness.operations.tree.index_program.runner import INDEX_PROGRAM
+from personal_harness.tools.reader_program.runner import READER_PROGRAM
 
 
 class LogTests(unittest.TestCase):
@@ -138,8 +139,8 @@ class LogTests(unittest.TestCase):
             path = Path(directory) / "service.LOG.1"
             text = "2024-01-02T02:00:00Z ERROR alias [incident] logged"
             path.write_text(text, encoding="utf-8")
-            indexing = {"Path": Path}
-            exec(INDEX_PROGRAM, indexing)  # noqa: S102 - Exercise the bundled container program.
+            indexing = {"__name__": "reader"}
+            exec(READER_PROGRAM + INDEX_PROGRAM, indexing)  # noqa: S102 - Exercise the bundled container program.
 
             data = {str(path): {"text": indexing["extract"](path)}}
             indexed = indexing["index_events"](data)

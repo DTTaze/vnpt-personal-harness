@@ -127,13 +127,24 @@ class GatewayBudget:
             if entry is reservation:
                 self._window[index] = replace(entry, tokens=tokens)
                 if tokens < entry.tokens:
-                    for waiter in self._waiters:
-                        if not waiter.done():
-                            waiter.set_result(None)
+                    self._wake_waiters()
+                return
+
+    def release_unsent(self, reservation: Reservation) -> None:
+        """Release a reservation when the request was never sent."""
+        for index, entry in enumerate(self._window):
+            if entry is reservation:
+                del self._window[index]
+                self._wake_waiters()
                 return
 
     def defer(self, seconds: float) -> None:
         self._cooldown = max(self._cooldown, asyncio.get_running_loop().time() + seconds)
+
+    def _wake_waiters(self) -> None:
+        for waiter in self._waiters:
+            if not waiter.done():
+                waiter.set_result(None)
 
     async def _wait_for_capacity(self, deadline: float) -> None:
         # Register before yielding so a completed request cannot release capacity unnoticed.

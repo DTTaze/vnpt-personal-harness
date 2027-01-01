@@ -7,50 +7,82 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING
 
-from openai import APITimeoutError, RateLimitError
+from openai import (
+    APIConnectionError,
+    APITimeoutError,
+    InternalServerError,
+    RateLimitError,
+)
 
 from ..run_state import LoopAction
+from ..settings import MIN_MODEL_REQUEST_SECONDS, REQUEST_COMPLETION_RESERVE_SECONDS
 from ..trajectory import add_step, persist_trajectory
 
 if TYPE_CHECKING:
+    from openai import APIError
+
     from ..run_state import RunState, TurnState
 
 RATE_LIMIT_RETRY_SECONDS = 60
 TRANSIENT_RETRY_SECONDS = 5
-RETRY_RESERVE_SECONDS = 10
+_REQUEST_ERROR_CODES = frozenset({
+    "bad_request", "invalid_request", "policy_service_error", "IDG-00000418", "IDG-00000403",
+})
+_RECOGNIZED_ERROR_CODES = _REQUEST_ERROR_CODES | {"http_500", "internal_error"}
 
 
 async def recover_gateway_failure(
-    run: RunState, turn: TurnState, error: Exception, request_trace: dict
+    run: RunState, turn: TurnState, error: APIError, request_trace: dict
 ) -> LoopAction | None:
-    gateway = run.gateway
+    code = _recognized_error_code(error)
+    delay = _scheduled_retry(run, turn, error, code)
+    action = LoopAction.CONTINUE
+    if delay is None:
+        run.context.metadata["stop_reason"] = "gateway_error"
+        action = LoopAction.BREAK if _has_recoverable_artifacts(run, turn) else None
+    else:
+        _remember_retry(run, turn, error)
+
+    details = {**request_trace, "error_type": type(error).__name__, "retry_in_sec": delay}
+    if isinstance(status := getattr(error, "status_code", None), int):
+        details["status_code"] = status
+    if code is not None:
+        details["error_code"] = code
+    _record_failure(run, turn, details)
+    persist_trajectory(run, original_error=error if action is None else None)
+    if delay is not None:
+        await asyncio.sleep(delay)
+    return action
+
+
+def _scheduled_retry(run: RunState, turn: TurnState, error: APIError, code: str | None) -> float | None:
+    if not isinstance(error, (APIConnectionError, InternalServerError, RateLimitError)):
+        return None
     delay = retry_delay(error)
     if isinstance(error, RateLimitError):
-        gateway.budget.defer(delay)
-    can_retry = _retry_fits(run, turn, delay)
-    _record_failure(
-        run,
-        turn,
-        {**request_trace, "error_type": type(error).__name__, "retry_in_sec": delay if can_retry else None},
-    )
-    if not can_retry:
-        run.context.metadata["stop_reason"] = "gateway_error"
-        return LoopAction.BREAK if _has_recoverable_artifacts(run, turn) else None
-    if isinstance(error, APITimeoutError):
-        _prepare_timeout_recovery(run, turn)
-    run.context.metadata["gateway_retries"] += 1
-    gateway.consecutive_gateway_errors += 1
-    persist_trajectory(run)
-    await asyncio.sleep(delay)
-    return LoopAction.CONTINUE
+        run.gateway.budget.defer(delay)
+    if code not in _REQUEST_ERROR_CODES and _retry_fits(run, turn, delay):
+        return delay
+    return None
+
+
+def _recognized_error_code(error: APIError) -> str | None:
+    payload = error.body
+    if not isinstance(payload, dict):
+        return None
+    details = payload.get("error", payload)
+    code = details.get("code") if isinstance(details, dict) else None
+    return code if isinstance(code, str) and code in _RECOGNIZED_ERROR_CODES else None
 
 
 def _retry_fits(run: RunState, turn: TurnState, delay: float) -> bool:
+    run.time.synchronize()
     return (
         not run.outputs.expansion_review
         and turn.remaining > 0
         and run.gateway.consecutive_gateway_errors < run.agent.options.gateway_retries
-        and run.time.clock() + delay + RETRY_RESERVE_SECONDS < run.time.deadline
+        and run.time.clock() + delay + REQUEST_COMPLETION_RESERVE_SECONDS + MIN_MODEL_REQUEST_SECONDS
+        <= run.time.deadline
     )
 
 
@@ -79,6 +111,13 @@ def _record_failure(run: RunState, turn: TurnState, details: dict) -> None:
             **details,
         },
     )
+
+
+def _remember_retry(run: RunState, turn: TurnState, error: APIError) -> None:
+    run.context.metadata["gateway_retries"] += 1
+    run.gateway.consecutive_gateway_errors += 1
+    if isinstance(error, APITimeoutError):
+        _prepare_timeout_recovery(run, turn)
 
 
 def _prepare_timeout_recovery(run: RunState, turn: TurnState) -> None:

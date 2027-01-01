@@ -5,11 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from openai import APIConnectionError, InternalServerError, RateLimitError
+from openai import APIError
 
 from ..run_state import LoopAction
-from ..settings import REQUEST_COMPLETION_RESERVE_SECONDS, THINKING_MODELS
-from ..trajectory import add_step, persist_trajectory
+from ..settings import (
+    MIN_MODEL_REQUEST_SECONDS,
+    REQUEST_COMPLETION_RESERVE_SECONDS,
+    THINKING_MODELS,
+)
+from ..trajectory import add_step, persist_trajectory, record_system_step
 from .budget import estimate_tokens
 from .retry import recover_gateway_failure
 from .usage import record_usage
@@ -38,7 +42,7 @@ async def request_completion(run: RunState, turn: TurnState) -> LoopAction | Non
     _count_request(run, turn.request_model)
     try:
         response = await run.gateway.client.chat.completions.create(**request.parameters)
-    except (APIConnectionError, InternalServerError, RateLimitError) as error:
+    except APIError as error:
         action = await recover_gateway_failure(run, turn, error, request.trace)
         if action is None:
             raise
@@ -58,25 +62,23 @@ async def _admit_request(run: RunState, turn: TurnState) -> _AdmittedRequest | N
         families, estimate, timing.deadline - REQUEST_COMPLETION_RESERVE_SECONDS
     )
     if reserved is None:
-        run.context.metadata["stop_reason"] = "gateway_budget"
-        add_step(
-            run.history.trajectory,
-            "system",
-            "Không còn ngân sách gateway cho yêu cầu này.",
-            extra={
-                "model": turn.request_model,
-                "model_route": turn.route_reason,
-                "estimated_tokens": estimate,
-                "quota_wait_ms": round((timing.clock() - queued) * 1000),
-            },
-        )
+        _record_denied_request(run, turn, estimate, queued)
+        return None
+
+    timing.synchronize()
+    turn.started = timing.clock()
+    seconds_left = timing.deadline - turn.started
+    timeout = min(turn.request_timeout, int(seconds_left) - REQUEST_COMPLETION_RESERVE_SECONDS)
+    if timeout < MIN_MODEL_REQUEST_SECONDS:
+        run.gateway.budget.release_unsent(reserved)
+        _record_denied_request(run, turn, estimate, queued)
         return None
 
     preferred = turn.request_model
     allocated = turn.model_order[families.index(reserved.model)]
     if preferred != allocated:
         turn.request_model, turn.route_reason = allocated, "shared_model_quota_fallback"
-    parameters = _request_parameters(run, turn, reserved.model)
+    parameters = _request_parameters(turn, reserved.model, timeout=timeout, seconds_left=seconds_left)
     trace = _admission_trace(
         turn,
         reserved,
@@ -89,9 +91,22 @@ async def _admit_request(run: RunState, turn: TurnState) -> _AdmittedRequest | N
     return _AdmittedRequest(reserved, parameters, trace)
 
 
-def _request_parameters(run: RunState, turn: TurnState, family: str) -> dict:
-    timing = run.time
-    options = turn.completion_options
+def _record_denied_request(run: RunState, turn: TurnState, estimate: int, queued: float) -> None:
+    run.context.metadata["stop_reason"] = "gateway_budget"
+    record_system_step(
+        run,
+        "Không còn ngân sách gateway cho yêu cầu này.",
+        {
+            "model": turn.request_model,
+            "model_route": turn.route_reason,
+            "estimated_tokens": estimate,
+            "quota_wait_ms": round((run.time.clock() - queued) * 1000),
+        },
+    )
+
+
+def _request_parameters(turn: TurnState, family: str, *, timeout: int, seconds_left: float) -> dict:
+    options = {**turn.completion_options, "timeout": timeout}
     thinking = turn.thinking_allowed and family in THINKING_MODELS
     if thinking:
         options["extra_body"] = {"chat_template_kwargs": {"enable_thinking": True}}
@@ -99,15 +114,9 @@ def _request_parameters(run: RunState, turn: TurnState, family: str) -> dict:
         low_effort = (
             turn.local_build
             or turn.service_report_due
-            or timing.deadline - timing.clock() <= LOW_REASONING_RESERVE_SECONDS
+            or seconds_left <= LOW_REASONING_RESERVE_SECONDS
         )
         options["reasoning_effort"] = "low" if low_effort else "medium"
-    timing.synchronize()
-    options["timeout"] = min(
-        turn.request_timeout,
-        max(1, int(timing.deadline - timing.clock()) - REQUEST_COMPLETION_RESERVE_SECONDS),
-    )
-    turn.started = timing.clock()
     return dict(
         model=turn.request_model,
         messages=turn.request_messages,

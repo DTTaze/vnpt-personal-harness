@@ -1,6 +1,7 @@
 """Runtime policies shared by model turns and tool execution."""
 
 MODEL_REQUEST_TIMEOUT_SECONDS = 60
+MIN_MODEL_REQUEST_SECONDS = 1
 
 REQUEST_COMPLETION_RESERVE_SECONDS = 15
 

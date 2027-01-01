@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -61,6 +62,36 @@ class GatewayBudgetTests(unittest.IsolatedAsyncioTestCase):
                 budget.record_usage(first, usage)
                 admitted = await pending
         self.assertEqual(admitted.model_tokens_at_admission, 50_000)
+
+    async def test_releasing_an_unsent_request_wakes_waiters_without_touching_another_reservation(self):
+        clock = asyncio.get_running_loop().time
+        budget = GatewayBudget(MODELS)
+        started = clock()
+        first, _ = budget.reserve(started, "v-pro", 25_000)
+        unsent, _ = budget.reserve(started, "v-pro", 25_000)
+        waiting = asyncio.Event()
+        reserve = budget.reserve
+
+        def observe_wait(*args):
+            result = reserve(*args)
+            if result[0] is None:
+                waiting.set()
+            return result
+
+        budget.release_unsent(replace(unsent))
+        with patch.object(budget, "reserve", side_effect=observe_wait):
+            async with asyncio.timeout(2), asyncio.TaskGroup() as tasks:
+                pending = tasks.create_task(budget.acquire(("v-pro",), 27_000, clock() + 30))
+                await waiting.wait()
+                self.assertFalse(pending.done())
+                budget.release_unsent(unsent)
+                admitted = await pending
+
+        budget.release_unsent(unsent)
+        self.assertEqual(admitted.model_tokens_at_admission, 52_000)
+        self.assertIsNone(budget.reserve(clock(), "v-pro", 2_000)[0])
+        budget.record_usage(first, SimpleNamespace(prompt_tokens=5_000, completion_tokens=0))
+        self.assertIsNotNone(budget.reserve(clock(), "v-pro", 2_000)[0])
 
     async def test_cancelling_one_waiter_does_not_consume_another_waiters_capacity(self):
         clock = asyncio.get_running_loop().time

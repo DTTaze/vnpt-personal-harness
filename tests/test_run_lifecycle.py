@@ -12,6 +12,7 @@ from harbor.models.agent.context import AgentContext
 from personal_harness.agent.deadline import RunDeadline
 from personal_harness.agent.run_loop import run_agent
 from personal_harness.agent.run_state import RunState
+from personal_harness.agent.trajectory import write_trajectory
 from personal_harness.minimal_harness import MinimalAgentOptions
 
 MODEL = "vnptai-hackathon-2026/v-flash"
@@ -89,6 +90,28 @@ class RunLifecycleTests(IsolatedAsyncioTestCase):
             self.assertFalse(run.time.timeout.expired())
             self.assertIn("elapsed_wall_seconds", stored_metadata(run))
             client.__aexit__.assert_awaited_once()
+
+    async def test_final_trajectory_failure_preserves_an_in_flight_operation_exception(self):
+        operation_error = TimeoutError("fixture operation timed out")
+        trajectory_error = PermissionError("fixture trajectory blocked")
+        def save_until_cleanup(path, trajectory, context, api_key):
+            if "elapsed_wall_seconds" in context.metadata:
+                raise trajectory_error
+            write_trajectory(path, trajectory, context, api_key)
+
+        with (
+            TemporaryDirectory() as directory,
+            patch.dict("os.environ", {"VNPTAI_MODELS": MODEL}),
+            patch("personal_harness.agent.run_loop.prepare_tree_sources", side_effect=operation_error),
+            patch("personal_harness.agent.trajectory.write_trajectory", side_effect=save_until_cleanup),
+        ):
+            run = configured_run(directory, RunDeadline.start(60))
+            with self.assertRaises(TimeoutError) as raised:
+                await run_agent(run, Mock(return_value=AsyncMock()))
+
+            self.assertIs(raised.exception, operation_error)
+            self.assertEqual(raised.exception.__notes__, ["Không lưu được trajectory (PermissionError)."])
+            self.assertTrue(run.history.path.is_file())
 
     async def test_second_cancellation_during_shutdown_still_persists_trajectory(self):
         working = asyncio.Event()

@@ -8,7 +8,12 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 from harbor.models.agent.context import AgentContext
-from openai import APIConnectionError, RateLimitError
+from openai import (
+    APIConnectionError,
+    InternalServerError,
+    PermissionDeniedError,
+    RateLimitError,
+)
 
 from personal_harness.agent.gateway.budget import Reservation
 from personal_harness.agent.gateway.completion import request_completion
@@ -35,7 +40,7 @@ def _run(directory, *, deadline=150):
     }
     gateway = GatewayState()
     gateway.api_key = "test-key"
-    gateway.budget = SimpleNamespace(acquire=AsyncMock(), defer=Mock(), record_usage=Mock())
+    gateway.budget = SimpleNamespace(acquire=AsyncMock(), defer=Mock(), record_usage=Mock(), release_unsent=Mock())
     gateway.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock())))
     return SimpleNamespace(
         gateway=gateway,
@@ -127,7 +132,27 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
             self.assertEqual(run.context.metadata["stop_reason"], "gateway_budget")
             families, estimate, deadline = run.gateway.budget.acquire.await_args.args
             self.assertEqual((families, deadline), (("v-pro", "v-flash"), 135))
-            self.assertEqual(run.history.trajectory["steps"][0]["extra"]["estimated_tokens"], estimate)
+            saved = json.loads(run.history.path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["steps"][0]["extra"]["estimated_tokens"], estimate)
+
+    async def test_new_deadline_after_quota_wait_releases_the_unsent_reservation(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            reservation = Reservation(10, "v-flash", 9000, 9000, 9000)
+
+            async def acquire(*_):
+                run.time.deadline = 25.5
+                return reservation
+
+            run.gateway.budget.acquire.side_effect = acquire
+
+            self.assertIs(await request_completion(run, _turn()), LoopAction.BREAK)
+
+            run.gateway.budget.release_unsent.assert_called_once_with(reservation)
+            run.gateway.client.chat.completions.create.assert_not_awaited()
+            self.assertEqual(run.context.metadata["model_requests"], 0)
+            saved = json.loads(run.history.path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["extra"]["run_metadata"]["stop_reason"], "gateway_budget")
 
     async def test_quota_fallback_sends_options_for_allocated_model_and_corrects_reserved_tokens(self):
         with TemporaryDirectory() as directory:
@@ -202,7 +227,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
 
     async def test_rate_limit_defers_shared_budget_and_persists_diagnostic_before_retry(self):
         with TemporaryDirectory() as directory:
-            run = _run(directory, deadline=24)
+            run = _run(directory, deadline=29)
             run.gateway.budget.acquire.return_value = Reservation(10, "v-pro", 9000, 9000, 9000)
             run.gateway.client.chat.completions.create.side_effect = _rate_limit("3")
             turn = _turn(thinking=False)
@@ -222,7 +247,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
 
     async def test_retry_at_deadline_propagates_original_error_without_artifacts(self):
         with TemporaryDirectory() as directory:
-            run = _run(directory, deadline=25)
+            run = _run(directory, deadline=30)
             run.gateway.budget.acquire.return_value = Reservation(10, "v-pro", 9000, 9000, 9000)
             error = APIConnectionError(request=httpx.Request("POST", "https://example.invalid"))
             run.gateway.client.chat.completions.create.side_effect = error
@@ -231,7 +256,56 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
             self.assertIs(raised.exception, error)
             self.assertEqual(run.context.metadata["stop_reason"], "gateway_error")
             self.assertEqual(run.context.metadata["gateway_retries"], 0)
-            self.assertIsNone(run.history.trajectory["steps"][0]["extra"]["retry_in_sec"])
+            saved = json.loads(run.history.path.read_text(encoding="utf-8"))
+            self.assertIsNone(saved["steps"][0]["extra"]["retry_in_sec"])
+
+    async def test_permanent_gateway_errors_record_safe_details_and_leave_verified_outputs_available(self):
+        for status, error_type, payload, expected_code in (
+            (403, PermissionDeniedError, {"code": "IDG-00000403", "message": "fixture-only header"}, "IDG-00000403"),
+            (500, InternalServerError, {"error": {"code": "invalid_request", "message": "fixture-only header"}},
+             "invalid_request"),
+        ):
+            with self.subTest(status=status), TemporaryDirectory() as directory:
+                run = _run(directory)
+                turn = _turn()
+                turn.verified_outputs = True
+                run.gateway.budget.acquire.return_value = Reservation(10, "v-pro", 9000, 9000, 9000)
+                error = error_type(
+                    "fixture-only header",
+                    response=httpx.Response(status, request=httpx.Request("POST", "https://example.invalid")),
+                    body=payload,
+                )
+                run.gateway.client.chat.completions.create.side_effect = error
+
+                with patch("personal_harness.agent.gateway.retry.asyncio.sleep", new_callable=AsyncMock) as wait:
+                    self.assertIs(await request_completion(run, turn), LoopAction.BREAK)
+
+                wait.assert_not_awaited()
+                raw = run.history.path.read_text(encoding="utf-8")
+                self.assertNotIn("fixture-only header", raw)
+                step = json.loads(raw)["steps"][0]["extra"]
+                self.assertEqual((step["status_code"], step["error_code"]), (status, expected_code))
+                self.assertIsNone(step["retry_in_sec"])
+                self.assertEqual(run.context.metadata["gateway_retries"], 0)
+
+    async def test_retryable_server_error_can_wait_at_the_exact_reserve_boundary(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory, deadline=31)
+            run.gateway.budget.acquire.return_value = Reservation(10, "v-pro", 9000, 9000, 9000)
+            run.gateway.client.chat.completions.create.side_effect = InternalServerError(
+                "fixture temporarily unavailable",
+                response=httpx.Response(503, request=httpx.Request("POST", "https://example.invalid")),
+                body={"code": "internal_error"},
+            )
+
+            with patch("personal_harness.agent.gateway.retry.asyncio.sleep", new_callable=AsyncMock) as wait:
+                self.assertIs(await request_completion(run, _turn()), LoopAction.CONTINUE)
+
+            wait.assert_awaited_once_with(5)
+            run.gateway.budget.defer.assert_not_called()
+            saved = json.loads(run.history.path.read_text(encoding="utf-8"))
+            step = saved["steps"][0]["extra"]
+            self.assertEqual((step["status_code"], step["error_code"], step["retry_in_sec"]), (503, "internal_error", 5))
 
 
 class RetryDelayTests(TestCase):

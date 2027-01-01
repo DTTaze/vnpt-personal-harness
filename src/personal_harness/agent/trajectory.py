@@ -39,9 +39,14 @@ def record_system_step(run: RunState, message: str, evidence: dict) -> None:
     persist_trajectory(run)
 
 
-def persist_trajectory(run: RunState) -> None:
+def persist_trajectory(run: RunState, *, original_error: BaseException | None = None) -> None:
     history = run.history
-    write_trajectory(history.path, history.trajectory, run.context, run.gateway.api_key)
+    try:
+        write_trajectory(history.path, history.trajectory, run.context, run.gateway.api_key)
+    except OSError as error:
+        if original_error is None:
+            raise
+        original_error.add_note(f"Không lưu được trajectory ({type(error).__name__}).")
 
 
 def write_trajectory(path: Path, trajectory: dict, context: AgentContext, api_key: str) -> None:

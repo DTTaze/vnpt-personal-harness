@@ -63,10 +63,19 @@ async def run_turn(run: RunState, turn: TurnState) -> LoopAction | None:
 
 
 async def run_agent(run: RunState, client_factory) -> None:
-    timing = run.time
     configure_task(run)
     start_trajectory(run)
+    try:
+        await _run_with_deadline(run, client_factory)
+    except BaseException as error:
+        _finish_trajectory(run, original_error=error)
+        raise
+    else:
+        _finish_trajectory(run)
 
+
+async def _run_with_deadline(run: RunState, client_factory) -> None:
+    timing = run.time
     try:
         async with (
             timing.enforce(),
@@ -86,9 +95,11 @@ async def run_agent(run: RunState, client_factory) -> None:
     except asyncio.CancelledError:
         run.context.metadata["stop_reason"] = "cancelled"
         raise
-    finally:
-        run.context.metadata["elapsed_wall_seconds"] = round(timing.elapsed_wall_seconds(), 3)
-        persist_trajectory(run)
+
+
+def _finish_trajectory(run: RunState, *, original_error: BaseException | None = None) -> None:
+    run.context.metadata["elapsed_wall_seconds"] = round(run.time.elapsed_wall_seconds(), 3)
+    persist_trajectory(run, original_error=original_error)
 
 
 async def _run_task(run: RunState) -> None:

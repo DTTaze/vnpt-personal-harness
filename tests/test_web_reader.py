@@ -213,13 +213,13 @@ class WebReaderTests(unittest.TestCase):
                      'message_fields': {'Số thư': 'M-2', 'Từ': 'Supplier <billing@example.test>'}}]
         entries = {'P-1': {'status': 'Từ chối', 'reason_code': 'PRICE'}}
         labels = ['Outcome', 'Reason', 'Voucher']
-        state = {'decision': 'Chờ duyệt', 'sent': []}
+        state = {'decision': 'Chờ duyệt', 'sent': [], 'headers': ['Người nhận', 'Tiêu đề']}
 
         def read(url):
             if url == record:
                 return {'definitions': [['Tình trạng', state['decision']],
                                         ['Mã lý do', 'PRICE' if state['decision'] == 'Từ chối' else '']]}
-            table = {'heading': 'Thư đã gửi', 'headers': ['Người nhận', 'Tiêu đề'], 'rows': state['sent']}
+            table = {'heading': 'Thư đã gửi', 'headers': state['headers'], 'rows': state['sent']}
             return {'tables': [table]}
 
         def submit(page, fields, *, form_url, expected_preview, operation_key):
@@ -234,11 +234,23 @@ class WebReaderTests(unittest.TestCase):
                 state['sent'].append([fields['nguoi_nhan'], fields['tieu_de']])
             return {}
 
-        with patch.dict(self.reader, {'fetch_page': read, 'submit_checked_form': submit}):
+        send = MagicMock(side_effect=submit)
+        with patch.dict(self.reader, {'fetch_page': read, 'submit_checked_form': send}):
             apply = self.reader['apply_reviewed_forms']
             for _ in range(2):
                 self.assertEqual(apply(entries, pages, invoices, labels, 'REJECTED'), entries)
-        self.assertEqual(state['sent'], [['billing@example.test', 'Phản hồi đối chiếu P-1']])
+            self.assertEqual(state['sent'], [['billing@example.test', 'Phản hồi đối chiếu P-1']])
+            row = state['sent'][0]
+            state['headers'] += ['Trả lời thư số', 'Nội dung']
+            expected_body = 'Outcome: REJECTED Reason: PRICE Voucher: P-1'
+            row.extend(['M-2', expected_body])
+            self.assertEqual(apply(entries, pages, invoices, labels, 'REJECTED'), entries)
+            for mismatch in (['M-3', expected_body], ['M-2', 'Nội dung cũ']):
+                with self.subTest(mismatch=mismatch), self.assertRaisesRegex(ValueError, 'P-1') as caught:
+                    row[2:] = mismatch
+                    apply(entries, pages, invoices, labels, 'REJECTED')
+                self.assertEqual(caught.exception.__notes__, ['Đã đọc lại 1 quyết định (P-1) và 0 thư (chưa có).'])
+        self.assertEqual(send.call_count, 2)
 
     def test_reviewed_json_approvals_require_observed_route_and_read_back_state(self):
         listing = 'https://example.test/api/records'
@@ -263,6 +275,33 @@ class WebReaderTests(unittest.TestCase):
             for _ in range(2):
                 self.assertEqual(apply(report, listing, ['/api/records/${id}/approve']), report)
         self.assertEqual(writes, [('RC-1', 'review:RC-1')])
+
+    def test_reviewed_json_approvals_preserve_progress_when_a_later_record_changes(self):
+        listing = 'https://example.test/api/records'
+        items = {'RC-1': 'Chờ duyệt', 'RC-2': 'Chờ duyệt'}
+        report = {identifier: {'status': 'Đã duyệt', 'reason_code': None} for identifier in items}
+        writes = []
+
+        def request(url, *, method='GET', **kwargs):
+            identifier = url.removeprefix(listing + '/').split('/', 1)[0]
+            if method == 'POST':
+                writes.append((identifier, kwargs['operation_key']))
+                items[identifier] = 'Đã duyệt'
+            if identifier == 'RC-2' and writes and not retry:
+                return {'id': 'RC-3', 'status': 'Chờ duyệt', 'reasonCode': None}
+            return {'id': identifier, 'status': items[identifier], 'reasonCode': None}
+
+        apply = self.reader['apply_reviewed_json_approvals']
+        routes = ['/api/records/${id}/approve']
+        retry = False
+        with patch.dict(self.reader, {'fetch_json': request}):
+            with self.assertRaisesRegex(ValueError, 'RC-2') as caught:
+                apply(report, listing, routes)
+            self.assertEqual(writes, [('RC-1', 'review:RC-1')])
+            self.assertEqual(caught.exception.__notes__, ['Đã đọc lại 1 quyết định (RC-1) và 0 thư (chưa có).'])
+            retry = True
+            self.assertEqual(apply(report, listing, routes), report)
+        self.assertEqual(writes, [('RC-1', 'review:RC-1'), ('RC-2', 'review:RC-2')])
 
     def test_calendar_months_accept_observed_date_formats_and_clamp_end_of_month(self):
         add_months = self.reader['add_calendar_months']

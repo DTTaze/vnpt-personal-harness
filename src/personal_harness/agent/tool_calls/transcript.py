@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+from personal_harness.web.evidence.compaction import WEB_READ_TOOLS
 from personal_harness.web.evidence.mail import compact_prefetched_inbox
 
 from ..trajectory import persist_trajectory
-from ..turns.history import WEB_READ_TOOLS
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

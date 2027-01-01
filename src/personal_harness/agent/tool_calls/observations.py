@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from personal_harness.desktop.interaction.observation import (
@@ -20,13 +21,16 @@ from personal_harness.web.evidence.write_observation import (
 from personal_harness.web.workflows.delivery import observe_delivery_result
 from personal_harness.web.workflows.stock import observe_stock_result
 
-from ..turns.history import JSON_WRITE_TARGET, SAVED_JSON_LINE
-
 if TYPE_CHECKING:
     from ..run_state import RunState, ToolState, TurnState
 
 JSON_REPORT_BUILDERS = frozenset({"build_json", "build_reconciliation_report"})
 REPAIRABLE_SCRIPT_WRITERS = frozenset({"build_json", "update_web_state"})
+TEMP_JSON_PATH = r"/tmp/(?:[\w-]+/)*[\w.-]+\.json"
+SAVED_JSON_LINE = re.compile(rf"(?im)^\s*(?:đã (?:lưu|ghi)|saved(?: to)?|wrote)\s+({TEMP_JSON_PATH})(?=\s|$)")
+JSON_WRITE_TARGET = re.compile(
+    rf"""\bopen\s*\(\s*['"]({TEMP_JSON_PATH})['"]\s*,\s*(?:mode\s*=\s*)?['"][wax][bt]?['"]"""
+)
 
 
 async def observe_tool_result(run: RunState, tool: ToolState) -> None:

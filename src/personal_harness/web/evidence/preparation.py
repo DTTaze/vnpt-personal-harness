@@ -10,9 +10,9 @@ from urllib.parse import urlsplit
 from personal_harness.agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
 from personal_harness.agent.task_sources import COOKIE_PATH
 from personal_harness.agent.trajectory import record_system_step
-from personal_harness.agent.turns.history import web_read_pointer
 from personal_harness.web.transport.reads import prefetch_reconciliation_json
 
+from .compaction import compact_web_observation
 from .reconciliation import (
     json_stock_listing,
     pending_report_scope,
@@ -59,7 +59,7 @@ async def collect_price_and_invoice_sources(run: RunState) -> None:
             web.sources.update(saved_web_sources(batch["pages"], arguments.get("cookie_file"), web.sources))
             if records := batch["pages"][0].get("records"):
                 web.price_sources["records"][name] = records
-            pointers = json.loads(web_read_pointer(json.dumps(batch, ensure_ascii=False)))
+            pointers = compact_web_observation(batch)
             sources.prepared.append({"tool": "read_web", "arguments": arguments, "result": pointers})
     if web.reconciliation_pdf_seen and len(outputs.json_outputs) == 1 and web.helper:
         outputs.shape = outputs.json_requirements.get(outputs.json_outputs[0])
@@ -95,6 +95,6 @@ async def collect_price_and_invoice_sources(run: RunState) -> None:
                 )
                 web.sources.update(saved_web_sources(pages, cookie, web.sources))
                 remember_web_batch(web.record_batches, batch)
-                pointers = json.loads(web_read_pointer(json.dumps(batch, ensure_ascii=False)))
+                pointers = compact_web_observation(batch)
                 sources.prepared.append({"tool": "read_web", "result": pointers})
             break

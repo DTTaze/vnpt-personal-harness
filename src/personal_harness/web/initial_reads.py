@@ -8,9 +8,9 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from personal_harness.agent.trajectory import record_system_step
-from personal_harness.agent.turns.history import web_read_pointer
 from personal_harness.tools.context import ToolContext, ToolRequest, WebToolContext
 
+from .evidence.compaction import compact_web_observation
 from .evidence.read_observation import (
     prefetch_observed_inbox,
     remember_attachment_batch,
@@ -138,7 +138,7 @@ async def read_initial_reconciliation_details(run: RunState, pages: list[dict]) 
         web.sources.update(saved_web_sources(details["pages"], details.get("cookie_file"), web.sources))
         if batch_path:
             web.page_batches[batch_path] = {"arguments": selection, "result": details}
-        pointers = json.loads(web_read_pointer(json.dumps(details, ensure_ascii=False)))
+        pointers = compact_web_observation(details)
         run.sources.prepared.append({"tool": "read_web_rows", "arguments": selection, "result": pointers})
 
 

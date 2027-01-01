@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from openai import APIError
 
     from ..run_state import RunState, TurnState
+    from .completion import AdmittedRequest
 
 RATE_LIMIT_RETRY_SECONDS = 60
 TRANSIENT_RETRY_SECONDS = 5
@@ -32,7 +33,7 @@ _RECOGNIZED_ERROR_CODES = _REQUEST_ERROR_CODES | {"http_500", "internal_error"}
 
 
 async def recover_gateway_failure(
-    run: RunState, turn: TurnState, error: APIError, request_trace: dict
+    run: RunState, turn: TurnState, request: AdmittedRequest, error: APIError
 ) -> LoopAction | None:
     code = _recognized_error_code(error)
     delay = _scheduled_retry(run, turn, error, code)
@@ -41,9 +42,17 @@ async def recover_gateway_failure(
         run.context.metadata["stop_reason"] = "gateway_error"
         action = LoopAction.BREAK if _has_recoverable_artifacts(run, turn) else None
     else:
-        _remember_retry(run, turn, error)
+        _count_retry(run)
+        if isinstance(error, APITimeoutError):
+            _prepare_timeout_recovery(run, request.model, local_build=turn.local_build)
 
-    details = {**request_trace, "error_type": type(error).__name__, "retry_in_sec": delay}
+    details = {
+        "model": request.model,
+        "model_duration_ms": request.elapsed_ms(run.time.clock()),
+        **request.trace,
+        "error_type": type(error).__name__,
+        "retry_in_sec": delay,
+    }
     if isinstance(status := getattr(error, "status_code", None), int):
         details["status_code"] = status
     if code is not None:
@@ -103,9 +112,7 @@ def _record_failure(run: RunState, turn: TurnState, details: dict) -> None:
         "Lỗi gọi model.",
         extra={
             "request": turn.index,
-            "model": turn.request_model,
             "phase": turn.phase,
-            "model_duration_ms": round((run.time.clock() - turn.started) * 1000),
             "image_limit": turn.image_limit,
             "seconds_left": turn.seconds_left,
             **details,
@@ -113,18 +120,16 @@ def _record_failure(run: RunState, turn: TurnState, details: dict) -> None:
     )
 
 
-def _remember_retry(run: RunState, turn: TurnState, error: APIError) -> None:
+def _count_retry(run: RunState) -> None:
     run.context.metadata["gateway_retries"] += 1
     run.gateway.consecutive_gateway_errors += 1
-    if isinstance(error, APITimeoutError):
-        _prepare_timeout_recovery(run, turn)
 
 
-def _prepare_timeout_recovery(run: RunState, turn: TurnState) -> None:
+def _prepare_timeout_recovery(run: RunState, model: str, *, local_build: bool) -> None:
     gateway = run.gateway
     gateway.recovering_timeout = True
-    gateway.timed_out_models.add(turn.request_model)
-    gateway.local_execution_without_reasoning |= turn.local_build
+    gateway.timed_out_models.add(model)
+    gateway.local_execution_without_reasoning |= local_build
     gateway.pending_reminder = (
         "Lời gọi model trước hết thời gian chờ. Dùng bước thực thi ngắn để tạo và kiểm tra "
         "đầu ra ngay với các dữ liệu đã đọc. Khi thiếu chi tiết ảnh cũ, mở lại đúng vùng cần đọc."

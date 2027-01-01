@@ -26,30 +26,31 @@ from .history import (
 )
 
 if TYPE_CHECKING:
+    from personal_harness.agent.gateway.routing import ModelRoute
     from personal_harness.agent.run_state import RunState, TaskProfile, TurnState
 
 TRANSCRIBED_IMAGE_RETENTION_TURNS = 3
 FIRST_TIMEOUT_HISTORY_IMAGES = 2
 
 
-def prepare_model_context(run: RunState, turn: TurnState) -> None:
-    _select_turn_route(run, turn)
+def prepare_model_context(run: RunState, turn: TurnState) -> ModelRoute:
+    route = _select_turn_route(run, turn)
     _set_execution_mode(run, turn)
     dedicated_report_images = _plan_desktop_reports(run, turn)
     _prepare_request_history(run, turn, dedicated_report_images=dedicated_report_images)
+    return route
 
 
-def _select_turn_route(run: RunState, turn: TurnState) -> None:
+def _select_turn_route(run: RunState, turn: TurnState) -> ModelRoute:
     gateway = run.gateway
     last_image_turn = run.documents.last_image_turn
     initial_picture = turn.index == 1 and run.sources.initial_picture
     previous_turn_had_image = last_image_turn > 0 and turn.index == last_image_turn + 1
-    route = gateway.model_configuration.route(
+    return gateway.model_configuration.route(
         phase=turn.phase,
         recent_image=initial_picture or previous_turn_had_image,
         timed_out_models=gateway.timed_out_models if gateway.recovering_timeout else None,
     )
-    turn.request_model, turn.route_reason, turn.model_order = route.model, route.reason, route.order
 
 
 def _set_execution_mode(run: RunState, turn: TurnState) -> None:

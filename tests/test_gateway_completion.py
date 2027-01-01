@@ -10,25 +10,29 @@ import httpx
 from harbor.models.agent.context import AgentContext
 from openai import (
     APIConnectionError,
+    APITimeoutError,
     InternalServerError,
     PermissionDeniedError,
     RateLimitError,
 )
 
 from personal_harness.agent.gateway.budget import Reservation
-from personal_harness.agent.gateway.completion import request_completion
+from personal_harness.agent.gateway.completion import ModelReply, request_completion
 from personal_harness.agent.gateway.retry import retry_delay
+from personal_harness.agent.gateway.routing import ModelRoute
 from personal_harness.agent.run_state import (
     GatewayState,
     LoopAction,
     OutputProgress,
     TurnState,
 )
+from personal_harness.agent.turns.response import handle_completion
 from personal_harness.desktop.runtime_state import DesktopEvidence
 
 PREFIX = "vnptai-hackathon-2026/"
 FLASH = PREFIX + "v-flash"
 PRO = PREFIX + "v-pro"
+ROUTE = ModelRoute("configured_model", (PRO, FLASH))
 
 
 def _run(directory, *, deadline=150):
@@ -60,11 +64,8 @@ def _run(directory, *, deadline=150):
     )
 
 
-def _turn(*, preferred=PRO, thinking=True):
+def _turn(*, thinking=True):
     turn = TurnState(1)
-    turn.request_model = preferred
-    turn.route_reason = "configured_model"
-    turn.model_order = (PRO, FLASH)
     turn.request_messages = [{"role": "user", "content": "Đọc dữ liệu."}]
     turn.request_history = turn.request_messages[:]
     turn.request_tools = []
@@ -102,7 +103,7 @@ def _turn(*, preferred=PRO, thinking=True):
 def _response():
     return SimpleNamespace(
         id="fixture-response",
-        choices=[SimpleNamespace(message=SimpleNamespace(content="Đã đọc."), finish_reason="stop")],
+        choices=[SimpleNamespace(message=SimpleNamespace(content="Đã đọc.", tool_calls=None), finish_reason="stop")],
         usage=SimpleNamespace(prompt_tokens=150, completion_tokens=50, prompt_tokens_details=None),
     )
 
@@ -126,7 +127,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
             turn = _turn()
             run.gateway.budget.acquire.return_value = None
 
-            self.assertIs(await request_completion(run, turn), LoopAction.BREAK)
+            self.assertIs(await request_completion(run, turn, ROUTE), LoopAction.BREAK)
             run.gateway.client.chat.completions.create.assert_not_awaited()
             self.assertEqual(run.context.metadata["model_requests"], 0)
             self.assertEqual(run.context.metadata["stop_reason"], "gateway_budget")
@@ -146,7 +147,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
 
             run.gateway.budget.acquire.side_effect = acquire
 
-            self.assertIs(await request_completion(run, _turn()), LoopAction.BREAK)
+            self.assertIs(await request_completion(run, _turn(), ROUTE), LoopAction.BREAK)
 
             run.gateway.budget.release_unsent.assert_called_once_with(reservation)
             run.gateway.client.chat.completions.create.assert_not_awaited()
@@ -164,7 +165,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
             run.gateway.budget.acquire.return_value = reservation
             run.gateway.client.chat.completions.create.return_value = _response()
 
-            self.assertIsNone(await request_completion(run, turn))
+            self.assertEqual(await request_completion(run, turn, ROUTE), ModelReply("Đã đọc.", "stop", ()))
             request = run.gateway.client.chat.completions.create.await_args.kwargs
             self.assertEqual(request["model"], FLASH)
             self.assertEqual(request["timeout"], 19)
@@ -180,6 +181,45 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
             self.assertEqual(turn.step["extra"]["desktop_checkpoint_chars"], len("Dữ liệu"))
             self.assertEqual(run.context.metadata["requests_by_model"], {FLASH: 1})
             self.assertTrue(run.history.path.exists())
+
+    async def test_timeout_after_quota_fallback_records_the_model_that_received_the_call(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            run.gateway.budget.acquire.return_value = Reservation(10, "v-flash", 9000, 9000, 9000)
+            run.gateway.client.chat.completions.create.side_effect = APITimeoutError(
+                request=httpx.Request("POST", "https://example.invalid")
+            )
+            turn = _turn()
+            turn.local_build = True
+
+            with patch("personal_harness.agent.gateway.retry.asyncio.sleep", new_callable=AsyncMock) as wait:
+                self.assertIs(await request_completion(run, turn, ROUTE), LoopAction.CONTINUE)
+
+            wait.assert_awaited_once()
+            self.assertEqual(run.gateway.timed_out_models, {FLASH})
+            self.assertTrue(run.gateway.local_execution_without_reasoning)
+            self.assertEqual(ROUTE.model, PRO)
+            saved = json.loads(run.history.path.read_text(encoding="utf-8"))["steps"][0]["extra"]
+            self.assertEqual((saved["model"], saved["preferred_model"]), (FLASH, PRO))
+
+    async def test_response_without_choices_records_the_call_and_stops_as_incomplete(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn()
+            run.gateway.budget.acquire.return_value = Reservation(10, "v-pro", 9000, 9000, 9000)
+            response = _response()
+            response.choices = []
+            run.gateway.client.chat.completions.create.return_value = response
+
+            reply = await request_completion(run, turn, ROUTE)
+            self.assertIsNone(reply)
+            self.assertIs(await handle_completion(run, turn, reply), LoopAction.BREAK)
+            self.assertEqual(run.context.metadata["stop_reason"], "incomplete_response")
+            self.assertEqual(turn.calls, [])
+            self.assertEqual(len(run.history.messages), 1)
+            self.assertEqual(turn.step["message"], "")
+            self.assertEqual(turn.step["extra"]["response_id"], response.id)
+            self.assertIsNone(turn.step["extra"]["finish_reason"])
 
     async def test_trajectory_tokens_use_the_same_validity_rules_as_quota(self):
         for prompt, completion, cached, expected in (
@@ -200,7 +240,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
                 )
                 run.gateway.client.chat.completions.create.return_value = response
 
-                await request_completion(run, _turn())
+                await request_completion(run, _turn(), ROUTE)
 
                 saved = json.loads(run.history.path.read_text(encoding="utf-8"))
                 self.assertEqual(saved["steps"][0]["metrics"], expected)
@@ -219,7 +259,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
                 run.gateway.budget.acquire.return_value = Reservation(10, "v-pro", 9000, 9000, 9000)
                 run.gateway.client.chat.completions.create.return_value = _response()
                 turn = _turn()
-                self.assertIsNone(await request_completion(run, turn))
+                self.assertEqual(await request_completion(run, turn, ROUTE), ModelReply("Đã đọc.", "stop", ()))
                 request = run.gateway.client.chat.completions.create.await_args.kwargs
                 self.assertEqual(request["reasoning_effort"], effort)
                 self.assertNotIn("extra_body", request)
@@ -239,7 +279,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
             with patch(
                 "personal_harness.agent.gateway.retry.asyncio.sleep", side_effect=observe_sleep
             ) as wait:
-                self.assertIs(await request_completion(run, turn), LoopAction.CONTINUE)
+                self.assertIs(await request_completion(run, turn, ROUTE), LoopAction.CONTINUE)
             wait.assert_awaited_once_with(3)
             run.gateway.budget.defer.assert_called_once_with(3)
             self.assertEqual(run.context.metadata["gateway_retries"], 1)
@@ -252,7 +292,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
             error = APIConnectionError(request=httpx.Request("POST", "https://example.invalid"))
             run.gateway.client.chat.completions.create.side_effect = error
             with self.assertRaises(APIConnectionError) as raised:
-                await request_completion(run, _turn(thinking=False))
+                await request_completion(run, _turn(thinking=False), ROUTE)
             self.assertIs(raised.exception, error)
             self.assertEqual(run.context.metadata["stop_reason"], "gateway_error")
             self.assertEqual(run.context.metadata["gateway_retries"], 0)
@@ -278,7 +318,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
                 run.gateway.client.chat.completions.create.side_effect = error
 
                 with patch("personal_harness.agent.gateway.retry.asyncio.sleep", new_callable=AsyncMock) as wait:
-                    self.assertIs(await request_completion(run, turn), LoopAction.BREAK)
+                    self.assertIs(await request_completion(run, turn, ROUTE), LoopAction.BREAK)
 
                 wait.assert_not_awaited()
                 raw = run.history.path.read_text(encoding="utf-8")
@@ -299,7 +339,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
             )
 
             with patch("personal_harness.agent.gateway.retry.asyncio.sleep", new_callable=AsyncMock) as wait:
-                self.assertIs(await request_completion(run, _turn()), LoopAction.CONTINUE)
+                self.assertIs(await request_completion(run, _turn(), ROUTE), LoopAction.CONTINUE)
 
             wait.assert_awaited_once_with(5)
             run.gateway.budget.defer.assert_not_called()

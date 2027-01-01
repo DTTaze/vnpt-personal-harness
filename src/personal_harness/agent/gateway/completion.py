@@ -19,94 +19,105 @@ from .retry import recover_gateway_failure
 from .usage import record_usage
 
 if TYPE_CHECKING:
-    from openai.types.chat import ChatCompletion
+    from openai.types.chat import ChatCompletion, ChatCompletionMessageToolCallUnion
 
     from ..run_state import RunState, TurnState
     from .budget import Reservation
+    from .routing import ModelRoute
 
 LOW_REASONING_RESERVE_SECONDS = 100
 THINKING_TEMPERATURE = 0.7
 
 
 @dataclass(frozen=True, slots=True)
-class _AdmittedRequest:
+class ModelReply:
+    content: str
+    finish_reason: str
+    tool_calls: tuple[ChatCompletionMessageToolCallUnion, ...]
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class AdmittedRequest:
     reservation: Reservation
+    model: str
+    started: float
     parameters: dict
     trace: dict
 
+    def elapsed_ms(self, now: float) -> int:
+        return round((now - self.started) * 1000)
 
-async def request_completion(run: RunState, turn: TurnState) -> LoopAction | None:
-    request = await _admit_request(run, turn)
+
+async def request_completion(run: RunState, turn: TurnState, route: ModelRoute) -> ModelReply | LoopAction | None:
+    request = await _admit_request(run, turn, route)
     if request is None:
         return LoopAction.BREAK
-    _count_request(run, turn.request_model)
+    _count_request(run, request.model)
     try:
         response = await run.gateway.client.chat.completions.create(**request.parameters)
     except APIError as error:
-        action = await recover_gateway_failure(run, turn, error, request.trace)
+        action = await recover_gateway_failure(run, turn, request, error)
         if action is None:
             raise
         return action
     run.gateway.budget.record_usage(request.reservation, response.usage)
-    _record_completion(run, turn, response, request)
-    return None
+    return _record_completion(run, turn, response, request)
 
 
-async def _admit_request(run: RunState, turn: TurnState) -> _AdmittedRequest | None:
+async def _admit_request(run: RunState, turn: TurnState, route: ModelRoute) -> AdmittedRequest | None:
     timing = run.time
     queued = timing.clock()
     estimate = estimate_tokens(turn.request_messages, turn.request_tools, turn.max_tokens)
-    families = tuple(name.rsplit("/", 1)[-1] for name in turn.model_order)
+    families = tuple(name.rsplit("/", 1)[-1] for name in route.order)
     timing.synchronize()
     reserved = await run.gateway.budget.acquire(
         families, estimate, timing.deadline - REQUEST_COMPLETION_RESERVE_SECONDS
     )
     if reserved is None:
-        _record_denied_request(run, turn, estimate, queued)
+        _record_denied_request(run, route, estimate, queued)
         return None
 
     timing.synchronize()
-    turn.started = timing.clock()
-    seconds_left = timing.deadline - turn.started
+    started = timing.clock()
+    seconds_left = timing.deadline - started
     timeout = min(turn.request_timeout, int(seconds_left) - REQUEST_COMPLETION_RESERVE_SECONDS)
     if timeout < MIN_MODEL_REQUEST_SECONDS:
         run.gateway.budget.release_unsent(reserved)
-        _record_denied_request(run, turn, estimate, queued)
+        _record_denied_request(run, route, estimate, queued)
         return None
 
-    preferred = turn.request_model
-    allocated = turn.model_order[families.index(reserved.model)]
-    if preferred != allocated:
-        turn.request_model, turn.route_reason = allocated, "shared_model_quota_fallback"
-    parameters = _request_parameters(turn, reserved.model, timeout=timeout, seconds_left=seconds_left)
+    model = route.order[families.index(reserved.model)]
+    parameters = _request_parameters(turn, model, timeout=timeout, seconds_left=seconds_left)
     trace = _admission_trace(
         turn,
         reserved,
         {
-            "quota_wait_ms": round((turn.started - queued) * 1000),
+            "model_route": route.reason if model == route.model else "shared_model_quota_fallback",
+            "quota_wait_ms": round((started - queued) * 1000),
             "estimated_tokens": estimate,
-            "preferred_model": preferred,
+            "preferred_model": route.model,
         },
     )
-    return _AdmittedRequest(reserved, parameters, trace)
+    return AdmittedRequest(reservation=reserved, model=model, started=started, parameters=parameters, trace=trace)
 
 
-def _record_denied_request(run: RunState, turn: TurnState, estimate: int, queued: float) -> None:
+def _record_denied_request(run: RunState, route: ModelRoute, estimate: int, queued: float) -> None:
     run.context.metadata["stop_reason"] = "gateway_budget"
     record_system_step(
         run,
         "Không còn ngân sách gateway cho yêu cầu này.",
         {
-            "model": turn.request_model,
-            "model_route": turn.route_reason,
+            "model": route.model,
+            "model_route": route.reason,
             "estimated_tokens": estimate,
             "quota_wait_ms": round((run.time.clock() - queued) * 1000),
         },
     )
 
 
-def _request_parameters(turn: TurnState, family: str, *, timeout: int, seconds_left: float) -> dict:
+def _request_parameters(turn: TurnState, model: str, *, timeout: int, seconds_left: float) -> dict:
     options = {**turn.completion_options, "timeout": timeout}
+    family = model.rsplit("/", 1)[-1]
     thinking = turn.thinking_allowed and family in THINKING_MODELS
     if thinking:
         options["extra_body"] = {"chat_template_kwargs": {"enable_thinking": True}}
@@ -118,7 +129,7 @@ def _request_parameters(turn: TurnState, family: str, *, timeout: int, seconds_l
         )
         options["reasoning_effort"] = "low" if low_effort else "medium"
     return dict(
-        model=turn.request_model,
+        model=model,
         messages=turn.request_messages,
         tools=turn.request_tools,
         stream=False,
@@ -131,7 +142,6 @@ def _request_parameters(turn: TurnState, family: str, *, timeout: int, seconds_l
 
 def _admission_trace(turn: TurnState, reserved: Reservation, admission: dict) -> dict:
     trace = {
-        "model_route": turn.route_reason,
         **admission,
         "quota_admitted_monotonic_ms": round(reserved.started * 1000),
         "quota_model_tokens_reserved": reserved.model_tokens_at_admission,
@@ -154,22 +164,20 @@ def _count_request(run: RunState, model: str) -> None:
 
 
 def _record_completion(
-    run: RunState, turn: TurnState, response: ChatCompletion, request: _AdmittedRequest
-) -> None:
+    run: RunState, turn: TurnState, response: ChatCompletion, request: AdmittedRequest
+) -> ModelReply | None:
     _remember_completed_request(run, turn)
-    turn.choice = response.choices[0] if response.choices else None
-    turn.content = (turn.choice.message.content or "") if turn.choice else ""
-    turn.finish_reason = turn.choice.finish_reason if turn.choice else None
+    reply = _first_reply(response)
     turn.step = add_step(
         run.history.trajectory,
         "agent",
-        turn.content,
-        model_name=turn.request_model,
+        reply.content if reply else "",
+        model_name=request.model,
         llm_call_count=1,
-        metrics=record_usage(run.context, turn.request_model, response.usage),
+        metrics=record_usage(run.context, request.model, response.usage),
         extra={
             "response_id": response.id,
-            "finish_reason": turn.finish_reason,
+            "finish_reason": reply.finish_reason if reply else None,
             "request": turn.index,
             "compacted_tool_results": turn.compacted,
             "tool_context_chars": turn.tool_chars,
@@ -177,7 +185,7 @@ def _record_completion(
             "output_review": turn.review_now,
             "app_state_pending": turn.app_state_pending,
             "phase": turn.phase,
-            "model_duration_ms": round((run.time.clock() - turn.started) * 1000),
+            "model_duration_ms": request.elapsed_ms(run.time.clock()),
             "reasoning_effort": request.parameters.get("reasoning_effort"),
             "length_recovery": run.gateway.recovering_length,
             "timeout_recovery": run.gateway.recovering_timeout,
@@ -188,6 +196,18 @@ def _record_completion(
         },
     )
     persist_trajectory(run)
+    return reply
+
+
+def _first_reply(response: ChatCompletion) -> ModelReply | None:
+    if not response.choices:
+        return None
+    choice = response.choices[0]
+    return ModelReply(
+        choice.message.content or "",
+        choice.finish_reason,
+        tuple(choice.message.tool_calls or ()),
+    )
 
 
 def _remember_completed_request(run: RunState, turn: TurnState) -> None:

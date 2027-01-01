@@ -76,7 +76,6 @@ def _run(directory):
 def _turn(run):
     turn = TurnState(index=0)
     turn.content = ""
-    turn.started = 20
     turn.remaining = 3
     turn.reconciliation_verified = False
     turn.reviewing_expansion = False

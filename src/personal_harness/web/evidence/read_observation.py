@@ -30,7 +30,7 @@ async def observe_web_read(run: RunState, turn: TurnState, tool: ToolState) -> N
     if name in WEB_READ_TOOLS and tool.result.get("ok"):
         await _record_read_pages(run, turn, tool)
     if name == "index_pdfs" and run.web.pdf_batches:
-        await _record_attachment_index(run, turn, tool)
+        await _record_attachment_index(run, tool)
 
 
 async def _record_read_pages(run: RunState, turn: TurnState, tool: ToolState) -> None:
@@ -101,7 +101,7 @@ def _remember_reconciliation_sources(run: RunState, report_shape: dict | None, p
     web.reconciliation_stock_listing = json_stock_listing(pages) or web.reconciliation_stock_listing
 
 
-async def _record_attachment_index(run: RunState, turn: TurnState, tool: ToolState) -> None:
+async def _record_attachment_index(run: RunState, tool: ToolState) -> None:
     result = tool.result
     batches = run.web.pdf_batches
     if result.get("ok"):
@@ -114,7 +114,7 @@ async def _record_attachment_index(run: RunState, turn: TurnState, tool: ToolSta
             run.environment, batch, result, recognize_images=recognize_images
         ):
             result["attachment_index"] = linked
-            result["duration_ms"] = round((run.time.clock() - turn.started) * 1000)
+            result["duration_ms"] = tool.elapsed_ms(run.time.clock())
     elif result.get("error") in {"invalid_arguments", "not_found"}:
         result["downloaded_pdf_batches"] = [
             {"directory": directory, "count": batch["count"]}

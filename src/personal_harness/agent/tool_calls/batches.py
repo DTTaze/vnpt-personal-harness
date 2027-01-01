@@ -20,7 +20,6 @@ if TYPE_CHECKING:
 
 async def apply_reviewed_batch(run: RunState, turn: TurnState, tool: ToolState) -> LoopAction | None:
     batches = run.batches
-    turn.started = run.time.clock()
     if shop := batches.shop_batch:
         terminal = await _apply_shop(run, turn, tool, shop)
     elif batches.order_batch:

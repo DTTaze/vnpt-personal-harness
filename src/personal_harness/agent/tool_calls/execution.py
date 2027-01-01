@@ -70,6 +70,7 @@ def finish_tool_turn(run: RunState, turn: TurnState) -> LoopAction | None:
 
 
 async def process_tool(run: RunState, turn: TurnState, tool: ToolState) -> LoopAction | None:
+    tool.started_at = run.time.clock()
     action = await apply_reviewed_batch(run, turn, tool)
     if action is not None:
         return action
@@ -83,7 +84,7 @@ async def process_tool(run: RunState, turn: TurnState, tool: ToolState) -> LoopA
     await observe_quotation_report(run, turn, tool)
     await observe_desktop_controls(run, turn, tool)
     await capture_web_ocr_preview(run, turn, tool)
-    tool.result["duration_ms"] = round((run.time.clock() - turn.started) * 1000)
+    tool.result["duration_ms"] = tool.elapsed_ms(run.time.clock())
     observe_service_writes(run, tool)
     observe_images(run, turn, tool)
     await observe_source_reads(run, turn, tool)

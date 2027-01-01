@@ -12,27 +12,27 @@ from ..trajectory import persist_trajectory
 from .no_tool_response import handle_no_tool_response
 
 if TYPE_CHECKING:
+    from ..gateway.completion import ModelReply
     from ..run_state import RunState, TurnState
 
 INCOMPLETE_FINISH_REASONS = frozenset({"length", "content_filter"})
 
 
-async def handle_completion(run: RunState, turn: TurnState) -> LoopAction | None:
-    reply_complete = turn.choice is not None and turn.finish_reason not in INCOMPLETE_FINISH_REASONS
-    turn.calls = (
-        [call for call in (turn.choice.message.tool_calls or ()) if call.type == "function"]
-        if reply_complete
-        else []
-    )
+async def handle_completion(run: RunState, turn: TurnState, reply: ModelReply | None) -> LoopAction | None:
+    turn.content = reply.content if reply else ""
+    turn.calls = []
+    if reply is None or reply.finish_reason in INCOMPLETE_FINISH_REASONS:
+        if _accept_workbook_revision(run, turn):
+            return _recover_incomplete_reply(run, turn, reply.finish_reason if reply else None)
+        return LoopAction.BREAK
+
+    turn.calls = [call for call in reply.tool_calls if call.type == "function"]
     call_ids = [call.id for call in turn.calls]
     invalid_ids = any(not isinstance(call_id, str) or not call_id.strip() for call_id in call_ids)
     if invalid_ids or len(set(call_ids)) != len(call_ids):
         return _reject_invalid_call_ids(run, turn)
     if not _accept_workbook_revision(run, turn):
         return LoopAction.BREAK
-    if not reply_complete:
-        return _recover_incomplete_reply(run, turn)
-
     _accept_reply(run, turn)
     if turn.calls:
         return None
@@ -67,17 +67,17 @@ def _accept_workbook_revision(run: RunState, turn: TurnState) -> bool:
     return True
 
 
-def _recover_incomplete_reply(run: RunState, turn: TurnState) -> LoopAction:
+def _recover_incomplete_reply(run: RunState, turn: TurnState, finish_reason: str | None) -> LoopAction:
     gateway = run.gateway
     if turn.credit_request_for and turn.remaining:
-        gateway.recovering_length = bool(run.credit.calculation_for and turn.finish_reason == "length")
+        gateway.recovering_length = bool(run.credit.calculation_for and finish_reason == "length")
         gateway.pending_reminder = (
             "Lượt đối chiếu vừa rồi chưa trả đối số hợp lệ. Truyền JSON ngắn cho check_credit_ledger. "
             "Dùng dữ liệu nguồn đã đọc và điền các trường còn yêu cầu."
         )
         return LoopAction.CONTINUE
 
-    if turn.finish_reason == "length" and turn.remaining and _retry_truncated_reply(run, turn):
+    if finish_reason == "length" and turn.remaining and _retry_truncated_reply(run, turn):
         return LoopAction.CONTINUE
     run.context.metadata["stop_reason"] = "incomplete_response"
     return LoopAction.BREAK

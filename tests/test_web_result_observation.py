@@ -78,7 +78,6 @@ def _run():
 
 def _turn():
     turn = TurnState(index=2)
-    turn.started = 19
     turn.report_shape = {"container_key": "records", "key_prefix": "RE-"}
     return turn
 
@@ -88,6 +87,7 @@ def _tool(name, result, arguments=None):
         call=SimpleNamespace(id="call-1", function=SimpleNamespace(name=name)), assistant_call={}
     )
     tool.result = result
+    tool.started_at = 19
     tool.arguments = arguments if arguments is not None else {}
     return tool
 

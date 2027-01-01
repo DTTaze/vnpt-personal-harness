@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from harbor.models.agent.context import AgentContext
 
+from personal_harness.agent.gateway.completion import ModelReply
 from personal_harness.agent.output_review import has_verified_outputs
 from personal_harness.agent.run_state import (
     GatewayState,
@@ -34,6 +35,7 @@ OTHER = "/app/output/other.json"
 GOOD_CHECK = {"path": REPORT, "status": "ok"}
 MISSING_CHECK = {"path": REPORT, "status": "missing"}
 IMAGE = "/app/data/receipt.png"
+TEXT_REPLY = ModelReply("Đã đối chiếu.", "stop", ())
 
 
 def _run(remaining_time=200):
@@ -74,12 +76,9 @@ def _tool(name, arguments=None, *, call_id=None):
     )
 
 
-def _turn(*calls, finish_reason="stop", remaining=2):
+def _turn(*, remaining=2):
     turn = TurnState(index=1)
-    turn.choice = SimpleNamespace(message=SimpleNamespace(tool_calls=list(calls)))
     turn.step = {"extra": {}}
-    turn.finish_reason = finish_reason
-    turn.content = "Đã đối chiếu."
     turn.remaining = remaining
     turn.local_build = False
     turn.credit_request_for = None
@@ -111,12 +110,13 @@ class ModelResponseTests(IsolatedAsyncioTestCase):
                 run.gateway.api_key = "fixture-key"
                 run.context = AgentContext(metadata={})
                 run.history.path = Path(directory) / "trajectory.json"
-                turn = _turn(
-                    _tool("run_shell", call_id=call_id), _tool("write_outputs", call_id=call_id), remaining=remaining
-                )
+                turn = _turn(remaining=remaining)
+                reply = ModelReply("", "tool_calls", (
+                    _tool("run_shell", call_id=call_id), _tool("write_outputs", call_id=call_id),
+                ))
                 run.history.trajectory["steps"].append(turn.step)
 
-                self.assertIs(await handle_completion(run, turn), expected)
+                self.assertIs(await handle_completion(run, turn, reply), expected)
 
                 self.assertEqual(turn.calls, [])
                 self.assertEqual(run.history.messages, [])
@@ -132,17 +132,18 @@ class ModelResponseTests(IsolatedAsyncioTestCase):
     async def test_truncation_switches_to_short_web_execution_at_reserve_and_stops_after_retry(self):
         run = _run(190)
         run.task.web_task.enabled = run.task.web_task.service_write = True
-        turn = _turn(_tool("submit_web_form"), finish_reason="length")
+        turn = _turn()
+        reply = ModelReply("", "length", (_tool("submit_web_form"),))
         turn.local_build = True
         turn.transcribe_now = True
 
-        self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+        self.assertIs(await handle_completion(run, turn, reply), LoopAction.CONTINUE)
         self.assertTrue(run.gateway.local_execution_without_reasoning)
         self.assertTrue(run.gateway.web_execution_without_reasoning)
         self.assertFalse(run.documents.transcription_saved_for_batch)
         self.assertEqual(turn.calls, [])
         self.assertEqual(run.history.messages, [])
-        self.assertIs(await handle_completion(run, turn), LoopAction.BREAK)
+        self.assertIs(await handle_completion(run, turn, reply), LoopAction.BREAK)
         self.assertEqual(run.context.metadata["stop_reason"], "incomplete_response")
         run.time.clock.assert_called_once()
 
@@ -150,9 +151,10 @@ class ModelResponseTests(IsolatedAsyncioTestCase):
         run = _run()
         run.credit.calculation_for = "KH-21"
         run.credit.calculation_attempts = 2
-        turn = _turn(_tool("check_credit_ledger"), finish_reason="length")
+        turn = _turn()
+        reply = ModelReply("", "length", (_tool("check_credit_ledger"),))
         turn.credit_request_for = "KH-21"
-        self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+        self.assertIs(await handle_completion(run, turn, reply), LoopAction.CONTINUE)
         self.assertTrue(run.gateway.recovering_length)
         self.assertEqual(run.credit.calculation_for, "KH-21")
         self.assertEqual(run.credit.calculation_attempts, 2)
@@ -175,18 +177,18 @@ class ModelResponseTests(IsolatedAsyncioTestCase):
                 run.context.metadata["output_checks"] = [{
                     "path": run.outputs.expected_outputs[0], "status": "ok", "workbook_values_verified": True,
                 }]
-                turn = _turn(_tool("write_outputs", arguments), finish_reason=finish)
-                self.assertIs(await handle_completion(run, turn), LoopAction.BREAK)
+                turn = _turn()
+                reply = ModelReply("", finish, (_tool("write_outputs", arguments),))
+                self.assertIs(await handle_completion(run, turn, reply), LoopAction.BREAK)
                 self.assertEqual(run.context.metadata["stop_reason"], "workbook_values_verified")
                 self.assertEqual(run.context.metadata["numeric_expansion_review"], "incomplete")
                 self.assertIsNone(run.outputs.expansion_review)
 
         run = _run()
         run.outputs.expansion_review = NumericExpansionReview(plan, ("note",))
-        turn = _turn(
-            _tool("write_outputs", {"numeric_expansion": {"keep_notes": ["note"], "exclude_notes": []}})
-        )
-        self.assertIsNone(await handle_completion(run, turn))
+        turn = _turn()
+        writer = _tool("write_outputs", {"numeric_expansion": {"keep_notes": ["note"], "exclude_notes": []}})
+        self.assertIsNone(await handle_completion(run, turn, ModelReply("", "tool_calls", (writer,))))
         self.assertEqual(turn.reviewed_expansion_arguments, {
             "numeric_expansion": {**plan, "keep_notes": ["note"], "exclude_notes": []},
         })
@@ -199,7 +201,8 @@ class ModelResponseTests(IsolatedAsyncioTestCase):
         run.credit.calculation_attempts = 3
         run.credit.calculation_for = "KH-21"
         call = _tool("check_credit_ledger")
-        turn = _turn(call, SimpleNamespace(type="custom"))
+        turn = _turn()
+        reply = ModelReply("", "tool_calls", (call, SimpleNamespace(type="custom")))
         turn.required_tool = "record_web_plan"
         turn.repair_mail_plan = turn.mail_plan_due = True
         turn.credit_request_for = "KH-21"
@@ -207,7 +210,7 @@ class ModelResponseTests(IsolatedAsyncioTestCase):
         turn.pending_payers = turn.pending_reasons = (IMAGE,)
         turn.refine_payers = turn.refine_reasons = (IMAGE,)
 
-        self.assertIsNone(await handle_completion(run, turn))
+        self.assertIsNone(await handle_completion(run, turn, reply))
         self.assertEqual(turn.calls, [call])
         self.assertFalse(
             run.gateway.recovering_length or run.gateway.recovering_timeout or run.gateway.timed_out_models
@@ -234,10 +237,10 @@ class NoToolResponseTests(IsolatedAsyncioTestCase):
         turn.pending_payers = (IMAGE,)
         turn.required_tool = "record_image_text"
         with patch("personal_harness.agent.turns.no_tool_response.inspect_run_outputs") as inspect:
-            self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+            self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.CONTINUE)
             self.assertTrue(run.tree.config_review_retried)
             self.assertIn("settings.env", run.gateway.pending_reminder)
-            self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+            self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.CONTINUE)
         inspect.assert_not_awaited()
 
     async def test_text_reply_keeps_a_requested_transcription_pending(self):
@@ -246,7 +249,7 @@ class NoToolResponseTests(IsolatedAsyncioTestCase):
         turn.required_tool = "record_image_text"
         turn.transcribe_now = True
 
-        self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+        self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.CONTINUE)
 
         self.assertFalse(run.documents.transcription_saved_for_batch)
         self.assertEqual(turn.calls, [])
@@ -259,7 +262,7 @@ class NoToolResponseTests(IsolatedAsyncioTestCase):
         turn = _turn()
         turn.crop_candidates = [(IMAGE, 1, ())]
 
-        self.assertIs(await handle_completion(run, turn), LoopAction.BREAK)
+        self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.BREAK)
 
         self.assertEqual(run.context.metadata["stop_reason"], "model_finished")
 
@@ -276,15 +279,15 @@ class NoToolResponseTests(IsolatedAsyncioTestCase):
             ) as inspect,
             patch("personal_harness.agent.turns.no_tool_response.persist_trajectory") as persist,
         ):
-            self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+            self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.CONTINUE)
             self.assertTrue(run.outputs.output_repair_used)
             self.assertFalse(run.correspondence.resume_requested)
-            self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+            self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.CONTINUE)
             self.assertTrue(run.correspondence.resume_requested)
         inspect.assert_awaited_once_with(run)
         persist.assert_called_once_with(run)
         self.assertEqual(run.history.messages, [{"role": "assistant", "content": turn.content}])
-        self.assertIs(await handle_completion(run, turn), LoopAction.BREAK)
+        self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.BREAK)
         self.assertEqual(run.context.metadata["stop_reason"], "output_incomplete")
 
     async def test_stock_readback_is_bounded_and_credit_and_desktop_take_priority(self):
@@ -294,15 +297,15 @@ class NoToolResponseTests(IsolatedAsyncioTestCase):
         run.desktop.progress["PC-31"] = {"to_do": "Xem trạng thái"}
         turn = _turn()
         turn.stock_adjustments_without_ack = True
-        self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+        self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.CONTINUE)
         self.assertTrue(run.credit.resume_requested)
         self.assertFalse(run.desktop.pending_review_used)
-        self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+        self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.CONTINUE)
         self.assertTrue(run.desktop.pending_review_used)
         self.assertFalse(run.stock.resume_requested)
-        self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+        self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.CONTINUE)
         self.assertTrue(run.stock.resume_requested)
-        self.assertIs(await handle_completion(run, turn), LoopAction.BREAK)
+        self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.BREAK)
 
     async def test_missing_partial_or_unavailable_checks_cannot_trigger_web_readback(self):
         for checks in (None, [], [GOOD_CHECK], [GOOD_CHECK, {"path": OTHER, "status": "check_unavailable"}]):
@@ -318,7 +321,7 @@ class NoToolResponseTests(IsolatedAsyncioTestCase):
                 turn.verify_web_report = True
 
                 self.assertFalse(has_verified_outputs(run))
-                self.assertIs(await handle_completion(run, turn), LoopAction.BREAK)
+                self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.BREAK)
                 self.assertFalse(run.web.readback_retry_used)
 
     async def test_unavailable_output_check_is_reported_without_requesting_a_rewrite(self):
@@ -327,7 +330,7 @@ class NoToolResponseTests(IsolatedAsyncioTestCase):
         run.environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(return_code=0, stdout='[]')))
 
         with patch("personal_harness.agent.turns.no_tool_response.persist_trajectory"):
-            self.assertIs(await handle_completion(run, _turn()), LoopAction.BREAK)
+            self.assertIs(await handle_completion(run, _turn(), TEXT_REPLY), LoopAction.BREAK)
 
         self.assertEqual(run.context.metadata["stop_reason"], "output_unverified")
         self.assertEqual(run.context.metadata["output_checks"], [{"path": REPORT, "status": "check_unavailable"}])
@@ -357,9 +360,9 @@ class NoToolResponseTests(IsolatedAsyncioTestCase):
         turn = _turn()
         turn.verify_web_report = True
 
-        self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+        self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.CONTINUE)
         self.assertTrue(run.web.readback_retry_used)
         self.assertFalse(run.web.state_update_attempted)
         self.assertIn("verified_records", run.gateway.pending_reminder)
-        self.assertIs(await handle_completion(run, turn), LoopAction.BREAK)
+        self.assertIs(await handle_completion(run, turn, TEXT_REPLY), LoopAction.BREAK)
         self.assertEqual(len(run.history.messages), 1)

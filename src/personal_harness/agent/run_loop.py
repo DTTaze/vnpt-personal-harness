@@ -42,7 +42,7 @@ async def run_turn(run: RunState, turn: TurnState) -> LoopAction | None:
         return action
     plan_visual_review(run, turn)
     turn.phase = select_turn_phase(turn)
-    prepare_model_context(run, turn)
+    route = prepare_model_context(run, turn)
     add_workflow_evidence(run, turn)
     await add_tree_guidance(run, turn)
     add_desktop_guidance(run, turn)
@@ -53,10 +53,10 @@ async def run_turn(run: RunState, turn: TurnState) -> LoopAction | None:
     install_turn_system_prompt(run, turn)
     apply_visual_review_prompt(run, turn)
     select_turn_tools(run, turn)
-    action = await request_completion(run, turn)
-    if action is not None:
-        return action
-    action = await handle_completion(run, turn)
+    reply = await request_completion(run, turn, route)
+    if isinstance(reply, LoopAction):
+        return reply
+    action = await handle_completion(run, turn, reply)
     if action is not None:
         return action
     return await process_tool_calls(run, turn)

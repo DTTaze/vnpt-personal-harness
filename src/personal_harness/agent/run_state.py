@@ -175,12 +175,11 @@ class TurnState:
     batch_report_due: Any = field(init=False)
     build_now: Any = field(init=False)
     calls: list[ChatCompletionMessageFunctionToolCall] = field(init=False)
-    choice: Any = field(init=False)
     close_action: tuple | None = field(init=False)
     compacted: int = field(init=False)
     completion_options: dict = field(init=False)
     config_written: Any = field(init=False)
-    content: Any = field(init=False)
+    content: str = field(init=False)
     correspondence_action: Any = field(init=False)
     correspondence_report_due: bool = field(init=False)
     credit_queue_departure: tuple | None = field(init=False)
@@ -190,7 +189,6 @@ class TurnState:
     execution_mode: bool = field(init=False)
     execution_request: Any = field(init=False)
     reviewed_expansion_arguments: dict | None = None
-    finish_reason: Any = field(init=False)
     general_review: Any = field(init=False)
     image_limit: int = field(init=False)
     images: list[dict] = field(init=False)
@@ -198,7 +196,6 @@ class TurnState:
     local_build: Any = field(init=False)
     mail_plan_due: Any = field(init=False)
     max_tokens: int = field(init=False)
-    model_order: tuple[str, ...] = field(init=False)
     pages_with_crops: Any = field(init=False)
     pending_payers: Any = field(init=False)
     pending_reasons: Any = field(init=False)
@@ -223,7 +220,6 @@ class TurnState:
     report_shape: Any = field(init=False)
     request_history: list[dict] = field(init=False)
     request_messages: list[dict] = field(init=False)
-    request_model: str = field(init=False)
     request_timeout: int = field(init=False)
     request_tools: list[dict] = field(init=False)
     required_tool: str | None = None
@@ -231,11 +227,9 @@ class TurnState:
     review_image_paths: tuple = field(init=False)
     review_now: Any = field(init=False)
     reviewing_expansion: bool = field(init=False)
-    route_reason: str = field(init=False)
     saved_checkpoints: dict | None = field(init=False)
     seconds_left: int = field(init=False)
     service_report_due: Any = field(init=False)
-    started: Any = field(init=False)
     step: dict = field(init=False)
     stock_adjustments_without_ack: Any = field(init=False)
     stock_draft_due: bool = field(init=False)
@@ -286,6 +280,7 @@ class ToolState:
     result: dict = field(init=False)
     screen_connection: dict | None = field(init=False)
     shell_call: bool = field(init=False)
+    started_at: float = field(init=False)
     valid_review_crop: bool = True
     verified_correspondence_plan: Any = field(init=False)
     web_report_required: Any = field(init=False)
@@ -300,6 +295,9 @@ class ToolState:
 
     def replace_arguments(self, arguments: dict) -> None:
         self.replace_function(self.call.function.name, json.dumps(arguments, ensure_ascii=False))
+
+    def elapsed_ms(self, now: float) -> int:
+        return round((now - self.started_at) * 1000)
 
 
 @dataclass(slots=True, repr=False)

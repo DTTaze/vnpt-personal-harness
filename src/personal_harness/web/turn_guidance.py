@@ -12,6 +12,7 @@ from personal_harness.agent.turns.prompts import (
     WEB_WORKFLOW_PROMPT,
 )
 
+from .evidence.reconciliation_sources import ReconciliationSources
 from .evidence.sources import observed_post_forms
 
 if TYPE_CHECKING:
@@ -89,13 +90,14 @@ def add_web_guidance(run: RunState, turn: TurnState) -> None:
             "Ghi lại kế hoạch bằng record_web_plan ngay trước khi thực thi."
         )
     if turn.web_record_build_due:
-        if turn.reconciliation_ready:
+        sources = ReconciliationSources.from_observations(web)
+        if sources.can_build_report:
             turn.reminders.append(
-                f"Đọc source_data['purchase_orders'] đã nạp từ chỉ mục PDF {web.reconciliation_pdf_index}. "
+                f"Đọc source_data['purchase_orders'] đã nạp từ chỉ mục PDF {sources.pdf_index}. "
                 "Lấy mã số thuế từ sellers và số lượng, đơn giá, thành tiền từ items. "
                 "Nếu ô OCR còn thiếu, in tên tệp và trường cần kiểm."
             )
-        if turn.invoice_batches:
+        if sources.invoice_batches:
             turn.reminders.append(
                 "Script build_json có sẵn source_data['invoices']. Lấy khóa sổ từ "
                 "(i['seller']['mst'], i['header']['khhdon'], i['header']['shdon']) "

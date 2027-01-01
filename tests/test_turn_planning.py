@@ -6,6 +6,7 @@ from personal_harness.agent.run_state import LoopAction, OutputProgress, TurnSta
 from personal_harness.agent.turns.planning import plan_turn
 from personal_harness.operations.runtime_state import TreeEvidence
 from personal_harness.web.evidence.reconciliation import requires_reconciliation_report
+from personal_harness.web.evidence.reconciliation_sources import ReconciliationSources
 from personal_harness.web.runtime_state import StockEvidence, WebEvidence
 
 REPORT = "/app/output/report.json"
@@ -69,6 +70,23 @@ def planning_run(seconds, **web_options):
 
 
 class TurnPlanningTests(unittest.IsolatedAsyncioTestCase):
+    async def test_partial_batch_metadata_does_not_block_a_turn_without_ready_sources(self):
+        run = planning_run(200, enabled=True, service_write=True, reconcile_xml=True)
+        run.outputs.json_requirements[REPORT] = {"dated_references": {}, "listing_scope": {}}
+        run.context.metadata["output_checks"] = [{"path": REPORT, "status": "missing_file"}]
+        run.web.reconciliation_pdf_index = ORDER_INDEX
+        run.web.record_batches = {INVOICE_BATCH: {"invoices": True, "xml_attachments": True}}
+        turn = TurnState(1)
+
+        with patch("personal_harness.agent.output_review.check_outputs", return_value=[
+            {"path": REPORT, "status": "missing_file"},
+        ]), patch("personal_harness.agent.trajectory.persist_trajectory"):
+            self.assertIsNone(await plan_turn(run, turn))
+
+        self.assertFalse(turn.reconciliation_rules_due)
+        self.assertFalse(turn.web_record_build_due)
+        self.assertEqual(run.outputs.single_json_shape["invoice_indexes"], (INVOICE_BATCH,))
+
     async def test_new_invoice_batch_invalidates_an_earlier_output_check_before_planning_write(self):
         run = planning_run(300, enabled=True, service_write=True, reconcile_xml=True)
         shape = {"listing_scope": {}, "dated_references": {}}
@@ -167,5 +185,7 @@ class TurnPlanningTests(unittest.IsolatedAsyncioTestCase):
 
                 await plan_turn(run, turn)
 
-                self.assertEqual(turn.reconciliation_sources["stock_batches"], [STOCK_BATCH])
+                sources = ReconciliationSources.from_observations(run.web)
+                self.assertEqual(sources.stock_batches, (STOCK_BATCH,))
+                self.assertEqual(sources.has_complete_stock_listing, due)
                 self.assertEqual(turn.reconciliation_rules_due, due)

@@ -204,7 +204,6 @@ class TurnState:
     reviewed_expansion_arguments: dict | None = None
     general_review: Any = field(init=False)
     images: list[dict] = field(init=False)
-    invoice_batches: tuple = field(init=False)
     local_build: Any = field(init=False)
     mail_plan_due: Any = field(init=False)
     pages_with_crops: Any = field(init=False)
@@ -215,10 +214,8 @@ class TurnState:
     planned_web_build: Any = field(init=False)
     quotation_report_due: bool = field(init=False)
     read_reasons: bool = field(init=False)
-    reconciliation_ready: Any = field(init=False)
     reconciliation_repair: Any = field(init=False)
     reconciliation_rules_due: Any = field(init=False)
-    reconciliation_sources: dict = field(init=False)
     reconciliation_verified: bool = field(init=False)
     refine_payers: Any = field(init=False)
     refine_reasons: Any = field(init=False)

@@ -12,6 +12,7 @@ from personal_harness.tools.context import (
     WebWriteContext,
     WebWriteGate,
 )
+from personal_harness.web.evidence.reconciliation_sources import ReconciliationSources
 
 from ..output_review import output_review_context
 
@@ -21,6 +22,10 @@ if TYPE_CHECKING:
 
 def context_for_tool(run: RunState, turn: TurnState, tool: ToolState) -> ToolContext:
     web_task = run.task.web_task
+    web = run.web
+    reconciliation_sources = (
+        ReconciliationSources.from_observations(web).tool_arguments() if web_task.reconcile_xml else {}
+    )
     output_context = output_review_context(run.outputs)
     visual_context = VisualToolContext(
         desktop=tool.screen_connection,
@@ -31,10 +36,10 @@ def context_for_tool(run: RunState, turn: TurnState, tool: ToolState) -> ToolCon
             report_required=tool.web_report_required,
             plan_required=turn.web_plan_required,
         ),
-        plan_path=run.web.plan_path,
+        plan_path=web.plan_path,
         mail_labels=web_task.mail_labels,
         mail_day=web_task.mail_plan_day,
-        reconciliation_sources=turn.reconciliation_sources,
+        reconciliation_sources=reconciliation_sources,
         stock_scope=run.stock.write_scope,
         stock_report_sources=run.stock.report_sources,
         receipt_rejections=_observed_receipt_rejections(run),
@@ -44,10 +49,10 @@ def context_for_tool(run: RunState, turn: TurnState, tool: ToolState) -> ToolCon
         run.documents.image_text_paths[-8:] if web_task.delivery_receipts and not service_has_writes else ()
     )
     web_context = WebToolContext(
-        helper=run.web.helper,
-        sources=run.web.sources,
-        prefetched_batch=run.web.prefetched_inbox,
-        observed_batches=run.web.page_batches,
+        helper=web.helper,
+        sources=web.sources,
+        prefetched_batch=web.prefetched_inbox,
+        observed_batches=web.page_batches,
         inherit_listing_fields=web_task.reconcile_xml,
         receipt_transcriptions=receipt_transcriptions,
         writes=write_context,

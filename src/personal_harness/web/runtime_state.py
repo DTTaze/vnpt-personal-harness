@@ -25,14 +25,14 @@ class WebEvidence:
     price_sources: Any = None
     readback_retry_used: bool = False
     recent_web_json: Any = None
-    reconciliation_indexed_orders: list = field(init=False)
-    reconciliation_pdf_index: Any = field(init=False)
+    reconciliation_indexed_orders: list[str] = field(default_factory=list)
+    reconciliation_pdf_index: str | None = None
     reconciliation_pdf_seen: bool = field(init=False)
     reconciliation_routes: dict = field(default_factory=dict)
     reconciliation_rules_attempts: int = 0
-    reconciliation_stock_listing: Any = None
-    reconciliation_visual_orders: list = field(init=False)
-    record_batches: dict = field(default_factory=dict)
+    reconciliation_stock_listing: str | None = None
+    reconciliation_visual_orders: list[str] = field(default_factory=list)
+    record_batches: dict[str, dict] = field(default_factory=dict)
     record_build_attempted: bool = False
     sources: dict = field(default_factory=dict)
     state_update_attempted: bool = False

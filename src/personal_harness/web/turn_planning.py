@@ -11,9 +11,9 @@ from personal_harness.agent.settings import (
 
 from .evidence.reconciliation import (
     bind_report_invoice_indexes,
-    invoice_batch_paths,
     requires_reconciliation_report,
 )
+from .evidence.reconciliation_sources import ReconciliationSources, invoice_batch_paths
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, TurnState
@@ -33,10 +33,9 @@ RECONCILIATION_REPAIR_STATUSES = {
 }
 
 
-def prepare_web_report_scope(run: RunState, turn: TurnState) -> None:
-    turn.invoice_batches = invoice_batch_paths(run.web.record_batches)
+def prepare_web_report_scope(run: RunState) -> None:
     if run.task.web_task.reconcile_xml:
-        bind_report_invoice_indexes(run.outputs, turn.invoice_batches)
+        bind_report_invoice_indexes(run.outputs, invoice_batch_paths(run.web.record_batches))
 
 
 def plan_stock_reporting(run: RunState, turn: TurnState) -> None:
@@ -85,8 +84,12 @@ def plan_web_output_review(run: RunState, turn: TurnState) -> None:
 def plan_web_writes(run: RunState, turn: TurnState) -> None:
     _plan_service_reports(run, turn)
     _plan_mail_review(run, turn)
-    _plan_reconciliation(run, turn)
-    _plan_record_writes(run, turn)
+    sources = ReconciliationSources.from_observations(run.web)
+    turn.reconciliation_repair = run.task.web_task.reconcile_xml and any(
+        issue["status"] in RECONCILIATION_REPAIR_STATUSES for issue in run.outputs.output_issues
+    )
+    turn.reconciliation_rules_due = _reconciliation_rules_due(run, turn, sources)
+    _plan_record_writes(run, turn, sources)
 
 
 def _plan_service_reports(run: RunState, turn: TurnState) -> None:
@@ -141,73 +144,25 @@ def _plan_mail_review(run: RunState, turn: TurnState) -> None:
     )
 
 
-def _plan_reconciliation(run: RunState, turn: TurnState) -> None:
-    web = run.web
-    task = run.task.web_task
-    turn.reconciliation_sources = (
-        _reconciliation_sources(run, turn.invoice_batches) if task.reconcile_xml else {}
-    )
-    turn.reconciliation_ready = (
-        web.reconciliation_pdf_index
-        and any(batch.get("xml_attachments") for batch in web.record_batches.values())
-        and any(
-            batch["fields"] and batch["table_headers"] or batch.get("json_records")
-            for batch in web.record_batches.values()
-        )
-    )
-    turn.reconciliation_repair = task.reconcile_xml and any(
-        issue["status"] in RECONCILIATION_REPAIR_STATUSES for issue in run.outputs.output_issues
-    )
-    turn.reconciliation_rules_due = _reconciliation_rules_due(run, turn)
-
-
-def _reconciliation_sources(run: RunState, invoice_batches: tuple[str, ...]) -> dict:
-    web = run.web
-    sources = {}
-    if invoice_batches:
-        sources["invoice_batches"] = invoice_batches
-    if web.reconciliation_pdf_index:
-        sources["pdf_index"] = web.reconciliation_pdf_index
-        sources["indexed_order_files"] = web.reconciliation_indexed_orders
-        if web.reconciliation_visual_orders:
-            sources["visual_order_files"] = web.reconciliation_visual_orders
-    stock_batches = [
-        path
-        for path, batch in web.record_batches.items()
-        if batch.get("json_stock")
-        or any({"Mã hàng", "Số lượng"} <= set(headers) for headers in batch["table_headers"])
-    ]
-    if stock_batches:
-        sources["stock_batches"] = stock_batches
-    if web.reconciliation_stock_listing:
-        sources["stock_listing"] = web.reconciliation_stock_listing
-    return sources
-
-
-def _reconciliation_rules_due(run: RunState, turn: TurnState) -> bool:
+def _reconciliation_rules_due(run: RunState, turn: TurnState, sources: ReconciliationSources) -> bool:
     web = run.web
     shape = run.outputs.single_json_shape if run.outputs.has_single_json_report else None
-    sources = turn.reconciliation_sources
-    return (
+    return bool(
         requires_reconciliation_report(run)
         and not turn.verified_outputs
         and web.reconciliation_rules_attempts < MAX_RECONCILIATION_RULE_ATTEMPTS
         and shape is not None
         and {"invoice_indexes", "listing_scope"} <= shape.keys()
-        and {"invoice_batches", "pdf_index", "stock_batches"} <= sources.keys()
-        and (
-            web.reconciliation_stock_listing
-            or any(
-                web.record_batches[path].get("full_listing") and web.record_batches[path]["complete"]
-                for path in sources["stock_batches"]
-            )
-        )
+        and sources.invoice_batches
+        and sources.pdf_index
+        and sources.stock_batches
+        and sources.has_complete_stock_listing
         and len(shape.get("entry_integers", ())) == len(shape.get("root_lists", ())) == 1
         and turn.seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS
     )
 
 
-def _plan_record_writes(run: RunState, turn: TurnState) -> None:
+def _plan_record_writes(run: RunState, turn: TurnState, sources: ReconciliationSources) -> None:
     task, web = run.task.web_task, run.web
     single_report = run.outputs.has_single_json_report
     turn.web_record_build_due = (
@@ -219,9 +174,9 @@ def _plan_record_writes(run: RunState, turn: TurnState) -> None:
         and not web.record_build_attempted
         and SERVICE_OUTPUT_RESERVE_SECONDS < turn.seconds_left
         and (
-            turn.reconciliation_ready
+            sources.can_build_report
             or turn.seconds_left <= RECORD_BUILD_RESERVE_SECONDS
-            and sum(bool(batch["fields"]) for batch in web.record_batches.values()) >= 2
+            and sum(bool(batch.get("fields")) for batch in web.record_batches.values()) >= 2
         )
     )
     turn.planned_web_build = (

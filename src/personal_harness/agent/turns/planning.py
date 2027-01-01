@@ -30,7 +30,7 @@ async def plan_turn(run: RunState, turn: TurnState) -> LoopAction | None:
     timing.synchronize()
     turn.remaining = run.agent.max_turns - turn.index
     turn.reviewing_expansion = run.outputs.expansion_review is not None
-    prepare_web_report_scope(run, turn)
+    prepare_web_report_scope(run)
     write_reserve_started = _write_reserve_started(run)
     turn.config_written = run.tree.config_note and run.outputs.outputs_changed
     plan_stock_reporting(run, turn)

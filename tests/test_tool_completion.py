@@ -23,6 +23,7 @@ from personal_harness.agent.tool_calls.execution import (
 from personal_harness.agent.tool_calls.transcript import record_tool_result
 from personal_harness.spreadsheets.review import NumericExpansionReview
 from personal_harness.web.evidence.delivery import DeliveryEvidence
+from personal_harness.web.runtime_state import WebEvidence
 from personal_harness.web.workflows.delivery import (
     apply_api_receipt_batch,
     apply_html_receipt_batch,
@@ -61,12 +62,7 @@ def _run(directory):
             ),
             workbook=SimpleNamespace(plan=None, merged_group_steps=False),
         ),
-        web=SimpleNamespace(
-            helper="/tmp/fixture-web",
-            sources={},
-            reconciliation_routes={},
-            plan_path=None,
-        ),
+        web=WebEvidence(helper="/tmp/fixture-web"),
         delivery=DeliveryEvidence(),
         sources=SimpleNamespace(prepared=[]),
         batches=SimpleNamespace(approval_terminal=False, order_terminal=False, shop_terminal_kind=None),
@@ -81,7 +77,6 @@ def _turn(run):
     turn.remaining = 3
     turn.reconciliation_verified = False
     turn.reviewing_expansion = False
-    turn.reconciliation_sources = {"observed": ["RE-12"]}
     turn.step = {"tool_calls": [], "observation": {"results": []}, "extra": {}}
     run.history.trajectory["steps"].append(turn.step)
     return turn
@@ -480,6 +475,7 @@ class VerifiedArtifactTests(IsolatedAsyncioTestCase):
                 form_page: {"data_path": "/tmp/record.json", "forms": [{"method": "POST"}]},
                 LISTING: {"data_path": "/tmp/list.json", "forms": [{"method": "GET"}]},
             }
+            run.web.record_batches["/tmp/verified-invoices.json"] = {"invoices": True}
             run.context.metadata["service_write_responses"] = 1
             run.run_tool.return_value = (
                 {"report": REPORT},
@@ -501,7 +497,8 @@ class VerifiedArtifactTests(IsolatedAsyncioTestCase):
             self.assertIn(f"for url in [{form_page!r}]", script)
             self.assertNotIn(LISTING, script)
             self.assertEqual(
-                run.run_tool.await_args.kwargs["reconciliation_sources"], turn.reconciliation_sources
+                run.run_tool.await_args.kwargs["reconciliation_sources"],
+                {"invoice_batches": ("/tmp/verified-invoices.json",)},
             )
             trace = _read_trace(run)
             self.assertEqual(trace["steps"][1]["extra"]["arguments"], {"report": REPORT})

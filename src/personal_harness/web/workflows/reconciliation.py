@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from personal_harness.agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
 from personal_harness.agent.trajectory import add_step, persist_trajectory
 
+from ..evidence.reconciliation_sources import ReconciliationSources
 from ..evidence.sources import reconciliation_reply_options
 
 if TYPE_CHECKING:
@@ -65,7 +66,7 @@ async def _apply_reviewed_update(run: RunState, turn: TurnState, script: str) ->
         web_helper=web.helper,
         web_sources=web.sources,
         json_requirements=outputs.json_requirements,
-        reconciliation_sources=turn.reconciliation_sources,
+        reconciliation_sources=ReconciliationSources.from_observations(web).tool_arguments(),
     )
     add_step(
         run.history.trajectory,

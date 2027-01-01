@@ -59,7 +59,6 @@ def dispatch_turn(*, plan_required=False):
     turn.structured_correspondence_tool = None
     turn.reviewing_expansion = False
     turn.web_plan_required = plan_required
-    turn.reconciliation_sources = {}
     turn.review_image_paths = ()
     turn.local_build = False
     turn.images = []
@@ -229,6 +228,14 @@ class ToolDispatchTests(IsolatedAsyncioTestCase):
         self.assertEqual(shape["invoice_indexes"], (prior, new))
         self.assertEqual(writing.result["error"], WebWriteGate.REPORT_REQUIRED.value)
         run.environment.exec.assert_not_awaited()
+
+        run.run_tool = AsyncMock(return_value=({}, {"ok": True}))
+        report = model_tool("build_json", {"script": "result = {}"})
+        prepare_tool_request(run, turn, report)
+        await execute_tool(run, turn, report)
+
+        sources = run.run_tool.await_args.kwargs["tool_context"].web.writes.reconciliation_sources
+        self.assertEqual(sources["invoice_batches"], (prior, new))
 
     async def test_dispatched_web_write_expires_cached_listings_before_execution(self):
         runner = AsyncMock(return_value=({}, {"ok": False, "error": "timeout"}))

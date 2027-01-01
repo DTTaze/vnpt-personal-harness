@@ -12,10 +12,6 @@ if TYPE_CHECKING:
     from personal_harness.agent.run_state import OutputProgress, RunState
 
 
-def invoice_batch_paths(batches: dict[str, dict]) -> tuple[str, ...]:
-    return tuple(path for path, batch in batches.items() if batch.get("invoices"))
-
-
 def bind_report_invoice_indexes(outputs: OutputProgress, invoice_paths: tuple[str, ...]) -> None:
     shape = outputs.single_json_shape if outputs.has_single_json_report else None
     if (

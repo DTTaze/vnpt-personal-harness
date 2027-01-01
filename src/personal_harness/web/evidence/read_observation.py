@@ -11,11 +11,11 @@ from .compaction import WEB_READ_TOOLS
 from .mail import inbox_day_rows, prefetch_inbox_day
 from .reconciliation import (
     bind_report_invoice_indexes,
-    invoice_batch_paths,
     json_stock_listing,
     remember_pending_report_scope,
     remember_script_routes,
 )
+from .reconciliation_sources import invoice_batch_paths
 from .sources import remember_web_batch, saved_web_sources
 
 if TYPE_CHECKING:

@@ -6,14 +6,10 @@ import json
 from typing import TYPE_CHECKING
 
 from personal_harness.agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
-from personal_harness.agent.turns.prompts import (
-    WEB_RECORD_BATCH_PROMPT,
-    WEB_STATE_PROMPT,
-    WEB_WORKFLOW_PROMPT,
-)
 
 from .evidence.reconciliation_sources import ReconciliationSources
 from .evidence.sources import observed_post_forms
+from .prompts import WEB_STATE_PROMPT, default_web_prompt
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, TurnState
@@ -238,9 +234,7 @@ def prepare_stock_draft(run: RunState, turn: TurnState) -> None:
 
 
 def pending_web_update_prompt(run: RunState, turn: TurnState) -> str:
-    task = run.task
-    base_web_prompt = WEB_RECORD_BATCH_PROMPT if task.web_task.record_batch else WEB_WORKFLOW_PROMPT
-    task_requirements = run.history.system_prompt.removeprefix(base_web_prompt)
+    task_requirements = run.history.system_prompt.removeprefix(default_web_prompt(run.task.web_task))
     if turn.web_state_update:
         turn.reminders.append(
             "Dùng update_web_state với report đã nạp sẵn. Nối các mục trong báo cáo với ID, "

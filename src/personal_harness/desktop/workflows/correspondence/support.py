@@ -53,6 +53,16 @@ def closed_ticket_edit(arguments, frame, closed):
     return None
 
 
+def close_status_key(status_codes: dict) -> str | None:
+    open_code = status_codes.get("open")
+    closed_code = status_codes.get("closed")
+    if not isinstance(open_code, str) or not open_code or not isinstance(closed_code, str) or not closed_code:
+        return None
+    if closed_code[0].isalpha() and closed_code[0] != open_code[0]:
+        return closed_code[0]
+    return None
+
+
 def support_close_action(frame, accepted, closed, status_codes):
     if not frame or frame.get("region") or not (pending := accepted - closed):
         return None
@@ -95,9 +105,8 @@ def support_close_action(frame, accepted, closed, status_codes):
     ticket = min(seen, key=lambda item: (item["center"][1], item["center"][0]))
     record = ticket["text"].strip(" .|")
     x, y = ticket["center"]
-    open_code = status_codes.get("open", "")
-    closed_code = status_codes.get("closed", "")
-    if open_code and closed_code and open_code[0] != closed_code[0] and closed_code[0].isalpha():
+    if key := close_status_key(status_codes):
+        open_code = status_codes["open"]
         selects = [
             item
             for item in frame.get("controls", ())
@@ -110,7 +119,7 @@ def support_close_action(frame, accepted, closed, status_codes):
             sx, sy = selects[0]["center"]
             return record, [
                 {"type": "click", "x": sx, "y": sy},
-                {"type": "key", "keys": [closed_code[0].lower()]},
+                {"type": "key", "keys": [key.lower()]},
                 {"type": "key", "keys": ["enter"]},
                 {"type": "click_control", "text": "Lưu"},
             ]

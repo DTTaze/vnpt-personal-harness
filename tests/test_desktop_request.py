@@ -11,6 +11,10 @@ from personal_harness.desktop.runtime_state import (
     CreditEvidence,
     DesktopEvidence,
 )
+from personal_harness.desktop.turn_guidance import add_desktop_guidance
+from personal_harness.desktop.workflows.credit.turn_guidance import (
+    planned_credit_queue_departure,
+)
 from personal_harness.documents.review_scope import valid_review_crop
 
 
@@ -184,10 +188,18 @@ class DesktopRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(run.correspondence.close_visited)
 
     def test_credit_queue_departure_rewrites_at_most_one_call(self):
-        run = desktop_run(credit_review=True)
-        run.desktop.remote_view = {"ok": True}
+        run = desktop_run(credit_review=True, uses_reason_codes=False)
+        run.credit.pending_orders = {"O-1": {"customer": "CUSTOMER-1"}}
+        run.credit.calculated_orders = {"O-1": {}}
+        run.desktop.remote_view = {"ok": True, "customer_reference_read": {"customer": "CUSTOMER-1"}}
         turn = desktop_turn()
-        turn.credit_queue_departure = ("profile", "CUSTOMER-1")
+        turn.unread_handwritten = []
+        turn.reminders = []
+        turn.credit_queue_departure = planned_credit_queue_departure(run)
+        self.assertEqual(turn.credit_queue_departure, ("profile", "CUSTOMER-1"))
+        add_desktop_guidance(run, turn)
+        self.assertTrue(any("mở đơn tiếp theo" in item for item in turn.reminders))
+        self.assertEqual(turn.credit_queue_departure, ("profile", "CUSTOMER-1"))
         proposed = {"actions": [{"type": "capture"}]}
         first = tool_call("view_remote_screen", proposed)
         second = tool_call("view_remote_screen", proposed)
@@ -200,6 +212,26 @@ class DesktopRequestTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(json.loads(second.call.function.arguments), proposed)
         self.assertEqual(run.credit.queue_departures, {turn.credit_queue_departure})
+        self.assertIsNone(planned_credit_queue_departure(run))
+
+    def test_credit_queue_ignores_incomplete_profile_readback_and_keeps_valid_saved_departure(self):
+        run = desktop_run(credit_review=True)
+        run.credit.pending_orders = {"O-2": {"customer": "C-3"}}
+        run.credit.calculated_orders = {"O-2": {}}
+        for evidence in (
+            {"ok": True},
+            {"customer": ["C-3"]},
+            {"customer": "C-3", "returned_to_order": None},
+            {"customer": "C-3", "returned_to_order": {"matches": True}},
+        ):
+            with self.subTest(evidence=evidence):
+                run.desktop.remote_view = {"ok": True, "customer_reference_read": evidence}
+                self.assertIsNone(planned_credit_queue_departure(run))
+
+        run.desktop.remote_view = {"ok": True, "confirmed_credit_order": "O-1"}
+        self.assertEqual(planned_credit_queue_departure(run), ("saved", "O-1"))
+        run.credit.order_readbacks["O-2"] = "Đã lưu"
+        self.assertIsNone(planned_credit_queue_departure(run))
 
     def test_review_crop_scope_uses_the_observed_page_and_rejects_enhanced_payer_crops(self):
         turn = desktop_turn()

@@ -4,6 +4,9 @@ import asyncio
 
 from personal_harness.desktop.preparation import prepare_desktop_sources
 from personal_harness.desktop.turn_guidance import add_desktop_guidance
+from personal_harness.desktop.workflows.credit.turn_guidance import (
+    planned_credit_queue_departure,
+)
 from personal_harness.documents.visual_guidance import (
     add_document_reminders,
     apply_visual_review_prompt,
@@ -46,6 +49,7 @@ async def run_turn(run: RunState, turn: TurnState) -> LoopAction | None:
     prompt = context.prompt
     add_workflow_evidence(run, turn, prompt)
     await add_tree_guidance(run, turn, prompt)
+    turn.credit_queue_departure = planned_credit_queue_departure(run)
     add_desktop_guidance(run, turn)
     add_web_guidance(run, turn)
     add_output_guidance(run, turn)

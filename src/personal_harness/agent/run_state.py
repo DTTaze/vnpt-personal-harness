@@ -194,7 +194,7 @@ class TurnState:
     content: str = field(init=False)
     correspondence_action: Any = field(init=False)
     correspondence_report_due: bool = field(init=False)
-    credit_queue_departure: tuple | None = field(init=False)
+    credit_queue_departure: tuple[str, str] | None = field(init=False, default=None)
     credit_request_for: Any = field(init=False)
     crop_candidates: list = field(init=False)
     document_visual_review: Any = field(init=False)

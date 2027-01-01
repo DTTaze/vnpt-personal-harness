@@ -20,6 +20,7 @@ from personal_harness.agent.gateway.budget import Reservation
 from personal_harness.agent.gateway.completion import ModelReply, request_completion
 from personal_harness.agent.gateway.retry import retry_delay
 from personal_harness.agent.gateway.routing import ModelRoute
+from personal_harness.agent.model_request import ModelRequest
 from personal_harness.agent.run_state import (
     GatewayState,
     LoopAction,
@@ -64,20 +65,12 @@ def _run(directory, *, deadline=150):
     )
 
 
-def _turn(*, thinking=True):
+def _turn():
     turn = TurnState(1)
-    turn.request_messages = [{"role": "user", "content": "Đọc dữ liệu."}]
-    turn.request_history = turn.request_messages[:]
-    turn.request_tools = []
-    turn.request_timeout = 60
-    turn.completion_options = {}
-    turn.max_tokens = 8192
-    turn.thinking_allowed = thinking
     turn.remaining = 2
     turn.local_build = False
     turn.resolve_payers = False
     turn.reviewing_expansion = False
-    turn.saved_checkpoints = None
     turn.credit_request_for = None
     turn.report_images = []
     turn.x11_batch_due = False
@@ -89,15 +82,32 @@ def _turn(*, thinking=True):
     turn.web_record_build_due = False
     turn.planned_web_build = False
     turn.required_tool = None
-    turn.compacted = 0
-    turn.tool_chars = 0
     turn.app_state_pending = False
     turn.phase = "work"
-    turn.execution_mode = False
-    turn.image_limit = 1
     turn.seconds_left = 100
     turn.verified_outputs = False
     return turn
+
+
+def _request(*, thinking=True, parallel=True, checkpoint_chars=None):
+    return ModelRequest(
+        route=ROUTE,
+        messages=[{"role": "user", "content": "Đọc dữ liệu."}],
+        tools=[],
+        image_limit=1,
+        timeout_limit=60,
+        max_tokens=8192,
+        thinking_allowed=thinking,
+        parallel_tool_calls=parallel,
+        tool_choice=None,
+        history_trace={
+            "compacted_tool_results": 0,
+            "tool_context_chars": 0,
+            "excluded_messages": 0,
+            "execution_without_reasoning": False,
+        },
+        desktop_checkpoint_chars=checkpoint_chars,
+    )
 
 
 def _response():
@@ -127,7 +137,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
             turn = _turn()
             run.gateway.budget.acquire.return_value = None
 
-            self.assertIs(await request_completion(run, turn, ROUTE), LoopAction.BREAK)
+            self.assertIs(await request_completion(run, turn, _request()), LoopAction.BREAK)
             run.gateway.client.chat.completions.create.assert_not_awaited()
             self.assertEqual(run.context.metadata["model_requests"], 0)
             self.assertEqual(run.context.metadata["stop_reason"], "gateway_budget")
@@ -147,7 +157,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
 
             run.gateway.budget.acquire.side_effect = acquire
 
-            self.assertIs(await request_completion(run, _turn(), ROUTE), LoopAction.BREAK)
+            self.assertIs(await request_completion(run, _turn(), _request()), LoopAction.BREAK)
 
             run.gateway.budget.release_unsent.assert_called_once_with(reservation)
             run.gateway.client.chat.completions.create.assert_not_awaited()
@@ -155,17 +165,28 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
             saved = json.loads(run.history.path.read_text(encoding="utf-8"))
             self.assertEqual(saved["extra"]["run_metadata"]["stop_reason"], "gateway_budget")
 
+    async def test_request_uses_the_minimum_timeout_when_the_live_reserve_allows_it(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory, deadline=26)
+            run.gateway.budget.acquire.return_value = Reservation(10, "v-pro", 9000, 9000, 9000)
+            run.gateway.client.chat.completions.create.return_value = _response()
+
+            await request_completion(run, _turn(), _request())
+
+            self.assertEqual(run.gateway.client.chat.completions.create.await_args.kwargs["timeout"], 1)
+            run.gateway.budget.release_unsent.assert_not_called()
+
     async def test_quota_fallback_sends_options_for_allocated_model_and_corrects_reserved_tokens(self):
         with TemporaryDirectory() as directory:
             run = _run(directory, deadline=44)
             turn = _turn()
             turn.resolve_payers = True
-            turn.saved_checkpoints = {"content": "Dữ liệu"}
             reservation = Reservation(11, "v-flash", 9000, 12_000, 14_000)
             run.gateway.budget.acquire.return_value = reservation
             run.gateway.client.chat.completions.create.return_value = _response()
 
-            self.assertEqual(await request_completion(run, turn, ROUTE), ModelReply("Đã đọc.", "stop", ()))
+            prepared = _request(parallel=False, checkpoint_chars=len("Dữ liệu"))
+            self.assertEqual(await request_completion(run, turn, prepared), ModelReply("Đã đọc.", "stop", ()))
             request = run.gateway.client.chat.completions.create.await_args.kwargs
             self.assertEqual(request["model"], FLASH)
             self.assertEqual(request["timeout"], 19)
@@ -193,7 +214,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
             turn.local_build = True
 
             with patch("personal_harness.agent.gateway.retry.asyncio.sleep", new_callable=AsyncMock) as wait:
-                self.assertIs(await request_completion(run, turn, ROUTE), LoopAction.CONTINUE)
+                self.assertIs(await request_completion(run, turn, _request()), LoopAction.CONTINUE)
 
             wait.assert_awaited_once()
             self.assertEqual(run.gateway.timed_out_models, {FLASH})
@@ -211,7 +232,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
             response.choices = []
             run.gateway.client.chat.completions.create.return_value = response
 
-            reply = await request_completion(run, turn, ROUTE)
+            reply = await request_completion(run, turn, _request())
             self.assertIsNone(reply)
             self.assertIs(await handle_completion(run, turn, reply), LoopAction.BREAK)
             self.assertEqual(run.context.metadata["stop_reason"], "incomplete_response")
@@ -240,7 +261,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
                 )
                 run.gateway.client.chat.completions.create.return_value = response
 
-                await request_completion(run, _turn(), ROUTE)
+                await request_completion(run, _turn(), _request())
 
                 saved = json.loads(run.history.path.read_text(encoding="utf-8"))
                 self.assertEqual(saved["steps"][0]["metrics"], expected)
@@ -259,7 +280,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
                 run.gateway.budget.acquire.return_value = Reservation(10, "v-pro", 9000, 9000, 9000)
                 run.gateway.client.chat.completions.create.return_value = _response()
                 turn = _turn()
-                self.assertEqual(await request_completion(run, turn, ROUTE), ModelReply("Đã đọc.", "stop", ()))
+                self.assertEqual(await request_completion(run, turn, _request()), ModelReply("Đã đọc.", "stop", ()))
                 request = run.gateway.client.chat.completions.create.await_args.kwargs
                 self.assertEqual(request["reasoning_effort"], effort)
                 self.assertNotIn("extra_body", request)
@@ -270,7 +291,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
             run = _run(directory, deadline=29)
             run.gateway.budget.acquire.return_value = Reservation(10, "v-pro", 9000, 9000, 9000)
             run.gateway.client.chat.completions.create.side_effect = _rate_limit("3")
-            turn = _turn(thinking=False)
+            turn = _turn()
 
             async def observe_sleep(delay):
                 self.assertTrue(run.history.path.exists())
@@ -279,7 +300,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
             with patch(
                 "personal_harness.agent.gateway.retry.asyncio.sleep", side_effect=observe_sleep
             ) as wait:
-                self.assertIs(await request_completion(run, turn, ROUTE), LoopAction.CONTINUE)
+                self.assertIs(await request_completion(run, turn, _request(thinking=False)), LoopAction.CONTINUE)
             wait.assert_awaited_once_with(3)
             run.gateway.budget.defer.assert_called_once_with(3)
             self.assertEqual(run.context.metadata["gateway_retries"], 1)
@@ -292,7 +313,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
             error = APIConnectionError(request=httpx.Request("POST", "https://example.invalid"))
             run.gateway.client.chat.completions.create.side_effect = error
             with self.assertRaises(APIConnectionError) as raised:
-                await request_completion(run, _turn(thinking=False), ROUTE)
+                await request_completion(run, _turn(), _request(thinking=False))
             self.assertIs(raised.exception, error)
             self.assertEqual(run.context.metadata["stop_reason"], "gateway_error")
             self.assertEqual(run.context.metadata["gateway_retries"], 0)
@@ -318,7 +339,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
                 run.gateway.client.chat.completions.create.side_effect = error
 
                 with patch("personal_harness.agent.gateway.retry.asyncio.sleep", new_callable=AsyncMock) as wait:
-                    self.assertIs(await request_completion(run, turn, ROUTE), LoopAction.BREAK)
+                    self.assertIs(await request_completion(run, turn, _request()), LoopAction.BREAK)
 
                 wait.assert_not_awaited()
                 raw = run.history.path.read_text(encoding="utf-8")
@@ -339,7 +360,7 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
             )
 
             with patch("personal_harness.agent.gateway.retry.asyncio.sleep", new_callable=AsyncMock) as wait:
-                self.assertIs(await request_completion(run, _turn(), ROUTE), LoopAction.CONTINUE)
+                self.assertIs(await request_completion(run, _turn(), _request()), LoopAction.CONTINUE)
 
             wait.assert_awaited_once_with(5)
             run.gateway.budget.defer.assert_not_called()

@@ -1,6 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
+from personal_harness.agent.model_request import ModelPrompt
 from personal_harness.agent.run_state import TurnState
 from personal_harness.agent.turns.guidance import install_turn_system_prompt
 from personal_harness.agent.turns.planning import select_turn_phase
@@ -63,18 +64,19 @@ def visual_turn(seconds, *, verified=True):
     turn.review_now = False
     turn.app_state_pending = False
     turn.reminders = []
-    turn.request_messages = [{"role": "system", "content": "Hướng dẫn trước đó."}]
-    turn.request_tools = [{"function": {"name": "view_image"}}]
-    turn.image_limit = 0
     return turn
 
 
 def prepare_visual_request(run, turn):
+    prompt = ModelPrompt(
+        [{"role": "system", "content": "Hướng dẫn trước đó."}], [{"function": {"name": "view_image"}}], 0
+    )
     plan_visual_review(run, turn)
     turn.phase = select_turn_phase(turn)
     add_document_reminders(run, turn)
-    install_turn_system_prompt(run, turn)
-    apply_visual_review_prompt(run, turn)
+    install_turn_system_prompt(run, turn, prompt)
+    apply_visual_review_prompt(run, turn, prompt)
+    return prompt
 
 
 class VisualReviewPlanningTests(unittest.TestCase):
@@ -103,19 +105,19 @@ class VisualReviewPlanningTests(unittest.TestCase):
         documents.document_name_crops = {(FIRST, 1): name_crop}
 
         crop_turn = visual_turn(161)
-        prepare_visual_request(run, crop_turn)
+        crop_turn_prompt = prepare_visual_request(run, crop_turn)
         self.assertEqual(crop_turn.crop_candidates, [(SECOND, 1, ())])
-        self.assertIn("enhance=true", crop_turn.request_messages[0]["content"])
+        self.assertIn("enhance=true", crop_turn_prompt.messages[0]["content"])
         self.assertEqual(
-            crop_turn.request_messages[1]["content"][1:], documents.document_review_frames[(SECOND, 1, ())]
+            crop_turn_prompt.messages[1]["content"][1:], documents.document_review_frames[(SECOND, 1, ())]
         )
-        self.assertEqual(crop_turn.image_limit, 1)
+        self.assertEqual(crop_turn_prompt.image_limit, 1)
 
         review_turn = visual_turn(160)
-        prepare_visual_request(run, review_turn)
+        review_turn_prompt = prepare_visual_request(run, review_turn)
         self.assertEqual(review_turn.crop_candidates, [])
         labels = [
-            part["text"] for part in review_turn.request_messages[1]["content"] if part["type"] == "text"
+            part["text"] for part in review_turn_prompt.messages[1]["content"] if part["type"] == "text"
         ]
         self.assertEqual(labels, ["Tên trên phiếu 1", "Toàn phiếu 2"])
         self.assertEqual(review_turn.review_image_paths, (FIRST, SECOND))
@@ -131,19 +133,19 @@ class VisualReviewPlanningTests(unittest.TestCase):
         documents.receipt_refined_crops = {FIRST: frame_parts("Nét mực gốc", "R1")}
 
         refinement = visual_turn(81)
-        prepare_visual_request(run, refinement)
+        refinement_prompt = prepare_visual_request(run, refinement)
         self.assertEqual(refinement.refine_payers, (FIRST,))
         self.assertFalse(refinement.refine_reasons)
-        self.assertIn("enhance=false và adaptive=false", refinement.request_messages[0]["content"])
+        self.assertIn("enhance=false và adaptive=false", refinement_prompt.messages[0]["content"])
 
         resolution = visual_turn(80)
-        prepare_visual_request(run, resolution)
+        resolution_prompt = prepare_visual_request(run, resolution)
         self.assertTrue(resolution.resolve_payers)
         self.assertFalse(resolution.read_reasons)
         self.assertEqual(resolution.review_image_paths, (FIRST,))
-        self.assertEqual(resolution.image_limit, 2)
+        self.assertEqual(resolution_prompt.image_limit, 2)
         self.assertEqual(
-            resolution.request_messages[1]["content"][-2:], documents.receipt_refined_crops[FIRST]
+            resolution_prompt.messages[1]["content"][-2:], documents.receipt_refined_crops[FIRST]
         )
 
     def test_reason_readback_uses_the_crop_only_after_document_review(self):
@@ -159,7 +161,7 @@ class VisualReviewPlanningTests(unittest.TestCase):
         documents.document_review_used = True
         documents.receipt_reason_crop_attempted.add(FIRST)
         reviewed = visual_turn(80)
-        prepare_visual_request(run, reviewed)
+        reviewed_prompt = prepare_visual_request(run, reviewed)
         self.assertTrue(reviewed.read_reasons)
-        self.assertEqual(reviewed.request_messages[1]["content"], documents.receipt_reason_crops[FIRST])
+        self.assertEqual(reviewed_prompt.messages[1]["content"], documents.receipt_reason_crops[FIRST])
         self.assertEqual(reviewed.review_image_paths, (FIRST,))

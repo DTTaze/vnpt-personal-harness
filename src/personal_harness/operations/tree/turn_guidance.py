@@ -13,16 +13,17 @@ from .overlap import check_report_overlap
 from .turn_policy import GENERIC_TREE_WRITERS, required_tree_writer
 
 if TYPE_CHECKING:
+    from personal_harness.agent.model_request import ModelPrompt
     from personal_harness.agent.run_state import RunState, TurnState
 
 TREE_READBACK_RESERVE_SECONDS = 45
 
 
-async def add_tree_guidance(run: RunState, turn: TurnState) -> None:
+async def add_tree_guidance(run: RunState, turn: TurnState, prompt: ModelPrompt) -> None:
     tree = run.tree
     turn.tree_writer_required = required_tree_writer(tree, turn)
-    _add_written_tree_guidance(run, turn)
-    _guide_tree_writes(run, turn)
+    _add_written_tree_guidance(run, turn, prompt)
+    _guide_tree_writes(run, turn, prompt)
 
     specialized_review = (
         tree.protected_plan is not None
@@ -41,7 +42,7 @@ async def add_tree_guidance(run: RunState, turn: TurnState) -> None:
         )
 
 
-def _add_written_tree_guidance(run: RunState, turn: TurnState) -> None:
+def _add_written_tree_guidance(run: RunState, turn: TurnState, prompt: ModelPrompt) -> None:
     tree = run.tree
     if not (tree.plan_saved and turn.verified_outputs):
         return
@@ -52,7 +53,7 @@ def _add_written_tree_guidance(run: RunState, turn: TurnState) -> None:
             "khi có bằng chứng tham số sai."
         )
     if tree.plan_writer == "summarize_logs":
-        turn.request_tools = [
+        prompt.tools = [
             tool for tool in run.history.available_tools if tool["function"]["name"] == tree.plan_writer
         ]
         turn.reminders.append(
@@ -62,15 +63,15 @@ def _add_written_tree_guidance(run: RunState, turn: TurnState) -> None:
         )
 
 
-def _guide_tree_writes(run: RunState, turn: TurnState) -> None:
+def _guide_tree_writes(run: RunState, turn: TurnState, prompt: ModelPrompt) -> None:
     tree = run.tree
     protected = tree.protected_plan
     writer = turn.tree_writer_required
     if writer:
-        turn.request_tools = [
-            tool for tool in turn.request_tools if tool["function"]["name"] not in GENERIC_TREE_WRITERS
+        prompt.tools = [
+            tool for tool in prompt.tools if tool["function"]["name"] not in GENERIC_TREE_WRITERS
         ]
-    can_use_shell = any(tool["function"]["name"] == "run_shell" for tool in turn.request_tools)
+    can_use_shell = any(tool["function"]["name"] == "run_shell" for tool in prompt.tools)
     if turn.repeated_root:
         _add_repeated_root_reminder(turn, can_use_shell, writer)
     if can_use_shell and run.task.tree_workflow and turn.index in (4, 7) and not turn.verified_outputs:
@@ -85,7 +86,7 @@ def _guide_tree_writes(run: RunState, turn: TurnState) -> None:
             "Nhãn trước được giữ tự động, dùng [] cho tệp đã xét cần loại."
         )
     if protected:
-        turn.request_tools = protected.tools(turn.request_tools)
+        prompt.tools = protected.tools(prompt.tools)
         turn.reminders.append(
             "Đã đọc lại và xác minh đầu ra trên đĩa. "
             + SKILLS[protected.writer].review

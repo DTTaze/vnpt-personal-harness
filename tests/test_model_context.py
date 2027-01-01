@@ -103,14 +103,14 @@ class ModelContextTests(TestCase):
                 run.gateway.consecutive_gateway_errors = failures
                 turn = desktop_turn(3)
 
-                route = prepare_model_context(run, turn)
+                context = prepare_model_context(run, turn)
 
-                self.assertEqual(route.model, SWIFT_MODEL)
-                self.assertEqual(route.reason, "gateway_timeout_fallback")
-                self.assertFalse(turn.thinking_allowed)
-                self.assertEqual(turn.image_limit, images)
-                self.assertIn("/tmp/policy.png", turn.request_messages[2]["content"])
-                sent = [part for message in turn.request_messages if isinstance(message["content"], list)
+                self.assertEqual(context.route.model, SWIFT_MODEL)
+                self.assertEqual(context.route.reason, "gateway_timeout_fallback")
+                self.assertFalse(context.thinking_allowed)
+                self.assertEqual(context.prompt.image_limit, images)
+                self.assertIn("/tmp/policy.png", context.prompt.messages[2]["content"])
+                sent = [part for message in context.prompt.messages if isinstance(message["content"], list)
                         for part in message["content"] if part["type"] == "image_url"]
                 self.assertEqual(len(sent), images)
         self.assertEqual(len(run.history.messages[2]["content"]), 4)

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from .tool_schema import IMAGE_TEXT_TOOL
 
 if TYPE_CHECKING:
+    from personal_harness.agent.model_request import ModelPrompt
     from personal_harness.agent.run_state import RunState, TurnState
 
     from .runtime_state import DocumentEvidence
@@ -52,34 +53,34 @@ def add_document_reminders(run: RunState, turn: TurnState) -> None:
         )
 
 
-def apply_visual_review_prompt(run: RunState, turn: TurnState) -> None:
-    if _needs_image_crop(turn) and not _image_crop_tools(turn):
+def apply_visual_review_prompt(run: RunState, turn: TurnState, prompt: ModelPrompt) -> None:
+    if _needs_image_crop(turn) and not _image_crop_tools(prompt):
         return
     if turn.crop_candidates:
-        _request_crop_regions(run, turn)
+        _request_crop_regions(run, turn, prompt)
     elif turn.refine_payers:
-        _request_payer_crops(run, turn)
+        _request_payer_crops(run, turn, prompt)
     elif turn.resolve_payers:
-        _request_payer_resolution(run, turn)
+        _request_payer_resolution(run, turn, prompt)
     elif turn.refine_reasons or turn.read_reasons:
-        _request_reason_review(run, turn)
+        _request_reason_review(run, turn, prompt)
     elif turn.document_visual_review:
-        _request_document_review(run, turn)
+        _request_document_review(run, turn, prompt)
 
 
-def select_visual_review_tool(run: RunState, turn: TurnState) -> str | None:
+def select_visual_review_tool(run: RunState, turn: TurnState, prompt: ModelPrompt) -> str | None:
     documents = run.documents
     if _needs_image_crop(turn):
-        image_tools = _image_crop_tools(turn)
+        image_tools = _image_crop_tools(prompt)
         if not image_tools:
             return None
-        turn.request_tools = image_tools
+        prompt.tools = image_tools
         if turn.crop_candidates:
             documents.document_crop_rounds += 1
             documents.document_name_crops_before_request = len(documents.document_name_crops)
         return "view_image"
     if turn.document_visual_review or turn.resolve_payers or turn.read_reasons:
-        turn.request_tools = [IMAGE_TEXT_TOOL]
+        prompt.tools = [IMAGE_TEXT_TOOL]
         return "record_image_text"
     return None
 
@@ -88,11 +89,11 @@ def _needs_image_crop(turn: TurnState) -> bool:
     return bool(turn.crop_candidates or turn.refine_payers or turn.refine_reasons)
 
 
-def _image_crop_tools(turn: TurnState) -> list[dict]:
-    return [tool for tool in turn.request_tools if tool["function"]["name"] == "view_image"]
+def _image_crop_tools(prompt: ModelPrompt) -> list[dict]:
+    return [tool for tool in prompt.tools if tool["function"]["name"] == "view_image"]
 
 
-def _request_crop_regions(run: RunState, turn: TurnState) -> None:
+def _request_crop_regions(run: RunState, turn: TurnState, prompt: ModelPrompt) -> None:
     documents = run.documents
     task = run.task
     crop_focus = (
@@ -102,7 +103,7 @@ def _request_crop_regions(run: RunState, turn: TurnState) -> None:
         else "Tìm nhãn in và vùng nét viết tương ứng với trường cần kiểm. "
     )
     _set_review_messages(
-        turn,
+        prompt,
         (
             "Chọn vùng chữ viết tay cần phóng to để kiểm theo yêu cầu đầu ra. "
             + crop_focus
@@ -117,14 +118,14 @@ def _request_crop_regions(run: RunState, turn: TurnState) -> None:
             ]
         ),
     )
-    turn.image_limit = len(turn.crop_candidates)
+    prompt.image_limit = len(turn.crop_candidates)
 
 
-def _request_payer_crops(run: RunState, turn: TurnState) -> None:
+def _request_payer_crops(run: RunState, turn: TurnState, prompt: ModelPrompt) -> None:
     documents = run.documents
     parts = [part for source in turn.refine_payers for part in _full_frame_parts(documents, source)]
     _set_review_messages(
-        turn,
+        prompt,
         (
             "Tên trên phiếu cần thêm ảnh rõ hơn. Gọi view_image cho từng ảnh với region chỉ bao "
             "phần tên viết tay và khoảng trống quanh các dấu. Bỏ các dòng địa chỉ và lý do. "
@@ -132,10 +133,10 @@ def _request_payer_crops(run: RunState, turn: TurnState) -> None:
         ),
         parts,
     )
-    turn.image_limit = len(turn.refine_payers)
+    prompt.image_limit = len(turn.refine_payers)
 
 
-def _request_payer_resolution(run: RunState, turn: TurnState) -> None:
+def _request_payer_resolution(run: RunState, turn: TurnState, prompt: ModelPrompt) -> None:
     documents = run.documents
     turn.review_image_paths = turn.pending_payers
     parts = []
@@ -162,7 +163,7 @@ def _request_payer_resolution(run: RunState, turn: TurnState) -> None:
             ]
         )
     _set_review_messages(
-        turn,
+        prompt,
         (
             "Hai lần đọc trên cùng phiếu chưa trùng. So ảnh toàn phiếu và vùng phóng to. "
             "Xác định từng chữ đệm, phần thân chữ cuối và dấu ngay trên giấy. "
@@ -173,10 +174,10 @@ def _request_payer_resolution(run: RunState, turn: TurnState) -> None:
         ),
         parts,
     )
-    turn.image_limit = sum(part["type"] == "image_url" for part in parts)
+    prompt.image_limit = sum(part["type"] == "image_url" for part in parts)
 
 
-def _request_reason_review(run: RunState, turn: TurnState) -> None:
+def _request_reason_review(run: RunState, turn: TurnState, prompt: ModelPrompt) -> None:
     documents = run.documents
     turn.review_image_paths = turn.refine_reasons or turn.pending_reasons
     full_frames = {key[0]: frames for key, frames in documents.document_review_frames.items() if not key[2]}
@@ -187,7 +188,7 @@ def _request_reason_review(run: RunState, turn: TurnState) -> None:
             frame = documents.receipt_reason_crops.get(source, frame)
         parts.extend(frame)
     _set_review_messages(
-        turn,
+        prompt,
         (
             "Tìm dòng in Lý do nộp và toàn bộ chữ viết tay tương ứng. Gọi view_image một lần "
             "cho mỗi phiếu với region ôm đúng dòng lý do, giữ đủ dấu và từ cuối. "
@@ -199,10 +200,10 @@ def _request_reason_review(run: RunState, turn: TurnState) -> None:
         ),
         parts,
     )
-    turn.image_limit = len(turn.review_image_paths)
+    prompt.image_limit = len(turn.review_image_paths)
 
 
-def _request_document_review(run: RunState, turn: TurnState) -> None:
+def _request_document_review(run: RunState, turn: TurnState, prompt: ModelPrompt) -> None:
     documents = run.documents
     task = run.task
     if task.document_task.handwritten_names:
@@ -234,7 +235,7 @@ def _request_document_review(run: RunState, turn: TurnState) -> None:
         review_keys = ([key for key in eligible if key not in primary] + list(latest_by_page.values()))[-4:]
     turn.review_image_paths = tuple(dict.fromkeys(key[0] for key in review_keys))
     _set_review_messages(
-        turn,
+        prompt,
         (
             f"{focus} Chỉ chép chữ nhìn thấy, kể cả các từ ngắn. Đánh dấu phần chưa đọc rõ. "
             "Dùng record_image_text để lưu bản đọc theo đường dẫn ảnh. Nếu một ảnh có nhiều "
@@ -242,11 +243,11 @@ def _request_document_review(run: RunState, turn: TurnState) -> None:
         ),
         [part for key in review_keys for part in documents.document_review_frames[key]],
     )
-    turn.image_limit = len(review_keys)
+    prompt.image_limit = len(review_keys)
 
 
-def _set_review_messages(turn: TurnState, instructions: str, parts: list[dict]) -> None:
-    turn.request_messages = [{"role": "system", "content": instructions}, {"role": "user", "content": parts}]
+def _set_review_messages(prompt: ModelPrompt, instructions: str, parts: list[dict]) -> None:
+    prompt.messages = [{"role": "system", "content": instructions}, {"role": "user", "content": parts}]
 
 
 def _full_frame_parts(documents: DocumentEvidence, source: str) -> list[dict]:

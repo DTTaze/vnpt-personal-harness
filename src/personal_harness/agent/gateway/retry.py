@@ -113,7 +113,6 @@ def _record_failure(run: RunState, turn: TurnState, details: dict) -> None:
         extra={
             "request": turn.index,
             "phase": turn.phase,
-            "image_limit": turn.image_limit,
             "seconds_left": turn.seconds_left,
             **details,
         },

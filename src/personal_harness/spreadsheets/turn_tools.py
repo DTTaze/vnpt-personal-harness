@@ -11,6 +11,7 @@ from .review import EXPANSION_NOTE_FIELDS
 from .tool_schemas import output_writer_tool_for
 
 if TYPE_CHECKING:
+    from personal_harness.agent.model_request import ModelPrompt
     from personal_harness.agent.run_state import RunState, TurnState
     from personal_harness.agent.turns.tool_choice import ToolRequirement
 
@@ -18,7 +19,7 @@ EXPANSION_REVIEW_TIMEOUT_SECONDS = 30
 WORKBOOK_PLAN_TURNS = 4
 
 
-def select_workbook_tool(run: RunState, turn: TurnState) -> ToolRequirement:
+def select_workbook_tool(run: RunState, turn: TurnState, prompt: ModelPrompt) -> ToolRequirement:
     outputs = run.outputs
     task = run.task
     if (
@@ -27,11 +28,11 @@ def select_workbook_tool(run: RunState, turn: TurnState) -> ToolRequirement:
         and turn.index == 1
         and not turn.verified_outputs
     ):
-        turn.request_tools = [
+        prompt.tools = [
             output_writer_tool_for(outputs.expected_outputs, workbook_plan="monthly_maxima")
         ]
-        turn.request_messages = [
-            *turn.request_messages,
+        prompt.messages = [
+            *prompt.messages,
             {
                 "role": "user",
                 "content": (
@@ -43,17 +44,17 @@ def select_workbook_tool(run: RunState, turn: TurnState) -> ToolRequirement:
         ]
         return "write_outputs"
     if task.workbook.plan and turn.index <= WORKBOOK_PLAN_TURNS and not turn.verified_outputs:
-        turn.request_tools = [
-            entry for entry in turn.request_tools if entry["function"]["name"] == "read_table"
+        prompt.tools = [
+            entry for entry in prompt.tools if entry["function"]["name"] == "read_table"
         ]
-        turn.request_tools.append(
+        prompt.tools.append(
             output_writer_tool_for(outputs.expected_outputs, workbook_plan=task.workbook.plan)
         )
         return ToolChoice.REQUIRED
     return None
 
 
-def request_expansion_review(run: RunState, turn: TurnState) -> str:
+def request_expansion_review(run: RunState, prompt: ModelPrompt) -> str:
     outputs = run.outputs
     notes = outputs.expansion_review.notes
     writer = output_writer_tool_for(outputs.expected_outputs, workbook_plan="numeric_expansion")
@@ -64,9 +65,8 @@ def request_expansion_review(run: RunState, turn: TurnState) -> str:
         "properties": {field: plan["properties"][field] for field in EXPANSION_NOTE_FIELDS},
         "required": list(EXPANSION_NOTE_FIELDS),
     }
-    turn.request_tools = [writer]
-    turn.request_timeout = min(turn.request_timeout, EXPANSION_REVIEW_TIMEOUT_SECONDS)
-    turn.request_messages = [
+    prompt.tools = [writer]
+    prompt.messages = [
         {
             "role": "system",
             "content": (

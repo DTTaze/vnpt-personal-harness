@@ -10,11 +10,12 @@ from personal_harness.agent.turns.tool_choice import ToolChoice
 from .workflows.credit.ledger import credit_ledger_tool_for
 
 if TYPE_CHECKING:
+    from personal_harness.agent.model_request import ModelPrompt
     from personal_harness.agent.run_state import RunState, TurnState
     from personal_harness.agent.turns.tool_choice import ToolRequirement
 
 
-def select_desktop_priority_tool(run: RunState, turn: TurnState) -> ToolRequirement:
+def select_desktop_priority_tool(run: RunState, turn: TurnState, prompt: ModelPrompt) -> ToolRequirement:
     credit = run.credit
     desktop = run.desktop
     task = run.task
@@ -22,7 +23,7 @@ def select_desktop_priority_tool(run: RunState, turn: TurnState) -> ToolRequirem
     if opening_remote_screen or turn.credit_queue_departure:
         return "view_remote_screen"
     if credit.calculation_for and turn.remaining >= 3:
-        _request_credit_calculation(run, turn)
+        _request_credit_calculation(run, turn, prompt)
         return ToolChoice.REQUIRED
     if turn.x11_batch_due or (
         desktop.x11_decision_panel
@@ -37,38 +38,38 @@ def select_desktop_priority_tool(run: RunState, turn: TurnState) -> ToolRequirem
     return None
 
 
-def _request_credit_calculation(run: RunState, turn: TurnState) -> None:
+def _request_credit_calculation(run: RunState, turn: TurnState, prompt: ModelPrompt) -> None:
     credit = run.credit
     turn.credit_request_for = credit.calculation_for
     rows = credit.source_rows.get(turn.credit_request_for)
     base_limit = credit.profile_limits.get(turn.credit_request_for)
-    turn.request_tools = [credit_ledger_tool_for(rows, base_limit)]
+    prompt.tools = [credit_ledger_tool_for(rows, base_limit)]
     credit.calculation_attempts += 1
     if credit.calculation_attempts >= 2:
         credit.calculation_for = None
         credit.calculation_attempts = 0
 
 
-def select_desktop_followup_tool(run: RunState, turn: TurnState) -> str | None:
+def select_desktop_followup_tool(run: RunState, turn: TurnState, prompt: ModelPrompt) -> str | None:
     if turn.correspondence_action or turn.close_action:
-        _request_correspondence_action(turn)
+        _request_correspondence_action(turn, prompt)
         return "view_remote_screen"
     if turn.correspondence_report_due:
-        _request_correspondence_report(run, turn)
+        _request_correspondence_report(run, turn, prompt)
         return "build_json"
     if turn.quotation_report_due:
-        _request_quotation_report(run, turn)
+        _request_quotation_report(run, prompt)
         return "build_json"
     return None
 
 
-def _request_correspondence_action(turn: TurnState) -> None:
+def _request_correspondence_action(turn: TurnState, prompt: ModelPrompt) -> None:
     record, actions = (
         (turn.correspondence_action[0], [turn.correspondence_action[1]])
         if turn.correspondence_action
         else turn.close_action
     )
-    turn.request_messages.append(
+    prompt.messages.append(
         {
             "role": "user",
             "content": (
@@ -80,12 +81,12 @@ def _request_correspondence_action(turn: TurnState) -> None:
     )
 
 
-def _request_correspondence_report(run: RunState, turn: TurnState) -> None:
+def _request_correspondence_report(run: RunState, turn: TurnState, prompt: ModelPrompt) -> None:
     correspondence = run.correspondence
     correspondence.report_attempts += 1
     if turn.report_images:
-        turn.request_messages.append({"role": "user", "content": turn.report_images})
-    turn.request_messages.append(
+        prompt.messages.append({"role": "user", "content": turn.report_images})
+    prompt.messages.append(
         {
             "role": "user",
             "content": (
@@ -99,12 +100,12 @@ def _request_correspondence_report(run: RunState, turn: TurnState) -> None:
     )
 
 
-def _request_quotation_report(run: RunState, turn: TurnState) -> None:
+def _request_quotation_report(run: RunState, prompt: ModelPrompt) -> None:
     quotations = run.quotations
     quotations.build_attempts += 1
     if quotations.images:
-        turn.request_messages.append({"role": "user", "content": quotations.images})
-    turn.request_messages.append(
+        prompt.messages.append({"role": "user", "content": quotations.images})
+    prompt.messages.append(
         {
             "role": "user",
             "content": (

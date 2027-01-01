@@ -8,28 +8,29 @@ from .workflows.approval import APPROVAL_TOOL
 from .workflows.orders import ORDER_PROMPT, order_tool_for
 
 if TYPE_CHECKING:
-    from personal_harness.agent.run_state import RunState, TurnState
+    from personal_harness.agent.model_request import ModelPrompt
+    from personal_harness.agent.run_state import RunState
 
 
-def select_batch_tool(run: RunState, turn: TurnState) -> str | None:
+def select_batch_tool(run: RunState, prompt: ModelPrompt) -> str | None:
     batches = run.batches
     if shop := batches.shop_batch:
         transaction = shop.transaction
-        turn.request_tools = [transaction.tool]
-        turn.request_messages = [
+        prompt.tools = [transaction.tool]
+        prompt.messages = [
             {"role": "system", "content": transaction.prompt + batches.shop_repair},
             {"role": "user", "content": shop.prompt_source},
         ]
         if shop.images:
-            turn.request_messages.append({"role": "user", "content": shop.images})
+            prompt.messages.append({"role": "user", "content": shop.images})
         return transaction.tool_name
     if batches.order_batch:
-        turn.request_tools = [order_tool_for(batches.order_batch["evidence"], batches.order_batch["policy"])]
-        turn.request_messages[0] = {"role": "system", "content": ORDER_PROMPT + batches.order_repair}
+        prompt.tools = [order_tool_for(batches.order_batch["evidence"], batches.order_batch["policy"])]
+        prompt.messages[0] = {"role": "system", "content": ORDER_PROMPT + batches.order_repair}
         return "apply_order_batch"
     if batches.approval_batch:
-        turn.request_tools = [APPROVAL_TOOL]
-        turn.request_messages[0] = {
+        prompt.tools = [APPROVAL_TOOL]
+        prompt.messages[0] = {
             "role": "system",
             "content": (
                 "Đối chiếu toàn bộ bản ghi đã chọn trong scoped_review.records với quy chế, PDF của từng mã "

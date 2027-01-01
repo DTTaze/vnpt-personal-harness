@@ -15,6 +15,7 @@ from personal_harness.desktop.workflows.correspondence.reports import (
 from personal_harness.desktop.workflows.progress import desktop_checkpoint_message
 from personal_harness.desktop.workflows.quotations import MAX_QUOTATION_BUILD_ATTEMPTS
 
+from ..model_request import ModelContext, ModelPrompt
 from .history import (
     DEFAULT_HISTORY_IMAGES,
     REMOTE_TOOL_CONTEXT_CHARS,
@@ -33,12 +34,30 @@ TRANSCRIBED_IMAGE_RETENTION_TURNS = 3
 FIRST_TIMEOUT_HISTORY_IMAGES = 2
 
 
-def prepare_model_context(run: RunState, turn: TurnState) -> ModelRoute:
+def prepare_model_context(run: RunState, turn: TurnState) -> ModelContext:
     route = _select_turn_route(run, turn)
-    _set_execution_mode(run, turn)
+    execution_without_reasoning = _execution_without_reasoning(run, turn)
+    recovering_response = run.gateway.recovering_length or run.gateway.recovering_timeout
+    execution_request = (
+        recovering_response
+        or execution_without_reasoning
+        or turn.transcribe_now
+        or turn.document_visual_review
+        or (turn.write_due and run.tree.plan_writer == "classify_tree")
+    )
     dedicated_report_images = _plan_desktop_reports(run, turn)
-    _prepare_request_history(run, turn, dedicated_report_images=dedicated_report_images)
-    return route
+    prompt, history_trace, checkpoint_chars = _prepare_request_history(
+        run, turn, dedicated_report_images=dedicated_report_images
+    )
+    return ModelContext(
+        route=route,
+        prompt=prompt,
+        thinking_allowed=run.agent.options.enable_thinking and not execution_request,
+        recovering_response=recovering_response,
+        execution_request=bool(execution_request),
+        history_trace={**history_trace, "execution_without_reasoning": execution_without_reasoning},
+        desktop_checkpoint_chars=checkpoint_chars,
+    )
 
 
 def _select_turn_route(run: RunState, turn: TurnState) -> ModelRoute:
@@ -51,20 +70,6 @@ def _select_turn_route(run: RunState, turn: TurnState) -> ModelRoute:
         recent_image=initial_picture or previous_turn_had_image,
         timed_out_models=gateway.timed_out_models if gateway.recovering_timeout else None,
     )
-
-
-def _set_execution_mode(run: RunState, turn: TurnState) -> None:
-    gateway = run.gateway
-    turn.execution_mode = _execution_without_reasoning(run, turn)
-    turn.recovering_response = gateway.recovering_length or gateway.recovering_timeout
-    turn.execution_request = (
-        turn.recovering_response
-        or turn.execution_mode
-        or turn.transcribe_now
-        or turn.document_visual_review
-        or (turn.write_due and run.tree.plan_writer == "classify_tree")
-    )
-    turn.thinking_allowed = run.agent.options.enable_thinking and not turn.execution_request
 
 
 def _execution_without_reasoning(run: RunState, turn: TurnState) -> bool:
@@ -116,21 +121,30 @@ def _plan_desktop_reports(run: RunState, turn: TurnState) -> bool:
     return bool(turn.report_images or (turn.quotation_report_due and quotations.images))
 
 
-def _prepare_request_history(run: RunState, turn: TurnState, *, dedicated_report_images: bool) -> None:
+def _prepare_request_history(
+    run: RunState, turn: TurnState, *, dedicated_report_images: bool
+) -> tuple[ModelPrompt, dict[str, int], int | None]:
     task = run.task
     messages = run.history.messages
-    turn.request_history = solving_messages(messages) if turn.build_now and run.outputs.rules_recorded else messages
-    turn.image_limit = 0 if dedicated_report_images else _history_image_budget(run, turn)
-    turn.saved_checkpoints = desktop_checkpoint_message(run.desktop.checkpoints) if task.remote_json_workflow else None
-    turn.request_messages, turn.compacted, turn.tool_chars = bounded_messages(
-        turn.request_history,
-        image_limit=turn.image_limit,
-        tool_char_limit=_history_tool_budget(task, turn.saved_checkpoints),
+    history = solving_messages(messages) if turn.build_now and run.outputs.rules_recorded else messages
+    image_limit = 0 if dedicated_report_images else _history_image_budget(run, turn)
+    checkpoints = desktop_checkpoint_message(run.desktop.checkpoints) if task.remote_json_workflow else None
+    request_messages, compacted, tool_chars = bounded_messages(
+        history,
+        image_limit=image_limit,
+        tool_char_limit=_history_tool_budget(task, checkpoints),
         remote=task.remote_desktop is not None,
         web=task.web_task.enabled,
     )
-    if turn.saved_checkpoints:
-        turn.request_messages.insert(2, turn.saved_checkpoints)
+    if checkpoints:
+        request_messages.insert(2, checkpoints)
+    history_trace = {
+        "compacted_tool_results": compacted,
+        "tool_context_chars": tool_chars,
+        "excluded_messages": len(messages) - len(history),
+    }
+    checkpoint_chars = len(checkpoints["content"]) if checkpoints else None
+    return ModelPrompt(request_messages, [], image_limit), history_trace, checkpoint_chars
 
 
 def _history_image_budget(run: RunState, turn: TurnState) -> int:

@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
+from personal_harness.agent.model_request import ModelPrompt
 from personal_harness.agent.run_state import RunState, TurnState
 from personal_harness.agent.turns.guidance import _output_creation_reminder
 from personal_harness.operations.skills import VerifiedPlan
@@ -30,15 +31,15 @@ def tree_turn(*tools, index, verified=False, review=False, seconds_left=60, repe
     turn.repeated_root = repeated_root
     turn.config_written = False
     turn.reminders = []
-    turn.request_tools = run.history.available_tools
-    return run, turn
+    prompt = ModelPrompt([], run.history.available_tools.copy(), 0)
+    return run, turn, prompt
 
 
 class TreeTurnGuidanceTests(IsolatedAsyncioTestCase):
     async def test_repeated_root_mentions_only_available_writer(self):
         for index, writer in ((4, "select_versions"), (7, "run_shell")):
             with self.subTest(index=index):
-                run, turn = tree_turn(
+                run, turn, prompt = tree_turn(
                     "run_shell",
                     "write_outputs",
                     "select_versions",
@@ -49,9 +50,9 @@ class TreeTurnGuidanceTests(IsolatedAsyncioTestCase):
                 run.tree.plan_writer = "select_versions"
                 run.tree.version_groups = "duplicates"
 
-                await add_tree_guidance(run, turn)
+                await add_tree_guidance(run, turn, prompt)
 
-                names = [tool["function"]["name"] for tool in turn.request_tools]
+                names = [tool["function"]["name"] for tool in prompt.tools]
                 self.assertIn(writer, turn.reminders[0])
                 if index == 4:
                     self.assertEqual(turn.tree_writer_required, writer)
@@ -66,24 +67,24 @@ class TreeTurnGuidanceTests(IsolatedAsyncioTestCase):
                     self.assertIn("script Python", turn.reminders[1])
 
     async def test_saved_archive_keeps_specialized_writer_after_opening_turns(self):
-        run, turn = tree_turn(
+        run, turn, prompt = tree_turn(
             "run_shell", "restore_layers", "view_image", index=7, verified=True, review=True
         )
         run.tree.archive_manifest = ArchiveManifest("/app/source/manifest.csv", [], [], {})
         run.tree.plan_saved = True
         run.tree.plan_writer = "restore_layers"
 
-        await add_tree_guidance(run, turn)
+        await add_tree_guidance(run, turn, prompt)
 
         self.assertEqual(turn.tree_writer_required, "restore_layers")
         self.assertEqual(
-            [tool["function"]["name"] for tool in turn.request_tools], ["restore_layers", "view_image"]
+            [tool["function"]["name"] for tool in prompt.tools], ["restore_layers", "view_image"]
         )
         self.assertIn("Đã kiểm hash toàn cây", turn.reminders[0])
         self.assertFalse(turn.general_review)
 
     async def test_verified_plan_exposes_read_tools_and_revision_schema(self):
-        run, turn = tree_turn(
+        run, turn, prompt = tree_turn(
             "run_shell",
             "write_outputs",
             "classify_tree",
@@ -95,9 +96,9 @@ class TreeTurnGuidanceTests(IsolatedAsyncioTestCase):
         )
         run.tree.protected_plan = VerifiedPlan("classify_tree", {})
 
-        await add_tree_guidance(run, turn)
+        await add_tree_guidance(run, turn, prompt)
 
-        writer, reader = (tool["function"] for tool in turn.request_tools)
+        writer, reader = (tool["function"] for tool in prompt.tools)
         self.assertEqual(turn.tree_writer_required, "classify_tree")
         self.assertEqual(writer["parameters"]["required"], ["revision_evidence"])
         self.assertEqual(reader["name"], "read_document")
@@ -107,7 +108,7 @@ class TreeTurnGuidanceTests(IsolatedAsyncioTestCase):
     async def test_tree_readbacks_preserve_order_and_reserve(self):
         for seconds_left in (45, 46):
             with self.subTest(seconds_left=seconds_left):
-                run, turn = tree_turn(
+                run, turn, prompt = tree_turn(
                     "run_shell", "select_versions", index=8, review=True, seconds_left=seconds_left
                 )
                 run.tree.plan_writer = "select_versions"
@@ -128,7 +129,7 @@ class TreeTurnGuidanceTests(IsolatedAsyncioTestCase):
                     check_config_changes=checks.check_config_changes,
                     check_config_assignments=checks.check_config_assignments,
                 ):
-                    await add_tree_guidance(run, turn)
+                    await add_tree_guidance(run, turn, prompt)
 
                 steps = run.history.trajectory["steps"]
                 names = [call[0] for call in checks.mock_calls]

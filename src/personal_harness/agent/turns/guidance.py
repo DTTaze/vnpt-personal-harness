@@ -24,16 +24,17 @@ from .prompts import (
 )
 
 if TYPE_CHECKING:
+    from personal_harness.agent.model_request import ModelPrompt
     from personal_harness.agent.run_state import RunState, TurnState
 
 
-def add_workflow_evidence(run: RunState, turn: TurnState) -> None:
+def add_workflow_evidence(run: RunState, turn: TurnState, prompt: ModelPrompt) -> None:
     correspondence = run.correspondence
     credit = run.credit
     desktop = run.desktop
     task = run.task
     if run.quotations.evidence:
-        turn.request_messages.insert(
+        prompt.messages.insert(
             2,
             {
                 "role": "user",
@@ -51,7 +52,7 @@ def add_workflow_evidence(run: RunState, turn: TurnState) -> None:
             },
         )
     if correspondence.frames:
-        turn.request_messages.insert(
+        prompt.messages.insert(
             2,
             {
                 "role": "user",
@@ -63,7 +64,7 @@ def add_workflow_evidence(run: RunState, turn: TurnState) -> None:
             },
         )
     if correspondence.tickets:
-        turn.request_messages.insert(
+        prompt.messages.insert(
             2,
             {
                 "role": "user",
@@ -84,7 +85,7 @@ def add_workflow_evidence(run: RunState, turn: TurnState) -> None:
     if (task.credit_review or task.remote_json_workflow and not run.outputs.rules_recorded) and (
         policy_text := document_text_message(desktop.policy_text)
     ):
-        turn.request_messages.insert(2, policy_text)
+        prompt.messages.insert(2, policy_text)
     if credit.pending_orders:
         queue_rows = [
             {**entry, "saved_status": credit.order_readbacks[record]}
@@ -92,7 +93,7 @@ def add_workflow_evidence(run: RunState, turn: TurnState) -> None:
             else entry
             for record, entry in credit.pending_orders.items()
         ]
-        turn.request_messages.insert(
+        prompt.messages.insert(
             2,
             {
                 "role": "user",
@@ -106,7 +107,7 @@ def add_workflow_evidence(run: RunState, turn: TurnState) -> None:
     if (task.remote_json_workflow or task.local_desktop) and (
         progress := desktop_progress_message(desktop.progress)
     ):
-        turn.request_messages.insert(2, progress)
+        prompt.messages.insert(2, progress)
     if desktop.x11_decision_panel:
         observations = json.dumps(desktop.x11_decision_panel["observed_controls"], ensure_ascii=False)
         turn.reminders.append(
@@ -135,11 +136,11 @@ def add_workflow_evidence(run: RunState, turn: TurnState) -> None:
             "Khi nhiều điều kiện vi phạm cùng lúc, áp thứ tự ưu tiên trong quy chế. "
             + json.dumps(desktop.x11_document_field, ensure_ascii=False)
         )
-    turn.request_tools = run.history.available_tools
+    prompt.tools = list(run.history.available_tools)
     if turn.web_state_update:
-        turn.request_tools = [*run.history.available_tools, WEB_STATE_TOOL]
+        prompt.tools = [*run.history.available_tools, WEB_STATE_TOOL]
     if task.image_transcription and run.documents.image_observed:
-        turn.request_tools = [*turn.request_tools, IMAGE_TEXT_TOOL]
+        prompt.tools = [*prompt.tools, IMAGE_TEXT_TOOL]
     if run.gateway.pending_reminder:
         turn.reminders.append(run.gateway.pending_reminder)
     if turn.stock_adjustments_without_ack:
@@ -324,11 +325,11 @@ def _output_creation_reminder(paths: list[str], writer: str | None) -> str:
     return "Tệp đích cần tạo: " + ", ".join(paths) + ". " + instruction + remaining_sources
 
 
-def install_turn_system_prompt(run: RunState, turn: TurnState) -> None:
+def install_turn_system_prompt(run: RunState, turn: TurnState, prompt: ModelPrompt) -> None:
     _add_build_reminders(run, turn)
     base = pending_web_update_prompt(run, turn) if turn.app_state_pending else run.history.system_prompt
     if turn.app_state_pending or turn.reminders:
-        turn.request_messages[0] = {"role": "system", "content": " ".join([base, *turn.reminders])}
+        prompt.messages[0] = {"role": "system", "content": " ".join([base, *turn.reminders])}
 
 
 def _add_build_reminders(run: RunState, turn: TurnState) -> None:

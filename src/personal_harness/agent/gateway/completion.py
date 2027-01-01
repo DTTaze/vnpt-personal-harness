@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from openai import APIError
 
@@ -21,6 +21,7 @@ from .usage import record_usage
 if TYPE_CHECKING:
     from openai.types.chat import ChatCompletion, ChatCompletionMessageToolCallUnion
 
+    from ..model_request import ModelRequest
     from ..run_state import RunState, TurnState
     from .budget import Reservation
     from .routing import ModelRoute
@@ -43,13 +44,14 @@ class AdmittedRequest:
     started: float
     parameters: dict
     trace: dict
+    history_trace: dict[str, int | bool]
 
     def elapsed_ms(self, now: float) -> int:
         return round((now - self.started) * 1000)
 
 
-async def request_completion(run: RunState, turn: TurnState, route: ModelRoute) -> ModelReply | LoopAction | None:
-    request = await _admit_request(run, turn, route)
+async def request_completion(run: RunState, turn: TurnState, prepared: ModelRequest) -> ModelReply | LoopAction | None:
+    request = await _admit_request(run, turn, prepared)
     if request is None:
         return LoopAction.BREAK
     _count_request(run, request.model)
@@ -64,10 +66,11 @@ async def request_completion(run: RunState, turn: TurnState, route: ModelRoute) 
     return _record_completion(run, turn, response, request)
 
 
-async def _admit_request(run: RunState, turn: TurnState, route: ModelRoute) -> AdmittedRequest | None:
+async def _admit_request(run: RunState, turn: TurnState, prepared: ModelRequest) -> AdmittedRequest | None:
     timing = run.time
     queued = timing.clock()
-    estimate = estimate_tokens(turn.request_messages, turn.request_tools, turn.max_tokens)
+    route = prepared.route
+    estimate = estimate_tokens(prepared.messages, prepared.tools, prepared.max_tokens)
     families = tuple(name.rsplit("/", 1)[-1] for name in route.order)
     timing.synchronize()
     reserved = await run.gateway.budget.acquire(
@@ -80,14 +83,17 @@ async def _admit_request(run: RunState, turn: TurnState, route: ModelRoute) -> A
     timing.synchronize()
     started = timing.clock()
     seconds_left = timing.deadline - started
-    timeout = min(turn.request_timeout, int(seconds_left) - REQUEST_COMPLETION_RESERVE_SECONDS)
+    timeout = min(prepared.timeout_limit, int(seconds_left) - REQUEST_COMPLETION_RESERVE_SECONDS)
     if timeout < MIN_MODEL_REQUEST_SECONDS:
         run.gateway.budget.release_unsent(reserved)
         _record_denied_request(run, route, estimate, queued)
         return None
 
     model = route.order[families.index(reserved.model)]
-    parameters = _request_parameters(turn, model, timeout=timeout, seconds_left=seconds_left)
+    low_effort = turn.local_build or turn.service_report_due or seconds_left <= LOW_REASONING_RESERVE_SECONDS
+    parameters = _request_parameters(
+        prepared, model, timeout=timeout, reasoning_effort="low" if low_effort else "medium"
+    )
     trace = _admission_trace(
         turn,
         reserved,
@@ -96,9 +102,19 @@ async def _admit_request(run: RunState, turn: TurnState, route: ModelRoute) -> A
             "quota_wait_ms": round((started - queued) * 1000),
             "estimated_tokens": estimate,
             "preferred_model": route.model,
+            "image_limit": prepared.image_limit,
         },
     )
-    return AdmittedRequest(reservation=reserved, model=model, started=started, parameters=parameters, trace=trace)
+    if prepared.desktop_checkpoint_chars is not None:
+        trace["desktop_checkpoint_chars"] = prepared.desktop_checkpoint_chars
+    return AdmittedRequest(
+        reservation=reserved,
+        model=model,
+        started=started,
+        parameters=parameters,
+        trace=trace,
+        history_trace=prepared.history_trace,
+    )
 
 
 def _record_denied_request(run: RunState, route: ModelRoute, estimate: int, queued: float) -> None:
@@ -115,27 +131,26 @@ def _record_denied_request(run: RunState, route: ModelRoute, estimate: int, queu
     )
 
 
-def _request_parameters(turn: TurnState, model: str, *, timeout: int, seconds_left: float) -> dict:
-    options = {**turn.completion_options, "timeout": timeout}
+def _request_parameters(
+    prepared: ModelRequest, model: str, *, timeout: int, reasoning_effort: Literal["low", "medium"]
+) -> dict:
+    options = {"timeout": timeout}
+    if prepared.tool_choice is not None:
+        options["tool_choice"] = prepared.tool_choice
     family = model.rsplit("/", 1)[-1]
-    thinking = turn.thinking_allowed and family in THINKING_MODELS
+    thinking = prepared.thinking_allowed and family in THINKING_MODELS
     if thinking:
         options["extra_body"] = {"chat_template_kwargs": {"enable_thinking": True}}
-    if turn.thinking_allowed and family == "v-pro":
-        low_effort = (
-            turn.local_build
-            or turn.service_report_due
-            or seconds_left <= LOW_REASONING_RESERVE_SECONDS
-        )
-        options["reasoning_effort"] = "low" if low_effort else "medium"
+    if prepared.thinking_allowed and family == "v-pro":
+        options["reasoning_effort"] = reasoning_effort
     return dict(
         model=model,
-        messages=turn.request_messages,
-        tools=turn.request_tools,
+        messages=prepared.messages,
+        tools=prepared.tools,
         stream=False,
-        parallel_tool_calls=not (turn.reviewing_expansion or turn.resolve_payers),
+        parallel_tool_calls=prepared.parallel_tool_calls,
         temperature=THINKING_TEMPERATURE if thinking else 0,
-        max_tokens=turn.max_tokens,
+        max_tokens=prepared.max_tokens,
         **options,
     )
 
@@ -147,8 +162,6 @@ def _admission_trace(turn: TurnState, reserved: Reservation, admission: dict) ->
         "quota_model_tokens_reserved": reserved.model_tokens_at_admission,
         "quota_total_tokens_reserved": reserved.total_tokens_at_admission,
     }
-    if turn.saved_checkpoints:
-        trace["desktop_checkpoint_chars"] = len(turn.saved_checkpoints["content"])
     if turn.credit_request_for:
         trace["credit_ledger_customer"] = turn.credit_request_for
     if turn.report_images and turn.required_tool == "build_json":
@@ -179,9 +192,7 @@ def _record_completion(
             "response_id": response.id,
             "finish_reason": reply.finish_reason if reply else None,
             "request": turn.index,
-            "compacted_tool_results": turn.compacted,
-            "tool_context_chars": turn.tool_chars,
-            "excluded_messages": len(run.history.messages) - len(turn.request_history),
+            **request.history_trace,
             "output_review": turn.review_now,
             "app_state_pending": turn.app_state_pending,
             "phase": turn.phase,
@@ -189,8 +200,6 @@ def _record_completion(
             "reasoning_effort": request.parameters.get("reasoning_effort"),
             "length_recovery": run.gateway.recovering_length,
             "timeout_recovery": run.gateway.recovering_timeout,
-            "execution_without_reasoning": turn.execution_mode,
-            "image_limit": turn.image_limit,
             "seconds_left": turn.seconds_left,
             **request.trace,
         },

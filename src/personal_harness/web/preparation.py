@@ -12,12 +12,13 @@ from personal_harness.spreadsheets.preparation import prepare_workbook_sources
 from personal_harness.spreadsheets.review import workbook_tax_excerpt
 
 from .batch_preparation import prepare_sales_and_approvals, prepare_shop_batch
-from .evidence.preparation import collect_price_and_invoice_sources
+from .evidence.pricing import collect_pricing_listings
 from .evidence.receipts import (
     receipt_api_routes,
     receipt_discrepancy_codes,
     receipt_refusal_codes,
 )
+from .evidence.reconciliation_preparation import collect_reconciliation_sources
 from .evidence.stock_preparation import StockSources, collect_stock_sources
 
 if TYPE_CHECKING:
@@ -29,7 +30,8 @@ async def prepare_web_sources(run: RunState) -> LoopAction | None:
         return None
 
     stock = await collect_stock_sources(run)
-    await collect_price_and_invoice_sources(run)
+    await collect_pricing_listings(run)
+    await collect_reconciliation_sources(run)
     action = await prepare_workbook_sources(run)
     if action is not None:
         return action
@@ -99,7 +101,7 @@ def add_initial_evidence(run: RunState, general_sources: list | dict, stock: Sto
         history_state.messages[1]["content"] += (
             "\n\nThao tác đổi giá đã đọc từ giao diện và các danh sách đã lưu.\n"
             + json.dumps(
-                web.price_sources,
+                web.price_sources.prompt_evidence(),
                 ensure_ascii=False,
             )
         )

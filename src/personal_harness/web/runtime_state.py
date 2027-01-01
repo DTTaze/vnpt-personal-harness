@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from .evidence.reconciliation_state import ReconciliationEvidence
 
 if TYPE_CHECKING:
+    from .evidence.pricing import PriceUpdateSources
     from .task_profile import ShopTransaction
 
 
@@ -24,7 +25,7 @@ class WebEvidence:
     plan_path: Any = None
     planned_web_build_attempted: bool = False
     prefetched_inbox: Any = None
-    price_sources: Any = None
+    price_sources: PriceUpdateSources | None = None
     readback_retry_used: bool = False
     recent_web_json: Any = None
     reconciliation: ReconciliationEvidence = field(default_factory=ReconciliationEvidence)

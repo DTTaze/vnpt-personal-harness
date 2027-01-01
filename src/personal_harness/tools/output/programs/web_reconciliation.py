@@ -8,33 +8,65 @@ import tempfile
 from pathlib import Path
 from urllib.parse import quote
 
-reader = runpy.run_path(sys.argv[1])
-read_pages = reader['read_pages']
-requests, cookie = json.loads(sys.argv[2]), sys.argv[3]
-output = []
-for role, url, detail_template, attachment_template in requests:
-    directory = Path(tempfile.mkdtemp(prefix='harness-web-', dir='/tmp'))
-    listing = read_pages([url], cookie, directory)
-    output.append(listing)
-    if not listing['ok'] or not detail_template or not listing['pages'][0].get('json_path'):
-        continue
-    data = json.loads(Path(listing['pages'][0]['json_path']).read_text(encoding='utf-8'))
+MAX_DETAIL_ROWS = 32
+
+
+def read_batch(read_pages, urls, cookie, **options):
+    try:
+        directory = Path(tempfile.mkdtemp(prefix='harness-web-', dir='/tmp'))
+        return read_pages(urls, cookie, directory, **options)
+    except (OSError, ValueError, LookupError) as error:
+        return {'ok': False, 'error': 'read_failed', 'message': str(error)[:500]}
+
+
+def detail_rows(listing):
+    if not listing['ok'] or not listing['pages'] or not (path := listing['pages'][0].get('json_path')):
+        return []
+    try:
+        data = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, dict):
+        return []
     rows = data.get('items')
+    total = data.get('total')
     if (not isinstance(rows, list) or data.get('nextOffset') is not None
-            or data.get('total') != len(rows) or not 1 <= len(rows) <= 32):
-        continue
+            or type(total) is not int or total != len(rows) or not 1 <= len(rows) <= MAX_DETAIL_ROWS):
+        return []
+    return rows
+
+
+def detail_urls(rows, template, *, attachments):
     urls = []
     for row in rows:
-        if role == 'attachments' and not str(row.get('attachment', '')).lower().endswith('.xml'):
+        if not isinstance(row, dict):
+            continue
+        if attachments and not str(row.get('attachment', '')).casefold().endswith('.xml'):
             continue
         if not isinstance(identifier := row.get('id'), str) or not identifier:
             continue
-        urls.append(detail_template.replace('{id}', quote(identifier, safe='')))
-    if urls:
-        directory = Path(tempfile.mkdtemp(prefix='harness-web-', dir='/tmp'))
-        output.append(read_pages(urls, cookie, directory, download_attachments=role == 'attachments',
-                                 compact_batch=len(urls) > 8, attachment_template=attachment_template))
-print(json.dumps(output, ensure_ascii=False))
+        urls.append(template.replace('{id}', quote(identifier, safe='')))
+    return urls
+
+
+def collect_batches(read_pages, requests, cookie):
+    batches = []
+    for role, url, detail_template, attachment_template in requests:
+        listing = read_batch(read_pages, [url], cookie)
+        batches.append(listing)
+        if not detail_template:
+            continue
+        attachments = role == 'attachments'
+        urls = detail_urls(detail_rows(listing), detail_template, attachments=attachments)
+        if urls:
+            batches.append(read_batch(read_pages, urls, cookie, download_attachments=attachments,
+                                      compact_batch=len(urls) > 8, attachment_template=attachment_template))
+    return batches
+
+
+reader = runpy.run_path(sys.argv[1])
+requests, cookie = json.loads(sys.argv[2]), sys.argv[3]
+print(json.dumps(collect_batches(reader['read_pages'], requests, cookie), ensure_ascii=False))
 """
 
 

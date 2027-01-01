@@ -1,8 +1,15 @@
 import ast
 import json
+import runpy
+import shlex
+import sys
+import tempfile
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from personal_harness.tools.runtime import run_tool
 from personal_harness.web.evidence.sources import observed_mail_table
@@ -91,6 +98,54 @@ class WebReadRuntimeTests(IsolatedAsyncioTestCase):
 
         self.assertEqual(rejected["error"], "read_failed")
         self.assertEqual(accepted, valid)
+
+    async def test_reconciliation_prefetch_retains_other_reads_when_listings_have_bad_shapes(self):
+        base = "http://records.test"
+        content = {
+            f"{base}/array": '[]',
+            f"{base}/broken": '{',
+            f"{base}/stock": json.dumps({"items": [None, {"id": "A/1"}], "total": 2}),
+            f"{base}/mail": json.dumps({"items": [{"id": "M", "attachment": "invoice.XML"}], "total": 1}),
+            f"{base}/vouchers": '{}',
+        }
+        requests = [
+            (role, url, None if role == "vouchers" else url + "/{id}", None)
+            for role, url in zip(("stock", "stock", "stock", "attachments", "vouchers"), content, strict=True)
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            calls = []
+
+            def read_pages(urls, cookie, folder, **options):
+                url, = urls
+                calls.append((url, options))
+                if url == f"{base}/mail/M":
+                    raise OSError("Detail file unavailable")
+                path = root / f"page-{len(calls)}.json"
+                path.write_text(content.get(url, '{}'), encoding="utf-8")
+                return {"ok": True, "helper_dir": str(folder), "pages": [{"url": url, "json_path": str(path)}]}
+
+            async def execute(command, **options):
+                _, _, _, _, program, *args = shlex.split(command)
+                stdout = StringIO()
+                with (
+                    patch.object(sys, "argv", ["-c", *args]),
+                    patch.object(runpy, "run_path", return_value={"read_pages": read_pages}),
+                    patch.object(tempfile, "mkdtemp", return_value=str(root)),
+                    redirect_stdout(stdout),
+                ):
+                    exec(compile(program, "reconciliation_prefetch", "exec"), {})
+                return SimpleNamespace(return_code=0, stdout=stdout.getvalue())
+
+            environment = SimpleNamespace(exec=AsyncMock(side_effect=execute))
+            outcomes = await prefetch_reconciliation_json(environment, "/tmp/web/task_web.py", requests, "/app/ui.cookie")
+
+            self.assertEqual([url for url, _ in calls], [
+                f"{base}/array", f"{base}/broken", f"{base}/stock", f"{base}/stock/A%2F1",
+                f"{base}/mail", f"{base}/mail/M", f"{base}/vouchers",
+            ])
+            self.assertEqual(outcomes[-2], {"ok": False, "error": "read_failed", "message": "Detail file unavailable"})
+            self.assertEqual(outcomes[-1]["pages"][0]["url"], f"{base}/vouchers")
 
     def test_mail_table_observation_requires_a_path_and_integer_table_index(self):
         sources = {

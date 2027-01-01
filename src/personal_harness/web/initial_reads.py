@@ -11,6 +11,7 @@ from personal_harness.agent.trajectory import record_system_step
 from personal_harness.tools.context import ToolContext, ToolRequest, WebToolContext
 
 from .evidence.compaction import compact_web_observation
+from .evidence.pricing import observed_price_sources
 from .evidence.read_observation import (
     prefetch_observed_inbox,
     remember_attachment_batch,
@@ -18,7 +19,6 @@ from .evidence.read_observation import (
 )
 from .evidence.reconciliation import (
     ledger_reference_rule,
-    observed_price_sources,
     reconciliation_listing_reads,
     remember_pending_report_scope,
 )
@@ -80,7 +80,7 @@ def remember_initial_web_page(run: RunState, observation: InitialObservation) ->
     web = run.web
     web.helper = result["helper_dir"]
     if task.price_update and web.price_sources is None:
-        web.price_sources = observed_price_sources(pages)
+        web.price_sources = observed_price_sources(pages, arguments.get("cookie_file"))
     if task.reconcile_xml:
         web.reconciliation.observe_routes(pages)
         changed = remember_pending_report_scope(run.instruction, outputs.single_json_shape, pages)

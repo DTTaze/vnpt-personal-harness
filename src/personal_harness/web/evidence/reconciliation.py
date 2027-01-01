@@ -145,48 +145,6 @@ def remember_script_routes(by_origin, pages):
             by_origin.setdefault(base, set()).update(routes)
 
 
-def observed_price_sources(pages):
-    """Select the pricing dialog and listing endpoints exposed by the loaded UI."""
-    observed = {}
-    for page in pages:
-        base = page["url"]
-        assets = [
-            asset
-            for asset in page.get("script_files", ())
-            if urlsplit(asset["url"])[:2] == urlsplit(base)[:2]
-        ]
-        routes = {entry["route"] for asset in assets for entry in asset.get("routes", ())}
-        for asset in assets:
-            for action in asset.get("actions", ()):
-                fields = set(action.get("dialog_fields", ())) | set(
-                    action.get("conditional_dialog_fields", ())
-                )
-                for write in action.get("json_writes", ()):
-                    template = re.fullmatch(r"(/(?:[\w-]+/)*[\w-]+)/\$\{([^/{}]+)\}/price", write["route"])
-                    if not (
-                        template
-                        and write["method"] == "POST"
-                        and {"price", "cost"} <= fields
-                        and template[1] in routes
-                    ):
-                        continue
-                    collection = template[1]
-                    siblings = {
-                        name: urljoin(base, route)
-                        for name in ("suppliers", "promotions")
-                        if (route := collection.rsplit("/", 1)[0] + "/" + name) in routes
-                    }
-                    observed[base, write["route"], write["method"]] = {
-                        "method": write["method"],
-                        "route": urljoin(base, write["route"]),
-                        "record_binding": action.get("route_values", {}).get(template[2], template[2]),
-                        "fields": action["dialog_fields"],
-                        "conditional_fields": action.get("conditional_dialog_fields", ()),
-                        "listings": {"products": urljoin(base, collection), **siblings},
-                    }
-    return next(iter(observed.values())) if len(observed) == 1 else None
-
-
 def reconciliation_api_reads(base, routes):
     """Resolve collection and detail templates from the loaded client."""
     collections = {}

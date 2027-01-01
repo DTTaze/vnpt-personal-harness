@@ -12,6 +12,7 @@ from personal_harness.agent.task_sources import COOKIE_PATH
 
 from ..evidence.receipts import observed_receipt_lookup, verified_receipt_confirmation
 from ..evidence.sources import saved_web_sources
+from ..evidence.write_observation import record_service_write_responses
 from ..transport.reads import collect_web_pages
 
 if TYPE_CHECKING:
@@ -48,9 +49,7 @@ class _ReceiptBatch:
 
     def _record_result(self, run: RunState, result: dict) -> None:
         metadata = run.context.metadata
-        writes = result.get("http_write_responses")
-        if writes:
-            metadata["service_write_responses"] = writes["total"]
+        writes = record_service_write_responses(run, result)
         if result.get("ok"):
             metadata["stop_reason"] = self.stop_reason
             run.outputs.invalidate_output_check()

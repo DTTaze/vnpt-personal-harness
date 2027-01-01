@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
-from personal_harness.agent.run_state import LoopAction
+from personal_harness.agent.run_state import ToolTurnAction
+from personal_harness.agent.settings import WEB_RECORDS_VERIFIED
 from personal_harness.web.workflows.approval import run_approval
 from personal_harness.web.workflows.orders import run_orders
 from personal_harness.web.workflows.promotions import DISCOUNT_CHECKS
@@ -18,41 +19,47 @@ if TYPE_CHECKING:
     from personal_harness.web.runtime_state import PreparedShopBatch
 
 
-async def apply_reviewed_batch(run: RunState, turn: TurnState, tool: ToolState) -> LoopAction | None:
+async def apply_reviewed_batch(run: RunState, turn: TurnState, tool: ToolState) -> ToolTurnAction | None:
     batches = run.batches
     if shop := batches.shop_batch:
-        terminal = await _apply_shop(run, turn, tool, shop)
+        await _apply_shop(run, tool, shop)
+        mismatch_reason = f"{shop.transaction.kind}_state_mismatch"
     elif batches.order_batch:
-        terminal = await _apply_order(run, turn, tool)
+        await _apply_order(run, tool)
+        mismatch_reason = "order_state_mismatch"
     elif batches.approval_batch:
-        terminal = await _apply_approval(run, turn, tool)
+        await _apply_approval(run, tool)
+        mismatch_reason = "approval_state_mismatch"
     else:
         return None
 
+    ToolTurnTranscript(run.history.messages, turn.step).append_result(tool)
+    run.outputs.invalidate_output_check()
+    action = ToolTurnAction.END_BATCH
+    if tool.result.get("ok") is True:
+        run.context.metadata["stop_reason"] = WEB_RECORDS_VERIFIED
+        action = ToolTurnAction.END_RUN
+    elif tool.result.get("terminal") is True:
+        run.context.metadata["stop_reason"] = mismatch_reason
+        action = ToolTurnAction.END_RUN
     persist_trajectory(run)
-    if turn.reconciliation_verified or terminal:
-        return LoopAction.BREAK
-    return LoopAction.CONTINUE
+    return action
 
 
-async def _apply_shop(run: RunState, turn: TurnState, tool: ToolState, shop: PreparedShopBatch) -> bool:
-    tool.result = await _shop_result(run, tool, shop)
-    _record_reviewed_result(run, turn, tool)
-    result = tool.result
+async def _apply_shop(run: RunState, tool: ToolState, shop: PreparedShopBatch) -> None:
+    result = tool.result = await _shop_result(run, tool, shop)
     batches = run.batches
     kind = shop.transaction.kind
-    terminal = bool(result.get("terminal"))
-    batches.shop_terminal_kind = kind if terminal else None
-    if turn.reconciliation_verified:
+    if result.get("ok") is True:
         metric = "verified_warranties" if kind == "warranty" else f"verified_{kind}s"
         run.context.metadata[metric] = result["verified"]
         if kind == "discount":
             run.context.metadata["discount_orders_read_back"] = result["orders_read_back"]
-    elif not terminal and (result.get("fallback") or batches.shop_repair):
-        batches.shop_batch = None
-    elif not terminal:
-        batches.shop_repair = " Đối chiếu lại căn cứ: " + str(result.get("message", ""))
-    return terminal
+    elif result.get("terminal") is not True:
+        if result.get("fallback") or batches.shop_repair:
+            batches.shop_batch = None
+        else:
+            batches.shop_repair = " Đối chiếu lại căn cứ: " + str(result.get("message", ""))
 
 
 async def _shop_result(run: RunState, tool: ToolState, shop: PreparedShopBatch) -> dict:
@@ -79,7 +86,7 @@ async def _shop_result(run: RunState, tool: ToolState, shop: PreparedShopBatch) 
     )
 
 
-async def _apply_order(run: RunState, turn: TurnState, tool: ToolState) -> bool:
+async def _apply_order(run: RunState, tool: ToolState) -> None:
     batches = run.batches
     batch = batches.order_batch
     arguments = _reviewed_arguments(tool, "apply_order_batch")
@@ -97,17 +104,14 @@ async def _apply_order(run: RunState, turn: TurnState, tool: ToolState) -> bool:
             cookie=batch["cookie"],
         )
 
-    _record_reviewed_result(run, turn, tool)
-    batches.order_terminal = tool.result.get("terminal", False)
-    if turn.reconciliation_verified:
+    if tool.result.get("ok") is True:
         run.context.metadata["verified_orders"] = tool.result["orders"]
         run.context.metadata["verified_order_replies"] = tool.result["replies"]
-    elif not batches.order_terminal:
+    elif tool.result.get("terminal") is not True:
         batches.order_repair = " Sửa kế hoạch cho lỗi sau trước khi gọi lại: " + str(tool.result.get("message", ""))
-    return batches.order_terminal
 
 
-async def _apply_approval(run: RunState, turn: TurnState, tool: ToolState) -> bool:
+async def _apply_approval(run: RunState, tool: ToolState) -> None:
     batches = run.batches
     batch = batches.approval_batch
     arguments = _reviewed_arguments(tool, "apply_approval_batch")
@@ -124,17 +128,8 @@ async def _apply_approval(run: RunState, turn: TurnState, tool: ToolState) -> bo
             checks=batch["policy_checks"],
         )
 
-    _record_reviewed_result(run, turn, tool)
-    if turn.reconciliation_verified:
+    if tool.result.get("ok") is True:
         run.context.metadata["verified_approval_records"] = tool.result["verified"]
-    batches.approval_terminal = tool.result.get("terminal", False)
-    return batches.approval_terminal
-
-
-def _record_reviewed_result(run: RunState, turn: TurnState, tool: ToolState) -> None:
-    ToolTurnTranscript(run.history.messages, turn.step).append_result(tool)
-    run.outputs.invalidate_output_check()
-    turn.reconciliation_verified = tool.result.get("ok", False)
 
 
 def _reviewed_arguments(tool: ToolState, expected_function: str) -> dict | None:

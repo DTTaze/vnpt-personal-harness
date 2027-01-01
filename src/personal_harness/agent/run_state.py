@@ -49,6 +49,11 @@ class LoopAction(Enum):
     CONTINUE = auto()
 
 
+class ToolTurnAction(Enum):
+    END_BATCH = auto()
+    END_RUN = auto()
+
+
 @dataclass(slots=True, repr=False)
 class GatewayState:
     """Keep the connection, per-task routing and bounded retry state together."""
@@ -216,7 +221,6 @@ class TurnState:
     read_reasons: bool = field(init=False)
     reconciliation_repair: Any = field(init=False)
     reconciliation_rules_due: Any = field(init=False)
-    reconciliation_verified: bool = field(init=False)
     refine_payers: Any = field(init=False)
     refine_reasons: Any = field(init=False)
     remaining: int = field(init=False)

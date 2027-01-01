@@ -7,36 +7,40 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from personal_harness.agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
-from personal_harness.agent.trajectory import add_step, persist_trajectory
+from personal_harness.agent.settings import (
+    SERVICE_OUTPUT_RESERVE_SECONDS,
+    WEB_RECORDS_VERIFIED,
+)
+from personal_harness.agent.trajectory import persist_trajectory, record_system_step
 
 from ..evidence.reconciliation_sources import ReconciliationSources
 from ..evidence.sources import reconciliation_reply_options
+from ..evidence.write_observation import (
+    record_service_write_responses,
+    service_write_count,
+)
 
 if TYPE_CHECKING:
-    from personal_harness.agent.run_state import RunState, ToolState, TurnState
+    from personal_harness.agent.run_state import RunState, ToolState
 
     from ..runtime_state import WebEvidence
 
 RECONCILIATION_FAILURE_EXCERPT = 650
 
 
-async def finish_reconciliation_write(run: RunState, turn: TurnState, tool: ToolState) -> bool:
+async def finish_reconciliation_write(run: RunState, tool: ToolState) -> bool:
     name = tool.call.function.name
     if name == "build_reconciliation_report" and tool.result.get("ok") is True:
-        return await _apply_built_report(run, turn)
-    if (
-        run.task.web_task.reconcile_xml
-        and name == "update_web_state"
-        and tool.result.get("verified_report_records")
-        and run.context.metadata.get("service_write_responses")
-    ):
-        _mark_verified(run, turn, tool.result["verified_report_records"])
-        return True
-    return False
+        return await _apply_built_report(run)
+    if name != "update_web_state" or not run.task.web_task.reconcile_xml or not service_write_count(run):
+        return False
+    if not _remember_verified_records(run, tool.result):
+        return False
+    persist_trajectory(run)
+    return True
 
 
-async def _apply_built_report(run: RunState, turn: TurnState) -> bool:
+async def _apply_built_report(run: RunState) -> bool:
     if run.time.deadline - run.time.clock() <= SERVICE_OUTPUT_RESERVE_SECONDS:
         return False
     shape = run.outputs.single_json_shape
@@ -51,11 +55,10 @@ async def _apply_built_report(run: RunState, turn: TurnState) -> bool:
     script = _reviewed_update_script(run.web, shape, reply)
     if script is None:
         return False
-    await _apply_reviewed_update(run, turn, script)
-    return turn.reconciliation_verified
+    return await _apply_reviewed_update(run, script)
 
 
-async def _apply_reviewed_update(run: RunState, turn: TurnState, script: str) -> None:
+async def _apply_reviewed_update(run: RunState, script: str) -> bool:
     operation = SimpleNamespace(name="update_web_state", arguments=json.dumps({"script": script}))
     outputs = run.outputs
     web = run.web
@@ -68,33 +71,33 @@ async def _apply_reviewed_update(run: RunState, turn: TurnState, script: str) ->
         json_requirements=outputs.json_requirements,
         reconciliation_sources=ReconciliationSources.from_observations(web).tool_arguments(),
     )
-    add_step(
-        run.history.trajectory,
-        "system",
+    record_service_write_responses(run, execution)
+    verified = _remember_verified_records(run, execution)
+    if not verified:
+        _request_reconciliation_readback(run, execution)
+    record_system_step(
+        run,
         "Thực thi báo cáo đã kiểm qua giao diện đã quan sát.",
-        extra={"tool": operation.name, "arguments": submitted, "result": execution},
+        {"tool": operation.name, "arguments": submitted, "result": execution},
     )
-    _record_update_result(run, turn, execution)
-    persist_trajectory(run)
+    return verified
 
 
-def _record_update_result(run: RunState, turn: TurnState, execution: dict) -> None:
-    metadata = run.context.metadata
-    if updates := execution.get("http_write_responses", {}).get("total", 0):
-        metadata["service_write_responses"] = metadata.get("service_write_responses", 0) + updates
-    if records := execution.get("verified_report_records"):
-        _mark_verified(run, turn, records)
-    else:
-        diagnostic = execution.get("stderr") or execution.get("stdout") or ""
-        run.gateway.pending_reminder = (
-            "Đã thử form từ báo cáo. Đọc lại trạng thái và thư đã gửi trước khi thử phần thiếu. "
-            + diagnostic[-RECONCILIATION_FAILURE_EXCERPT:]
-        )
+def _request_reconciliation_readback(run: RunState, execution: dict) -> None:
+    diagnostic = execution.get("stderr") or execution.get("stdout") or ""
+    run.gateway.pending_reminder = (
+        "Đã thử form từ báo cáo. Đọc lại trạng thái và thư đã gửi trước khi thử phần thiếu. "
+        + diagnostic[-RECONCILIATION_FAILURE_EXCERPT:]
+    )
 
 
-def _mark_verified(run: RunState, turn: TurnState, records: int) -> None:
+def _remember_verified_records(run: RunState, execution: dict) -> bool:
+    records = execution.get("verified_report_records")
+    if execution.get("ok") is not True or type(records) is not int or records <= 0:
+        return False
     run.context.metadata["verified_report_records"] = records
-    turn.reconciliation_verified = True
+    run.context.metadata["stop_reason"] = WEB_RECORDS_VERIFIED
+    return True
 
 
 def _reviewed_update_script(web: WebEvidence, report: dict, reply: tuple[list[str], str]) -> str | None:

@@ -55,11 +55,10 @@ def observe_web_plan(run: RunState, tool: ToolState) -> None:
 def observe_service_writes(run: RunState, tool: ToolState) -> None:
     result = tool.result
     metadata = run.context.metadata
-    if run.task.web_task.service_write and (responses := result.get("http_write_responses")):
-        metadata["service_write_responses"] = metadata.get("service_write_responses", 0) + responses["total"]
-        if result.get("ok") and metadata.get("source_document_batch_size", 0) > 1:
+    if run.task.web_task.service_write and record_service_write_responses(run, result):
+        if result.get("ok") is True and metadata.get("source_document_batch_size", 0) > 1:
             run.history.batch_write_confirmed = True
-        elif not result.get("ok"):
+        elif result.get("ok") is not True:
             run.gateway.pending_reminder = (
                 "Script vừa lỗi sau khi ít nhất một yêu cầu ghi đã nhận HTTP 2xx. Đọc lại trạng thái "
                 "đích theo từng bản ghi trước khi gửi thêm. Áp dụng chỉ các thay đổi còn thiếu từ kế hoạch "
@@ -67,9 +66,26 @@ def observe_service_writes(run: RunState, tool: ToolState) -> None:
             )
     if (
         tool.call.function.name in WRITE_SUBMISSION_TOOLS
-        and result.get("ok")
+        and result.get("ok") is True
         and not result.get("captured_page")
-        and not result.get("http_write_responses")
+        and "http_write_responses" not in result
         and not result.get("http_write_replays")
     ):
-        metadata["service_write_responses"] = metadata.get("service_write_responses", 0) + 1
+        metadata["service_write_responses"] = service_write_count(run) + 1
+
+
+def service_write_count(run: RunState) -> int:
+    count = run.context.metadata.get("service_write_responses")
+    return _positive_count(count)
+
+
+def record_service_write_responses(run: RunState, result: dict) -> int:
+    responses = result.get("http_write_responses")
+    count = _positive_count(responses.get("total")) if isinstance(responses, dict) else 0
+    if count:
+        run.context.metadata["service_write_responses"] = service_write_count(run) + count
+    return count
+
+
+def _positive_count(count: object) -> int:
+    return count if type(count) is int and count > 0 else 0

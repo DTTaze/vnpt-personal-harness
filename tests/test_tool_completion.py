@@ -13,6 +13,7 @@ from personal_harness.agent.run_state import (
     LoopAction,
     OutputProgress,
     ToolState,
+    ToolTurnAction,
     TurnState,
 )
 from personal_harness.agent.tool_calls.completion import check_tool_completion
@@ -23,7 +24,7 @@ from personal_harness.agent.tool_calls.execution import (
 from personal_harness.agent.tool_calls.transcript import record_tool_result
 from personal_harness.spreadsheets.review import NumericExpansionReview
 from personal_harness.web.evidence.delivery import DeliveryEvidence
-from personal_harness.web.runtime_state import WebEvidence
+from personal_harness.web.runtime_state import ReviewedBatches, WebEvidence
 from personal_harness.web.workflows.delivery import (
     apply_api_receipt_batch,
     apply_html_receipt_batch,
@@ -65,7 +66,7 @@ def _run(directory):
         web=WebEvidence(helper="/tmp/fixture-web"),
         delivery=DeliveryEvidence(),
         sources=SimpleNamespace(prepared=[]),
-        batches=SimpleNamespace(approval_terminal=False, order_terminal=False, shop_terminal_kind=None),
+        batches=ReviewedBatches(),
         environment=object(),
         run_tool=AsyncMock(),
     )
@@ -75,7 +76,6 @@ def _turn(run):
     turn = TurnState(index=0)
     turn.content = ""
     turn.remaining = 3
-    turn.reconciliation_verified = False
     turn.reviewing_expansion = False
     turn.step = {"tool_calls": [], "observation": {"results": []}, "extra": {}}
     run.history.trajectory["steps"].append(turn.step)
@@ -130,7 +130,7 @@ class ToolTranscriptTests(IsolatedAsyncioTestCase):
                 tool.arguments = {}
                 tool.result = {"ok": False, "error": "review_needed"}
                 record_tool_result(active, current, tool)
-                return LoopAction.CONTINUE
+                return ToolTurnAction.END_BATCH
 
             with patch("personal_harness.agent.tool_calls.execution.process_tool", side_effect=request_repair) as execute:
                 await process_tool_calls(run, turn)
@@ -261,7 +261,7 @@ class ToolTranscriptTests(IsolatedAsyncioTestCase):
                 tool.result = {"ok": True}
                 tool.arguments = {}
                 record_tool_result(active, current, tool)
-                return LoopAction.CONTINUE
+                return ToolTurnAction.END_BATCH
 
             with patch("personal_harness.agent.tool_calls.execution.process_tool", side_effect=finish) as execute:
                 await process_tool_calls(run, turn)
@@ -370,6 +370,25 @@ class ToolTranscriptTests(IsolatedAsyncioTestCase):
             result = trace["steps"][0]["observation"]["results"][0]
             self.assertEqual(json.loads(result["content"]), {"ok": True, "verified": 1})
             self.assertEqual(trace["extra"]["run_metadata"]["verified_approval_records"], 1)
+            self.assertEqual(trace["extra"]["run_metadata"]["stop_reason"], "web_records_verified")
+
+    async def test_reviewed_approval_terminal_result_ends_run_and_records_the_reason(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn(run)
+            run.batches.approval_batch = {"review_path": "/tmp/list.json", "policy_checks": {}}
+            run.batches.approval_cookie = COOKIE
+            turn.calls = [_call("apply_approval_batch", arguments='{"entries":[]}'), _call("read_web", id="pending")]
+            result = {"ok": False, "terminal": True, "message": "Trạng thái đã đổi."}
+
+            with patch("personal_harness.agent.tool_calls.batches.run_approval", return_value=result):
+                self.assertIs(await process_tool_calls(run, turn), LoopAction.BREAK)
+
+            trace = _read_trace(run)
+            self.assertEqual(trace["extra"]["run_metadata"]["stop_reason"], "approval_state_mismatch")
+            completed, skipped = trace["steps"][0]["observation"]["results"]
+            self.assertEqual(json.loads(completed["content"]), result)
+            self.assertEqual(json.loads(skipped["content"])["error"], "tool_call_skipped")
 
     async def test_reviewed_approval_rejects_malformed_arguments_before_calling_the_writer(self):
         with TemporaryDirectory() as directory:
@@ -427,7 +446,7 @@ class VerifiedArtifactTests(IsolatedAsyncioTestCase):
             self.assertTrue(run.outputs.output_check_current)
             self.assertNotIn("stop_reason", run.context.metadata)
             run.task.workbook.merged_group_steps = False
-            self.assertIs(await check_tool_completion(run, turn, tool), LoopAction.BREAK)
+            self.assertIs(await check_tool_completion(run, turn, tool), ToolTurnAction.END_BATCH)
             self.assertEqual(run.context.metadata["stop_reason"], "workbook_values_verified")
 
     async def test_workbook_review_respects_fifty_second_reserve(self):
@@ -441,13 +460,13 @@ class VerifiedArtifactTests(IsolatedAsyncioTestCase):
                 {"ok": True, "output_checks": OUTPUT_CHECKS, "stdout": '{"note_examples":["check"]}'},
                 {"numeric_expansion": {"column": "B"}},
             )
-            self.assertIs(await check_tool_completion(run, turn, tool), LoopAction.BREAK)
+            self.assertIs(await check_tool_completion(run, turn, tool), ToolTurnAction.END_BATCH)
             self.assertIsNone(run.outputs.expansion_review)
 
             run.time.deadline = 70
-            self.assertIs(await check_tool_completion(run, turn, tool), LoopAction.BREAK)
+            self.assertIs(await check_tool_completion(run, turn, tool), ToolTurnAction.END_BATCH)
             self.assertEqual(run.outputs.expansion_review, NumericExpansionReview({"column": "B"}, ("check",)))
-            self.assertIs(await check_tool_completion(run, turn, tool), LoopAction.BREAK)
+            self.assertIs(await check_tool_completion(run, turn, tool), ToolTurnAction.END_BATCH)
             self.assertEqual(run.context.metadata["numeric_expansion_review"], "verified")
             self.assertIsNone(run.outputs.expansion_review)
 
@@ -490,7 +509,7 @@ class VerifiedArtifactTests(IsolatedAsyncioTestCase):
 
             action = await check_tool_completion(run, turn, tool)
 
-            self.assertIs(action, LoopAction.BREAK)
+            self.assertIs(action, ToolTurnAction.END_RUN)
             operation = run.run_tool.await_args.args[1]
             self.assertEqual(operation.name, "update_web_state")
             script = json.loads(operation.arguments)["script"]
@@ -504,6 +523,7 @@ class VerifiedArtifactTests(IsolatedAsyncioTestCase):
             self.assertEqual(trace["steps"][1]["extra"]["arguments"], {"report": REPORT})
             self.assertEqual(trace["extra"]["run_metadata"]["verified_report_records"], 3)
             self.assertEqual(trace["extra"]["run_metadata"]["service_write_responses"], 3)
+            self.assertEqual(trace["extra"]["run_metadata"]["stop_reason"], "web_records_verified")
 
     async def test_reconciliation_json_uses_only_routes_for_listing_origin_and_reports_unverified_write(self):
         with TemporaryDirectory() as directory:
@@ -524,7 +544,7 @@ class VerifiedArtifactTests(IsolatedAsyncioTestCase):
             self.assertIn("['/route-a', '/route-z']", script)
             self.assertNotIn("/foreign", script)
             self.assertEqual(run.context.metadata["service_write_responses"], 1)
-            self.assertFalse(turn.reconciliation_verified)
+            self.assertNotIn("stop_reason", run.context.metadata)
             self.assertTrue(run.gateway.pending_reminder.endswith("x" * 647 + "END"))
             self.assertNotIn("x" * 648, run.gateway.pending_reminder)
 
@@ -538,7 +558,7 @@ class VerifiedArtifactTests(IsolatedAsyncioTestCase):
             self.assertIsNone(await check_tool_completion(run, turn, tool))
 
             run.run_tool.assert_not_awaited()
-            self.assertFalse(turn.reconciliation_verified)
+            self.assertNotIn("stop_reason", run.context.metadata)
 
     async def test_direct_reconciliation_verification_requires_observed_service_writes(self):
         with TemporaryDirectory() as directory:
@@ -549,10 +569,34 @@ class VerifiedArtifactTests(IsolatedAsyncioTestCase):
             self.assertIsNone(await check_tool_completion(run, turn, tool))
 
             run.context.metadata["service_write_responses"] = 2
-            self.assertIs(await check_tool_completion(run, turn, tool), LoopAction.BREAK)
+            self.assertIs(await check_tool_completion(run, turn, tool), ToolTurnAction.END_RUN)
             self.assertEqual(run.context.metadata["verified_report_records"], 2)
-            self.assertTrue(turn.reconciliation_verified)
+            self.assertEqual(_read_trace(run)["extra"]["run_metadata"]["stop_reason"], "web_records_verified")
             run.run_tool.assert_not_awaited()
+
+    async def test_reconciliation_ignores_failed_or_invalid_readback_evidence(self):
+        for automatic in (False, True):
+            for receipt in (
+                {"ok": False, "verified_report_records": 2},
+                {"ok": True, "verified_report_records": True},
+                {"ok": True, "verified_report_records": -2},
+                {"ok": True, "verified_report_records": "2"},
+            ):
+                with self.subTest(automatic=automatic, receipt=receipt), TemporaryDirectory() as directory:
+                    run = _run(directory)
+                    turn = _turn(run)
+                    run.task.web_task.reconcile_xml = True
+                    run.context.metadata["service_write_responses"] = 1
+                    if automatic:
+                        run.run_tool.return_value = {}, {**receipt, "http_write_responses": {"total": 2}}
+                        tool = _tool("build_reconciliation_report", {"ok": True})
+                    else:
+                        tool = _tool("update_web_state", receipt)
+
+                    self.assertIsNone(await check_tool_completion(run, turn, tool))
+                    self.assertNotIn("verified_report_records", run.context.metadata)
+                    self.assertNotIn("stop_reason", run.context.metadata)
+                    self.assertEqual(run.context.metadata["service_write_responses"], 3 if automatic else 1)
 
 
 class DeliveryBatchReadbackTests(IsolatedAsyncioTestCase):
@@ -570,7 +614,7 @@ class DeliveryBatchReadbackTests(IsolatedAsyncioTestCase):
             self.assertTrue(run.delivery.html_attempted)
             self.assertEqual(json.loads(run.history.messages[0]["content"])["receipt_html_batch"]["ok"], True)
             self.assertFalse(run.outputs.output_check_current)
-            self.assertIs(await check_tool_completion(run, turn, tool), LoopAction.BREAK)
+            self.assertIs(await check_tool_completion(run, turn, tool), ToolTurnAction.END_RUN)
             arguments = json.loads(run.run_tool.await_args.args[1].arguments)
             self.assertEqual(arguments["timeout_sec"], 60)
             self.assertIn("apply_receipt_html_batch", arguments["script"])

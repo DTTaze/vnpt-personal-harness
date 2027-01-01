@@ -242,6 +242,19 @@ class ImageObservationTests(IsolatedAsyncioTestCase):
         self.assertEqual(run.context.metadata["service_write_responses"], 4)
         self.assertIn("Đọc lại trạng thái", run.gateway.pending_reminder)
 
+    async def test_malformed_service_write_receipts_do_not_count_as_acknowledgements(self):
+        for responses in ({}, [], {"sample": []}, {"total": True}, {"total": -1}, {"total": "3"}):
+            with self.subTest(responses=responses):
+                run = _run()
+                run.task.web_task.service_write = True
+                run.context.metadata["source_document_batch_size"] = 2
+                tool = _tool("submit_web_form", {"ok": True, "http_write_responses": responses})
+
+                observe_service_writes(run, tool)
+
+                self.assertNotIn("service_write_responses", run.context.metadata)
+                self.assertFalse(run.history.batch_write_confirmed)
+
 
 class TranscriptionObservationTests(IsolatedAsyncioTestCase):
     async def test_records_only_successful_transcriptions_for_tree_sources_that_were_observed(self):

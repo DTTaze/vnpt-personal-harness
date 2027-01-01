@@ -23,7 +23,7 @@ from personal_harness.spreadsheets.readback import finish_unconfirmed_expansion_
 from personal_harness.web.evidence.write_observation import observe_service_writes
 from personal_harness.web.workflows.delivery import apply_html_receipt_batch
 
-from ..run_state import LoopAction, RunState, ToolState, TurnState
+from ..run_state import LoopAction, RunState, ToolState, ToolTurnAction, TurnState
 from ..settings import VERIFIED_SERVICE_OUTPUT_REASONS
 from ..trajectory import persist_trajectory
 from .batches import apply_reviewed_batch
@@ -37,7 +37,6 @@ from .transcript import ToolTurnTranscript, record_tool_result
 def _prepare_tool_turn(run: RunState, turn: TurnState) -> list[ToolState]:
     turn.images = []
     turn.x11_form_edited = False
-    turn.reconciliation_verified = False
     turn.web_plan_required = run.task.web_task.verify_plan and run.web.plan_path is None
     return [
         ToolState(call=call, assistant_call=call.model_dump(include={"id", "type", "function"}))
@@ -45,7 +44,7 @@ def _prepare_tool_turn(run: RunState, turn: TurnState) -> list[ToolState]:
     ]
 
 
-def finish_tool_turn(run: RunState, turn: TurnState) -> LoopAction | None:
+def finish_tool_turn(run: RunState, turn: TurnState, action: ToolTurnAction | None = None) -> LoopAction | None:
     if run.context.metadata.get("stop_reason") == "workbook_values_verified":
         return LoopAction.BREAK
     if run.context.metadata.get("stop_reason") in VERIFIED_SERVICE_OUTPUT_REASONS:
@@ -53,23 +52,13 @@ def finish_tool_turn(run: RunState, turn: TurnState) -> LoopAction | None:
     if turn.reviewing_expansion:
         finish_unconfirmed_expansion_review(run, "write_failed")
         return LoopAction.BREAK
-    if turn.reconciliation_verified:
-        run.context.metadata["stop_reason"] = "web_records_verified"
-        return LoopAction.BREAK
-    if run.batches.approval_terminal:
-        run.context.metadata["stop_reason"] = "approval_state_mismatch"
-        return LoopAction.BREAK
-    if run.batches.order_terminal:
-        run.context.metadata["stop_reason"] = "order_state_mismatch"
-        return LoopAction.BREAK
-    if run.batches.shop_terminal_kind:
-        run.context.metadata["stop_reason"] = f"{run.batches.shop_terminal_kind}_state_mismatch"
+    if action is ToolTurnAction.END_RUN:
         return LoopAction.BREAK
     if turn.images:
         run.history.messages.append({"role": "user", "content": turn.images})
 
 
-async def process_tool(run: RunState, turn: TurnState, tool: ToolState) -> LoopAction | None:
+async def process_tool(run: RunState, turn: TurnState, tool: ToolState) -> ToolTurnAction | None:
     tool.started_at = run.time.clock()
     action = await apply_reviewed_batch(run, turn, tool)
     if action is not None:
@@ -99,6 +88,7 @@ async def process_tool_calls(run: RunState, turn: TurnState) -> LoopAction | Non
     transcript = ToolTurnTranscript(run.history.messages, turn.step)
     transcript.begin(turn.content, tools)
     pending = iter(tools)
+    action = None
     for tool in pending:
         try:
             action = await process_tool(run, turn, tool)
@@ -110,4 +100,4 @@ async def process_tool_calls(run: RunState, turn: TurnState) -> LoopAction | Non
             if transcript.append_skipped_calls(pending):
                 persist_trajectory(run)
             break
-    return finish_tool_turn(run, turn)
+    return finish_tool_turn(run, turn, action)

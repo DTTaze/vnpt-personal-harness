@@ -55,13 +55,10 @@ class PreparedShopBatch:
 class ReviewedBatches:
     approval_batch: Any = None
     approval_cookie: Any = None
-    approval_terminal: bool = False
     order_batch: Any = None
     order_repair: str = ""
-    order_terminal: bool = False
     shop_batch: PreparedShopBatch | None = None
     shop_repair: str = ""
-    shop_terminal_kind: str | None = None
 
     @property
     def has_prepared_batch(self) -> bool:

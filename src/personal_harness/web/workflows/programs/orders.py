@@ -1,6 +1,10 @@
 """Container program for the web orders workflow."""
 
-ORDER_PROGRAM = r'''
+from personal_harness.tools.output.programs.json_publication import (
+    JSON_REPORT_PUBLICATION,
+)
+
+ORDER_PROGRAM = JSON_REPORT_PUBLICATION + r'''
 from collections import Counter, defaultdict
 
 
@@ -590,13 +594,7 @@ def apply_orders(source, requests, updates, policy, cookie):
     data = json.loads(path.read_text(encoding='utf-8'))
     plan, report = checked_order_plan(data, requests, updates, policy)
     output = Path(data['scope']['output'])
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=output.parent, delete=False) as target:
-        json.dump(report, target, ensure_ascii=False, indent=2)
-        target.write('\n')
-    Path(target.name).replace(output)
-    if json.loads(output.read_text(encoding='utf-8')) != report:
-        raise ValueError('Không đọc lại được báo cáo đã lưu.')
+    publish_json_report(output, report)
     verified_orders, verified_replies = [], []
     try:
         for entry in plan:

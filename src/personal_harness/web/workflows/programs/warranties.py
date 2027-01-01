@@ -422,7 +422,7 @@ def apply_warranties(source, policy, cookie):
                 if current['status'] not in CLOSED_STATES or {**current, 'status': entry['ticket']['status']} != entry['ticket']:
                     raise ValueError(f'Phiếu {key} chưa đóng đúng trên ứng dụng.')
             verified['tickets'].append({'id': key, 'status': current['status']})
-        save_shop_report(Path(data['scope']['output']), report)
+        publish_json_report(Path(data['scope']['output']), report)
     except (KeyError, LookupError, OSError, TypeError, ValueError) as error:
         return {'ok': False, 'terminal': True, 'message': str(error)[:600], 'verified': verified, 'basis': basis}
     return {'ok': True, 'verified': verified, 'basis': basis, 'report': report}

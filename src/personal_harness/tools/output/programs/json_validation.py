@@ -1,33 +1,13 @@
 """Validate the requested JSON shape inside the task container."""
 
+from .json_publication import STRICT_JSON_READER
 from .json_report_evidence import JSON_REPORT_EVIDENCE
 
-JSON_OUTPUT_CHECK = JSON_REPORT_EVIDENCE + """
-import math
-
+JSON_OUTPUT_CHECK = JSON_REPORT_EVIDENCE + STRICT_JSON_READER + """
 RECORD_SHAPE_FIELDS = {
     'key_prefix', 'container_key', 'entry_fields', 'entry_enums', 'entry_dates',
     'entry_integers', 'entry_lists', 'root_lists', 'listing_scope', 'dated_references', 'invoice_indexes',
 }
-
-
-def read_report_json(data):
-    def unique_members(pairs):
-        members = {}
-        for key, value in pairs:
-            if key in members:
-                raise ValueError(f'Phát hiện trùng khóa JSON {key!r}.')
-            members[key] = value
-        return members
-
-    def finite_number(raw):
-        number = float(raw)
-        if not math.isfinite(number):
-            raise ValueError(f'Số JSON phải hữu hạn. Đã nhận {raw}.')
-        return number
-
-    return json.loads(data.decode('utf-8-sig'), object_pairs_hook=unique_members,
-                      parse_constant=finite_number, parse_float=finite_number)
 
 
 def valid_iso_date(value, nullable):

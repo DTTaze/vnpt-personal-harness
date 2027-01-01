@@ -33,6 +33,17 @@ class WebPromotionTests(unittest.TestCase):
         exec(WEB_READER_PROGRAM, self.runtime)
         exec(DISCOUNT_PROGRAM, self.runtime)
 
+    def test_report_publication_rejects_duplicate_keys_and_nonfinite_results(self):
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / 'report.json'
+            previous = b'{"status":"verified"}\n'
+            output.write_bytes(previous)
+            for invalid in ({'data': {1: 'numeric', '1': 'text'}}, {'amount': float('nan')}):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    self.runtime['publish_json_report'](output, invalid)
+            self.assertEqual(output.read_bytes(), previous)
+            self.assertEqual(list(output.parent.iterdir()), [output])
+
     def parse(self, html, path='/'):
         page = self.runtime['ShopPage'](ORIGIN + path)
         page.feed(html)

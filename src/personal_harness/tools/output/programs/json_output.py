@@ -1,5 +1,6 @@
 """Construct a JSON artifact or update service state in the task container."""
 
+from personal_harness.tools.output.programs.json_publication import JSON_REPORT_WRITER
 from personal_harness.tools.output.programs.json_validation import JSON_OUTPUT_CHECK
 from personal_harness.tools.output.programs.web_reconciliation import (
     RECONCILIATION_FACTS,
@@ -8,6 +9,7 @@ from personal_harness.tools.output.programs.web_reconciliation import (
 
 BUILD_JSON = (
     JSON_OUTPUT_CHECK
+    + JSON_REPORT_WRITER
     + WEB_SCRIPT_SETUP
     + RECONCILIATION_FACTS
     + """
@@ -31,17 +33,7 @@ result = namespace['result']
 shape = output_shape(result, requirements)
 if shape['status'] != 'ok':
     raise ValueError(f'Kết quả sai cấu trúc JSON của đề: {shape}')
-content = json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2)
-serialized = (content + '\\n').encode('utf-8')
-path.parent.mkdir(parents=True, exist_ok=True)
-with tempfile.TemporaryDirectory(dir=path.parent) as directory:
-    temporary = Path(directory) / path.name
-    temporary.write_bytes(serialized)
-    saved = temporary.read_bytes()
-    if saved != serialized:
-        raise OSError('Đọc lại tệp JSON tạm không khớp dữ liệu vừa ghi.')
-    read_report_json(saved)
-    temporary.replace(path)
+content = publish_json_report(path, result)
 print(f'Đã ghi {path}: {content[:2000]}')
 """
 )

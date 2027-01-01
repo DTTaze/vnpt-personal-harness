@@ -206,3 +206,31 @@ class WebOrderTests(unittest.TestCase):
             self.assertTrue(result['terminal'])
             self.assertEqual(result['orders'], [])
             self.assertEqual(result['replies'], [])
+
+    def test_failed_report_readback_preserves_previous_output_and_stops_before_writes(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, output = root / 'input.json', root / 'report.json'
+            source.write_text(json.dumps({'scope': {'output': str(output)}, 'routes': {}}), encoding='utf-8')
+            previous = b'{"previous": 42}\n'
+            output.write_bytes(previous)
+            read_bytes = Path.read_bytes
+
+            def read_with_corrupted_stage(path):
+                if path.name == output.name and path.parent.parent == root:
+                    return b'{"refused": ["incorrect"]}\n'
+                return read_bytes(path)
+
+            with (
+                patch.dict(
+                    self.runtime,
+                    checked_order_plan=lambda *args: ([{'order': True}], {'refused': []}),
+                    persist_order=lambda *args: self.fail('posted before report verification'),
+                ),
+                patch.object(Path, 'read_bytes', read_with_corrupted_stage),
+                self.assertRaisesRegex(OSError, 'Đọc lại tệp JSON tạm'),
+            ):
+                self.runtime['apply_orders'](source, [], [], None, None)
+
+            self.assertEqual(output.read_bytes(), previous)
+            self.assertEqual(set(root.iterdir()), {source, output})

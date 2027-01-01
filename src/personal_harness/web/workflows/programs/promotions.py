@@ -228,7 +228,7 @@ def apply_discounts(source, policy, codes, checks, cookie):
     verified = []
     try:
         if report:
-            save_shop_report(output, report)
+            publish_json_report(output, report)
         for entry in plan:
             order, code, amount = entry['order'], entry['code'], entry['amount']
             original = orders[order]
@@ -248,7 +248,7 @@ def apply_discounts(source, policy, codes, checks, cookie):
                 raise ValueError(f'Không xác minh được khoản giảm vừa lưu của đơn {order}.')
             report[entry['ticket']] = {'status': 'DONE', 'discount_vnd': amount, 'reason_code': None}
             verified.append({'ticket': entry['ticket'], 'order': order, 'code': code, 'amount': amount})
-            save_shop_report(output, report)
+            publish_json_report(output, report)
         for order, original in orders.items():
             saved = read_order(shop_page(original['url'], cookie), order)
             if order_state(saved) != {**order_state(original), 'applied': expected[order]}:

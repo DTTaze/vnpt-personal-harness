@@ -1,8 +1,12 @@
 """Container program for the web shop workflow."""
 
+from personal_harness.tools.output.programs.json_publication import (
+    JSON_REPORT_PUBLICATION,
+)
+
 from .amounts import DISPLAY_AMOUNT_PROGRAM
 
-SHOP_HTML_PROGRAM = DISPLAY_AMOUNT_PROGRAM + r"""
+SHOP_HTML_PROGRAM = JSON_REPORT_PUBLICATION + DISPLAY_AMOUNT_PROGRAM + r"""
 class ShopPage(PageParser):
     def __init__(self, url):
         super().__init__(url, include_hidden=True)
@@ -159,14 +163,4 @@ def table_rows(page, columns, *, section=(), empty_text=()):
         raise ValueError(f'Không tìm được một bảng có đủ cột {columns}.')
     table, indices = matches[0]
     return [tuple(row[index] for index in indices) for row in table['rows']]
-
-
-def save_shop_report(output, report):
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=output.parent, delete=False) as target:
-        json.dump(report, target, ensure_ascii=False, indent=2)
-        target.write('\n')
-    Path(target.name).replace(output)
-    if json.loads(output.read_text(encoding='utf-8')) != report:
-        raise ValueError('Không đọc lại được báo cáo.')
 """

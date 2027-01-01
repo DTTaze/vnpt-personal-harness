@@ -314,7 +314,7 @@ def apply_refunds(source, policy, rules, cookie):
             raise ValueError('Phiếu hỗ trợ thay đổi trong khi lập phiếu hoàn.')
         status = 'REFUSED' if not verified else 'PARTIAL' if reason else 'DONE'
         report = {'status': status, 'refund_vnd': sum(row['amount'] for row in verified), 'reason_code': reason}
-        save_shop_report(output, report)
+        publish_json_report(output, report)
     except (KeyError, LookupError, OSError, TypeError, ValueError) as error:
         return {'ok': False, 'terminal': True, 'message': str(error)[:600], 'verified': verified, 'checks': checks}
     return {'ok': True, 'verified': verified, 'checks': checks, 'report': report}

@@ -348,7 +348,7 @@ def apply_tender(source, policy, cookie):
         if {path.name for path in output.iterdir()} != package.keys():
             raise ValueError('Cây hồ sơ đọc lại khác danh mục.')
         verified['package'] = package
-        save_shop_report(Path(scope['output']), report)
+        publish_json_report(Path(scope['output']), report)
         verified['reply'] = tender_reply(data, report, cookie)
     except (OSError, KeyError, LookupError, TypeError, ValueError) as error:
         return {'ok': False, 'terminal': True, 'message': str(error)[:600], 'verified': verified, 'basis': basis}

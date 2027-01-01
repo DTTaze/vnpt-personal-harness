@@ -1,8 +1,12 @@
 """Container program for the web approval workflow."""
 
+from personal_harness.tools.output.programs.json_publication import (
+    JSON_REPORT_PUBLICATION,
+)
+
 from .amounts import DISPLAY_AMOUNT_PROGRAM
 
-REVIEW_PROGRAM = DISPLAY_AMOUNT_PROGRAM + r"""
+REVIEW_PROGRAM = JSON_REPORT_PUBLICATION + DISPLAY_AMOUNT_PROGRAM + r"""
 from concurrent.futures import ThreadPoolExecutor
 import subprocess
 
@@ -422,13 +426,7 @@ def execute_review(scope, records, actions, entries, cookie, checks=None):
             ready[key] = (page, form, data)
 
     output = Path(scope['output'])
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=output.parent) as directory:
-        staged = Path(directory) / output.name
-        staged.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-        staged.replace(output)
-    if json.loads(output.read_text(encoding='utf-8')) != report:
-        raise ValueError('Không mở lại được báo cáo vừa lưu.')
+    publish_json_report(output, report)
 
     for key, data in ready.items():
         decision = decisions[key]

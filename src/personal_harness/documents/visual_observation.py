@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from personal_harness.desktop.frames import preserve_desktop_frame
 from personal_harness.web.evidence.sources import web_ocr_visual_source
+
+from .visual_frames import ObservedImage, checkpoints_and_result
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, ToolState, TurnState
@@ -17,27 +18,6 @@ IMAGE_RESULT_TOOLS = frozenset(
     {"view_image", "view_screen", "view_remote_screen", "view_pdf_matches", "index_pdfs"}
 )
 WEB_OCR_IMAGE_PART_LIMIT = 8
-
-
-@dataclass(frozen=True, slots=True)
-class _ObservedImage:
-    frame: dict
-    pixels: str
-    path: str | None
-
-    @property
-    def region(self) -> list[int] | None:
-        return self.frame.get("region")
-
-    @property
-    def page(self) -> int | None:
-        return self.frame.get("page")
-
-    def image_part(self) -> dict:
-        return {
-            "type": "image_url",
-            "image_url": {"url": f"data:{self.frame['media_type']};base64,{self.pixels}"},
-        }
 
 
 async def capture_web_ocr_preview(run: RunState, turn: TurnState, tool: ToolState) -> None:
@@ -55,11 +35,9 @@ async def capture_web_ocr_preview(run: RunState, turn: TurnState, tool: ToolStat
 def observe_images(run: RunState, turn: TurnState, tool: ToolState) -> None:
     task = run.task
     for number, frame in enumerate(_image_frames(tool, task.customer_correspondence), 1):
-        pixels = frame.pop("image_base64", None)
-        if not pixels:
-            continue
         path = frame.get("path") or tool.result.get("index_path") or tool.arguments.get("path")
-        image = _ObservedImage(frame, pixels, path)
+        if (image := ObservedImage.take(frame, path)) is None:
+            continue
         run.documents.image_observed = True
         run.documents.last_image_turn = turn.index
         _remember_viewed_source(run, tool.call.function.name, image)
@@ -72,7 +50,7 @@ def observe_images(run: RunState, turn: TurnState, tool: ToolState) -> None:
             and task.customer_correspondence
             and frame.get("target_label") == "Giấy chứng nhận"
         ):
-            run.correspondence.previews[path] = parts[1]
+            run.correspondence.previews[image.path] = parts[1]
         turn.images.extend(parts)
         if tool.call.function.name == "view_image":
             _remember_document_review(run, turn, image, parts)
@@ -81,15 +59,16 @@ def observe_images(run: RunState, turn: TurnState, tool: ToolState) -> None:
 def _image_frames(tool: ToolState, customer_correspondence: bool) -> list[dict]:
     result = tool.result
     if tool.x11_call or tool.call.function.name in IMAGE_RESULT_TOOLS:
-        frames = [*result.get("checkpoints", []), result]
+        frames = checkpoints_and_result(result)
         if tool.remote_call and customer_correspondence:
-            previews = [frame["certificate_preview"] for frame in frames if "certificate_preview" in frame]
+            previews = [preview for frame in frames if isinstance(preview := frame.get("certificate_preview"), dict)]
             frames.extend(previews)
         return frames
-    return [visual] if (visual := result.get("visual")) else []
+    visual = result.get("visual")
+    return [visual] if isinstance(visual, dict) else []
 
 
-def _remember_viewed_source(run: RunState, tool_name: str, image: _ObservedImage) -> None:
+def _remember_viewed_source(run: RunState, tool_name: str, image: ObservedImage) -> None:
     task = run.task
     documents = run.documents
     path = image.path
@@ -116,15 +95,15 @@ def _remember_viewed_source(run: RunState, tool_name: str, image: _ObservedImage
         documents.transcription_requested = False
 
 
-def _image_caption(run: RunState, tool: ToolState, image: _ObservedImage) -> str:
+def _image_caption(run: RunState, tool: ToolState, image: ObservedImage) -> str:
     frame = image.frame
     call = tool.call
     description = f"Ảnh từ {call.function.name} {call.id}"
     if image.path:
         description += f": {image.path}"
     description += f", vùng {image.region or 'toàn ảnh'}."
-    if run.task.document_task.handwritten and frame.get("size"):
-        description += f" Kích thước gốc {frame['size'][0]} × {frame['size'][1]} pixel."
+    if run.task.document_task.handwritten and (size := image.size):
+        description += f" Kích thước gốc {size[0]} × {size[1]} pixel."
     if frame.get("panels"):
         description += " Số trên ảnh ứng với từng tệp và trang trong panels."
     if "after_action" in frame:
@@ -152,14 +131,14 @@ def _desktop_label_caption(tool: ToolState, frame: dict) -> str:
     return caption
 
 
-def _preserve_debug_frame(run: RunState, turn: TurnState, image: _ObservedImage, number: int) -> None:
+def _preserve_debug_frame(run: RunState, turn: TurnState, image: ObservedImage, number: int) -> None:
     if run.agent.options.desktop_trace_frames and (turn.index <= 3 or turn.index % 4 == 0):
         name = f"{turn.index:03}-{len(turn.step['tool_calls']) + 1:02}-{number:02}"
         preserve_desktop_frame(run.agent.logs_dir, image.frame, image.pixels, name=name)
 
 
 def _remember_document_review(
-    run: RunState, turn: TurnState, image: _ObservedImage, parts: list[dict]
+    run: RunState, turn: TurnState, image: ObservedImage, parts: list[dict]
 ) -> None:
     documents = run.documents
     path, region = image.path, image.region

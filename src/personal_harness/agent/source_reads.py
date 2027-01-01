@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -15,7 +14,12 @@ from personal_harness.desktop.workflows.decisions import (
 from personal_harness.documents.initial_reads import (
     follow_document_pages,
     follow_listed_documents,
+    record_initial_frames,
     save_initial_purchase_table,
+)
+from personal_harness.documents.source_listing import (
+    SOURCE_IMAGE_LIMIT,
+    read_source_listing,
 )
 from personal_harness.web.evidence.mail import compact_prefetched_inbox
 from personal_harness.web.initial_reads import (
@@ -53,16 +57,13 @@ async def read_initial_sources(run: RunState) -> LoopAction | None:
         else InitialWebNavigation(1)
     )
     for call in calls:
-        _scope_tender_index(run, call)
-        arguments, result = await run.run_tool(run.environment, call)
-        if call.name == "run_shell" and result.get("ok"):
-            result, followups = follow_listed_documents(run, result)
-            calls.extend(followups)
-
-        observation = InitialObservation(call.name, arguments, result)
+        observation = await _read_source(run, call)
+        result = observation.result
+        if observation.tool == "run_shell" and result.get("ok"):
+            calls.extend(follow_listed_documents(run, result["source_paths"]))
         if observation.tool == "read_document":
             calls.extend(follow_document_pages(run, observation))
-        _record_initial_frames(run, observation)
+        record_initial_frames(run, observation)
         if observation.tool == "read_web":
             await prefetch_initial_inbox(run, observation)
         record_source_step(run, "Đọc nguồn được chỉ định trong đề.", {"initial_read": observation.record()})
@@ -84,6 +85,16 @@ async def read_initial_sources(run: RunState) -> LoopAction | None:
     return None
 
 
+async def _read_source(run: RunState, call: SimpleNamespace) -> InitialObservation:
+    if call.name == "run_shell":
+        arguments = json.loads(call.arguments)
+        result = await read_source_listing(run.environment, arguments["command"])
+    else:
+        _scope_tender_index(run, call)
+        arguments, result = await run.run_tool(run.environment, call)
+    return InitialObservation(call.name, arguments, result)
+
+
 def _schedule_initial_reads(run: RunState) -> list[SimpleNamespace]:
     task = run.task
     if task.local_desktop:
@@ -99,7 +110,8 @@ def _schedule_initial_reads(run: RunState) -> list[SimpleNamespace]:
 
     sources = run.sources
     if run.tree.contact_sheets:
-        paths = [*run.tree.contact_sheets, *sources.detail_images[: max(0, 4 - len(run.tree.contact_sheets))]]
+        capacity = max(0, SOURCE_IMAGE_LIMIT - len(run.tree.contact_sheets))
+        paths = [*run.tree.contact_sheets, *sources.detail_images[:capacity]]
         calls = [SimpleNamespace(name="view_image", arguments=json.dumps({"path": path})) for path in paths]
     sources.single_pdf = task.document_task.enabled and len(calls) == 1 and calls[0].name == "read_document"
     sources.source_names = {
@@ -127,59 +139,6 @@ def _scope_tender_index(run: RunState, call: SimpleNamespace) -> None:
     arguments = json.loads(call.arguments)
     if arguments["path"].rstrip("/") == transaction[1]["directory"].rstrip("/"):
         call.arguments = json.dumps({**arguments, "row_layout": True, "max_pages": 6})
-
-
-def _record_initial_frames(run: RunState, observation: InitialObservation) -> None:
-    result = observation.result
-    tree = run.tree
-    task = run.task
-    documents = run.documents
-    for frame in (*result.get("checkpoints", ()), result):
-        encoded = frame.pop("image_base64", None)
-        if not encoded:
-            continue
-        path = result["path"]
-        panels = tree.contact_sheets.get(path)
-        tree.remember_image_source(path)
-        if frame is result:
-            if task.web_task.enabled:
-                run.web.image_paths.add((path, result.get("page")))
-            if task.document_task.handwritten:
-                documents.opened_handwritten_images.add(path)
-            if task.document_task.retail_receipts and path in documents.retail_images:
-                documents.read_retail_images.add(path)
-
-        section = observation.arguments.get("section")
-        caption = (
-            f"Ảnh ghép {path}. Ghi lại dấu và giá trị theo từng bảng, "
-            "từ trên xuống theo [nguồn, trang]: " + json.dumps(panels, ensure_ascii=False)
-            if path in tree.contact_sheets
-            else _image_caption(
-                frame, observation, frame.get("size") if task.document_task.handwritten else None
-            )
-        )
-        frame_parts = [
-            {"type": "text", "text": caption},
-            {"type": "image_url", "image_url": {"url": f"data:{frame['media_type']};base64,{encoded}"}},
-        ]
-        run.sources.source_images.extend(frame_parts)
-        if task.document_task.handwritten and frame is result and observation.tool == "view_image":
-            frame_key = path, frame.get("page"), tuple(frame.get("region") or ())
-            documents.document_review_frames[frame_key] = frame_parts
-        elif task.document_task.review_signer and section == "content_end":
-            documents.document_review_frames[path, frame.get("page"), ()] = frame_parts
-
-
-def _image_caption(frame: dict, observation: InitialObservation, original_size: Sequence[int] | None) -> str:
-    page_label = f", trang {frame['page']}" if "page" in frame else ""
-    if observation.arguments.get("section") == "content_end":
-        page_label += ", phần cuối có chữ trên trang để đối chiếu chữ ký và họ tên"
-    if frame.get("panels"):
-        page_label += ". Số trên ảnh ứng với từng tệp và trang trong panels"
-    caption = f"Ảnh nguồn được chỉ định trong đề: {observation.result['path']}{page_label}."
-    if original_size:
-        caption += f" Kích thước gốc {original_size[0]} × {original_size[1]} pixel."
-    return caption
 
 
 def _record_desktop_policy(run: RunState, result: dict) -> None:

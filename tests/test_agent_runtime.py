@@ -2753,6 +2753,63 @@ Ghi báo cáo `{report}`:
         self.assertEqual([tool['function']['name'] for tool in kwargs['tools']].count('write_outputs'), 1)
         self.assertNotIn('frame-0', json.dumps(trace))
 
+    async def test_initial_listing_preserves_paths_beyond_the_shell_excerpt_limit(self):
+        output = '/app/output/rows.csv'
+        sources = [f'/app/files/scans/{number:02d}-{("ảnh-" * 48)}.png' for number in range(24)]
+        listing = SimpleNamespace(return_code=0, stdout=json.dumps(sources, ensure_ascii=False), stderr='')
+        frames = [SimpleNamespace(return_code=0, stdout=json.dumps({
+            'ok': True, 'path': path, 'media_type': 'image/png', 'image_base64': f'frame-{number}',
+        })) for number, path in enumerate(sources[:4])]
+        check = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': output, 'status': 'ok'}]))
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[listing, *frames, check]))
+
+        _, trace = await self.run_agent(
+            [self.response()], environment, turns=1,
+            instruction=f'Đọc ảnh trong `/app/files/scans/` và ghi `{output}`.',
+        )
+
+        reads = [step['extra']['initial_read'] for step in trace['steps'] if 'initial_read' in step.get('extra', {})]
+        self.assertEqual(reads[0]['result'], {'ok': True, 'source_paths': sources})
+        self.assertEqual([read['arguments']['path'] for read in reads[1:]], sources[:4])
+
+    async def test_initial_listing_rejects_an_invalid_catalog_before_following_paths(self):
+        output = '/app/output/rows.csv'
+        check = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': output, 'status': 'ok'}]))
+        for value in (None, {'paths': []}, [None], ['/app/files/../output/other.png']):
+            with self.subTest(value=value):
+                listing = SimpleNamespace(return_code=0, stdout=json.dumps(value), stderr='')
+                environment = SimpleNamespace(exec=AsyncMock(side_effect=[listing, check]))
+
+                requests, trace = await self.run_agent(
+                    [self.response()], environment, turns=1,
+                    instruction=f'Đọc ảnh trong `/app/files/scans/` và ghi `{output}`.',
+                )
+
+                self.assertEqual(environment.exec.await_count, 2)
+                self.assertEqual(requests.await_count, 1)
+                self.assertEqual(trace['steps'][1]['extra']['initial_read']['result']['error'], 'read_failed')
+                self.assertNotIn('source_document_batch_size', trace['extra']['run_metadata'])
+
+    async def test_initial_listing_deduplicates_paths_and_clamps_the_pdf_budget(self):
+        target = '/app/output/report.txt'
+        seed = '/app/files/source.pdf'
+        listed = ['/app/files/scans/duplicate.png', '/app/files/scans/duplicate.png']
+        listed += ['/app/files/scans/other-a.pdf', '/app/files/scans/other-b.pdf', '/app/files/scans/other-c.pdf']
+        result = SimpleNamespace(return_code=0, stdout='{"ok":true}', stderr='')
+        listing = SimpleNamespace(return_code=0, stdout=json.dumps(listed), stderr='')
+        check = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': target, 'status': 'ok'}]))
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[result, listing, result, result, result, check]))
+
+        _, trace = await self.run_agent(
+            [self.response()], environment, turns=1,
+            instruction=f'Đọc `{seed}` và ảnh trong `/app/files/scans/`. Ghi `{target}`.',
+        )
+
+        reads = [step['extra']['initial_read'] for step in trace['steps'] if 'initial_read' in step.get('extra', {})]
+        self.assertEqual([read['arguments']['path'] for read in reads if 'path' in read['arguments']],
+                         [seed, listed[2], listed[3], listed[0]])
+        self.assertEqual(trace['extra']['run_metadata']['source_document_batch_size'], 4)
+
     async def test_local_scanned_pdf_prefetches_and_labels_the_boundary_pages(self):
         source = '/app/files/source.pdf'
         output = '/app/output/extract.txt'
@@ -2776,6 +2833,24 @@ Ghi báo cáo `{report}`:
         reads = [step['extra']['initial_read'] for step in trace['steps'] if 'initial_read' in step.get('extra', {})]
         self.assertEqual([read['arguments'].get('page') for read in reads], [None, 1, 6])
         self.assertNotIn('pdf-frame', json.dumps(trace))
+
+    async def test_initial_image_rejects_incomplete_frame_metadata_without_logging_pixels(self):
+        source = '/app/files/source.png'
+        output = '/app/output/extract.txt'
+        image = SimpleNamespace(return_code=0, stdout=json.dumps({
+            'ok': True, 'image_base64': 'unusable-frame-pixels', 'checkpoints': None,
+        }))
+        check = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': output, 'status': 'ok'}]))
+        environment = SimpleNamespace(exec=AsyncMock(side_effect=[image, check]))
+
+        requests, trace = await self.run_agent(
+            [self.response()], environment, turns=1,
+            instruction=f'Đọc ảnh `{source}` và ghi vào `{output}`.',
+        )
+
+        self.assertEqual(requests.await_count, 1)
+        self.assertNotIn('unusable-frame-pixels', json.dumps(trace))
+        self.assertNotIn('image_url', json.dumps(requests.await_args.kwargs['messages']))
 
     async def test_initial_purchase_csv_returns_only_after_verified_output(self):
         source = "/app/files/purchases.pdf"

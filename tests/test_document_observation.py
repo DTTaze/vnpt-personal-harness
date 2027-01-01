@@ -101,6 +101,22 @@ def _transcription(text, path=IMAGE):
 
 
 class ImageObservationTests(IsolatedAsyncioTestCase):
+    async def test_invalid_checkpoint_is_discarded_while_valid_frame_becomes_evidence(self):
+        run = _run()
+        turn = _turn()
+        run.task.document_task.handwritten = True
+        bad_frame = _frame(OTHER_IMAGE, region=[10, 20])
+        valid_frame = _frame(media_type="image/jpeg", page=[], size=[100], checkpoints=[None, bad_frame])
+
+        observe_images(run, turn, _tool("view_image", valid_frame))
+
+        self.assertNotIn("image_base64", bad_frame)
+        self.assertNotIn("image_base64", valid_frame)
+        self.assertEqual(run.documents.opened_handwritten_images, {IMAGE})
+        self.assertEqual(set(run.documents.document_review_frames), {(IMAGE, None, ())})
+        self.assertEqual(len(turn.images), 2)
+        self.assertEqual(turn.images[1]["image_url"]["url"], f"data:image/jpeg;base64,{PNG}")
+
     async def test_web_ocr_preview_is_captured_once_and_pixels_are_sent_outside_the_tool_result(self):
         run = _run()
         turn = _turn()

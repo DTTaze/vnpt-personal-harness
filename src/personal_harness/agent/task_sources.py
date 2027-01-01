@@ -2,9 +2,15 @@
 
 import json
 import re
-import shlex
 from datetime import datetime
 from types import SimpleNamespace
+
+from personal_harness.documents.source_listing import (
+    SOURCE_IMAGE_LIMIT,
+    SOURCE_PDF_LIMIT,
+    SOURCE_PDF_PAGES,
+    source_listing_call,
+)
 
 SIGNER_REQUEST = re.compile(r"\b(?:người ký|người kí|ký công văn|chữ ký|signatory)\b", re.IGNORECASE)
 
@@ -69,25 +75,6 @@ LOCAL_SOURCE_FILE = re.compile(
 DOCUMENT_SOURCE_DESCRIPTION = re.compile(
     r"\b(?:ảnh|scan|chụp|photo|image|screenshot|pdf|chứng từ)\b", re.IGNORECASE
 )
-
-
-LIST_SOURCE_DOCUMENTS = """
-import json
-import sys
-from pathlib import Path
-
-root = Path('/app/files').resolve()
-extensions = {'.pdf', '.png', '.jpg', '.jpeg', '.tif', '.tiff', '.webp', '.bmp'}
-sources = []
-for directory in json.loads(sys.argv[1]):
-    path = Path(directory).resolve()
-    if not path.is_relative_to(root) or not path.is_dir():
-        continue
-    for child in sorted(path.iterdir()):
-        if child.suffix.casefold() in extensions and child.is_file() and child.resolve().is_relative_to(root):
-            sources.append(str(child))
-print(json.dumps(list(dict.fromkeys(sources))[:24], ensure_ascii=False))
-"""
 
 
 COOKIE_PATH = re.compile(r"`(/app/[^`\r\n]*\.(?:session|cookie))`")
@@ -191,7 +178,7 @@ def initial_reads(
     spreadsheet=False,
     local_documents=False,
     web_workflow=False,
-    image_limit=4,
+    image_limit=SOURCE_IMAGE_LIMIT,
 ):
     """Seed the model with explicitly named sources and the task's entry pages."""
     source_lines = tuple(
@@ -202,7 +189,7 @@ def initial_reads(
     pdf_paths = tuple(
         dict.fromkeys(match[1] or match[2] for line in source_lines for match in SOURCE_PDF.finditer(line))
     )
-    docs = tuple(path for path in pdf_paths if not any(marker in path for marker in "*?["))[:3]
+    docs = tuple(path for path in pdf_paths if not any(marker in path for marker in "*?["))[:SOURCE_PDF_LIMIT]
     paths = (match[1] or match[2] for line in source_lines for match in SOURCE_WORKBOOK.finditer(line))
     workbooks = tuple(dict.fromkeys(path for path in paths if not any(marker in path for marker in "*?[")))[
         :2
@@ -221,7 +208,7 @@ def initial_reads(
             *(
                 SimpleNamespace(
                     name="read_document",
-                    arguments=json.dumps({"path": path, "max_pages": 4}),
+                    arguments=json.dumps({"path": path, "max_pages": SOURCE_PDF_PAGES}),
                 )
                 for path in docs
             ),
@@ -244,7 +231,7 @@ def initial_reads(
     )[:3]
     if (not urls and not local_documents) or not (web_workflow or docs or images or directories):
         return []
-    reads = [("read_document", {"path": path, "max_pages": 4}) for path in docs]
+    reads = [("read_document", {"path": path, "max_pages": SOURCE_PDF_PAGES}) for path in docs]
     cookie = COOKIE_PATH.search(instruction)
     if cookie and urls:
         reads.append(
@@ -292,19 +279,10 @@ def initial_reads(
             reads.append(("index_pdfs", index_args))
             directories = tuple(path for path in directories if path != source_index)
     reads.extend(("view_image", {"path": path}) for path in images)
-    if directories and (len(images) < image_limit or len(docs) < 3):
-        command = shlex.join(
-            [
-                "python3",
-                "-X",
-                "utf8",
-                "-c",
-                LIST_SOURCE_DOCUMENTS,
-                json.dumps(directories),
-            ]
-        )
-        reads.append(("run_shell", {"command": command, "timeout_sec": 12}))
-    return [SimpleNamespace(name=name, arguments=json.dumps(arguments)) for name, arguments in reads]
+    calls = [SimpleNamespace(name=name, arguments=json.dumps(arguments)) for name, arguments in reads]
+    if directories and (len(images) < image_limit or len(docs) < SOURCE_PDF_LIMIT):
+        calls.append(source_listing_call(directories))
+    return calls
 
 
 def declared_mail_labels(instruction):

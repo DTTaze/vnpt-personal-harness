@@ -10,20 +10,17 @@ from typing import TYPE_CHECKING
 from personal_harness.agent.trajectory import record_source_step
 
 from .receipt_tables import filtered_purchase_table
+from .source_listing import SOURCE_IMAGE_LIMIT, SOURCE_PDF_LIMIT, SOURCE_PDF_PAGES
+from .visual_frames import ObservedImage, checkpoints_and_result
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState
     from personal_harness.agent.source_reads import InitialObservation
 
 
-def follow_listed_documents(run: RunState, result: dict) -> tuple[dict, list[SimpleNamespace]]:
+def follow_listed_documents(run: RunState, paths: list[str]) -> list[SimpleNamespace]:
     sources = run.sources
     task = run.task.document_task
-    try:
-        paths = json.loads(result["stdout"])
-    except (KeyError, ValueError):
-        paths = []
-
     run.context.metadata["source_document_batch_size"] = len(paths)
     unread = [path for path in paths if path not in sources.source_names]
     pdfs = [path for path in unread if path.casefold().endswith(".pdf")]
@@ -34,22 +31,24 @@ def follow_listed_documents(run: RunState, result: dict) -> tuple[dict, list[Sim
         run.documents.retail_images.update(images)
 
     named_images = len(sources.source_names) - sources.named_pdfs
-    image_limit = task.image_limit if task.enabled else 4
+    image_limit = task.image_limit if task.enabled else SOURCE_IMAGE_LIMIT
+    pdf_capacity = max(0, SOURCE_PDF_LIMIT - sources.named_pdfs)
+    image_capacity = max(0, image_limit - named_images)
     calls = [
-        SimpleNamespace(name="read_document", arguments=json.dumps({"path": path, "max_pages": 4}))
-        for path in pdfs[: 3 - sources.named_pdfs]
+        SimpleNamespace(name="read_document", arguments=json.dumps({"path": path, "max_pages": SOURCE_PDF_PAGES}))
+        for path in pdfs[:pdf_capacity]
     ]
     calls.extend(
         SimpleNamespace(name="view_image", arguments=json.dumps({"path": path}))
-        for path in images[: image_limit - named_images]
+        for path in images[:image_capacity]
     )
-    return {"ok": True, "source_paths": paths}, calls
+    return calls
 
 
 def follow_document_pages(run: RunState, observation: InitialObservation) -> list[SimpleNamespace]:
     result = observation.result
     last_page = result.get("page_count")
-    if not last_page:
+    if result.get("ok") is not True or type(last_page) is not int or last_page < 1:
         return []
 
     requests = []
@@ -66,6 +65,58 @@ def follow_document_pages(run: RunState, observation: InitialObservation) -> lis
         )
         for request in requests
     ]
+
+
+def record_initial_frames(run: RunState, observation: InitialObservation) -> None:
+    result = observation.result
+    source = result.get("path") or result.get("index_path") or observation.arguments.get("path")
+    section = observation.arguments.get("section")
+    task = run.task.document_task
+    for frame in checkpoints_and_result(result):
+        image = ObservedImage.take(frame, source)
+        if image is None or not (path := image.path):
+            continue
+
+        run.tree.remember_image_source(path)
+        if frame is result:
+            _remember_primary_image(run, image)
+        if panels := run.tree.contact_sheets.get(path):
+            caption = (
+                f"Ảnh ghép {path}. Ghi lại dấu và giá trị theo từng bảng, "
+                "từ trên xuống theo [nguồn, trang]: " + json.dumps(panels, ensure_ascii=False)
+            )
+        else:
+            caption = _initial_image_caption(image, section, show_size=task.handwritten)
+        parts = [{"type": "text", "text": caption}, image.image_part()]
+        run.sources.source_images.extend(parts)
+        if task.handwritten and frame is result and observation.tool == "view_image":
+            run.documents.document_review_frames[path, image.page, tuple(image.region or ())] = parts
+        elif task.review_signer and section == "content_end":
+            run.documents.document_review_frames[path, image.page, ()] = parts
+
+
+def _remember_primary_image(run: RunState, image: ObservedImage) -> None:
+    path = image.path
+    task = run.task.document_task
+    documents = run.documents
+    if run.task.web_task.enabled:
+        run.web.image_paths.add((path, image.page))
+    if task.handwritten:
+        documents.opened_handwritten_images.add(path)
+    if task.retail_receipts and path in documents.retail_images:
+        documents.read_retail_images.add(path)
+
+
+def _initial_image_caption(image: ObservedImage, section: str | None, *, show_size: bool) -> str:
+    page_label = f", trang {image.page}" if image.page is not None else ""
+    if section == "content_end":
+        page_label += ", phần cuối có chữ trên trang để đối chiếu chữ ký và họ tên"
+    if image.frame.get("panels"):
+        page_label += ". Số trên ảnh ứng với từng tệp và trang trong panels"
+    caption = f"Ảnh nguồn được chỉ định trong đề: {image.path}{page_label}."
+    if show_size and (size := image.size):
+        caption += f" Kích thước gốc {size[0]} × {size[1]} pixel."
+    return caption
 
 
 async def save_initial_purchase_table(run: RunState, observation: InitialObservation) -> bool:

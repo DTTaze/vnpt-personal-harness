@@ -115,7 +115,7 @@ def pdf_marked_rows(image, lines):
     return marked
 
 
-def read_selected_row_crops(image, marked, language):
+def enrich_selected_rows_with_crop_ocr(image, marked, language):
     if not marked:
         return
     first_x, _, first_width, _ = marked[0]['box']

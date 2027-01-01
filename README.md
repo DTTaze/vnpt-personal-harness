@@ -19,7 +19,7 @@ Harness cá nhân cho VNPT AI Hackathon 2026 Track 2. `MinimalAgent` đọc dữ
 | `submit_web_form` | Gửi form POST đã đọc với cookie phiên và trường ẩn. Trả form xác nhận nếu ứng dụng cần thao tác tiếp. |
 | `record_web_plan` | Lưu giá trị, căn cứ và kiểm tra phạm vi trước khi ghi vào ứng dụng ở tác vụ yêu cầu đối chiếu dữ liệu và giới hạn thao tác. |
 | `submit_web_json` | Gửi POST JSON theo lời gọi đã thấy trong mã giao diện cùng origin. Trả dữ liệu phản hồi, gồm mã bản ghi khi dịch vụ trả mã. |
-| `index_pdfs`, `view_pdf_matches` | Lập chỉ mục theo trang cho nhóm PDF, dùng OCR trên trang scan. Ghép các dòng khớp từ khóa thành ảnh để kiểm mã và dấu chọn của từng tệp. |
+| `index_pdfs`, `view_pdf_matches` | Lưu chỉ mục trang PDF dưới dạng JSON ở `index_path` và dùng lại OCR của trang scan đã xử lý. Ghép các dòng khớp từ khóa thành ảnh để kiểm mã và dấu chọn của từng tệp. |
 | `record_rules` | Ghi quy tắc tính cho từng khóa JSON khi đề liệt kê rõ các khóa. |
 | `build_json` | Chạy script Python do model viết và lưu biến `result` vào tệp JSON theo đề. Kiểm tra các khóa được khai báo rõ trước khi ghi. |
 | `write_outputs` | Chạy script ghi các tệp đích và kiểm tra ngay trong container khi bài xử lý tệp cần chuyển từ khảo sát sang ghi kết quả. |

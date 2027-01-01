@@ -2,7 +2,7 @@
 
 SOURCE = r"""READERS = {'read_text': read_text, 'read_table': read_table,
            'read_document': read_document, 'ocr_image': ocr_image, 'view_image': view_image,
-           'index_pdfs': index_pdfs, 'view_pdf_matches': view_pdf_matches}
+           'index_pdfs': build_and_save_pdf_index, 'view_pdf_matches': view_pdf_matches}
 
 
 def main(tool, arguments):

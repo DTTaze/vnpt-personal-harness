@@ -123,8 +123,10 @@ def collect_tender(scope, pages, cookie, pdf_index):
     if not any(item['mail'] == original['id'] for item in attachments.values()):
         raise ValueError('Thư mời chưa thu được danh mục đính kèm.')
     pdfs = [item for item in attachments.values() if Path(item['path']).suffix.lower() == '.pdf']
-    indexed = tender_reader['index_pdfs'](directory, max_pages=8, visual_check=True, row_layout=True) if pdfs else {}
-    documents = json.loads(Path(indexed['index_path']).read_text(encoding='utf-8'))['documents'] if indexed else {}
+    documents = {}
+    if pdfs:
+        indexed = tender_reader['build_and_save_pdf_index'](directory, max_pages=8, visual_check=True, row_layout=True)
+        documents = json.loads(Path(indexed['index_path']).read_text(encoding='utf-8'))['documents']
     images, policies = [], {}
     for item in attachments.values():
         path = Path(item['path'])

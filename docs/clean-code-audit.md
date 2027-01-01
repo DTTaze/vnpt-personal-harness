@@ -84,7 +84,7 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 | N4 | Tên phân biệt những khái niệm gần nhau | Đã cải thiện ở `wall_deadline`, đồng hồ vòng lặp và thời gian đã qua. Giao dịch web tách cấu hình xác định từ đề và lô đã chuẩn bị từ dữ liệu quan sát. Cần rà các biến chung chung như `result` ở hàm dài. |
 | N5 | Độ dài tên tương xứng với phạm vi | Đã cải thiện. Bộ nhận dạng bảng, ô nhập trên ảnh màn hình và dấu trên PDF dùng tên riêng cho tọa độ khung, tọa độ nét và vùng lấy mẫu. Tọa độ `x`, `y` vẫn xuất hiện trong phạm vi ngắn với ý nghĩa hình học trực tiếp. Cần rà các tên dùng qua nhiều nhánh tại những bộ đọc còn lại. |
 | N6 | Tránh mã hóa kiểu trong tên | Đã kiểm trong kiểu mới. Type annotation biểu diễn kiểu, tên mô tả miền và đơn vị khi có ý nghĩa. |
-| N7 | Thể hiện tác dụng phụ đáng kể | Đã cải thiện với tên `save_web_plan` và `synchronize`. Cần rà các hàm đọc có lưu cache, download hoặc cập nhật trạng thái. |
+| N7 | Thể hiện tác dụng phụ đáng kể | Đã cải thiện với `save_web_plan`, `synchronize`, `build_and_save_pdf_index` và `enrich_pdf_pages_and_cache_ocr`. Luồng PDF thể hiện rõ bước ghi chỉ mục JSON, ghi cache và bổ sung OCR vào dòng đã nhận dạng. Cần rà các hàm tải tệp và đọc có cập nhật trạng thái ở phần còn lại. |
 
 ## Kiểm thử
 
@@ -223,5 +223,7 @@ Nguồn đối chiếu là *Clean Code* của Robert C. Martin và các đồng 
 - Rà bình luận trong 287 mô-đun và các chương trình nhúng. Đối chiếu cây cú pháp của 10 chương trình hoặc ví dụ sau khi ghép cho bảy kết quả giống bản trước. Ba phần có thay đổi là chương trình phân loại, đọc lại workbook và ví dụ đọc web. Kết quả phân loại khớp trong 16 ca tên tệp và đường dẫn. Trong 32 ca đọc lại workbook có 24 ca khớp và tám ca thiếu số đếm hợp lệ từ một trong hai giai đoạn được giữ ở trạng thái chưa xác minh. Hai ca hồi quy kiểm việc công nhận bộ ghi có khả năng đọc lại và bảo đảm ví dụ `read_web` chỉ có lời gọi đọc ở phần thực thi. Đã chạy đạt 791 ca harness và 62 ca đánh giá local trên WSL. Wheel biên dịch được 287 mô-đun và nạp được `MinimalAgent`.
 
 - Tách việc tìm cụm pixel, nhận dạng dấu và căn hàng trong bộ đọc ma trận. Hai bộ đọc bảng dùng chung bước giải mã ảnh xám (N5, G5, G34). Đối chiếu 328 ca ma trận, 96 ca bảng kẻ, 864 ca ô nhập trên ảnh màn hình và 192 ca dấu trên PDF cho cùng kết quả với bản trước. Các lời gọi xử lý ảnh và OCR được mô phỏng cũng khớp, kể cả byte ảnh cắt trong ca bảng kẻ. Ca hồi quy xác nhận cả hai bộ đọc trả danh sách rỗng khi kích thước ảnh bằng không hoặc thiếu pixel. Đã chạy đạt 792 ca harness và 62 ca đánh giá local trên WSL. Wheel biên dịch được 287 mô-đun và nạp được `MinimalAgent`.
+
+- Tách đọc lớp chữ, OCR có cache, ghi chỉ mục và dựng ảnh kiểm tra PDF (N7, F2, G30, G34). Các tác vụ song song trả kết quả từng trang để luồng chính cập nhật chỉ mục. Ca hồi quy xác nhận lượt đọc sau dùng mục cache do tác vụ cạnh tranh công bố. Đối chiếu 960 lượt cho cùng phản hồi công cụ, byte chỉ mục JSON, lời gọi OCR mô phỏng và nội dung cache với bản trước. Năm ca tích hợp từ wheel kiểm đường đi của tệp PDF và ảnh qua luồng thầu, bao gồm giới hạn tám trang. Đã chạy đạt 793 ca harness và 62 ca đánh giá local trên WSL. Wheel biên dịch được 288 mô-đun và nạp được `MinimalAgent`.
 
 Các mục còn mở cần được xác minh trước khi kết luận toàn bộ phạm vi đã tuân thủ. Điểm benchmark không nằm trong phép đo thay đổi cấu trúc lần này.

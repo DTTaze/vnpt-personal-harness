@@ -75,7 +75,7 @@ class DocumentReaderTests(unittest.TestCase):
         rows = [{'mark': 'selected', 'box': [200, 20, 20, 20], 'text': 'row 12 96'},
                 {'mark': 'crossed', 'box': [200, 50, 20, 20], 'text': 'invalid'},
                 {'mark': 'selected', 'box': [250, 110, 20, 20], 'text': 'supplier 012345'}]
-        reader['read_selected_row_crops'](image, rows, 'vie+eng')
+        reader['enrich_selected_rows_with_crop_ocr'](image, rows, 'vie+eng')
         self.assertEqual(rows[0]['row_ocr'], 'row | 8 | 12 | 96')
         self.assertNotIn('row_ocr', rows[1])
         self.assertEqual(rows[2]['row_ocr'], 'supplier | 012345')
@@ -131,7 +131,7 @@ class DocumentReaderTests(unittest.TestCase):
             for name in ('a.pdf', 'copy.pdf'):
                 (path / name).write_bytes(b'identical')
             (path / 'unrelated.PDF').write_bytes(b'outside the declared pattern')
-            result = reader['index_pdfs'](path, terms=['hiệu lực'], visual_check=True, file_pattern='*.pdf')
+            result = reader['READERS']['index_pdfs'](path, terms=['hiệu lực'], visual_check=True, file_pattern='*.pdf')
             output = Path(result['index_path'])
             self.addCleanup(output.unlink)
             index = json.loads(output.read_bytes())
@@ -166,7 +166,7 @@ class DocumentReaderTests(unittest.TestCase):
             reader['ROOTS'] = (folder.resolve(),)
             reader['PDF_OCR_CACHE'] = folder / 'cache'
             (folder / 'source.pdf').write_bytes(b'scanned table')
-            result = reader['index_pdfs'](folder, visual_check=True, row_layout=True)
+            result = reader['READERS']['index_pdfs'](folder, visual_check=True, row_layout=True)
             index = Path(result['index_path'])
             self.addCleanup(index.unlink)
             page = json.loads(index.read_text(encoding='utf-8'))['documents']['source.pdf']['pages'][0]
@@ -188,16 +188,52 @@ class DocumentReaderTests(unittest.TestCase):
             reader['ROOTS'] = (path.resolve(),)
             reader['PDF_OCR_CACHE'] = path / 'ocr-cache'
             (path / 'source.pdf').write_bytes(b'scanned document')
-            first = reader['index_pdfs'](path, max_pages=2, terms=['Mã'])
+            index_pdfs = reader['READERS']['index_pdfs']
+            first = index_pdfs(path, max_pages=2, terms=['Mã'])
             self.addCleanup(Path(first['index_path']).unlink)
             self.assertEqual(first['unindexed_files'], ['source.pdf'])
             self.assertEqual(first['next_max_pages'], 3)
             self.assertEqual(reader['render_pdf_page'].call_count, 2)
-            second = reader['index_pdfs'](path, max_pages=3, terms=['xác nhận'])
+            second = index_pdfs(path, max_pages=3, terms=['xác nhận'])
             self.addCleanup(Path(second['index_path']).unlink)
             self.assertNotIn('next_max_pages', second)
             self.assertEqual(reader['render_pdf_page'].call_count, 3)
             self.assertEqual([hit['page'] for hit in second['documents'][0]['hits']], [1, 2, 3])
+
+    def test_pdf_index_preserves_an_ocr_cache_entry_published_during_recognition(self):
+        reader = {'__name__': 'test_reader'}
+        exec(READER_PROGRAM, reader)
+        reader['pdf_page_count'] = Mock(return_value=1)
+        reader['pdf_text'] = Mock(return_value='')
+        reader['ensure_ocr'] = Mock()
+        reader['render_pdf_page'] = Mock(side_effect=lambda path, page, prefix: prefix.with_suffix('.png'))
+        source_bytes = b'scanned document'
+        fingerprint = hashlib.sha256(source_bytes).hexdigest()
+        competing_entry = {'lines': [{'text': 'Cached text', 'top': 12, 'bottom': 21}], 'marked_rows': []}
+        with TemporaryDirectory() as directory:
+            path = Path(directory)
+            reader['ROOTS'] = (path.resolve(),)
+            cache = reader['PDF_OCR_CACHE'] = path / 'ocr-cache'
+            cache.mkdir()
+            cache_entry = cache / f'{fingerprint}-vie+eng-1-0-0.json'
+            (path / 'source.pdf').write_bytes(source_bytes)
+
+            def recognize(*args, **kwargs):
+                cache_entry.write_text(json.dumps(competing_entry), encoding='utf-8')
+                return ('level\tblock_num\tpar_num\tline_num\ttop\theight\ttext\n'
+                        '5\t1\t1\t1\t18\t9\tFresh OCR\n')
+
+            reader['execute'] = Mock(side_effect=recognize)
+            index_pdfs = reader['READERS']['index_pdfs']
+            first = index_pdfs(path)
+            self.addCleanup(Path(first['index_path']).unlink)
+            second = index_pdfs(path)
+            self.addCleanup(Path(second['index_path']).unlink)
+
+            self.assertEqual(first['documents'][0]['sample'], 'Fresh OCR')
+            self.assertEqual(second['documents'][0]['sample'], 'Cached text')
+            self.assertEqual(json.loads(cache_entry.read_text(encoding='utf-8')), competing_entry)
+            reader['render_pdf_page'].assert_called_once()
 
     def test_pdf_index_locates_marked_pages_when_ocr_is_unavailable(self):
         reader = {'__name__': 'test_reader'}
@@ -215,7 +251,7 @@ class DocumentReaderTests(unittest.TestCase):
             path = Path(directory)
             reader['ROOTS'] = (path.resolve(),)
             (path / 'form.pdf').write_bytes(b'form without a text layer')
-            result = reader['index_pdfs'](path, visual_check=True)
+            result = reader['READERS']['index_pdfs'](path, visual_check=True)
             output = Path(result['index_path'])
             self.addCleanup(output.unlink)
             index = json.loads(output.read_bytes())

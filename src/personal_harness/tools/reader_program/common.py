@@ -34,7 +34,6 @@ IMAGE_FORMATS = {'.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.tif': 'tiff',
                  '.tiff': 'tiff', '.bmp': 'bmp', '.webp': 'webp'}
 WORD_NAMESPACE = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 DEPENDENCIES = Path('__EXCEL_DEPENDENCIES__')
-PDF_OCR_CACHE = Path('/tmp/vnpt-pdf-ocr-index-v3')
 
 
 class ReadError(Exception):

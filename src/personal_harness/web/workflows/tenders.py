@@ -10,6 +10,7 @@ from personal_harness.tools.container import exec_in_container
 from personal_harness.tools.reader_program.runner import READER_PROGRAM
 from personal_harness.tools.runtime import run_tool
 from personal_harness.web.evidence.sources import observed_pages
+from personal_harness.web.transport.command_output import WebCommandOutput
 from personal_harness.web.workflows.programs.tenders import (
     TENDER_ENTRYPOINT,
     TENDER_PROGRAM,
@@ -104,9 +105,8 @@ async def run_tenders(environment, helper, operation, **arguments):
             ]
         )
         result = await exec_in_container(environment, command, 80)
-        if result.return_code == 0:
-            lines = [line for line in result.stdout.splitlines() if not line.startswith("HARNESS_WEB_WRITE=")]
-            return json.loads("\n".join(lines))
+        if response := WebCommandOutput.capture(result).json_response():
+            return response
     except (TimeoutError, ValueError):
         pass
     return {"ok": False, "error": "tender_tool_failed", "terminal": operation == "apply"}

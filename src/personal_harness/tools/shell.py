@@ -6,6 +6,7 @@ import shlex
 from enum import Enum
 
 from personal_harness.tools.container import EXCEL_DEPENDENCIES, exec_in_container
+from personal_harness.web.transport.command_output import WebCommandOutput
 
 MIN_SHELL_TIMEOUT_SECONDS = 1
 DEFAULT_SHELL_TIMEOUT_SECONDS = 60
@@ -40,32 +41,6 @@ def excerpt(value, limit):
     tail = limit // 4
     head = limit - tail
     return f"{value[:head]}\n[… đã lược {len(value) - limit} ký tự …]\n{value[-tail:]}"
-
-
-def web_write_receipts(value):
-    writes, replays, remaining = [], [], []
-    for line in value.splitlines(keepends=True):
-        prefix, _, detail = line.partition("=")
-        if prefix == "HARNESS_WEB_WRITE":
-            writes.append(detail.strip()[:300])
-        elif prefix == "HARNESS_WEB_REPLAY":
-            replays.append(detail.strip()[:300])
-        else:
-            remaining.append(line)
-    return "".join(remaining), writes, replays
-
-
-def web_write_evidence(writes, replays):
-    evidence = {}
-    if writes:
-        evidence["http_write_responses"] = {"total": len(writes), "sample": writes[:8]}
-    if replays:
-        evidence["http_write_replays"] = {"total": len(replays), "sample": replays[:8]}
-        evidence["state_check"] = (
-            "Các POST trong http_write_replays đã dùng phản hồi cũ. "
-            "Đọc lại trạng thái hiện tại của từng bản ghi đó trước khi tiếp tục."
-        )
-    return evidence
 
 
 def with_stock_write_scope(command, scope):
@@ -133,13 +108,11 @@ async def run_shell(
             "message": "Lệnh hết thời gian chờ. Nếu lệnh có thể đã ghi dữ liệu, kiểm tra trạng thái trước khi thử lại.",
         }
 
-    output = {"ok": result.return_code == 0, "exit_code": result.return_code}
+    process = WebCommandOutput.capture(result)
+    output = {"ok": process.exit_code == 0, "exit_code": process.exit_code}
     truncated = []
-    writes, replays = [], []
     for field, limit in SHELL_OUTPUT_LIMITS.items():
-        value, field_writes, field_replays = web_write_receipts(getattr(result, field) or "")
-        writes.extend(field_writes)
-        replays.extend(field_replays)
+        value = getattr(process, field)
         if field == "stdout" and (pattern := capture.script_marker):
             marker, separator, rest = value.partition("\n")
             if separator and re.fullmatch(pattern, marker):
@@ -157,7 +130,7 @@ async def run_shell(
         output[f"{field}_chars"] = len(value)
         if len(value) > limit:
             truncated.append(field)
-    output.update(web_write_evidence(writes, replays))
+    output.update(process.write_evidence())
     if truncated:
         output["truncated"] = truncated
         output["hint"] = (

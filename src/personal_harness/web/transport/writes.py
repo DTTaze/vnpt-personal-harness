@@ -10,13 +10,10 @@ from urllib.parse import urljoin, urlsplit
 
 from personal_harness.tools.container import exec_in_container
 from personal_harness.tools.context import ToolRequest, WebToolContext
-from personal_harness.tools.shell import (
-    web_write_evidence,
-    web_write_receipts,
-    with_stock_write_scope,
-)
+from personal_harness.tools.shell import with_stock_write_scope
 
 from ..evidence.mail_fields import mail_field_issues
+from .command_output import WebCommandOutput
 from .errors import WebWriteRejected
 from .tool_schemas import WEB_OPERATION_KEY_MAX_LENGTH, WEB_URL_MAX_LENGTH
 from .write_programs import WEB_WRITE_ENTRYPOINT
@@ -69,7 +66,7 @@ async def submit_web(request: ToolRequest) -> dict:
             "message": "Đọc lại trạng thái đã lưu trước khi thử lại thao tác.",
         }
 
-    observation = _parse_submission_result(result, stock_scope)
+    observation = _submission_observation(WebCommandOutput.capture(result), stock_scope)
     if submission.form_origin is not None:
         _remember_response_form(web, submission, observation)
     return observation
@@ -180,28 +177,16 @@ def _page_with_matching_form(action: str, fields: KeysView[str], candidates: dic
     return matching.pop() if len(matching) == 1 else None
 
 
-def _parse_submission_result(result, stock_scope: dict | None) -> dict:
-    stdout, writes, replays = web_write_receipts(getattr(result, "stdout", "") or "")
-    stderr, error_writes, error_replays = web_write_receipts(getattr(result, "stderr", "") or "")
-    parsed = {
+def _submission_observation(process: WebCommandOutput, stock_scope: dict | None) -> dict:
+    observation = process.json_response() or {
         "ok": False,
         "error": "write_failed",
-        "message": (stderr or stdout or "Đọc lại trạng thái ứng dụng.")[-500:],
+        "message": (process.stderr or process.stdout or "Đọc lại trạng thái ứng dụng.")[-500:],
     }
-    if result.return_code == 0 and stdout:
-        try:
-            reported = json.loads(stdout)
-        except ValueError:
-            pass
-        else:
-            if isinstance(reported, dict):
-                parsed = reported
-    writes += error_writes
-    replays += error_replays
-    parsed.update(web_write_evidence(writes, replays))
-    if not (stock_scope and writes and not replays):
-        parsed.pop("stock_saved_adjustments", None)
-    return parsed
+    observation.update(process.write_evidence())
+    if not (stock_scope and process.writes and not process.replays):
+        observation.pop("stock_saved_adjustments", None)
+    return observation
 
 
 def _remember_response_form(web: WebToolContext, submission: PreparedWebSubmission, result: dict) -> None:

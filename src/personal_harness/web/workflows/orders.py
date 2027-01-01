@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from personal_harness.tools.container import exec_in_container
 from personal_harness.tools.runtime import run_tool
+from personal_harness.web.transport.command_output import WebCommandOutput
 from personal_harness.web.workflows.programs.orders import (
     ORDER_ENTRYPOINT,
     ORDER_PROGRAM,
@@ -183,9 +184,8 @@ async def run_orders(environment, helper, operation, **arguments):
     )
     try:
         result = await exec_in_container(environment, command, 50)
-        if result.return_code == 0:
-            lines = [line for line in result.stdout.splitlines() if not line.startswith("HARNESS_WEB_WRITE=")]
-            return json.loads("\n".join(lines))
+        if response := WebCommandOutput.capture(result).json_response():
+            return response
     except (TimeoutError, ValueError):
         pass
     return {"ok": False, "error": "order_tool_failed", "terminal": operation == "apply"}

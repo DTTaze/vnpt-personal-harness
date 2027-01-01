@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from personal_harness.tools.runtime import run_tool
+from personal_harness.web.workflows.refunds import run_refunds
 
 PLAN_PATH = "/tmp/web-plan-test.json"
 
@@ -143,3 +144,41 @@ class WebWriteBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["http_write_responses"]["total"], 1)
         self.assertNotIn("stock_saved_adjustments", result)
         self.assertNotIn(response_url, sources)
+
+    async def test_malformed_form_response_retains_receipts_without_remembering_a_form(self):
+        page = "https://inventory.test/records"
+        next_page = f"{page}/42"
+        sources = {page: {"cookie_file": "/tmp/session.txt"}}
+        arguments = {"page_url": page, "form_url": "/submit", "fields": {}}
+        call = SimpleNamespace(name="submit_web_form", arguments=json.dumps(arguments))
+        form = {"url": f"{next_page}/confirm", "method": "POST", "fields": []}
+        for reported in ({"url": next_page}, {"ok": "true", "url": next_page, "forms": [form]}):
+            with self.subTest(reported=reported):
+                environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(
+                    return_code=0,
+                    stdout=json.dumps(reported),
+                    stderr="HARNESS_WEB_WRITE=POST /submit HTTP 201\n",
+                )))
+
+                _, result = await run_tool(environment, call, web_helper="/tmp/web", web_sources=sources)
+
+                self.assertIs(result["ok"], False)
+                self.assertEqual(result["error"], "write_failed")
+                self.assertEqual(result["http_write_responses"], {"total": 1, "sample": ["POST /submit HTTP 201"]})
+                self.assertNotIn(next_page, sources)
+                environment.exec.assert_awaited_once()
+
+    async def test_workflow_reads_structured_rejection_alongside_write_and_replay_receipts(self):
+        response = {"ok": False, "message": "Readback differed.", "verified": ["A-1"]}
+        process = SimpleNamespace(
+            return_code=0,
+            stdout=(
+                "HARNESS_WEB_WRITE=POST /records HTTP 201\n"
+                "HARNESS_WEB_REPLAY=POST /records\n"
+                f"{json.dumps(response)}\n"
+            ),
+            stderr="",
+        )
+        environment = SimpleNamespace(exec=AsyncMock(return_value=process))
+
+        self.assertEqual(await run_refunds(environment, "/tmp/web", "apply"), response)

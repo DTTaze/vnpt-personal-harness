@@ -6,6 +6,7 @@ import shlex
 from datetime import date, datetime, timedelta
 
 from personal_harness.tools.container import exec_in_container
+from personal_harness.web.transport.command_output import WebCommandOutput
 from personal_harness.web.workflows.programs.approval import (
     REVIEW_ENTRYPOINT,
     REVIEW_PROGRAM,
@@ -328,13 +329,8 @@ async def run_approval(environment, helper, operation, **arguments):
     )
     try:
         result = await exec_in_container(environment, command, 65 if operation == "collect" else 45)
-        if result.return_code == 0:
-            lines = [
-                line
-                for line in result.stdout.splitlines()
-                if line.strip() and not line.startswith("HARNESS_WEB_WRITE=")
-            ]
-            return json.loads("\n".join(lines))
+        if response := WebCommandOutput.capture(result).json_response():
+            return response
     except (TimeoutError, ValueError):
         pass
     return {"ok": False, "error": "approval_tool_failed"}

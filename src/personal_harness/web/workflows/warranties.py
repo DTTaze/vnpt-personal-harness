@@ -6,6 +6,7 @@ import shlex
 
 from personal_harness.tools.container import exec_in_container
 from personal_harness.tools.reader_program.runner import READER_PROGRAM
+from personal_harness.web.transport.command_output import WebCommandOutput
 from personal_harness.web.workflows.programs.warranties import (
     WARRANTY_ENTRYPOINT,
     WARRANTY_PROGRAM,
@@ -122,9 +123,8 @@ async def run_warranties(environment, helper, operation, **arguments):
             ]
         )
         result = await exec_in_container(environment, command, 110 if operation == "collect" else 70)
-        if result.return_code == 0:
-            lines = [line for line in result.stdout.splitlines() if not line.startswith("HARNESS_WEB_WRITE=")]
-            return json.loads("\n".join(lines))
+        if response := WebCommandOutput.capture(result).json_response():
+            return response
     except (TimeoutError, ValueError):
         pass
     return {"ok": False, "error": "warranty_tool_failed", "terminal": operation == "apply"}

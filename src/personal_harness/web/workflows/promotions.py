@@ -5,6 +5,7 @@ import re
 import shlex
 
 from personal_harness.tools.container import exec_in_container
+from personal_harness.web.transport.command_output import WebCommandOutput
 from personal_harness.web.workflows.programs.promotions import (
     DISCOUNT_ENTRYPOINT,
     DISCOUNT_PROGRAM,
@@ -116,9 +117,8 @@ async def run_discounts(environment, helper, operation, **arguments):
     )
     try:
         result = await exec_in_container(environment, command, 65)
-        if result.return_code == 0:
-            lines = [line for line in result.stdout.splitlines() if not line.startswith("HARNESS_WEB_WRITE=")]
-            return json.loads("\n".join(lines))
+        if response := WebCommandOutput.capture(result).json_response():
+            return response
     except (TimeoutError, ValueError):
         pass
     return {"ok": False, "error": "discount_tool_failed", "terminal": operation == "apply"}

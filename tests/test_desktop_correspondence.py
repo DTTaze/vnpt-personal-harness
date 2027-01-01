@@ -203,13 +203,14 @@ class CorrespondenceTests(TestCase):
         request = {'actions': [{'type': 'fill', 'x': 650, 'y': 530, 'values': [body]},
                                {'type': 'click', 'x': 1030, 'y': 530}]}
         frame = {'size': [1280, 720], 'labels': [{'text': 'Gửi thư', 'center': [77, 465]}]}
-        error = check_compose_draft(json.dumps(request), frame, {}, {}, {})
+        correspondence = CorrespondenceEvidence()
+        error = check_compose_draft(json.dumps(request), frame, correspondence)
         self.assertEqual(error['error'], 'compose_body_field_unverified')
         fields = [{'kind': 'field', 'center': [x, 530], 'bounds': [x - 52, 517, x + 52, 543]}
                   for x in (130, 350, 650, 900)]
         frame['labels'].append({'text': 'Đến', 'center': [19, 532]})
         frame['compose_controls'] = fields
-        self.assertIsNone(check_compose_draft(json.dumps(request), frame, {}, {}, {}))
+        self.assertIsNone(check_compose_draft(json.dumps(request), frame, correspondence))
         self.assertEqual(preview_correspondence_draft(json.dumps(request), frame),
                          {'actions': [{**request['actions'][0], 'x': 900}]})
 
@@ -257,6 +258,7 @@ class CorrespondenceTests(TestCase):
         self.assertEqual(plan.replies['ML-12'][0], 'x@example.test')
         self.assertEqual(plan.replies['ML-12'][2], 'ML-12')
         self.assertIn('Mã lý do: INVALID', plan.replies['ML-12'][3])
+        self.assertEqual(plan.source_messages, {'AC-22': 'ML-12'})
         self.assertFalse(plan.accepted_tickets)
         evidence.inbox = {'AC-22': {'record': 'ML-99'}}
         self.assertIsNone(case_reply_plan(instruction, path, stdout, evidence))
@@ -270,13 +272,18 @@ class CorrespondenceTests(TestCase):
         record, draft = correspondence_next_action(frame, plan, {}, None, set())
         self.assertEqual((record, draft['x'], draft['y']), ('ML-12', 130, 530))
         self.assertIsNone(correspondence_next_action(frame, plan, {}, record, set()))
+        parent = {'text': 'ML-12', 'center': [650, 530]}
         readback = {**frame,
-                    'labels': [*frame['labels'], {'text': 'x@example.test ML-12', 'center': [120, 530]}],
+                    'labels': [*frame['labels'], parent, {'text': 'x@example.test', 'center': [120, 530]}],
                     'compose_controls': [*fields, {'kind': 'button', 'text': 'Gửi', 'center': [950, 530]}]}
         self.assertEqual(correspondence_next_action(readback, plan, {}, record, set()),
                          (record, {'type': 'click', 'x': 950, 'y': 530}))
         self.assertIsNone(correspondence_next_action(readback, plan, {}, record, {record}))
         self.assertIsNone(correspondence_next_action(readback, {}, {}, record, set()))
+        wrong_recipient = {**readback, 'labels': [*frame['labels'], parent,
+                                                {'text': 'different@example.test', 'center': [120, 530]},
+                                                {'text': 'x@example.test', 'center': [900, 530]}]}
+        self.assertIsNone(correspondence_next_action(wrong_recipient, plan, {}, record, set()))
 
     def test_close_only_targets_accepted_ticket_with_matching_live_heading(self):
         frame = {'size': [1280, 720], 'labels': [{'text': 'Yêu cầu TK-12', 'center': [140, 149]},
@@ -308,12 +315,18 @@ class CorrespondenceTests(TestCase):
         body = 'Kết quả cập nhật: DENY\nMã khách hàng: AC-22\nMã lý do: INVALID\nĐịa chỉ mới: Không'
         draft = {'type': 'fill', 'x': 131, 'y': 534, 'values': ['x@example.test', 'Hồ sơ', 'ML-12', body]}
         args = json.dumps({'actions': [draft]})
-        self.assertIsNone(check_compose_draft(args, frame, inbox, {}, {}))
-        self.assertEqual(check_compose_draft(args, frame, inbox, {}, {'ML-12': {}})['error'], 'reply_already_observed')
+        correspondence = CorrespondenceEvidence(inbox=inbox)
+        self.assertIsNone(check_compose_draft(args, frame, correspondence))
+        correspondence.sent['ML-12'] = {}
+        self.assertEqual(check_compose_draft(args, frame, correspondence)['error'], 'reply_already_observed')
         broken = {**draft, 'values': ['x@example.test', 'Kết quả cập nhật: DENY', 'Mã khách hàng: AC-22',
                                       'Mã lý do: INVALID\nĐịa chỉ mới: Không']}
-        self.assertEqual(check_compose_draft(json.dumps({'actions': [broken]}), frame, inbox, {}, {})['error'],
+        self.assertEqual(check_compose_draft(json.dumps({'actions': [broken]}), frame, correspondence)['error'],
                          'invalid_reply_draft')
+        correspondence.sent.clear()
+        correspondence.inbox['AC-22'] = {'record': 'ML-13', 'sender': 'x@example.test'}
+        correspondence.frames['ML-12'] = {'certificate_seen': True}
+        self.assertEqual(check_compose_draft(args, frame, correspondence)['error'], 'superseded_reply_parent')
 
     def test_status_save_banner_verifies_only_the_target_row_that_left_open(self):
         labels = [{'text': text, 'center': [x, y]} for text, x, y in [

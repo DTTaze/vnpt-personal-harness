@@ -36,8 +36,12 @@ async def observe_correspondence(run: RunState, tool: ToolState) -> None:
 
     if tool.remote_call and tool.result.get("frame_sha256"):
         _record_draft(correspondence, tool)
-        unread = _remember_visible_references(correspondence, tool.result)
+        unread, superseded = _remember_visible_references(correspondence, tool.result)
+        if superseded:
+            run.outputs.invalidate_output_check()
         result = await _visit_visible_references(run, tool, unread)
+        if superseded:
+            result["correspondence_superseded_replies"] = superseded
         _record_sent_replies(correspondence, result)
         _record_closed_tickets(correspondence, result, tool.planned_ticket_row_save)
     _record_reply_plan(run, tool)
@@ -65,16 +69,16 @@ def _record_draft(correspondence: CorrespondenceEvidence, tool: ToolState) -> No
         )
 
 
-def _remember_visible_references(correspondence: CorrespondenceEvidence, result: dict) -> list[str]:
+def _remember_visible_references(correspondence: CorrespondenceEvidence, result: dict) -> tuple[list[str], list[str]]:
     tickets = _remember_support_rows(correspondence, result)
     customers = {item["customer"] for item in correspondence.tickets.values()}
     inbox = observed_inbox_rows(result, customers)
     if tickets and not correspondence.inbox and correspondence.initial_inbox:
         correspondence.inbox.update(observed_inbox_rows(correspondence.initial_inbox, customers))
+    superseded = []
     for customer, entry in inbox.items():
-        previous = correspondence.inbox.get(customer)
-        if previous is None or entry["received"] > previous["received"]:
-            correspondence.inbox[customer] = entry
+        if old_record := correspondence.remember_inbox_entry(customer, entry):
+            superseded.append(old_record)
 
     source_ids = [record for record, entry in tickets.items() if entry["registration"] is None]
     source_ids.extend(
@@ -82,11 +86,12 @@ def _remember_visible_references(correspondence: CorrespondenceEvidence, result:
         for customer, item in inbox.items()
         if item["record"] == correspondence.inbox[customer]["record"]
     )
-    return [
+    unread = [
         record
         for record in source_ids
         if record not in correspondence.reference_visit_attempts and record not in correspondence.frames
     ]
+    return unread, superseded
 
 
 def _remember_support_rows(correspondence: CorrespondenceEvidence, result: dict) -> dict:
@@ -122,7 +127,7 @@ async def _visit_visible_references(run: RunState, tool: ToolState, unread: list
 
 
 def _record_sent_replies(correspondence: CorrespondenceEvidence, result: dict) -> None:
-    if sent := visible_sent_replies(result, correspondence.inbox):
+    if sent := visible_sent_replies(result, correspondence.sent_readback_sources()):
         correspondence.sent.update(sent)
         result["correspondence_sent_readback"] = sent
         if correspondence.draft in sent:
@@ -157,7 +162,6 @@ def _record_reply_plan(run: RunState, tool: ToolState) -> None:
         tool.result.get("stdout", ""),
         correspondence,
     )
-    if plan:
-        correspondence.remember_published_plan(plan)
+    if plan and correspondence.remember_published_plan(plan):
         tool.result["correspondence_planned_replies"] = sorted(correspondence.plan)
         tool.result["correspondence_accepted_tickets"] = sorted(correspondence.accepted)

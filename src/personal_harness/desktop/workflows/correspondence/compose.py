@@ -1,7 +1,10 @@
 """Read and verify compose forms before submitting a reply."""
 
+from __future__ import annotations
+
 import json
 import re
+from typing import TYPE_CHECKING
 
 from personal_harness.desktop.interaction.actions import (
     remote_action_list,
@@ -13,6 +16,9 @@ from personal_harness.desktop.workflows.correspondence.profile import (
     RECORD,
     fold,
 )
+
+if TYPE_CHECKING:
+    from ...runtime_state import CorrespondenceEvidence
 
 
 def compose_heading(frame):
@@ -38,7 +44,8 @@ def compose_layout(frame, heading):
     fields = [
         item
         for item in controls
-        if item["bounds"][1] > y and item["kind"] == "field" and item["bounds"][2] - item["bounds"][0] >= 100
+        if item["kind"] == "field" and (bounds := item.get("bounds"))
+        and len(bounds) == 4 and bounds[1] > y and bounds[2] - bounds[0] >= 100
     ]
     recipients = [
         item
@@ -148,6 +155,21 @@ def compose_parent_visible(frame, record):
     )
 
 
+def _compose_recipient_matches(frame: dict, heading: dict, recipient: str) -> bool:
+    if not (layout := compose_layout(frame, heading)):
+        return False
+    controls = frame.get("compose_controls", frame.get("controls", ()))
+    field = next((item for item in controls if item["kind"] == "field" and item["center"] == layout[0]
+                  and item.get("bounds")), None)
+    if field is None:
+        return False
+    left, top, right, bottom = field["bounds"]
+    labels = [item["text"] for item in frame.get("labels", ())
+              if left <= item["center"][0] < right and top <= item["center"][1] < bottom]
+    addresses = {email.casefold() for text in [*labels, field.get("text") or ""] for email in ADDRESS.findall(text)}
+    return addresses == {recipient.casefold()}
+
+
 def correspondence_next_action(frame, plan, sent, drafted, send_attempts):
     heading = compose_heading(frame)
     if not heading:
@@ -156,12 +178,7 @@ def correspondence_next_action(frame, plan, sent, drafted, send_attempts):
         if drafted not in plan or drafted in sent or drafted in send_attempts or not (button := compose_submit(frame)):
             return None
         recipient, _, record, _ = plan[drafted]
-        top = heading["center"][1]
-        labels = [item["text"] for item in frame.get("labels", ()) if item["center"][1] > top]
-        if not any(record in re.findall(RECORD, text) for text in labels):
-            return None
-        domain = recipient.partition("@")[2].casefold()
-        if not any("@" + domain in text.casefold() for text in labels):
+        if not compose_parent_visible(frame, record) or not _compose_recipient_matches(frame, heading, recipient):
             return None
         x, y = button["center"]
         return drafted, {"type": "click", "x": x, "y": y}
@@ -221,7 +238,7 @@ def preview_correspondence_draft(arguments, frame):
     return None
 
 
-def check_compose_draft(arguments, frame, inbox, evidence, sent):
+def check_compose_draft(arguments: str, frame: dict, correspondence: CorrespondenceEvidence) -> dict | None:
     try:
         options = json.loads(arguments)
     except (TypeError, ValueError):
@@ -245,10 +262,16 @@ def check_compose_draft(arguments, frame, inbox, evidence, sent):
                 "message": "Chưa xác nhận vị trí ô Nội dung trên ảnh hiện tại. "
                 "Xem lại nháp đã nhập, hoặc nhập lại đủ bốn trường từ ô Người nhận rồi chụp ảnh.",
             }
-        if not heading or len(values) != 4:
+        if not heading:
+            continue
+        if len(values) == 1 and values[0] in correspondence.superseded_mail:
+            return superseded_reply_error(values[0])
+        if len(values) != 4:
             continue
         recipient, subject, parent, body = values
-        labels = [line.partition(":")[0].strip() for line in body.splitlines() if ":" in line]
+        fields = [(label.strip(), value.strip()) for label, _, value in
+                  (line.partition(":") for line in body.splitlines() if ":" in line)]
+        labels = [label for label, _ in fields]
         if not (
             ADDRESS.fullmatch(recipient)
             and subject.strip()
@@ -260,15 +283,20 @@ def check_compose_draft(arguments, frame, inbox, evidence, sent):
                 "error": "invalid_reply_draft",
                 "message": "Cần đủ người nhận, tiêu đề, mã thư gốc và bốn dòng nội dung theo đề. Chưa nhập hoặc gửi.",
             }
-        if parent in sent:
+        customer = dict(fields)[PROFILE_LABELS[1]]
+        latest = correspondence.inbox.get(customer)
+        if parent in correspondence.superseded_mail or (latest and latest["record"] != parent):
+            return superseded_reply_error(parent)
+        if parent in correspondence.sent:
             return {
                 "ok": False,
                 "error": "reply_already_observed",
                 "parent": parent,
                 "message": "Mã thư gốc này đã có trong hộp thư đã gửi. Tiếp tục thư hoặc phiếu còn thiếu.",
             }
-        matches = [entry for entry in inbox.values() if entry["record"] == parent]
-        if inbox and not matches and not evidence.get(parent, {}).get("certificate_seen"):
+        matches = [entry for entry in correspondence.inbox.values() if entry["record"] == parent]
+        mail_frame = correspondence.frames.get(parent, {})
+        if correspondence.inbox and not matches and not mail_frame.get("certificate_seen"):
             return {
                 "ok": False,
                 "error": "unobserved_reply_parent",
@@ -277,7 +305,7 @@ def check_compose_draft(arguments, frame, inbox, evidence, sent):
             }
         if matches:
             (entry,) = matches
-            sender = entry.get("sender") or evidence.get(parent, {}).get("sender")
+            sender = entry.get("sender") or mail_frame.get("sender")
             if sender and sender.casefold() != recipient.casefold():
                 return {
                     "ok": False,
@@ -288,7 +316,34 @@ def check_compose_draft(arguments, frame, inbox, evidence, sent):
     return None
 
 
+def superseded_reply_error(record: str | None = None) -> dict:
+    return {
+        "ok": False,
+        "error": "superseded_reply_parent",
+        "parent": record,
+        "message": "Đã thấy thư mới hơn. Đọc lại thư gốc và kiểm mã trong ô trả lời trước khi gửi.",
+    }
+
+
 def compose_submit_action(arguments, frame):
+    submission = _compose_submission(arguments, frame)
+    if submission is None:
+        return None
+    options, actions, button = submission
+    if len(actions) == 1 and (click := _compose_button_click(actions[0], button)):
+        return {**options, "actions": [click]}
+    return None
+
+
+def includes_compose_submit(arguments: str, frame: dict) -> bool:
+    submission = _compose_submission(arguments, frame)
+    if submission is None:
+        return False
+    _, actions, button = submission
+    return any(_compose_button_click(action, button) for action in actions)
+
+
+def _compose_submission(arguments, frame):
     if not frame or frame.get("region") or not (submit := compose_submit(frame)):
         return None
     try:
@@ -298,17 +353,20 @@ def compose_submit_action(arguments, frame):
     if not isinstance(options, dict) or options.keys() - {"actions", "delay_ms"}:
         return None
     actions = remote_action_list(options.get("actions"))
-    if not actions or len(actions) != 1 or not valid_action(actions[0]):
+    if not actions or not all(valid_action(action) for action in actions):
         return None
-    action = actions[0]
+    return options, actions, submit
+
+
+def _compose_button_click(action, submit):
     if action["type"] == "click":
         x, y = action["x"], action["y"]
         if bounds := submit.get("bounds"):
             left, top, right, bottom = bounds
             if left <= x < right and top <= y < bottom:
-                return {**options, "actions": [action]}
+                return action
         elif [x, y] == submit["center"]:
-            return {**options, "actions": [action]}
+            return action
         return None
     wanted = fold(action.get("text", ""))
     label = fold(submit["text"])
@@ -323,5 +381,5 @@ def compose_submit_action(arguments, frame):
             left, top, width, height = region
             if not (left <= x < left + width and top <= y < top + height):
                 return None
-        return {**options, "actions": [{"type": "click", "x": x, "y": y}]}
+        return {"type": "click", "x": x, "y": y}
     return None

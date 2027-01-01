@@ -244,7 +244,7 @@ def visible_sent_replies(frame, inbox):
         row = " | ".join(item["text"] for item in cells if abs(item["center"][1] - cell["center"][1]) <= 6)
         to = ADDRESS.findall(row)
         expected = entries[record].get("sender")
-        if expected and expected.casefold() in row.casefold():
+        if expected and expected.casefold() in {address.casefold() for address in to}:
             to = [expected]
         if len(to) == 1 and (not expected or to[0].casefold() == expected.casefold()):
             replies[record] = {"to": to[0], "readback": row[:280], "path": frame.get("path")}

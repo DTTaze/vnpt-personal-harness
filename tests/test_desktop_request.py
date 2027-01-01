@@ -139,6 +139,8 @@ class DesktopRequestTests(unittest.IsolatedAsyncioTestCase):
     def test_planned_reply_precedes_ticket_close_and_is_consumed_once(self):
         run = desktop_run(customer_correspondence=True)
         run.desktop.remote_view = {"frame_sha256": "observed-screen"}
+        run.correspondence.plan = {"REQUEST-42": ["buyer@example.test", "Hồ sơ", "REQUEST-42", "Đã kiểm"]}
+        run.correspondence.accepted.add("TICKET-13")
         turn = desktop_turn()
         click = {"type": "click", "x": 170, "y": 250}
         turn.correspondence_action = ("REQUEST-42", click)
@@ -155,6 +157,31 @@ class DesktopRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(close_ticket.planned_ticket_row_save, "TICKET-13")
         self.assertEqual(run.correspondence.close_visited, {("observed-screen", "TICKET-13")})
         self.assertIsNone(turn.close_action)
+
+    async def test_invalidated_correspondence_actions_never_reach_the_desktop(self):
+        run = desktop_run(customer_correspondence=True)
+        turn = desktop_turn()
+        turn.correspondence_action = ("ML-42", {"type": "click", "x": 950, "y": 530})
+        turn.close_action = ("TK-31", [{"type": "click_control", "text": "Lưu"}])
+        run.correspondence.superseded_mail["ML-42"] = {"record": "ML-42"}
+        run.correspondence.inbox["KH-52"] = {"record": "ML-43"}
+        run.desktop.remote_view = {
+            "frame_sha256": "compose", "size": [1280, 720],
+            "labels": [{"text": "Soạn thư", "center": [40, 474]},
+                       {"text": "Trả lời thư số ML-42", "center": [650, 530]}],
+            "compose_controls": [{"kind": "button", "text": "Gửi", "center": [950, 530]}],
+        }
+        capture = {"actions": [{"type": "capture"}]}
+        manual = {"actions": [{"type": "capture"}, {"type": "click_control", "text": "Gửi"}]}
+        for arguments, error in ((capture, "superseded_reply_parent"), (capture, "correspondence_ticket_review_required"),
+                                 (manual, "superseded_reply_parent")):
+            tool = tool_call("view_remote_screen", arguments)
+            prepare_desktop_action(run, turn, tool)
+            await execute_tool(run, turn, tool)
+            self.assertEqual(tool.result["error"], error)
+        run.run_tool.assert_not_awaited()
+        self.assertFalse(run.correspondence.send_attempts)
+        self.assertFalse(run.correspondence.close_visited)
 
     def test_credit_queue_departure_rewrites_at_most_one_call(self):
         run = desktop_run(credit_review=True)

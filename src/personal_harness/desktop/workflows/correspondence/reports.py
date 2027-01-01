@@ -35,6 +35,7 @@ class CorrespondenceContract:
 class CorrespondenceReplyPlan:
     replies: dict[str, list[str]]
     accepted_tickets: frozenset[str]
+    source_messages: dict[str, str]
 
 
 def loses_address_marks(address, excerpt):
@@ -167,6 +168,7 @@ def case_replies(
         raise ValueError("Kiểm đủ từng khách từ danh sách yêu cầu đang mở.")
     replies = {}
     accepted = set()
+    source_messages = {}
     for customer, entry in cases.items():
         if not isinstance(entry, dict) or entry.keys() != {"ket_qua", "reason_code", "dia_chi_moi"}:
             raise ValueError(f"{customer} cần đủ ket_qua, reason_code và dia_chi_moi.")
@@ -186,6 +188,7 @@ def case_replies(
             accepted.add(customer)
         mail = evidence.inbox[customer]
         record = mail["record"]
+        source_messages[customer] = record
         frame = evidence.frames[record]
         if approved and loses_address_marks(new_address, frame.get("address_excerpt", "")):
             raise ValueError(f"{customer} còn thiếu dấu trong địa chỉ nếu đối chiếu với dòng trụ sở đã đọc.")
@@ -198,4 +201,4 @@ def case_replies(
         body = "\n".join(f"{label}: {value}" for label, value in zip(PROFILE_LABELS, values, strict=True))
         replies[record] = [sender, f"{PROFILE_LABELS[0]} hồ sơ doanh nghiệp - {customer}", record, body]
     accepted_tickets = frozenset(record for record, entry in evidence.tickets.items() if entry["customer"] in accepted)
-    return CorrespondenceReplyPlan(replies, accepted_tickets)
+    return CorrespondenceReplyPlan(replies, accepted_tickets, source_messages)

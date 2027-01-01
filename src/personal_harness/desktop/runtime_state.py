@@ -71,11 +71,12 @@ class CorrespondenceEvidence:
     close_visited: set = field(default_factory=set)
     closed: set = field(default_factory=set)
     compose_reveal: set = field(default_factory=set)
-    draft: Any = None
+    draft: str | None = None
     frames: dict = field(default_factory=dict)
     inbox: dict = field(default_factory=dict)
     initial_inbox: Any = None
-    plan: Any = None
+    plan: dict[str, list[str]] | None = None
+    planned_messages: dict[str, str] = field(default_factory=dict)
     previews: dict = field(default_factory=dict)
     reference_visit_attempts: set[str] = field(default_factory=set)
     report_attempts: int = 0
@@ -84,15 +85,64 @@ class CorrespondenceEvidence:
     sent: dict = field(default_factory=dict)
     status_codes: dict = field(default_factory=dict)
     support_label: Any = None
+    superseded_mail: dict[str, dict] = field(default_factory=dict)
     tickets: dict = field(default_factory=dict)
 
-    def remember_published_plan(self, plan: CorrespondenceReplyPlan) -> None:
+    def remember_published_plan(self, plan: CorrespondenceReplyPlan) -> bool:
+        if any(self.inbox.get(customer, {}).get("record") != record for customer, record in plan.source_messages.items()):
+            return False
         if self.draft:
             reply = plan.replies.get(self.draft)
             if reply is None or (self.plan or {}).get(self.draft) != reply:
                 self.draft = None
         self.plan = {record: list(values) for record, values in plan.replies.items()}
         self.accepted = set(plan.accepted_tickets)
+        self.planned_messages = dict(plan.source_messages)
+        return True
+
+    def remember_inbox_entry(self, customer: str, entry: dict) -> str | None:
+        previous = self.inbox.get(customer)
+        record = entry["record"]
+        if previous is None:
+            self.inbox[customer] = entry
+            return None
+        if entry["received"] <= previous["received"]:
+            if entry["received"] < previous["received"] and record != previous["record"]:
+                self.superseded_mail.setdefault(record, entry)
+            return None
+
+        self.inbox[customer] = entry
+        old_record = previous["record"]
+        if old_record == record:
+            return None
+        self.superseded_mail[old_record] = previous
+        self.superseded_mail.pop(record, None)
+        if self.draft == old_record:
+            self.draft = None
+        if self.planned_messages.get(customer) != old_record:
+            return None
+
+        if not (self.send_attempts or self.sent or self.closed):
+            self.plan = None
+            self.draft = None
+            self.accepted.clear()
+            self.planned_messages.clear()
+        else:
+            if self.plan is not None:
+                self.plan.pop(old_record, None)
+            self.accepted.difference_update(
+                ticket for ticket, entry in self.tickets.items() if entry["customer"] == customer
+            )
+            self.planned_messages.pop(customer)
+        return old_record
+
+    def sent_readback_sources(self) -> dict[str, dict]:
+        entries = {entry["record"]: entry for entry in self.inbox.values()}
+        entries.update({record: entry for record, entry in self.superseded_mail.items() if record in self.send_attempts})
+        return {
+            record: {**entry, "sender": entry.get("sender") or self.frames.get(record, {}).get("sender")}
+            for record, entry in entries.items()
+        }
 
 
 @dataclass(slots=True, repr=False)

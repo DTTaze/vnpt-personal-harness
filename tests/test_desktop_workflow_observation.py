@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 from deadline_fixture import ControlledDeadline
 
-from personal_harness.agent.run_state import ToolState, TurnState
+from personal_harness.agent.run_state import OutputProgress, ToolState, TurnState
 from personal_harness.desktop.runtime_state import (
     CorrespondenceEvidence,
     CreditEvidence,
@@ -50,6 +50,8 @@ def _frame(name, *labels, **details):
 
 
 def _run(*, correspondence=False, credit=False, remaining=100):
+    outputs = OutputProgress(rules_recorded=True)
+    outputs.json_outputs = (REPORT,)
     return SimpleNamespace(
         environment=object(),
         instruction="",
@@ -63,7 +65,7 @@ def _run(*, correspondence=False, credit=False, remaining=100):
         correspondence=CorrespondenceEvidence(),
         credit=CreditEvidence(),
         quotations=QuotationEvidence(),
-        outputs=SimpleNamespace(json_outputs=(REPORT,), rules_recorded=True),
+        outputs=outputs,
         time=ControlledDeadline(120, clock=lambda: 120 - remaining),
         run_tool=AsyncMock(),
     )
@@ -103,6 +105,51 @@ def _tickets():
 
 
 class CorrespondenceObservationTests(IsolatedAsyncioTestCase):
+    async def test_newer_mail_invalidates_the_affected_reply_and_preserves_attempted_readback(self):
+        newer = "ML-44"
+        other_customer, other_ticket, other_mail = "KH-53", "TK-32", "ML-45"
+        for sending_started in (False, True):
+            with self.subTest(sending_started=sending_started):
+                run = _run(correspondence=True)
+                evidence = run.correspondence
+                evidence.tickets = {TICKET: {"customer": CUSTOMER}, other_ticket: {"customer": other_customer}}
+                evidence.inbox = {
+                    CUSTOMER: {"record": MESSAGE, "received": "2026-08-15T09:12", "sender": RECIPIENT},
+                    other_customer: {"record": other_mail, "received": "2026-08-15T10:00"},
+                }
+                plan = CorrespondenceReplyPlan(
+                    replies={MESSAGE: [RECIPIENT, "Hồ sơ", MESSAGE, "Đã kiểm"],
+                             other_mail: ["other@example.test", "Hồ sơ", other_mail, "Đã kiểm"]},
+                    accepted_tickets=frozenset({TICKET, other_ticket}),
+                    source_messages={CUSTOMER: MESSAGE, other_customer: other_mail},
+                )
+                self.assertTrue(evidence.remember_published_plan(plan))
+                evidence.draft = MESSAGE
+                if sending_started:
+                    evidence.send_attempts.add(MESSAGE)
+                run.outputs.output_check_current = True
+                tool = _tool(_inbox(newer, "14"), {"type": "type", "text": "Đã đọc"})
+
+                await observe_correspondence(run, tool)
+
+                self.assertEqual(evidence.inbox[CUSTOMER]["record"], newer)
+                self.assertIn(MESSAGE, evidence.superseded_mail)
+                self.assertEqual(tool.result["correspondence_superseded_replies"], [MESSAGE])
+                self.assertFalse(run.outputs.output_check_current)
+                self.assertIsNone(evidence.draft)
+                self.assertFalse(evidence.remember_published_plan(plan))
+                if sending_started:
+                    self.assertEqual(evidence.accepted, {other_ticket})
+                    self.assertEqual(evidence.plan, {other_mail: plan.replies[other_mail]})
+                    sent_frame = _frame("old-sent", _label("Thư đã gửi", 65, 373), _label(RECIPIENT, 145, 445),
+                                        _label(MESSAGE, 410, 444), _label("Gửi thư", 60, 493))
+                    await observe_correspondence(run, _tool(sent_frame))
+                    self.assertEqual(evidence.sent[MESSAGE]["to"], RECIPIENT)
+                    self.assertNotIn(newer, evidence.sent)
+                else:
+                    self.assertIsNone(evidence.plan)
+                    self.assertFalse(evidence.accepted)
+
     async def test_ticket_list_loads_scoped_inbox_and_reads_unregistered_ticket_once(self):
         run = _run(correspondence=True)
         run.correspondence.initial_inbox = _inbox(MESSAGE, "09")
@@ -204,9 +251,10 @@ class CorrespondenceObservationTests(IsolatedAsyncioTestCase):
 
     async def test_verified_report_updates_reply_plan_until_sending_begins(self):
         run = _run(correspondence=True)
+        run.correspondence.inbox[CUSTOMER] = {"record": MESSAGE}
         tool = _tool({"ok": True}, name="build_json")
         tool.published_correspondence_plan = CorrespondenceReplyPlan(
-            {MESSAGE: [RECIPIENT, "Hồ sơ", MESSAGE, "Đã kiểm"]}, frozenset({TICKET})
+            {MESSAGE: [RECIPIENT, "Hồ sơ", MESSAGE, "Đã kiểm"]}, frozenset({TICKET}), {CUSTOMER: MESSAGE}
         )
 
         await observe_correspondence(run, tool)
@@ -216,7 +264,7 @@ class CorrespondenceObservationTests(IsolatedAsyncioTestCase):
         self.assertEqual(tool.result["correspondence_accepted_tickets"], [TICKET])
         run.correspondence.send_attempts.add(MESSAGE)
         tool.result = {"ok": True}
-        tool.published_correspondence_plan = CorrespondenceReplyPlan({}, frozenset())
+        tool.published_correspondence_plan = CorrespondenceReplyPlan({}, frozenset(), {})
         await observe_correspondence(run, tool)
         self.assertEqual(run.correspondence.accepted, {TICKET})
 

@@ -19,6 +19,8 @@ def normalize_action(action):
         return action
     if action.keys() == {"keys"}:
         action = {**action, "type": "key"}
+    if not isinstance(action.get("type"), str):
+        return action
     point = action.get("x")
     if (
         action.get("type") in ("click", "double_click")

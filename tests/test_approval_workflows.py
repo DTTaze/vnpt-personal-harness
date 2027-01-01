@@ -50,7 +50,8 @@ class DesktopToolTests(IsolatedAsyncioTestCase):
         self.assertIsNone(declared_desktop(INSTRUCTION.replace('/v1/action', '/v1/action-data')))
         environment = AsyncMock()
         for action in ({'action': 'click', 'x': 1, 'y': 2}, {'type': 'click', 'x': True, 'y': 2},
-                       {'type': 'scroll', 'x': 2, 'y': 2, 'dy': 0}, {'type': 'key', 'key': 'Tab'}):
+                       {'type': 'scroll', 'x': 2, 'y': 2, 'dy': 0}, {'type': 'key', 'key': 'Tab'},
+                       {'type': ['click'], 'x': 1, 'y': 2}):
             result = await run_remote_screen(environment, endpoint, {'actions': [action]})
             self.assertEqual(result['error'], 'invalid_arguments')
         environment.exec.assert_not_called()
@@ -256,6 +257,44 @@ class DesktopToolTests(IsolatedAsyncioTestCase):
             {'type': 'fill', 'x': 10, 'y': 20, 'values': ['Giá trị mới']}, {'type': 'capture'},
         ]})
         self.assertEqual(result, {'ok': False, 'actions_applied': 0, 'steps_applied': 2})
+
+    async def test_remote_progress_rejects_counts_outside_the_submitted_steps(self):
+        environment = AsyncMock()
+        arguments = {'actions': [{'type': 'click', 'x': 10, 'y': 20}]}
+        for response in ({'ok': 'true', 'actions_applied': 1}, {'ok': True, 'actions_applied': True},
+                         {'ok': True, 'actions_applied': 2}, {'ok': True, 'actions_applied': -1}, None):
+            with self.subTest(response=response):
+                environment.exec.return_value = SimpleNamespace(return_code=0, stdout=json.dumps(response))
+                result = await run_remote_screen(environment, declared_desktop(INSTRUCTION), arguments)
+                self.assertEqual(result['error'], 'desktop_failed')
+                self.assertNotIn('actions_applied', result)
+
+    async def test_menu_recovery_uses_the_verified_step_and_well_formed_screen_controls(self):
+        environment = AsyncMock()
+        arguments = {'actions': [{'type': 'click', 'x': 10, 'y': 20},
+                                 {'type': 'choose_option', 'x': 200, 'y': 300, 'text': 'Đồng ý'}]}
+        field = {'kind': 'field', 'center': [200, 262], 'bounds': [170, 250, 230, 275]}
+        response = {
+            'ok': False, 'error': 'menu_option_unresolved', 'actions_applied': 3, 'size': [1280, 720],
+            'labels': [None, {'text': 'http://desktop.local', 'center': [200, 63]}], 'taskbar_top': 680,
+            'controls': [field, dict(field, bounds=[17, 25]), dict(field, center=[200, '300'])],
+            'checkpoints': [None, {'path': '/tmp/preview.png', 'labels': {'text': 'Menu'}}],
+        }
+        for applied in (3, 0):
+            with self.subTest(applied=applied):
+                environment.exec.return_value = SimpleNamespace(
+                    return_code=0, stdout=json.dumps(dict(response, actions_applied=applied))
+                )
+                result = await run_remote_screen(environment, declared_desktop(INSTRUCTION), arguments)
+                self.assertEqual(result['steps_applied'], applied)
+                self.assertEqual(result['actions_applied'], int(applied == 3))
+                self.assertEqual(result['controls'], [field])
+                self.assertEqual(result['taskbar_top'], 680)
+                self.assertEqual(result['checkpoints'], [{'path': '/tmp/preview.png', 'labels': []}])
+                if applied == 3:
+                    self.assertEqual(result['menu_position_hint'], {'requested': [200, 300], 'visible_fields': [field]})
+                else:
+                    self.assertNotIn('menu_position_hint', result)
 
     async def test_exact_enum_codes_are_checked_before_any_form_actions(self):
         text = '  - `Trạng thái: HOAN_TAT | CHO_XU_LY`\n  - `Mã kiểm tra: <KHONG_CO | NHAP_LAI>`\n'

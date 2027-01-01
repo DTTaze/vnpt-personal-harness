@@ -1,12 +1,10 @@
 """Construct a JSON artifact or update service state in the task container."""
 
-from personal_harness.tools.output.programs.json_publication import JSON_REPORT_WRITER
-from personal_harness.tools.output.programs.json_validation import JSON_OUTPUT_CHECK
-from personal_harness.tools.output.programs.service_readback import SERVICE_READBACK
-from personal_harness.tools.output.programs.web_reconciliation import (
-    RECONCILIATION_FACTS,
-    WEB_SCRIPT_SETUP,
-)
+from .json_publication import JSON_REPORT_WRITER
+from .json_validation import JSON_OUTPUT_CHECK
+from .service_readback import SERVICE_READBACK
+from .web_reconciliation import RECONCILIATION_FACTS
+from .web_script_setup import WEB_SCRIPT_SETUP
 
 BUILD_JSON = (
     JSON_OUTPUT_CHECK
@@ -14,7 +12,6 @@ BUILD_JSON = (
     + WEB_SCRIPT_SETUP
     + RECONCILIATION_FACTS
     + """
-requirements = json.loads(sys.argv[5])
 if isinstance(requirements, dict) and 'listing_scope' in requirements and 'source_data' in namespace:
     source_data = namespace['source_data']
     if {'invoices', 'purchase_orders', 'settlements', 'stock_totals'} <= source_data.keys():
@@ -47,7 +44,6 @@ UPDATE_WEB_STATE = (
     + """
 original = path.read_bytes()
 report = read_report_json(original)
-requirements = json.loads(sys.argv[5])
 shape = output_shape(report, requirements)
 if shape['status'] != 'ok':
     raise ValueError(f'Báo cáo sai cấu trúc JSON của đề: {shape}')
@@ -55,13 +51,7 @@ expected_decisions = saved_report_decisions(report, requirements)
 namespace['report'] = report
 if sys.argv[2] and len(sys.argv) > 7:
     from task_web import AUTO_CONFIRM_POSTS
-    for source_url, source in sources.items():
-        for form in source.get('forms', ()):
-            if form['method'] == 'POST' and origin(form['url']) == origin(source_url):
-                fields = {field['name'] for field in form['fields']
-                          if field.get('type', '').lower() not in {'button', 'submit'}}
-                if fields:
-                    AUTO_CONFIRM_POSTS.setdefault(form['url'], []).append(fields)
+    register_observed_confirmations(sources, AUTO_CONFIRM_POSTS, origin)
 verified_count = 0
 try:
     exec(compile(sys.argv[3], script_path, 'exec'), namespace)

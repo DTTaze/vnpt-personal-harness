@@ -1,5 +1,6 @@
 """Compare task service origins and select their observed sources."""
 
+from collections.abc import Iterator
 from urllib.parse import urlsplit
 
 type WebOrigin = tuple[str, str, int]
@@ -13,7 +14,10 @@ def web_origin(url: str) -> WebOrigin:
 
 
 def sources_at_origin(sources: dict, origin: WebOrigin) -> dict[str, dict]:
-    matching = {}
+    return {url: source for url, site, source in observed_web_sources(sources) if site == origin}
+
+
+def observed_web_sources(sources: dict) -> Iterator[tuple[str, WebOrigin, dict]]:
     for url, source in sources.items():
         if not isinstance(url, str) or not isinstance(source, dict):
             continue
@@ -21,9 +25,7 @@ def sources_at_origin(sources: dict, origin: WebOrigin) -> dict[str, dict]:
             source_origin = web_origin(url)
         except ValueError:
             continue
-        if source_origin == origin:
-            matching[url] = source
-    return matching
+        yield url, source_origin, source
 
 
 def observed_cookie(source: dict) -> str | None:

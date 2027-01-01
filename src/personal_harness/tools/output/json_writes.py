@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
+from personal_harness.web.transport.script_sources import web_script_sources
 from personal_harness.web.transport.tool_schemas import STOCK_REPORT_ROWS
 
 from ..parameters import valid_field
@@ -208,7 +209,7 @@ def _json_write_command(request: ToolRequest, prepared: _PreparedJsonWrite, scri
         prepared.path,
         web.helper,
         script,
-        json.dumps(web.sources or {}),
+        json.dumps(web_script_sources(web.sources or {})),
         json.dumps(requirements.get(prepared.path, ())),
     ]
     if web.writes.plan_path or prepared.reconciliation_sources:

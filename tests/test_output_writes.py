@@ -1,10 +1,14 @@
 import json
 import shlex
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock, patch
 
 from personal_harness.tools.runtime import run_tool
+from personal_harness.web.transport.origins import web_origin
 
 REPORT = "/app/output/report.json"
 WORKBOOK = "/app/output/report.xlsx"
@@ -84,6 +88,65 @@ class JsonOutputTests(IsolatedAsyncioTestCase):
 
                 self.assertIs(result["ok"], True)
                 self.assertEqual(result.get("verified_report_records"), expected)
+
+    async def test_update_uses_only_complete_same_origin_forms_and_unambiguous_sessions(self):
+        page = "https://records.test/list"
+        action = "https://records.test/update"
+        other = "https://records.test/detail"
+        external = "https://other.test/detail"
+        form = {"method": "POST", "url": action, "fields": [{"name": "decision"}, {"name": "save", "type": "submit"}]}
+        sources = {
+            page: {"cookie_file": "/tmp/session-a", "forms": [
+                {"method": "POST"}, form, {**form, "url": external},
+            ]},
+            other: {"cookie_file": "/tmp/session-b"},
+            external: {"cookie_file": "/tmp/session-c"},
+            "invalid cached URL": {"cookie_file": "/tmp/old-session"},
+        }
+        script = (
+            f"fetch_json({page!r})\n"
+            f"fetch_json({page!r}, cookie_file='/tmp/session-a')\n"
+            f"fetch_json({external!r})"
+        )
+        environment = _environment()
+        await run_tool(
+            environment,
+            _call("update_web_state", {"script": script}),
+            json_outputs=(REPORT,),
+            web_sources=sources,
+            web_helper=HELPER,
+            reconciliation_sources={"invoice_batches": ["/tmp/fixture.json"]},
+        )
+        command = shlex.split(environment.exec.await_args.args[0])
+        start = command.index("python3")
+        program, report, *arguments = command[start + 4:]
+        self.assertEqual(report, REPORT)
+        fetch = Mock()
+        helper = SimpleNamespace(
+            fetch_json=fetch,
+            fetch_json_pages=Mock(), fetch_page=Mock(), submit_form=Mock(), submit_checked_form=Mock(),
+            load_web_batch=Mock(), load_web_records=Mock(), calendar_expiry=Mock(),
+            selected_pdf_rows=Mock(), signed_totals=Mock(), load_invoice_attachments=Mock(return_value=[]),
+            purchase_order_rows=Mock(), stock_movements=Mock(), origin=web_origin,
+            DEFAULT_COOKIE_FILES={}, AUTO_CONFIRM_POSTS={},
+        )
+        with TemporaryDirectory() as folder:
+            output = Path(folder) / "report.json"
+            output.write_text("{}", encoding="utf-8")
+            program = program.replace("Path('/app/output')", f"Path({folder!r})").replace("dir='/tmp'", f"dir={folder!r}")
+            with (
+                patch.dict(sys.modules, {"task_web": helper}),
+                patch.object(sys, "argv", ["update", str(output), *arguments]),
+                patch.object(sys, "path", sys.path.copy()),
+                patch("builtins.print"),
+            ):
+                exec(program, {})
+
+        self.assertEqual(helper.AUTO_CONFIRM_POSTS, {action: [{"decision"}]})
+        self.assertEqual(helper.DEFAULT_COOKIE_FILES, {web_origin(external): "/tmp/session-c"})
+        self.assertEqual([call.kwargs["cookie_file"] for call in fetch.call_args_list], [
+            None, "/tmp/session-a", "/tmp/session-c",
+        ])
 
     async def test_update_requires_observed_service_and_a_unique_implied_path(self):
         for options, extra in (

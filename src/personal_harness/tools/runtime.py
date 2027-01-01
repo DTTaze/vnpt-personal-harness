@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Protocol
 
 from personal_harness.desktop.remote import run_remote_screen
+from personal_harness.documents.transcription_output import record_image_text
 from personal_harness.web.transport.plans import save_web_plan
 from personal_harness.web.transport.reads import read_task_web
 from personal_harness.web.transport.row_reads import read_task_web_rows
@@ -18,7 +19,7 @@ from personal_harness.web.transport.writes import (
 from .context import ToolContext, ToolRequest, WebWriteGate, context_from_tool_keywords
 from .files import execute_file_tool
 from .output.json_writes import run_json_output
-from .output.writes import record_image_text, record_output_rules, write_outputs
+from .output.writes import record_output_rules, write_outputs
 from .shell import run_shell
 
 if TYPE_CHECKING:
@@ -120,12 +121,6 @@ async def _reject_unscoped_visible_links(request: ToolRequest) -> ToolResult:
     }
 
 
-async def _record_image_text(request: ToolRequest) -> ToolResult:
-    return await record_image_text(
-        request.environment, request.arguments, request.context.visual.observed_images
-    )
-
-
 async def _write_outputs(request: ToolRequest) -> ToolResult:
     if not request.context.outputs.expected_paths:
         return await execute_file_tool(request)
@@ -147,7 +142,7 @@ _HANDLERS: dict[str, ToolHandler] = {
     "read_web_rows": read_task_web_rows,
     "view_remote_screen": _view_remote_screen,
     "inspect_visible_links": _reject_unscoped_visible_links,
-    "record_image_text": _record_image_text,
+    "record_image_text": record_image_text,
     "write_outputs": _write_outputs,
     "record_rules": _record_output_rules,
     "build_json": run_json_output,

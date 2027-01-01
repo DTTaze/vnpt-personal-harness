@@ -30,7 +30,7 @@ def observed_run(tool_runner):
     run.task.local_desktop = False
     run.task.credit_review = False
     run.task.excluded_tools = set()
-    run.task.document_task = SimpleNamespace(enabled=False, handwritten=False)
+    run.task.document_task = SimpleNamespace(enabled=False, handwritten=False, retail_receipts=False)
     run.task.web_task = SimpleNamespace(
         visual_marks=False,
         attachment_rows=False,
@@ -69,6 +69,39 @@ def model_tool(name, arguments):
 
 
 class ToolDispatchTests(IsolatedAsyncioTestCase):
+    async def test_transcription_requires_observed_tree_and_retail_sources(self):
+        source = '/app/source.png'
+        arguments = {'sources': [{'path': source, 'text': 'Mã 0004'}]}
+        saved = SimpleNamespace(
+            return_code=0, stdout='{"ok":true,"path":"/tmp/image-text-test.json"}', stderr='',
+        )
+        for workflow in ('tree', 'retail'):
+            for observed in (False, True):
+                with self.subTest(workflow=workflow, observed=observed):
+                    run = observed_run(run_tool)
+                    run.environment.exec.return_value = saved
+                    if workflow == 'tree':
+                        run.tree.config_source = '/app/input.conf'
+                        if observed:
+                            run.tree.contact_sheets['/tmp/sheet.png'] = [(source, 1)]
+                            run.tree.remember_image_source('/tmp/sheet.png')
+                    else:
+                        run.task.document_task.retail_receipts = True
+                        if observed:
+                            run.documents.read_retail_images.add(source)
+                    turn = dispatch_turn()
+                    tool = model_tool('record_image_text', arguments)
+
+                    prepare_tool_request(run, turn, tool)
+                    await execute_tool(run, turn, tool)
+
+                    self.assertEqual(tool.result['ok'], observed)
+                    if observed:
+                        run.environment.exec.assert_awaited_once()
+                    else:
+                        self.assertEqual(tool.result['error'], 'unobserved_source')
+                        run.environment.exec.assert_not_awaited()
+
     async def test_tree_writer_restrictions_match_the_current_review_window(self):
         for writer, index, saved, allowed in (
             ("select_versions", 5, False, False),

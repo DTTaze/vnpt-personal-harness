@@ -57,7 +57,7 @@ class WebToolContext:
     prefetched_batch: dict | None = None
     observed_batches: dict | None = None
     inherit_listing_fields: bool = False
-    receipt_transcriptions: Sequence[dict] = ()
+    receipt_transcriptions: Sequence[str] = ()
     writes: WebWriteContext = field(default_factory=WebWriteContext)
 
     def remember_form_response(self, url: str, cookie_file: str | None, forms: list[dict]) -> None:

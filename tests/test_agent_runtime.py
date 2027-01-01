@@ -57,6 +57,10 @@ from personal_harness.tools.output.programs.json_output import (
 )
 from personal_harness.tools.output.programs.json_validation import JSON_OUTPUT_CHECK
 from personal_harness.tools.output.programs.output_verification import CHECK_OUTPUTS
+from personal_harness.tools.output.programs.temporary_json import (
+    SAVE_IMAGE_TEXT,
+    temporary_json_command,
+)
 from personal_harness.tools.output.programs.web_reconciliation import (
     RECONCILIATION_FACTS,
 )
@@ -859,7 +863,7 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_image_transcription_requires_a_seen_source_when_tracking_is_enabled(self):
         path = '/app/files/form.png'
-        notes = SimpleNamespace(return_code=0, stdout='{"path":"/tmp/notes.json"}', stderr='')
+        notes = SimpleNamespace(return_code=0, stdout='{"ok":true,"path":"/tmp/image-text-notes.json"}', stderr='')
         environment = SimpleNamespace(exec=AsyncMock(return_value=notes))
         call = SimpleNamespace(name='record_image_text', arguments=json.dumps({
             'sources': [{'path': path, 'text': 'Mã: 0004'}],
@@ -870,8 +874,82 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rejected['paths'], [path])
         environment.exec.assert_not_awaited()
         _, accepted = await run_tool(environment, call, observed_image_paths={path})
-        self.assertEqual(accepted['path'], '/tmp/notes.json')
+        self.assertEqual(accepted['path'], '/tmp/image-text-notes.json')
         environment.exec.assert_awaited_once()
+
+    async def test_image_transcription_rejects_conflicting_text_for_one_source(self):
+        path = '/app/source.png'
+        sources = [{'path': path, 'text': text} for text in ('Mã 0004', 'Mã 0005')]
+        call = SimpleNamespace(name='record_image_text', arguments=json.dumps({'sources': sources}))
+        saved = SimpleNamespace(return_code=0, stdout='{"ok":true,"path":"/tmp/image-text-test.json"}', stderr='')
+        environment = SimpleNamespace(exec=AsyncMock(return_value=saved))
+
+        _, result = await run_tool(environment, call, observed_image_paths={path})
+
+        self.assertEqual(result['error'], 'invalid_arguments')
+        environment.exec.assert_not_awaited()
+
+    async def test_transcription_and_plan_reject_unconfirmed_container_paths(self):
+        source = {'path': '/app/source.png', 'text': 'Mã 0004'}
+        plan = {
+            'changes': [{'source_key': 'A', 'action': 'update', 'values': {'status': 'done'}, 'basis': 'read'}],
+            'checks': ['Reviewed A'],
+        }
+        for name, arguments, prefix in (
+            ('record_image_text', {'sources': [source]}, 'image-text-'),
+            ('record_web_plan', plan, 'web-plan-'),
+        ):
+            saved_path = f'/tmp/{prefix}test.json'
+            receipts = [
+                {'ok': False, 'path': saved_path},
+                {'path': saved_path},
+                {'ok': True, 'path': None},
+                {'ok': True, 'path': f'/tmp/../tmp/{prefix}test.json'},
+                {'ok': True, 'path': '/tmp/other.json'},
+            ]
+            for receipt in receipts:
+                with self.subTest(tool=name, receipt=receipt):
+                    execution = SimpleNamespace(return_code=0, stdout=json.dumps(receipt), stderr='')
+                    environment = SimpleNamespace(exec=AsyncMock(return_value=execution))
+                    call = SimpleNamespace(name=name, arguments=json.dumps(arguments))
+
+                    _, result = await run_tool(environment, call)
+
+                    self.assertFalse(result['ok'])
+                    self.assertEqual(result['error'], 'write_failed')
+                    self.assertNotIn('path', result)
+
+    def test_temporary_json_program_removes_the_file_when_readback_differs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            program = SAVE_IMAGE_TEXT.replace("dir='/tmp'", f'dir={directory!r}')
+            argv = ['save', '{"ghi chú":"Đã đọc"}', 'web-plan-']
+            with patch.object(sys, 'argv', argv), patch('builtins.print') as printed:
+                with (
+                    patch.object(Path, 'read_bytes', return_value=b''),
+                    self.assertRaisesRegex(OSError, 'differs from the submitted payload'),
+                ):
+                    exec(program, {})  # noqa: S102 - execute the generated container program
+                printed.assert_not_called()
+                self.assertEqual(list(Path(directory).iterdir()), [])
+
+                exec(program, {})  # noqa: S102 - execute the generated container program
+                receipt = json.loads(printed.call_args.args[0])
+                self.assertTrue(receipt['ok'])
+                self.assertEqual(Path(receipt['path']).read_bytes(), argv[1].encode('utf-8'))
+
+    def test_temporary_json_program_preserves_image_text_larger_than_one_argument(self):
+        note = '🧾' * 6000
+        sources = [{'path': f'/app/image-{index}.png', 'text': note} for index in range(4)]
+        payload = json.dumps(sources)
+        _, _, _, _, program, *parameters = shlex.split(temporary_json_command(payload))
+        self.assertGreater(len(payload), 131_072)
+        self.assertTrue(all(len(value.encode('utf-8')) < 131_072 for value in parameters))
+        with tempfile.TemporaryDirectory() as directory:
+            program = program.replace("dir='/tmp'", f'dir={directory!r}')
+            with patch.object(sys, 'argv', ['save', *parameters]), patch('builtins.print') as printed:
+                exec(program, {})  # noqa: S102 - execute the generated container program
+            receipt = json.loads(printed.call_args.args[0])
+            self.assertEqual(Path(receipt['path']).read_bytes(), payload.encode('utf-8'))
 
     async def test_failed_script_preserves_prior_web_write_responses(self):
         script_result = SimpleNamespace(return_code=1, stdout='HARNESS_WEB_WRITE=POST /prepare HTTP 200\ncalculated\n',
@@ -2326,7 +2404,7 @@ Ghi báo cáo `{report}`:
         complete = [{'path': report, 'status': 'ok'}]
         environment = SimpleNamespace(exec=AsyncMock(side_effect=[
             SimpleNamespace(return_code=0, stdout=json.dumps(value), stderr='')
-            for value in (initial, checks, {'path': plan_path}, {'ok': True}, complete)
+            for value in (initial, checks, {'ok': True, 'path': plan_path}, {'ok': True}, complete)
         ]))
         requests, trace = await self.run_agent(
             [self.response(tool_calls=[call('record_web_plan', plan)]),
@@ -2748,7 +2826,9 @@ Ghi báo cáo `{report}`:
             }}
             return entry
 
-        recorded = SimpleNamespace(return_code=0, stdout='{"path":"/tmp/observations.json"}', stderr='')
+        recorded = SimpleNamespace(
+            return_code=0, stdout='{"ok":true,"path":"/tmp/image-text-observations.json"}', stderr='',
+        )
         check = SimpleNamespace(return_code=0, stdout=json.dumps([{'path': output, 'status': 'ok'}]))
         reads = [call('first', 'record_image_text', {'sources': [{'path': first, 'text': 'Mã: 0004'}]}),
                  call('view', 'view_image', {'path': second}),
@@ -3028,7 +3108,7 @@ Ghi báo cáo `{report}`:
         images = [result(json.dumps({'ok': True, 'path': path, 'region': None,
                                     'media_type': 'image/png', 'image_base64': 'image-data'})) for path in paths]
         environment = SimpleNamespace(exec=AsyncMock(side_effect=[
-            result(json.dumps(paths)), *images, result('{"path":"/tmp/source.json"}'),
+            result(json.dumps(paths)), *images, result('{"ok":true,"path":"/tmp/image-text-source.json"}'),
             result('', 'HARNESS_WEB_WRITE=POST /records HTTP 201\n'),
             result(json.dumps([{'path': output, 'status': 'missing_file'}])),
         ]))

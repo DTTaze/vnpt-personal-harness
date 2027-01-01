@@ -1,12 +1,9 @@
 """Validate and execute requests that write task output artifacts."""
 
-import json
-
 from personal_harness.tools.context import ToolRequest
 
 from ..shell import ShellCapture, run_shell
 from .checks import check_outputs
-from .programs.temporary_json import temporary_json_command
 from .workbook_writes import (
     WorkbookWriteRejected,
     WorkbookWriteScope,
@@ -15,51 +12,6 @@ from .workbook_writes import (
     workbook_python_command,
     write_scoped_workbook,
 )
-
-
-async def record_image_text(environment, arguments, observed_image_paths):
-    sources = arguments.get("sources")
-    if (
-        set(arguments) != {"sources"}
-        or not isinstance(sources, list)
-        or not 1 <= len(sources) <= 4
-        or any(
-            not isinstance(source, dict)
-            or set(source) != {"path", "text"}
-            or not isinstance(source["path"], str)
-            or not 1 <= len(source["path"]) <= 1024
-            or not isinstance(source["text"], str)
-            or len(source["text"]) > 6000
-            or not source["text"].strip()
-            for source in sources
-        )
-    ):
-        return arguments, {
-            "ok": False,
-            "error": "invalid_arguments",
-            "message": "Cần 1–4 ảnh có đường dẫn và nội dung.",
-        }
-    if observed_image_paths is not None:
-        unseen = [source["path"] for source in sources if source["path"] not in observed_image_paths]
-        if unseen:
-            return arguments, {
-                "ok": False,
-                "error": "unobserved_source",
-                "paths": unseen,
-                "message": "Dùng view_image mở nguồn này trước khi lưu bản chép.",
-            }
-    command = temporary_json_command(json.dumps(sources))
-    result = await run_shell(environment, {"command": command, "timeout_sec": 20})
-    if result["ok"]:
-        try:
-            result["path"] = json.loads(result["stdout"])["path"]
-        except (ValueError, TypeError, KeyError):
-            result.update(
-                ok=False,
-                error="write_failed",
-                message="Không xác nhận được tệp ghi nhận ảnh.",
-            )
-    return arguments, result
 
 
 async def write_outputs(request: ToolRequest) -> tuple[dict, dict]:

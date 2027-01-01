@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import TYPE_CHECKING
 
 from personal_harness.tools.context import (
@@ -20,7 +21,6 @@ if TYPE_CHECKING:
 
 def context_for_tool(run: RunState, turn: TurnState, tool: ToolState) -> ToolContext:
     outputs = run.outputs
-    document_task = run.task.document_task
     web_task = run.task.web_task
     output_context = OutputToolContext(
         expected_paths=outputs.expected_outputs,
@@ -29,8 +29,7 @@ def context_for_tool(run: RunState, turn: TurnState, tool: ToolState) -> ToolCon
     )
     visual_context = VisualToolContext(
         desktop=tool.screen_connection,
-        observed_images=turn.review_image_paths
-        or (run.documents.opened_handwritten_images if document_task.handwritten else None),
+        observed_images=_transcription_sources(run, turn),
     )
     write_context = WebWriteContext(
         gate=WebWriteGate.from_requirements(
@@ -59,6 +58,19 @@ def context_for_tool(run: RunState, turn: TurnState, tool: ToolState) -> ToolCon
         writes=write_context,
     )
     return ToolContext(outputs=output_context, visual=visual_context, web=web_context)
+
+
+def _transcription_sources(run: RunState, turn: TurnState) -> Collection[str] | None:
+    if turn.review_image_paths:
+        return turn.review_image_paths
+    document_task = run.task.document_task
+    if document_task.handwritten:
+        return run.documents.opened_handwritten_images
+    if document_task.retail_receipts:
+        return run.documents.read_retail_images
+    if run.tree.uses_visual_sources:
+        return run.tree.observed_tree_sources
+    return None
 
 
 def _observed_receipt_rejections(run: RunState) -> dict:

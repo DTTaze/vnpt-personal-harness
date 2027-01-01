@@ -1,13 +1,65 @@
 import json
 import os
-from pathlib import Path
 import runpy
-from tempfile import TemporaryDirectory
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
 
 
 class LocalRunTests(unittest.TestCase):
+    def test_failed_report_write_preserves_previous_report_and_other_temporary_files(self):
+        cli = runpy.run_path(str(Path(__file__).with_name('track2')))
+        with TemporaryDirectory() as root:
+            report = Path(root) / 'score.json'
+            other_write = report.with_suffix('.tmp')
+            report.write_text('{"passed": 1}\n', encoding='utf-8')
+            other_write.write_text('pending', encoding='utf-8')
+
+            with self.assertRaises(TypeError):
+                cli['write_report'](report, {'passed': object()})
+
+            self.assertEqual(json.loads(report.read_text(encoding='utf-8')), {'passed': 1})
+            self.assertEqual(other_write.read_text(encoding='utf-8'), 'pending')
+            self.assertEqual(set(report.parent.iterdir()), {report, other_write})
+
+            cli['write_report'](report, {'passed': 2})
+
+            self.assertEqual(json.loads(report.read_text(encoding='utf-8')), {'passed': 2})
+            self.assertEqual(other_write.read_text(encoding='utf-8'), 'pending')
+            self.assertEqual(set(report.parent.iterdir()), {report, other_write})
+
+    def test_progress_follows_runner_when_a_trial_result_disappears(self):
+        cli = runpy.run_path(str(Path(__file__).with_name('track2')))
+        with TemporaryDirectory() as root:
+            local = Path(root)
+            env_file = local / 'team.env'
+            env_file.write_text('', encoding='utf-8')
+            args = cli['configure']().parse_args(['run', '--env-file', str(env_file)])
+            job = local / 'jobs/public'
+            disappearing = job / 'retry__1/result.json'
+            finished = job / 'finished__1/result.json'
+            finished.parent.mkdir(parents=True)
+            finished.write_text('{}', encoding='utf-8')
+            runner = MagicMock()
+            runner.__enter__.return_value = runner
+            timeout = cli['subprocess'].TimeoutExpired('track2', 5)
+            runner.wait.side_effect = [timeout, timeout, 0]
+            collect = cli['collect']
+            score = MagicMock(return_value={'total': 2})
+            with (
+                patch.object(cli['subprocess'], 'Popen', return_value=runner),
+                patch.object(Path, 'glob', return_value=[disappearing, finished]),
+                patch.object(Path, 'is_file', return_value=True),
+                patch.dict(collect.__globals__, {'stage_run': MagicMock(return_value=(local, local)), 'score_jobs': score}),
+            ):
+                self.assertEqual(collect(local, args, ('one', 'two')), (job, 0))
+
+            score.assert_called_once()
+            self.assertEqual(json.loads((local / 'score-progress.json').read_text(encoding='utf-8')), {
+                'total': 2, 'runner_exit_code': None,
+            })
+
     def test_single_pass_changes_only_infrastructure_retries(self):
         cli = runpy.run_path(str(Path(__file__).with_name('track2')))
         args = cli['configure']().parse_args(['run', '--single-pass'])

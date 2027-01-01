@@ -2,15 +2,18 @@
 """Extend the starter kit's track2 CLI locally, outside the submission package."""
 
 import argparse
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+from contextlib import suppress
+from datetime import UTC, datetime
+from pathlib import Path
+from stat import S_ISREG
+from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
 import desktop
@@ -23,7 +26,6 @@ import web
 import x11
 from scoring import SCORE_LABEL, score_jobs
 
-
 REPO = Path(__file__).resolve().parent.parent
 RUNS = REPO / '.harness-runs' / 'local'
 AGENT = 'personal_harness.minimal_harness:MinimalAgent'
@@ -31,6 +33,7 @@ DEFAULT_OPTIONS = ('max_turns=24', 'specialist_model=vnptai-hackathon-2026/v-pro
 UPSTREAM = [sys.executable, '-m', 'track2']
 MODEL_PREFIX = 'vnptai-hackathon-2026/'
 ALLOWED_MODELS = {f'{MODEL_PREFIX}{family}' for family in ('v-flash', 'v-swift', 'v-pro')}
+PROGRESS_POLL_SECONDS = 5
 TASKS = inventory.TASKS | payments.TASKS | desktop.TASKS | spreadsheets.TASKS | documents.TASKS | x11.TASKS | web.TASKS | operations.TASKS
 GROUPS = {inventory.GROUP: inventory.TASKS, payments.GROUP: payments.TASKS, desktop.GROUP: desktop.TASKS,
           spreadsheets.GROUP: spreadsheets.TASKS, documents.GROUP: documents.TASKS, x11.GROUP: x11.TASKS,
@@ -78,7 +81,7 @@ def configure():
 
 def new_run(name):
     if name is None:
-        name = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S') + '-' + uuid4().hex[:8]
+        name = datetime.now(UTC).strftime('%Y%m%d-%H%M%S') + '-' + uuid4().hex[:8]
     if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,59}', name):
         raise ValueError('Tên lượt local chỉ gồm chữ ASCII, số, dấu gạch ngang và gạch dưới.')
     # Never write scoring files into the official kit, a submitted job, or ground truth.
@@ -154,27 +157,47 @@ raise SystemExit(cli.main(exec_harbor=once))
            'PYTHONDONTWRITEBYTECODE': '1'}
     job = jobs / 'public'
     ground_truth = args.ground_truth.resolve()
-    last_results = set()
+    last_results = {}
     with subprocess.Popen(command, cwd=kit, env=env) as runner:
         while True:
             try:
-                return job, runner.wait(timeout=5)
+                return job, runner.wait(timeout=PROGRESS_POLL_SECONDS)
             except subprocess.TimeoutExpired:
-                results = {(path, path.stat().st_mtime_ns) for path in job.glob('*/result.json') if path.is_file()}
+                results = _trial_result_versions(job)
                 if results == last_results:
                     continue
-                last_results = results
                 report = score_jobs([job], ground_truth, tasks)
-                report['runner_exit_code'] = None
-                write_report(directory / 'score-progress.json', report)
+                write_report(directory / 'score-progress.json', {**report, 'runner_exit_code': None})
+                last_results = results
 
 
-def write_report(path, report):
-    temporary = path.with_suffix('.tmp')
-    with temporary.open('w', encoding='utf-8') as stream:
-        json.dump(report, stream, ensure_ascii=False, indent=2)
-        stream.write('\n')
-    temporary.replace(path)
+def _trial_result_versions(job: Path) -> dict[Path, int]:
+    results = {}
+    for path in job.glob('*/result.json'):
+        try:
+            file_status = path.stat()
+        except FileNotFoundError:
+            continue
+        if S_ISREG(file_status.st_mode):
+            results[path] = file_status.st_mtime_ns
+    return results
+
+
+def write_report(path: Path, report: dict) -> None:
+    temporary = None
+    try:
+        with NamedTemporaryFile(
+            mode='w', encoding='utf-8', dir=path.parent, prefix=f'.{path.stem}-', suffix='.tmp', delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            json.dump(report, stream, ensure_ascii=False, indent=2)
+            stream.write('\n')
+        temporary.replace(path)
+    except BaseException:
+        if temporary is not None:
+            with suppress(OSError):
+                temporary.unlink(missing_ok=True)
+        raise
 
 
 def configured_models(env_file):

@@ -5,6 +5,8 @@ from unittest.mock import AsyncMock
 
 from personal_harness.tools.runtime import run_tool
 
+PLAN_PATH = "/tmp/web-plan-test.json"
+
 
 class WebWriteBoundaryTests(unittest.IsolatedAsyncioTestCase):
     async def test_web_plan_counts_the_utf8_payload_and_only_saves_at_or_below_limit(self):
@@ -18,7 +20,7 @@ class WebWriteBoundaryTests(unittest.IsolatedAsyncioTestCase):
         note = "ả" * (available // 3) + "x" * (available % 3)
         environment = SimpleNamespace(
             exec=AsyncMock(
-                return_value=SimpleNamespace(return_code=0, stdout='{"path":"/tmp/plan.json"}', stderr="")
+                return_value=SimpleNamespace(return_code=0, stdout=json.dumps({"ok": True, "path": PLAN_PATH}), stderr="")
             )
         )
         for text, expected in ((note, True), (note + "x", False)):
@@ -28,7 +30,7 @@ class WebWriteBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 _, result = await run_tool(environment, call)
                 self.assertEqual(result["ok"], expected)
                 if expected:
-                    self.assertEqual(result["path"], "/tmp/plan.json")
+                    self.assertEqual(result["path"], PLAN_PATH)
                 else:
                     self.assertEqual(result["error"], "invalid_arguments")
         environment.exec.assert_awaited_once()
@@ -73,7 +75,7 @@ class WebWriteBoundaryTests(unittest.IsolatedAsyncioTestCase):
         batch = {"result": {"inbox_batch": inbox}}
         environment = SimpleNamespace(
             exec=AsyncMock(
-                return_value=SimpleNamespace(return_code=0, stdout='{"path":"/tmp/plan.json"}', stderr="")
+                return_value=SimpleNamespace(return_code=0, stdout=json.dumps({"ok": True, "path": PLAN_PATH}), stderr="")
             )
         )
         for reply_to, expected in (("M-41", False), ("M-42", True)):
@@ -92,7 +94,7 @@ class WebWriteBoundaryTests(unittest.IsolatedAsyncioTestCase):
 
                 self.assertIs(result["ok"], expected)
                 if expected:
-                    self.assertEqual(result["path"], "/tmp/plan.json")
+                    self.assertEqual(result["path"], PLAN_PATH)
                 else:
                     self.assertEqual(result["error"], "outdated_mail_reply")
                     self.assertEqual(

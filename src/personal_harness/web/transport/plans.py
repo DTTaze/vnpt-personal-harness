@@ -11,7 +11,11 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from personal_harness.tools.context import ToolRequest, WebToolContext
-from personal_harness.tools.output.programs.temporary_json import temporary_json_command
+from personal_harness.tools.output.programs.temporary_json import (
+    WEB_PLAN_PREFIX,
+    confirmed_temporary_json_path,
+    temporary_json_command,
+)
 from personal_harness.tools.shell import run_shell
 
 from ..evidence.mail_fields import (
@@ -213,11 +217,11 @@ def _outdated_mail_reply(changes: list[dict]) -> WebWriteRejected:
 
 
 async def _write_web_plan(environment: BaseEnvironment, plan: WebPlan) -> dict:
-    command = temporary_json_command(plan.payload, prefix="web-plan-")
+    command = temporary_json_command(plan.payload, prefix=WEB_PLAN_PREFIX)
     result = await run_shell(environment, {"command": command, "timeout_sec": WEB_PLAN_TIMEOUT_SECONDS})
     if not result.get("ok"):
         return result
-    try:
-        return {"ok": True, "path": json.loads(result["stdout"])["path"], "change_count": plan.change_count}
-    except (ValueError, TypeError, KeyError):
+    path = confirmed_temporary_json_path(result.get("stdout"), prefix=WEB_PLAN_PREFIX)
+    if path is None:
         return {"ok": False, "error": "write_failed", "message": "Không tìm thấy đường dẫn kế hoạch đã lưu."}
+    return {"ok": True, "path": path, "change_count": plan.change_count}

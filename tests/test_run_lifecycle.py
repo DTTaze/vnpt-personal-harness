@@ -113,6 +113,26 @@ class RunLifecycleTests(IsolatedAsyncioTestCase):
             self.assertEqual(raised.exception.__notes__, ["Không lưu được trajectory (PermissionError)."])
             self.assertTrue(run.history.path.is_file())
 
+    async def test_invalid_final_trajectory_metadata_preserves_the_operation_exception_and_snapshot(self):
+        operation_error = TimeoutError("fixture operation timed out")
+
+        async def fail_with_invalid_metadata(run):
+            run.context.metadata["diagnostic"] = object()
+            raise operation_error
+
+        with (
+            TemporaryDirectory() as directory,
+            patch.dict("os.environ", {"VNPTAI_MODELS": MODEL}),
+            patch("personal_harness.agent.run_loop.prepare_tree_sources", side_effect=fail_with_invalid_metadata),
+        ):
+            run = configured_run(directory, RunDeadline.start(60))
+            with self.assertRaises(TimeoutError) as raised:
+                await run_agent(run, Mock(return_value=AsyncMock()))
+
+            self.assertIs(raised.exception, operation_error)
+            self.assertEqual(raised.exception.__notes__, ["Không lưu được trajectory (TypeError)."])
+            self.assertNotIn("diagnostic", stored_metadata(run))
+
     async def test_second_cancellation_during_shutdown_still_persists_trajectory(self):
         working = asyncio.Event()
         watcher_started = asyncio.Event()

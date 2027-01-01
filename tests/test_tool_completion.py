@@ -229,6 +229,56 @@ class ToolTranscriptTests(IsolatedAsyncioTestCase):
             self.assertNotIn("tool_result", active)
             self.assertEqual(turn.step["tool_calls"][0]["arguments"], {})
 
+    async def test_unserializable_partial_result_still_records_the_entire_interrupted_turn(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn(run)
+            turn.calls = [_call("write_outputs", "active"), _call("read_table", "pending")]
+            failure = OSError("fixture readback error")
+
+            async def fail_after_write(active, current, tool):
+                tool.result = {"ok": True, "diagnostic": object()}
+                raise failure
+
+            with (
+                patch("personal_harness.agent.tool_calls.execution.process_tool", side_effect=fail_after_write),
+                self.assertRaises(OSError) as raised,
+            ):
+                await process_tool_calls(run, turn)
+
+            self.assertIs(raised.exception, failure)
+            step = _read_trace(run)["steps"][0]
+            interrupted, skipped = [json.loads(entry["content"]) for entry in step["observation"]["results"]]
+            self.assertEqual(interrupted["error"], "tool_call_interrupted")
+            self.assertEqual(interrupted["tool_result_unavailable"], "TypeError")
+            self.assertEqual(skipped["error"], "tool_call_skipped")
+            self.assertEqual([reply["tool_call_id"] for reply in run.history.messages[1:]], ["active", "pending"])
+
+    async def test_excessively_nested_arguments_do_not_interrupt_the_record_of_skipped_calls(self):
+        with TemporaryDirectory() as directory:
+            run = _run(directory)
+            turn = _turn(run)
+            depth = 200
+            nested = '{"inner":' * depth + '"fixture-omitted-value"' + "}" * depth
+            turn.calls = [_call("read_table", "active"), _call("read_table", "deep", nested), _call("read_table", "later")]
+
+            async def finish(active, current, tool):
+                tool.result = {"ok": True}
+                tool.arguments = {}
+                record_tool_result(active, current, tool)
+                return LoopAction.CONTINUE
+
+            with patch("personal_harness.agent.tool_calls.execution.process_tool", side_effect=finish) as execute:
+                await process_tool_calls(run, turn)
+
+            execute.assert_awaited_once()
+            step = _read_trace(run)["steps"][0]
+            self.assertEqual([call["tool_call_id"] for call in step["tool_calls"]], ["active", "deep", "later"])
+            arguments = json.dumps(step["tool_calls"][1]["arguments"])
+            self.assertIn("[omitted: nesting limit]", arguments)
+            self.assertNotIn("fixture-omitted-value", arguments)
+            self.assertEqual([reply["tool_call_id"] for reply in run.history.messages[1:]], ["active", "deep", "later"])
+
     async def test_compacts_model_reply_while_saving_full_redacted_observation(self):
         with TemporaryDirectory() as directory:
             run = _run(directory)

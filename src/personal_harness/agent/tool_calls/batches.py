@@ -11,7 +11,7 @@ from personal_harness.web.workflows.orders import run_orders
 from personal_harness.web.workflows.promotions import DISCOUNT_CHECKS
 
 from ..trajectory import persist_trajectory
-from .transcript import append_tool_result
+from .transcript import ToolTurnTranscript
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, ToolState, TurnState
@@ -133,7 +133,7 @@ async def _apply_approval(run: RunState, turn: TurnState, tool: ToolState) -> bo
 
 
 def _record_reviewed_result(run: RunState, turn: TurnState, tool: ToolState) -> None:
-    append_tool_result(run, turn, tool)
+    ToolTurnTranscript(run.history.messages, turn.step).append_result(tool)
     run.outputs.output_check_current = False
     turn.reconciliation_verified = tool.result.get("ok", False)
 

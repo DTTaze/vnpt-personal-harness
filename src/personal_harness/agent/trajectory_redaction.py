@@ -3,6 +3,8 @@
 import re
 
 _REDACTED = "[redacted]"
+_MAX_SNAPSHOT_DEPTH = 64
+_OMITTED_NESTING = "[omitted: nesting limit]"
 _TOKEN_CHARACTERS = r"[A-Za-z0-9._~+/%=-]+"
 _LITERAL_FIELDS = r"session|sessionid|vnptai_api_key|openai_api_key|x-api-key"
 _AUTHORIZATION_HEADERS = r"authorization|proxy-authorization"
@@ -22,18 +24,25 @@ _TOKEN_PATTERNS = (
 
 
 def redact_secrets(value, api_key: str):
+    return _redact(value, api_key, _MAX_SNAPSHOT_DEPTH)
+
+
+def _redact(value, api_key: str, remaining_depth: int):
+    if remaining_depth == 0 and isinstance(value, (dict, list, tuple)):
+        return _OMITTED_NESTING
+    child_depth = remaining_depth - 1
     if isinstance(value, dict):
         return {
-            redact_secrets(key, api_key): (
+            _redact(key, api_key, child_depth): (
                 _REDACTED if isinstance(key, str) and key.casefold() in _CREDENTIAL_FIELDS and item
-                else redact_secrets(item, api_key)
+                else _redact(item, api_key, child_depth)
             )
             for key, item in value.items()
         }
     if isinstance(value, list):
-        return [redact_secrets(item, api_key) for item in value]
+        return [_redact(item, api_key, child_depth) for item in value]
     if isinstance(value, tuple):
-        return tuple(redact_secrets(item, api_key) for item in value)
+        return tuple(_redact(item, api_key, child_depth) for item in value)
     if isinstance(value, str):
         if api_key:
             value = value.replace(api_key, _REDACTED)

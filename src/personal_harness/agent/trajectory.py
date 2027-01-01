@@ -43,7 +43,7 @@ def persist_trajectory(run: RunState, *, original_error: BaseException | None = 
     history = run.history
     try:
         write_trajectory(history.path, history.trajectory, run.context, run.gateway.api_key)
-    except OSError as error:
+    except (OSError, TypeError, ValueError, RecursionError) as error:
         if original_error is None:
             raise
         original_error.add_note(f"Không lưu được trajectory ({type(error).__name__}).")

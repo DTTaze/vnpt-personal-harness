@@ -227,8 +227,10 @@ LOG_PROGRAM = LOG_INDEX_PROGRAM + LOG_AGGREGATION_PROGRAM
 
 
 LOG_REPORT_PROGRAM = r"""
+import shutil
 import sys
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
 
@@ -240,24 +242,44 @@ def save_log_report(index, report, plan):
         raise ValueError('Unexpected output link')
     dest.parent.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
-        draft = Path(tmp) / 'report'
+    saved = _publish_log_report(dest, result)
+    return {'saved': saved, 'audit': audit}
+
+
+def _publish_log_report(dest, result):
+    with ExitStack() as cleanup:
+        workspace = Path(tempfile.mkdtemp(prefix='.harness-log-', dir=dest.parent))
+        cleanup.callback(shutil.rmtree, workspace, ignore_errors=True)
+        draft = workspace / 'report'
         draft.write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
-        saved = json.loads(draft.read_text(encoding='utf-8'))
-        if saved != result:
-            raise ValueError('Report readback differs')
-        previous = Path(tmp) / 'previous'
+        _verify_log_report(draft, result, 'Report readback differs')
+        previous = workspace / 'previous'
         if dest.is_file():
-            previous.write_bytes(dest.read_bytes())
+            shutil.copyfile(dest, previous)
         draft.replace(dest)
         try:
-            if json.loads(dest.read_text(encoding='utf-8')) != result:
-                raise ValueError('Saved report differs')
+            return _verify_log_report(dest, result, 'Saved report differs')
         except (ValueError, OSError):
-            if previous.exists():
-                previous.replace(dest)
-            else:
-                dest.unlink(missing_ok=True)
+            try:
+                _restore_log_report(dest, previous)
+            except OSError as error:
+                if previous.exists():
+                    cleanup.pop_all()
+                    raise OSError(f'Log report rollback failed. Previous report kept at {previous}') from error
+                raise
             raise
-    return {'saved': saved, 'audit': audit}
+
+
+def _verify_log_report(path, expected, message):
+    readback = json.loads(path.read_text(encoding='utf-8'))
+    if readback != expected:
+        raise ValueError(message)
+    return readback
+
+
+def _restore_log_report(dest, previous):
+    if previous.exists():
+        previous.replace(dest)
+    else:
+        dest.unlink(missing_ok=True)
 """

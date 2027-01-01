@@ -2,6 +2,7 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from personal_harness.operations.log_events import (
     LOG_PROGRAM,
@@ -199,6 +200,71 @@ class LogTests(unittest.TestCase):
 
             self.assertEqual(published["saved"]["c"], {"dịch-vụ": 1})
             self.assertEqual(report.read_bytes(), previous)
+
+    def test_failed_final_readback_rolls_back_new_report_and_replacements(self):
+        exec(LOG_REPORT_PROGRAM, self.scope)  # noqa: S102 - Exercise the bundled container program.
+        for previous in (None, b'{"previous":true}'):
+            with self.subTest(previous=previous), TemporaryDirectory() as directory:
+                index, report = log_report_fixture(self.scope, directory)
+                if previous is not None:
+                    report.write_bytes(previous)
+
+                with (
+                    patch.object(Path, "read_text", corrupted_log_report(report)),
+                    self.assertRaisesRegex(ValueError, "Saved report differs"),
+                ):
+                    self.scope["save_log_report"](index, report, report_plan())
+
+                if previous is None:
+                    self.assertFalse(report.exists())
+                else:
+                    self.assertEqual(report.read_bytes(), previous)
+                self.assertEqual(set(report.parent.iterdir()), {index, report} if previous else {index})
+
+    def test_failed_log_report_rollback_retains_previous_report_for_recovery(self):
+        exec(LOG_REPORT_PROGRAM, self.scope)  # noqa: S102 - Exercise the bundled container program.
+        with TemporaryDirectory() as directory:
+            index, report = log_report_fixture(self.scope, directory)
+            previous = b'{"previous":true}'
+            report.write_bytes(previous)
+            replace = Path.replace
+
+            def refuse_rollback(draft, destination):
+                if draft.name == "previous":
+                    raise OSError("fixture rollback failed")
+                return replace(draft, destination)
+
+            with (
+                patch.object(Path, "read_text", corrupted_log_report(report)),
+                patch.object(Path, "replace", refuse_rollback),
+                self.assertRaises(OSError) as raised,
+            ):
+                self.scope["save_log_report"](index, report, report_plan())
+
+            (backup,) = report.parent.glob("*/previous")
+            self.assertEqual(backup.read_bytes(), previous)
+            self.assertIn(str(backup), str(raised.exception))
+            self.assertIn("fixture rollback failed", str(raised.exception.__cause__))
+
+
+def log_report_fixture(scope, directory):
+    root = Path(directory).resolve()
+    index = root / "data.json"
+    data = {"service.log": {"text": "2024-01-02T02:00:00Z ERROR service [incident] data"}}
+    scope["index_events"](data)
+    index.write_text(json.dumps(data), encoding="utf-8")
+    return index, root / "report.json"
+
+
+def corrupted_log_report(report):
+    read_text = Path.read_text
+
+    def read_report(path, *args, **kwargs):
+        if path == report:
+            return '{"unexpected":true}'
+        return read_text(path, *args, **kwargs)
+
+    return read_report
 
 
 def report_plan():

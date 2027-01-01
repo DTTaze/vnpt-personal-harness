@@ -29,7 +29,7 @@ SOURCE = r'''def index_pdfs(directory, *, max_pages=4, terms=(), ocr=True, langu
             pages.append(page)
             if not text:
                 missing_text.append((path, page, fingerprint))
-        documents[name.name] = {'page_count': count, 'pages': pages}
+        documents[name.name] = {'page_count': count, 'pages': pages, 'sha256': fingerprint}
 
     ocr_error = None
     if ocr and missing_text:
@@ -132,6 +132,7 @@ SOURCE = r'''def index_pdfs(directory, *, max_pages=4, terms=(), ocr=True, langu
                   ensure_ascii=False)
     result = {'index_path': output.name, 'total_files': len(files), 'max_pages': max_pages,
               'documents': summary, 'duplicates': duplicates, 'ocr_error': ocr_error,
+              'source_hashes_recorded': True,
               'index_format': (
                   'Trong tệp index_path, dùng index["documents"].items() để lấy tên và dữ liệu PDF. '
                   'Trong cả phản hồi và tệp, marked_pages lưu số trang và các dòng đã ghép dấu. '

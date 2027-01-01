@@ -94,7 +94,10 @@ class ShopBatchPreparationTests(IsolatedAsyncioTestCase):
             {"tool": "read_web", "result": {"pages": [{"url": "https://shop.example.invalid/"}]}},
             {
                 "tool": "index_pdfs", "arguments": {"path": "/app/input/"},
-                "result": {"ok": True, "index_path": "/tmp/index.json", "documents": [{"file": "contract.pdf"}]},
+                "result": {
+                    "ok": True, "index_path": "/tmp/index.json", "source_hashes_recorded": True,
+                    "documents": [{"file": "contract.pdf"}],
+                },
             },
         ]
         capture = {"path": "/tmp/note.pdf", "page": 1, "role": "Phụ lục", "name": "Ghi chú", "mail": "M1"}
@@ -114,3 +117,33 @@ class ShopBatchPreparationTests(IsolatedAsyncioTestCase):
         self.assertEqual(prepared, (None, []))
         self.assertEqual(traces[-1][1]["mail"], "M1")
         self.assertNotIn("image_base64", traces[-1][1])
+
+    async def test_tender_refreshes_an_old_or_filtered_index_before_collecting_mail(self):
+        old = {"ok": True, "index_path": "/tmp/old-index.json", "documents": [{"file": "contract.pdf"}]}
+        fresh = {**old, "source_hashes_recorded": True, "index_path": "/tmp/new-index.json"}
+        for previous, index_args in ((old, {}), (fresh, {"file_pattern": "contract*.pdf"})):
+            with self.subTest(index_args=index_args):
+                read = {
+                    "tool": "index_pdfs",
+                    "arguments": {"path": "/app/input/", "visual_check": True, **index_args},
+                    "result": previous,
+                }
+                reads = [{"tool": "read_web", "result": {"pages": [{"url": "https://shop.example.invalid/"}]}}, read]
+                batch = {"ok": True, "source": "/tmp/tender.json", "images": []}
+                with (
+                    patch("personal_harness.web.workflows.tenders.run_tool", return_value=({}, fresh)) as index,
+                    patch("personal_harness.web.workflows.tenders.run_tenders", return_value=batch) as collect,
+                ):
+                    prepared, images = await prepare_tender(
+                        object(), "/tmp/web", {"directory": "/app/input/"}, reads, "/app/.session",
+                        lambda message, result: None,
+                    )
+
+                self.assertEqual(prepared["source"], batch["source"])
+                self.assertEqual(images, [])
+                index.assert_awaited_once()
+                self.assertEqual(
+                    json.loads(index.await_args.args[1].arguments),
+                    {"path": "/app/input/", "visual_check": True, "ocr": True},
+                )
+                self.assertEqual(collect.await_args.kwargs["pdf_index"], fresh["index_path"])

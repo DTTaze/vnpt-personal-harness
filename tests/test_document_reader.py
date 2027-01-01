@@ -1,3 +1,4 @@
+import hashlib
 import json
 import unittest
 from pathlib import Path
@@ -64,7 +65,7 @@ class DocumentReaderTests(unittest.TestCase):
         reader['boxed_mark'] = Mock(side_effect=['selected', 'crossed', 'crossed', 'selected'])
         rows = reader['pdf_mark_boxes'](Path('/tmp/source.png'))
         self.assertEqual([(row['mark'], tuple(row['box'][:2])) for row in rows],
-                         list(zip(['selected', 'crossed', 'crossed', 'selected'], boxes[:4])))
+                         list(zip(['selected', 'crossed', 'crossed', 'selected'], boxes[:4], strict=True)))
 
     def test_pdf_selected_row_crop_recovers_omitted_cells_in_separate_tables(self):
         reader = {'__name__': 'test_reader'}
@@ -136,6 +137,9 @@ class DocumentReaderTests(unittest.TestCase):
             index = json.loads(output.read_bytes())
         self.assertEqual(result['total_files'], 2)
         self.assertEqual(result['duplicates'], {'a.pdf': ['copy.pdf']})
+        self.assertIs(result['source_hashes_recorded'], True)
+        self.assertNotIn('sha256', result['documents'][0])
+        self.assertEqual(index['documents']['a.pdf']['sha256'], hashlib.sha256(b'identical').hexdigest())
         self.assertEqual(result['documents'][0]['hits'][0]['page'], 2)
         self.assertEqual([page['source'] for page in index['documents']['a.pdf']['pages']], ['text', 'ocr'])
         self.assertEqual(index['documents']['a.pdf']['hits'], result['documents'][0]['hits'])

@@ -218,7 +218,7 @@ def tender_technical_passes(code, text, opening, audit_code, contract):
     return earliest <= accepted_date <= opening and amount >= contract['minimum']
 
 
-def checked_tender_plan(data, proposal):
+def checked_tender_plan(data, proposal, index):
     catalog = tender_catalog(proposal['catalog'])
     audit_code, contract = proposal['audit_code'], proposal['contract']
     opening, days = date.fromisoformat(proposal['opening']), proposal['validity_days']
@@ -236,7 +236,6 @@ def checked_tender_plan(data, proposal):
         if len(observed) >= 2 and {code: item['name'] for code, item in catalog.items()} != observed:
             raise ValueError('Mã và tên tệp nộp phải khớp đủ danh mục đọc được từ thư.')
     cutoff = opening + timedelta(days=days)
-    index = json.loads(Path(data['pdf_index']).read_text(encoding='utf-8'))
     duplicates = {name: [name, *copies] for name, copies in index['duplicates'].items()}
     candidates, expired, stored = defaultdict(list), set(), {}
     decisions = {}
@@ -324,37 +323,64 @@ def tender_reply(data, report, cookie):
     return {'to': values[0], 'in_reply_to': values[2], 'body': body}
 
 
-def stage_tender_package(package, directory, staged_tree):
+def verified_tender_sources(directory, index):
+    indexed_directory = index.get('directory')
+    if not isinstance(indexed_directory, str) or Path(indexed_directory) != directory:
+        raise ValueError('Chỉ mục PDF không thuộc thư mục hồ sơ đã chọn.')
+    expected = {}
+    owners = set()
+    for name, document in index['documents'].items():
+        checksum = document.get('sha256')
+        if not isinstance(checksum, str) or not re.fullmatch(r'[0-9a-f]{64}', checksum):
+            raise ValueError('Lập lại chỉ mục PDF để kiểm tra nội dung hồ sơ nguồn.')
+        if checksum in owners:
+            raise ValueError('Chỉ mục PDF không phân nhóm đúng các hồ sơ trùng nội dung.')
+        owners.add(checksum)
+        expected[name] = checksum
+    for original, copies in index['duplicates'].items():
+        if original not in index['documents'] or not isinstance(copies, list) or not copies:
+            raise ValueError('Chỉ mục PDF có nhóm hồ sơ trùng không hợp lệ.')
+        for name in copies:
+            if not isinstance(name, str) or name in expected:
+                raise ValueError('Mỗi tệp PDF chỉ được xuất hiện một lần trong chỉ mục.')
+            expected[name] = expected[original]
+
+    files = {path.name: path for path in directory.iterdir()
+             if path.suffix.casefold() == '.pdf' and (path.is_symlink() or path.is_file())}
+    if files.keys() != expected.keys():
+        raise ValueError('Danh sách PDF đã thay đổi. Lập lại chỉ mục hồ sơ nguồn.')
+    for name, path in files.items():
+        if path.is_symlink() or publication_file_digest(path) != expected[name]:
+            raise ValueError(f'Hồ sơ {name} đã thay đổi. Lập lại chỉ mục trước khi nộp.')
+    return {name: (path, expected[name]) for name, path in files.items()}
+
+
+def stage_tender_package(package, sources, staged_tree):
     hashes = {}
-    checksums = set()
     for name, original in package.items():
-        path = directory / original
-        if path.is_symlink() or path.parent != directory or not path.is_file():
-            raise ValueError('Tệp nguồn trong danh mục không còn hợp lệ.')
-        checksum = publication_file_digest(path)
-        if checksum in checksums:
-            raise ValueError('Hai hồ sơ được chọn có nội dung trùng nhau.')
+        path, checksum = sources[original]
         destination = staged_tree / name
         shutil.copyfile(path, destination)
         if publication_file_digest(destination) != checksum:
-            raise ValueError('Tệp sao chép khác nội dung nguồn.')
-        checksums.add(checksum)
+            raise ValueError(f'Tệp sao chép {name} khác hồ sơ đã lập chỉ mục.')
         hashes[name] = checksum
     return hashes
 
 
 def apply_tender(source, policy, cookie):
     data = json.loads(Path(source).read_text(encoding='utf-8'))
-    package, report, basis = checked_tender_plan(data, policy)
+    index = read_report_json(Path(data['pdf_index']).read_bytes())
+    package, report, basis = checked_tender_plan(data, policy, index)
     scope = data['scope']
     folder, report_path = Path(scope['package']), Path(scope['output'])
-    directory = Path(scope['directory'])
+    directory = Path(scope['directory']).resolve()
     verified = {}
     try:
+        sources = verified_tender_sources(directory, index)
         content = json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2)
         report_bytes = (content + '\n').encode('utf-8')
         with stage_tree_report(folder, report_path) as publication:
-            hashes = stage_tender_package(package, directory, publication.staged_tree)
+            hashes = stage_tender_package(package, sources, publication.staged_tree)
             publish_tree_report(publication, hashes, report_bytes)
         verified['package'] = package
         verified['reply'] = tender_reply(data, report, cookie)

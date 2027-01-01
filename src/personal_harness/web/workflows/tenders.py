@@ -109,13 +109,14 @@ async def prepare_tender(environment, helper, scope, prepared, cookie, trace):
         return None, []
     (read,) = indices
     index = read["result"]
-    if not complete_tender_index(index):
+    if read["arguments"].get("file_pattern", "*") != "*" or not complete_tender_index(index):
         args = {**read["arguments"], "ocr": True}
+        args.pop("file_pattern", None)
         _, retried = await run_tool(
             environment, SimpleNamespace(name="index_pdfs", arguments=json.dumps(args))
         )
         trace(
-            "Đọc lại chỉ mục hồ sơ dự thầu còn thiếu trang.",
+            "Lập lại chỉ mục đầy đủ cho hồ sơ dự thầu.",
             {
                 "ok": complete_tender_index(retried),
                 "index_path": retried.get("index_path"),
@@ -127,6 +128,7 @@ async def prepare_tender(environment, helper, scope, prepared, cookie, trace):
         if not complete_tender_index(retried):
             return None, []
         index = read["result"] = retried
+        read["arguments"] = args
     batch = await run_tenders(
         environment, helper, "collect", scope=scope, pages=pages, cookie=cookie, pdf_index=index["index_path"]
     )
@@ -157,6 +159,7 @@ def complete_tender_index(index):
         index.get("ok")
         and index.get("index_path")
         and index.get("documents")
+        and index.get("source_hashes_recorded") is True
         and not index.get("ocr_error")
         and not index.get("unindexed_files")
         and all(not item.get("unread") for item in index["documents"])

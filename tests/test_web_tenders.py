@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 import unittest
@@ -24,7 +25,16 @@ class TenderTests(unittest.TestCase):
         (originals / 'selected.pdf').write_bytes(b'approved package bytes')
         report, source = root / 'report.json', root / 'source.json'
         report.write_bytes(b'{"previous":true}\n')
-        data = {'scope': {'package': str(package), 'directory': str(originals), 'output': str(report)}}
+        index = root / 'index.json'
+        index.write_text(json.dumps({
+            'directory': str(originals),
+            'documents': {'selected.pdf': {'sha256': hashlib.sha256(b'approved package bytes').hexdigest()}},
+            'duplicates': {},
+        }), encoding='utf-8')
+        data = {
+            'scope': {'package': str(package), 'directory': str(originals), 'output': str(report)},
+            'pdf_index': str(index),
+        }
         source.write_text(json.dumps(data), encoding='utf-8')
         plan = {'Contract.pdf': 'selected.pdf'}, {'hop_le': ['CON']}, {'opening': '2028-03-01'}
         self.runtime.update(checked_tender_plan=Mock(return_value=plan))
@@ -67,6 +77,34 @@ class TenderTests(unittest.TestCase):
         self.assertFalse(list(package.parent.glob('.harness-*')))
         send.assert_not_called()
 
+    def test_changed_pdf_scope_keeps_existing_package_and_sends_no_reply(self):
+        for changed in ('selected', 'duplicate', 'new', 'nohash'):
+            with self.subTest(changed=changed):
+                source, package, report = self.tender_package()
+                data = json.loads(source.read_bytes())
+                originals, index_path = Path(data['scope']['directory']), Path(data['pdf_index'])
+                index = json.loads(index_path.read_bytes())
+                if changed == 'selected':
+                    (originals / 'selected.pdf').write_bytes(b'replacement')
+                elif changed == 'duplicate':
+                    index['duplicates'] = {'selected.pdf': ['copy.pdf']}
+                    (originals / 'copy.pdf').write_bytes(b'different version')
+                elif changed == 'new':
+                    (originals / 'new.PDF').write_bytes(b'new attachment')
+                else:
+                    index['documents']['selected.pdf'] = {}
+                index_path.write_text(json.dumps(index), encoding='utf-8')
+                send = Mock()
+
+                with patch.dict(self.runtime, tender_reply=send):
+                    result = self.runtime['apply_tender'](source, {}, None)
+
+                self.assertIs(result['ok'], False)
+                self.assertIn('chỉ mục', result['message'].casefold())
+                self.assertEqual((package / 'old.pdf').read_bytes(), b'old package bytes')
+                self.assertEqual(report.read_bytes(), b'{"previous":true}\n')
+                send.assert_not_called()
+
     def test_marked_row_overrides_other_expiry_row(self):
         expiry = self.runtime['tender_expiry']
         issue = {'text': 'Chứng chỉ kỹ thuật\nNgày cấp / lập: 20/02/2028'}
@@ -88,24 +126,21 @@ class TenderTests(unittest.TestCase):
                                      'Giá trị hợp đồng: 300 triệu đồng.\nNgày hết hiệu lực: 01/03/2028'),
             'internal.pdf': document('Biên bản nội bộ\nNgày hết hiệu lực: 07/03/2028'),
         }
-        with tempfile.TemporaryDirectory() as root:
-            index = Path(root) / 'index.json'
-            index.write_text(json.dumps({'documents': documents, 'duplicates': {'signed.pdf': ['signed-copy.pdf']}}))
-            policy = {'catalog': [
-                {'code': 'FIN', 'title': 'Báo cáo tài chính', 'name': 'Financial.pdf'},
-                {'code': 'CON', 'title': 'Hợp đồng tương tự', 'name': 'Contract.pdf'},
-            ], 'audit_code': 'FIN', 'contract': {'code': 'CON', 'months': 12, 'minimum': 200_000_000},
-                'opening': '2028-03-01', 'validity_days': 1}
-            checked_plan = self.runtime['checked_tender_plan']
-            package, report, basis = checked_plan({'pdf_index': str(index)}, policy)
-            self.assertEqual(package, {'Financial.pdf': 'signed.pdf'})
-            self.assertEqual(report, {'hop_le': ['FIN'], 'het_han': ['CON'],
-                                      'trung_lap': [['signed-copy.pdf', 'signed.pdf']]})
-            self.assertEqual(basis['documents']['draft.pdf'], 'technical_rejection')
-            self.assertEqual(basis['documents']['internal.pdf'], 'out_of_catalogue')
-            with self.assertRaisesRegex(ValueError, 'công văn làm rõ'):
-                checked_plan({'pdf_index': str(index), 'policies': {'p.pdf': 'Ngày mở thầu chính thức: 03/03/2028'}},
-                             policy)
+        index = {'documents': documents, 'duplicates': {'signed.pdf': ['signed-copy.pdf']}}
+        policy = {'catalog': [
+            {'code': 'FIN', 'title': 'Báo cáo tài chính', 'name': 'Financial.pdf'},
+            {'code': 'CON', 'title': 'Hợp đồng tương tự', 'name': 'Contract.pdf'},
+        ], 'audit_code': 'FIN', 'contract': {'code': 'CON', 'months': 12, 'minimum': 200_000_000},
+            'opening': '2028-03-01', 'validity_days': 1}
+        checked_plan = self.runtime['checked_tender_plan']
+        package, report, basis = checked_plan({}, policy, index)
+        self.assertEqual(package, {'Financial.pdf': 'signed.pdf'})
+        self.assertEqual(report, {'hop_le': ['FIN'], 'het_han': ['CON'],
+                                  'trung_lap': [['signed-copy.pdf', 'signed.pdf']]})
+        self.assertEqual(basis['documents']['draft.pdf'], 'technical_rejection')
+        self.assertEqual(basis['documents']['internal.pdf'], 'out_of_catalogue')
+        with self.assertRaisesRegex(ValueError, 'công văn làm rõ'):
+            checked_plan({'policies': {'p.pdf': 'Ngày mở thầu chính thức: 03/03/2028'}}, policy, index)
 
     def test_reply_checks_confirmation_and_reads_one_new_mail(self):
         routes = {'kind': 'html', 'inbox': 'http://mail.local/inbox', 'outbox': 'http://mail.local/send',

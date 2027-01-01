@@ -12,6 +12,7 @@ from personal_harness.operations.log_events import (
     log_tool,
     maintenance_updates,
 )
+from personal_harness.operations.log_plan import LogPlanError, validate_log_plan
 from personal_harness.operations.log_programs import LOG_REPORT_PROGRAM
 from personal_harness.operations.tree.index_program.runner import INDEX_PROGRAM
 
@@ -117,7 +118,7 @@ class LogTests(unittest.TestCase):
             ],
         }
 
-        report, _ = self.scope["aggregate"](data, plan)
+        report, _ = self.scope["aggregate"](data, validate_log_plan(plan, list("abcde")))
 
         self.assertEqual(report["c"], {"original": 1, "morning": 1, "final": 1})
         self.assertEqual([row["y"] for row in report["d"]], ["before", "at", "later"])
@@ -144,8 +145,6 @@ class LogTests(unittest.TestCase):
         self.assertEqual(indexed["services"], {"alias": 1})
 
     def test_invalid_hour_rules_and_conflicting_handovers_reject_the_report(self):
-        data = {"service.log": {"text": "2024-01-02T02:00:00Z ERROR alias [incident] logged"}}
-        self.scope["index_events"](data)
         for invalid in (
             {"exempt": {"alias": [-1]}},
             {"exempt": {"alias": [24]}},
@@ -159,8 +158,8 @@ class LogTests(unittest.TestCase):
                 ]
             },
         ):
-            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-                self.scope["aggregate"](data, {**report_plan(), **invalid})
+            with self.subTest(invalid=invalid), self.assertRaises(LogPlanError):
+                log_command("index", "/app/output/summary.json", {**report_plan(), **invalid}, list("abcde"))
 
     def test_gap_boundaries_and_raw_activity_exclude_different_hours(self):
         data = {
@@ -195,11 +194,26 @@ class LogTests(unittest.TestCase):
 
             amended = {**plan, "exempt": {"dịch-vụ": [2.5]}}
             apply_maintenance(amended, {"dịch-vụ": [3]})
-            with self.assertRaisesRegex(ValueError, "Exempt hours"):
-                self.scope["save_log_report"](index, report, amended)
+            with self.assertRaisesRegex(LogPlanError, "exempt"):
+                log_command(str(index), "/app/output/summary.json", amended, list("abcde"))
 
             self.assertEqual(published["saved"]["c"], {"dịch-vụ": 1})
             self.assertEqual(report.read_bytes(), previous)
+
+    def test_reporting_only_the_total_does_not_require_unused_row_keys(self):
+        data = {"service.log": {"text": "2024-01-02T02:00:00Z ERROR alias [incident] logged"}}
+        self.scope["index_events"](data)
+        plan = {
+            **report_plan(),
+            "fields": ["", "total", "", "", ""],
+            "event_fields": [],
+            "gap_fields": [],
+        }
+        validated = validate_log_plan(plan, ["total"])
+
+        report, _ = self.scope["aggregate"](data, validated)
+
+        self.assertEqual(report, {"total": 1})
 
     def test_failed_final_readback_rolls_back_new_report_and_replacements(self):
         exec(LOG_REPORT_PROGRAM, self.scope)  # noqa: S102 - Exercise the bundled container program.

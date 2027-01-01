@@ -12,6 +12,7 @@ from personal_harness.operations.log_events import (
     apply_transcribed_aliases,
     log_command,
 )
+from personal_harness.operations.log_plan import LogPlanError
 from personal_harness.operations.skills import VerifiedPlan, complete_plan
 from personal_harness.operations.tree.classification import (
     incomplete_labels,
@@ -46,6 +47,10 @@ async def execute_tree_plan(run: RunState, tool: ToolState) -> None:
 
     try:
         prepared = _prepare_tree_write(run, tool.call.function.arguments)
+    except LogPlanError as error:
+        tool.arguments = {}
+        tool.result = error.observation()
+        return
     except (ValueError, TypeError):
         tool.arguments = {}
         tool.result = _invalid_plan_result(run)
@@ -82,12 +87,7 @@ def _prepare_tree_write(run: RunState, arguments_json: str) -> PreparedTreeWrite
         ):
             raise ValueError("Expected a report with path lists")
     if tree.plan_writer == "summarize_logs":
-        if tree.log_level:
-            arguments["levels"] = [tree.log_level]
-        apply_maintenance(arguments, tree.maintenance)
-        aliases = apply_transcribed_aliases(arguments, tree.tree_transcriptions)
-        command = log_command(tree.copy_index, report_path, arguments, report_keys)
-        return PreparedTreeWrite(arguments, command, aliases)
+        return _prepare_log_write(run, arguments)
 
     if tree.partial_labels:
         arguments = supplement_labels(tree.partial_labels, arguments)
@@ -105,6 +105,16 @@ def _prepare_tree_write(run: RunState, arguments_json: str) -> PreparedTreeWrite
     return PreparedTreeWrite(arguments, command)
 
 
+def _prepare_log_write(run: RunState, arguments: dict) -> PreparedTreeWrite:
+    tree = run.tree
+    if tree.log_level:
+        arguments["levels"] = [tree.log_level]
+    apply_maintenance(arguments, tree.maintenance)
+    aliases = apply_transcribed_aliases(arguments, tree.tree_transcriptions)
+    command = log_command(tree.copy_index, run.outputs.json_outputs[0], arguments, run.task.planned_keys)
+    return PreparedTreeWrite(arguments, command, aliases)
+
+
 def _prepare_version_filters(arguments: dict, banned: list[str]) -> None:
     version_cutoff_dates(arguments.get("cutoffs"))
     if banned:
@@ -115,8 +125,13 @@ def _prepare_version_filters(arguments: dict, banned: list[str]) -> None:
 
 
 def _invalid_plan_result(run: RunState) -> dict:
-    result = {"ok": False, "error": "invalid_copy_plan"}
     tree = run.tree
+    if tree.plan_writer == "summarize_logs":
+        return LogPlanError(
+            "arguments", "Truyền kế hoạch tổng hợp log dưới dạng đối tượng JSON."
+        ).observation()
+
+    result = {"ok": False, "error": "invalid_copy_plan"}
     if tree.version_groups:
         report_example = {key: [] for key in run.task.planned_keys}
         result["message"] = (

@@ -111,52 +111,19 @@ def aggregate(data, plan):
 
 
 def _daily_log_rules(plan):
-    day = date.fromisoformat(plan['date'])
-    if day.isoformat() != plan['date']:
-        raise ValueError('Expected a report date in YYYY-MM-DD format')
-    gap_hours = plan['gap_hours']
-    if type(gap_hours) is not int or gap_hours < 1:
-        raise ValueError('Minimum gap must be a positive integer number of hours')
+    handovers = defaultdict(list)
+    for row in plan['changes']:
+        handovers[row['alias']].append((clock_time.fromisoformat(row['from_time']), row['target']))
     return DailyLogRules(
-        day=day,
+        day=date.fromisoformat(plan['date']),
         zone=offset_zone(plan['offset']),
         aliases=plan['aliases'],
-        handovers=_log_handovers(plan['changes']),
-        exempt_hours=_log_exempt_hours(plan['exempt']),
+        handovers={alias: sorted(rows) for alias, rows in handovers.items()},
+        exempt_hours={service: set(hours) for service, hours in plan['exempt'].items()},
         levels=set(plan['levels']),
         ignored_text=tuple(label for label in plan['ignore'] if label),
-        minimum_gap_hours=gap_hours,
+        minimum_gap_hours=plan['gap_hours'],
     )
-
-
-def _log_handovers(changes):
-    by_alias = defaultdict(dict)
-    for change in changes:
-        alias, target = change['alias'], change['target']
-        from_time = change['from_time']
-        if not isinstance(from_time, str) or not re.fullmatch(r'[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?', from_time):
-            raise ValueError('Expected a handover time in HH:MM or HH:MM:SS format')
-        effective_at = clock_time(*map(int, from_time.split(':')))
-        recorded = by_alias[alias].setdefault(effective_at, target)
-        if recorded != target:
-            raise ValueError('Conflicting targets for one alias and handover time')
-    return {alias: sorted(changes.items()) for alias, changes in by_alias.items()}
-
-
-def _log_exempt_hours(exempt):
-    by_service = {}
-    for name, values in exempt.items():
-        if not isinstance(values, list):
-            raise ValueError('Expected a list of exempt hours for each service')
-        hours = set()
-        for hour in values:
-            if isinstance(hour, str) and re.fullmatch(r'[0-9]{1,2}', hour):
-                hour = int(hour)
-            if type(hour) is not int or not 0 <= hour < LOG_DAY_HOURS:
-                raise ValueError('Exempt hours must be integers between 0 and 23')
-            hours.add(hour)
-        by_service[name] = hours
-    return by_service
 
 
 def _observe_daily_log(data, rules):
@@ -197,22 +164,32 @@ def _log_service_at(alias, local_time, rules):
 
 def _project_log_report(observed, plan, rules):
     day = rules.day.isoformat()
-    incidents = [
-        dict(zip(plan['event_fields'], [service, code, stamp], strict=True))
-        for stamp, service, code in sorted(observed.incidents, key=lambda event: event[0])
+    day_key, total_key, counts_key, incidents_key, gaps_key = plan['fields']
+    report = dict(plan.get('extra_fields', {}))
+    for key, value in ((day_key, day), (total_key, len(observed.incidents)), (counts_key, observed.counts)):
+        if key:
+            report[key] = value
+    if incidents_key:
+        report[incidents_key] = _log_incident_rows(observed.incidents, plan['event_fields'])
+    if gaps_key:
+        report[gaps_key] = _log_gap_rows(observed.covered_hours, rules, plan['gap_fields'])
+    return report
+
+
+def _log_incident_rows(incidents, keys):
+    return [
+        dict(zip(keys, [service, code, stamp], strict=True))
+        for stamp, service, code in sorted(incidents, key=lambda event: event[0])
     ]
-    gaps = [
-        dict(zip(plan['gap_fields'], [service, f'{day} {start:02}:00', f'{day} {end:02}:00'], strict=True))
-        for service, hours in sorted(observed.covered_hours.items())
+
+
+def _log_gap_rows(coverage, rules, keys):
+    day = rules.day.isoformat()
+    return [
+        dict(zip(keys, [service, f'{day} {start:02}:00', f'{day} {end:02}:00'], strict=True))
+        for service, hours in sorted(coverage.items())
         for start, end in _log_gaps(hours | rules.exempt_hours.get(service, set()), rules.minimum_gap_hours)
     ]
-    report = dict(plan.get('extra_fields', {}))
-    for key, value in zip(plan['fields'], [day, len(incidents), observed.counts, incidents, gaps], strict=True):
-        if key:
-            if key in report:
-                raise ValueError('Duplicate output field')
-            report[key] = value
-    return report
 
 
 def _log_gaps(covered_hours, minimum_hours):

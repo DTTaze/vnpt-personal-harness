@@ -6,6 +6,7 @@ import shlex
 from collections import defaultdict
 from pathlib import PurePosixPath
 
+from .log_plan import LogPlanError, validate_log_plan
 from .log_programs import LOG_PROGRAM, LOG_REPORT_PROGRAM
 
 
@@ -171,25 +172,13 @@ def log_tool(keys, level=None):
 
 def log_command(index, report, plan, keys):
     path = PurePosixPath(report)
-    fields = plan.get("fields")
-    extra = plan.get("extra_fields", {})
-    if (
-        not isinstance(fields, list)
-        or len(fields) != 5
-        or not all(isinstance(k, str) for k in fields)
-        or not isinstance(extra, dict)
-    ):
-        raise ValueError("Invalid field mapping")
-    names = [k for k in fields if k] + list(extra)
-    if (
-        PurePosixPath("/app/output") not in path.parents
-        or ".." in path.parts
-        or not any(fields)
-        or len(names) != len(set(names))
-        or (keys and set(names) != set(keys))
-    ):
-        raise ValueError("Invalid report")
-    payload = shlex.quote(json.dumps([index, report, plan]))
+    if PurePosixPath("/app/output") not in path.parents or ".." in path.parts:
+        raise LogPlanError("report", "Dùng đường dẫn báo cáo đã khai báo trong /app/output.")
+    validated = validate_log_plan(plan, keys)
+    try:
+        payload = shlex.quote(json.dumps([index, report, validated], allow_nan=False))
+    except ValueError as error:
+        raise LogPlanError("arguments", "Dùng các giá trị biểu diễn được bằng JSON hợp lệ.") from error
     return (
         "python3 -I -B - "
         + payload

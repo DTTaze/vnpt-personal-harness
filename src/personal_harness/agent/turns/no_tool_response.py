@@ -24,14 +24,19 @@ async def handle_no_tool_response(run: RunState, turn: TurnState) -> LoopAction:
         return LoopAction.CONTINUE
 
     outputs = run.outputs
-    if outputs.expected_outputs and not outputs.output_check_current:
+    if outputs.paths_to_check and not outputs.output_check_current:
         outputs.output_issues = await inspect_run_outputs(run)
         outputs.output_check_current = True
         persist_trajectory(run)
 
     if turn.remaining and _resume_after_output_check(run, turn):
         return LoopAction.CONTINUE
-    run.context.metadata["stop_reason"] = "output_incomplete" if outputs.output_issues else "model_finished"
+    if outputs.output_issues:
+        run.context.metadata["stop_reason"] = "output_incomplete"
+    elif outputs.paths_to_check and not has_verified_outputs(run):
+        run.context.metadata["stop_reason"] = "output_unverified"
+    else:
+        run.context.metadata["stop_reason"] = "model_finished"
     return LoopAction.BREAK
 
 

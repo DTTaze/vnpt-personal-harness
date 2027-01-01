@@ -27,6 +27,40 @@ def csv_shape(path):
     return {'status': 'ok'}
 
 
+def package_directory_shape(path, shape):
+    if path.is_symlink() or not path.exists():
+        return {'status': 'missing_directory'}
+    if not path.is_dir():
+        return {'status': 'invalid_directory'}
+
+    allowed = shape.get('allowed_filenames')
+    files = []
+    unexpected = []
+    for child in sorted(path.iterdir()):
+        if child.is_symlink() or not child.is_file():
+            unexpected.append(child.name)
+            continue
+        files.append(child)
+        if allowed is not None and child.name not in allowed:
+            unexpected.append(child.name)
+    record = {'status': 'ok'}
+    if unexpected:
+        record.update(status='unexpected_filenames', unexpected_filenames=unexpected[:20],
+                      allowed_filenames=sorted(allowed or ()))
+    if shape.get('unique_contents'):
+        by_hash = {}
+        for child in files:
+            with child.open('rb') as stream:
+                digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+            by_hash.setdefault(digest, []).append(child.name)
+        duplicates = [names for names in by_hash.values() if len(names) > 1]
+        if duplicates:
+            if record['status'] == 'ok':
+                record['status'] = 'duplicate_contents'
+            record['duplicate_contents'] = duplicates[:20]
+    return record
+
+
 results = []
 requirements = json.loads(sys.argv[1])
 for name in sys.argv[2:]:
@@ -35,28 +69,7 @@ for name in sys.argv[2:]:
     shape = requirements.get(name, [])
     try:
         if isinstance(shape, dict) and ('allowed_filenames' in shape or shape.get('unique_contents')):
-            if path.exists() and not path.is_dir():
-                record['status'] = 'invalid_directory'
-            elif path.is_dir():
-                allowed = shape.get('allowed_filenames')
-                children = sorted(path.iterdir())
-                unexpected = [child.name for child in children if not child.is_file() or child.is_symlink()
-                              or allowed is not None and child.name not in allowed]
-                if unexpected:
-                    record.update(status='unexpected_filenames', unexpected_filenames=unexpected[:20],
-                                  allowed_filenames=sorted(allowed or ()))
-                if shape.get('unique_contents'):
-                    by_hash = {}
-                    for child in children:
-                        if child.is_file() and not child.is_symlink():
-                            with child.open('rb') as stream:
-                                digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-                            by_hash.setdefault(digest, []).append(child.name)
-                    duplicates = [names for names in by_hash.values() if len(names) > 1]
-                    if duplicates:
-                        if record['status'] == 'ok':
-                            record['status'] = 'duplicate_contents'
-                        record['duplicate_contents'] = duplicates[:20]
+            record.update(package_directory_shape(path, shape))
         elif name.endswith('/'):
             if path.is_symlink() or not path.is_dir():
                 record['status'] = 'missing_directory'

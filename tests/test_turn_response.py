@@ -1,7 +1,7 @@
 import json
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from personal_harness.agent.output_review import has_verified_outputs
 from personal_harness.agent.run_state import (
@@ -34,6 +34,7 @@ IMAGE = "/app/data/receipt.png"
 def _run(remaining_time=200):
     outputs = OutputProgress()
     outputs.expected_outputs = []
+    outputs.json_outputs = ()
     outputs.output_requirements = {}
     outputs.package_output = ()
     return SimpleNamespace(
@@ -248,6 +249,30 @@ class NoToolResponseTests(IsolatedAsyncioTestCase):
                 self.assertFalse(has_verified_outputs(run))
                 self.assertIs(await handle_completion(run, turn), LoopAction.BREAK)
                 self.assertFalse(run.web.readback_retry_used)
+
+    async def test_unavailable_output_check_is_reported_without_requesting_a_rewrite(self):
+        run = _run()
+        run.outputs.expected_outputs = [REPORT]
+        run.environment = SimpleNamespace(exec=AsyncMock(return_value=SimpleNamespace(return_code=0, stdout='[]')))
+
+        with patch("personal_harness.agent.turns.no_tool_response.persist_trajectory"):
+            self.assertIs(await handle_completion(run, _turn()), LoopAction.BREAK)
+
+        self.assertEqual(run.context.metadata["stop_reason"], "output_unverified")
+        self.assertEqual(run.context.metadata["output_checks"], [{"path": REPORT, "status": "check_unavailable"}])
+        self.assertFalse(run.outputs.output_repair_used)
+
+    def test_verified_files_do_not_cover_an_unchecked_declared_package(self):
+        run = _run()
+        run.outputs.expected_outputs = [REPORT]
+        run.outputs.package_output = (OTHER, {("R1", "report.pdf")}, {}, False)
+        run.outputs.output_check_current = True
+        run.context.metadata["output_checks"] = [GOOD_CHECK]
+
+        self.assertFalse(has_verified_outputs(run))
+
+        run.context.metadata["output_checks"].append({"path": OTHER, "status": "ok"})
+        self.assertTrue(has_verified_outputs(run))
 
     async def test_verified_web_report_prompts_for_readback_once(self):
         run = _run(131)

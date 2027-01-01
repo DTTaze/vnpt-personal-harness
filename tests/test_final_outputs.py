@@ -47,6 +47,30 @@ def finalization_run(seconds):
 
 
 class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
+    async def test_final_readback_checks_a_package_without_a_report(self):
+        run = finalization_run(10)
+        package = "/app/output/package"
+        run.stock.basis_path = None
+        run.task.web_task.delivery_receipts = False
+        run.task.verified_credit_report = False
+        run.outputs.expected_outputs = []
+        run.outputs.json_outputs = ()
+        run.outputs.package_output = (package, {("R1", "report.pdf")}, {}, False)
+        run.outputs.output_check_current = False
+        missing = [{"path": package, "status": "missing_directory"}]
+        run.environment = SimpleNamespace(
+            exec=AsyncMock(return_value=SimpleNamespace(return_code=0, stdout=json.dumps(missing))),
+        )
+
+        await finalize_outputs(run)
+
+        command = shlex.split(run.environment.exec.await_args.args[0])
+        self.assertEqual(command[-1], package)
+        self.assertEqual(json.loads(command[-2])[package], {"allowed_filenames": ["report.pdf"]})
+        self.assertEqual(run.context.metadata["output_checks"], missing)
+        self.assertEqual(run.outputs.output_issues, missing)
+        self.assertTrue(run.outputs.output_check_current)
+
     async def test_final_checks_follow_all_writes_and_use_the_declared_output_contract(self):
         run = finalization_run(30)
         run.documents.receipt_source_numbers.update(second="2", second_copy="2", third="3")
@@ -58,14 +82,13 @@ class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
             ({}, {"ok": True}),
         ]
 
-        async def inspect(environment, paths, requirements, context, trajectory, *, package):
-            self.assertIs(environment, run.environment)
-            self.assertEqual(paths, run.outputs.expected_outputs)
-            self.assertIs(requirements, run.outputs.output_requirements)
+        async def inspect(state):
+            self.assertIs(state, run)
             self.assertEqual(run.run_tool.await_count, 4)
             self.assertFalse(run.outputs.output_check_current)
+            return []
 
-        with patch("personal_harness.agent.final_outputs.inspect_outputs", side_effect=inspect) as check:
+        with patch("personal_harness.agent.final_outputs.inspect_run_outputs", side_effect=inspect) as check:
             await finalize_outputs(run)
 
         calls = run.run_tool.await_args_list
@@ -85,7 +108,8 @@ class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(receipt["receipt_report"]["ok"])
         self.assertFalse(credit["credit_report_readback"]["written"])
         self.assertEqual(correction["receipt_reason_readback"]["numbers"], ["1"])
-        check.assert_awaited_once()
+        self.assertTrue(run.outputs.output_check_current)
+        check.assert_awaited_once_with(run)
 
     async def test_finalization_respects_each_remaining_time_threshold(self):
         for seconds, expected, checks in (
@@ -98,7 +122,7 @@ class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(seconds=seconds):
                 run = finalization_run(seconds)
                 with patch(
-                    "personal_harness.agent.final_outputs.inspect_outputs", new_callable=AsyncMock
+                    "personal_harness.agent.final_outputs.inspect_run_outputs", new_callable=AsyncMock
                 ) as check:
                     await finalize_outputs(run)
 
@@ -111,7 +135,7 @@ class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
         run.task.web_task.delivery_receipts = False
         run.credit.saved_decisions.clear()
         run.documents.receipt_reasons.clear()
-        with patch("personal_harness.agent.final_outputs.inspect_outputs", new_callable=AsyncMock) as check:
+        with patch("personal_harness.agent.final_outputs.inspect_run_outputs", new_callable=AsyncMock) as check:
             await finalize_outputs(run)
 
         run.run_tool.assert_not_awaited()

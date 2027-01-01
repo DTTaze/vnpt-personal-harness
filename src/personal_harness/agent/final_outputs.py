@@ -15,7 +15,7 @@ from personal_harness.documents.receipt_tables import (
     unambiguous_receipt_reasons,
 )
 
-from .output_review import inspect_outputs
+from .output_review import inspect_run_outputs
 from .trajectory import add_step
 
 if TYPE_CHECKING:
@@ -123,18 +123,12 @@ async def _apply_receipt_reason_corrections(run: RunState) -> None:
 async def _verify_final_artifacts(run: RunState) -> None:
     outputs = run.outputs
     if (
-        outputs.expected_outputs
+        outputs.paths_to_check
         and not outputs.output_check_current
         and _has_time_left(run, FINAL_OUTPUT_CHECK_MIN_SECONDS)
     ):
-        await inspect_outputs(
-            run.environment,
-            outputs.expected_outputs,
-            outputs.output_requirements,
-            run.context,
-            run.history.trajectory,
-            package=outputs.package_output,
-        )
+        outputs.output_issues = await inspect_run_outputs(run)
+        outputs.output_check_current = True
 
 
 def _has_time_left(run: RunState, reserve_seconds: int) -> bool:

@@ -129,13 +129,28 @@ class OutputProgress:
     output_review_used: bool = False
     outputs_changed: bool = False
     package_names: set = field(init=False)
-    package_output: tuple = field(init=False)
+    package_output: tuple = ()
     rules_recorded: bool = False
     shape: Any = field(init=False)
 
     @property
     def has_single_json_report(self) -> bool:
         return len(self.expected_outputs) == len(self.json_outputs) == 1
+
+    @property
+    def package_check_path(self) -> str | None:
+        if self.package_output:
+            path, catalog, _, unique_contents = self.package_output
+            if catalog or unique_contents:
+                return path
+        return None
+
+    @property
+    def paths_to_check(self) -> list[str]:
+        path = self.package_check_path
+        if path and path not in self.expected_outputs:
+            return [*self.expected_outputs, path]
+        return self.expected_outputs
 
 
 @dataclass(slots=True, repr=False)

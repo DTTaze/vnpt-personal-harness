@@ -72,7 +72,7 @@ def _write_reserve_started(run: RunState) -> bool:
 def _output_check_due(run: RunState, turn: TurnState, write_reserve_started: bool) -> bool:
     outputs = run.outputs
     return (
-        bool(outputs.expected_outputs)
+        bool(outputs.paths_to_check)
         and not outputs.output_check_current
         and (
             turn.remaining <= OUTPUT_AUDIT_REMAINING_TURNS

@@ -14,6 +14,7 @@ from personal_harness.spreadsheets.tool_schemas import WORKBOOK_PLANS
 
 from ..parameters import valid_field
 from ..shell import DEFAULT_SHELL_TIMEOUT_SECONDS, ShellCapture, run_shell
+from .checks import match_output_checks, output_checks_passed
 from .python_source import strip_shell_terminator, valid_python_source
 from .requirements import WORKBOOK_EDIT_RANGES, WORKBOOK_RANGE
 
@@ -43,6 +44,11 @@ class WorkbookWriteScope:
             return cls(path, shape)
         return None
 
+    def inferred_edit_requirements(self, edits: list[dict] | None) -> dict:
+        if edits is not None and not self.requirements.get("workbook_edit_ranges_explicit"):
+            return {"workbook_edit_ranges": edits}
+        return {}
+
     def prepare(self, arguments: dict) -> _PreparedWorkbookWrite:
         plan_name = next((name for name in WORKBOOK_PLANS if name in arguments), None)
         plan = arguments[plan_name] if plan_name else None
@@ -50,14 +56,12 @@ class WorkbookWriteScope:
         edits = workbook_edit_ranges(arguments, self)
         if script is None:
             script = _validated_script(arguments, plan_name)
-        shape = dict(self.requirements)
+        shape = {**self.requirements, **self.inferred_edit_requirements(edits)}
         reviewed = plan if plan_name == "reviewed_updates" else None
         if reviewed is not None:
             shape["protected_sheets"] = list(
                 dict.fromkeys([*shape["protected_sheets"], reviewed["source_sheet"]])
             )
-        if edits is not None and not shape.get("workbook_edit_ranges_explicit"):
-            shape["workbook_edit_ranges"] = edits
         return _PreparedWorkbookWrite(self, shape, strip_shell_terminator(script), reviewed)
 
 
@@ -88,9 +92,9 @@ class _PreparedWorkbookWrite:
             capture=ShellCapture.SCOPED_WORKBOOK,
         )
         if result["ok"]:
-            check = result.pop("workbook_check", {"path": path, "status": "check_unavailable"})
-            result["output_checks"] = [check]
-            if check["status"] == "ok":
+            checks = match_output_checks((path,), [result.pop("workbook_check", None)])
+            result["output_checks"] = checks
+            if output_checks_passed(checks):
                 self.scope.requirements.update(self.shape)
             else:
                 result.update(

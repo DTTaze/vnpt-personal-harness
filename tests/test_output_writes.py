@@ -211,3 +211,66 @@ class WorkbookOutputTests(IsolatedAsyncioTestCase):
         self.assertEqual(environment.exec.await_count, 2)
         self.assertEqual(result["error"], "output_incomplete")
         self.assertEqual(result["output_checks"], [{"path": REPORT, "status": "missing"}])
+
+    async def test_plain_output_write_requires_a_check_for_every_destination(self):
+        report_ok = {"path": REPORT, "status": "ok", "entry_count": 3}
+        workbook_ok = {"path": WORKBOOK, "status": "ok"}
+        report_unavailable = {"path": REPORT, "status": "check_unavailable"}
+        workbook_unavailable = {"path": WORKBOOK, "status": "check_unavailable"}
+        for records, expected in (
+            ([], [report_unavailable, workbook_unavailable]),
+            (None, [report_unavailable, workbook_unavailable]),
+            ([report_ok], [report_ok, workbook_unavailable]),
+            ([workbook_ok, {"path": REPORT, "status": []}], [report_unavailable, workbook_ok]),
+            ([report_ok, report_ok, workbook_ok], [report_unavailable, workbook_ok]),
+            ([workbook_ok, {"path": WORKBOOK_SOURCE, "status": "ok"}], [report_unavailable, workbook_ok]),
+            ([workbook_ok, report_ok], [report_ok, workbook_ok]),
+        ):
+            with self.subTest(records=records):
+                environment = _environment()
+                environment.exec.side_effect = [
+                    SimpleNamespace(return_code=0, stdout="Saved", stderr=""),
+                    SimpleNamespace(return_code=0, stdout=json.dumps(records), stderr=""),
+                ]
+                _, result = await run_tool(
+                    environment, _call("write_outputs", {"command": "printf Saved"}),
+                    expected_outputs=(REPORT, WORKBOOK),
+                )
+                self.assertEqual(result["output_checks"], expected)
+                self.assertIs(result["ok"], expected == [report_ok, workbook_ok])
+
+    async def test_scoped_workbook_requires_a_check_for_the_declared_target(self):
+        for check in (None, {"path": WORKBOOK}, {"path": WORKBOOK_SOURCE, "status": "ok"}):
+            with self.subTest(check=check):
+                edits = [{"sheet": "Report", "cells": "B2:B10"}]
+                shape = _workbook_shape()
+                environment = _environment("Saved\nHARNESS_WORKBOOK_CHECK=" + json.dumps(check))
+                _, result = await run_tool(
+                    environment,
+                    _call("write_outputs", {"workbook_script": "pass", "workbook_edit_ranges": edits}),
+                    expected_outputs=(WORKBOOK,),
+                    json_requirements={WORKBOOK: shape},
+                )
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["error"], "output_incomplete")
+                self.assertEqual(result["output_checks"], [{"path": WORKBOOK, "status": "check_unavailable"}])
+                self.assertEqual(shape, _workbook_shape())
+
+    async def test_plain_workbook_write_records_edit_ranges_only_after_successful_verification(self):
+        arguments = {"command": "printf Saved", "workbook_edit_ranges": [{"sheet": "Report", "cells": "B2:B10"}]}
+        for status in ("unexpected_cells", "ok"):
+            with self.subTest(status=status):
+                shape = _workbook_shape()
+                environment = _environment()
+                environment.exec.side_effect = [
+                    SimpleNamespace(return_code=0, stdout="Saved", stderr=""),
+                    SimpleNamespace(return_code=0, stdout=json.dumps([{"path": WORKBOOK, "status": status}]), stderr=""),
+                ]
+                _, result = await run_tool(
+                    environment, _call("write_outputs", arguments), expected_outputs=(WORKBOOK,),
+                    json_requirements={WORKBOOK: shape},
+                )
+                self.assertIs(result["ok"], status == "ok")
+                checked_shape = json.loads(shlex.split(environment.exec.await_args.args[0])[-2])[WORKBOOK]
+                self.assertEqual(checked_shape["workbook_edit_ranges"], arguments["workbook_edit_ranges"])
+                self.assertEqual(shape, checked_shape if status == "ok" else _workbook_shape())

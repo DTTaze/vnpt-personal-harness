@@ -6,27 +6,22 @@ from collections.abc import Collection
 from typing import TYPE_CHECKING
 
 from personal_harness.tools.context import (
-    OutputToolContext,
     ToolContext,
     VisualToolContext,
     WebToolContext,
     WebWriteContext,
     WebWriteGate,
 )
-from personal_harness.web.evidence.reconciliation import package_json_requirements
+
+from ..output_review import output_review_context
 
 if TYPE_CHECKING:
     from ..run_state import RunState, ToolState, TurnState
 
 
 def context_for_tool(run: RunState, turn: TurnState, tool: ToolState) -> ToolContext:
-    outputs = run.outputs
     web_task = run.task.web_task
-    output_context = OutputToolContext(
-        expected_paths=outputs.expected_outputs,
-        json_paths=outputs.json_outputs,
-        requirements=package_json_requirements(outputs.output_requirements, outputs.package_output),
-    )
+    output_context = output_review_context(run.outputs)
     visual_context = VisualToolContext(
         desktop=tool.screen_connection,
         observed_images=_transcription_sources(run, turn),

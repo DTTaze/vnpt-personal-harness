@@ -3,7 +3,7 @@
 from personal_harness.tools.context import ToolRequest
 
 from ..shell import ShellCapture, run_shell
-from .checks import check_outputs
+from .checks import check_outputs, output_checks_passed
 from .workbook_writes import (
     WorkbookWriteRejected,
     WorkbookWriteScope,
@@ -23,16 +23,12 @@ async def write_outputs(request: ToolRequest) -> tuple[dict, dict]:
         edits = workbook_edit_ranges(arguments, scope)
     except WorkbookWriteRejected as error:
         return arguments, error.observation()
-    if (
-        scope is not None
-        and edits is not None
-        and not scope.requirements.get("workbook_edit_ranges_explicit")
-    ):
-        scope.requirements["workbook_edit_ranges"] = edits
-    return arguments, await _write_and_check_outputs(request, scope)
+    return arguments, await _write_and_check_outputs(request, scope, edits)
 
 
-async def _write_and_check_outputs(request: ToolRequest, scope: WorkbookWriteScope | None) -> dict:
+async def _write_and_check_outputs(
+    request: ToolRequest, scope: WorkbookWriteScope | None, edit_ranges: list[dict] | None
+) -> dict:
     environment = request.environment
     arguments = request.arguments
     outputs = request.context.outputs
@@ -47,15 +43,25 @@ async def _write_and_check_outputs(request: ToolRequest, scope: WorkbookWriteSco
         web_helper=web.helper,
         stock_write_scope=web.writes.stock_scope,
     )
-    if result["ok"]:
-        output_checks = await check_outputs(environment, outputs.expected_paths, outputs.requirements)
-        result["output_checks"] = output_checks
-        if any(entry["status"] != "ok" for entry in output_checks):
-            result.update(
-                ok=False,
-                error="output_incomplete",
-                message="Đọc kiểm tra từng tệp đích và sửa nguyên nhân, kể cả các ô đổi ngoài phạm vi.",
-            )
+    if not result["ok"]:
+        return result
+
+    requirements = outputs.requirements
+    inferred_edits = scope.inferred_edit_requirements(edit_ranges) if scope else {}
+    if scope and inferred_edits:
+        shape = {**scope.requirements, **inferred_edits}
+        requirements = {**(requirements or {}), scope.path: shape}
+
+    output_checks = await check_outputs(environment, outputs.expected_paths, requirements)
+    result["output_checks"] = output_checks
+    if not output_checks_passed(output_checks):
+        result.update(
+            ok=False,
+            error="output_incomplete",
+            message="Đọc kiểm tra từng tệp đích và sửa nguyên nhân, kể cả các ô đổi ngoài phạm vi.",
+        )
+    elif scope and inferred_edits:
+        scope.requirements.update(inferred_edits)
     return result
 
 

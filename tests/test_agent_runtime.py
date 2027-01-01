@@ -550,6 +550,22 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(check['status'], 'duplicate_contents')
             self.assertEqual(check['duplicate_contents'], [['01_business.pdf', 'incoming.pdf']])
 
+    def test_package_review_checks_that_the_declared_directory_exists(self):
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder) / 'package'
+            path = str(package)
+            arguments = ['check', json.dumps({path: {'allowed_filenames': ['report.pdf']}}), path]
+            for expected in ('missing_directory', 'invalid_directory', 'ok'):
+                with self.subTest(expected=expected):
+                    if expected == 'invalid_directory':
+                        package.write_bytes(b'data')
+                    elif expected == 'ok':
+                        package.unlink()
+                        package.mkdir()
+                    with patch.object(sys, 'argv', arguments), patch('builtins.print') as printer:
+                        exec(CHECK_OUTPUTS, {})  # noqa: S102 - exercise the generated container program
+                    self.assertEqual(json.loads(printer.call_args.args[0]), [{'path': path, 'status': expected}])
+
     async def test_mail_submission_checks_declared_labels_before_sending(self):
         url = 'http://mail.local:8080/inbox'
         sources = {url: {'cookie_file': '/app/.session', 'data_path': '/tmp/page.json'}}

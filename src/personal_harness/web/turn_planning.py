@@ -19,7 +19,6 @@ if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, TurnState
 
 MAX_STOCK_REPORT_ATTEMPTS = 2
-MAX_RECONCILIATION_RULE_ATTEMPTS = 2
 MAIL_REPAIR_RESERVE_SECONDS = 90
 RECORD_BUILD_RESERVE_SECONDS = 250
 RECONCILIATION_REPAIR_STATUSES = {
@@ -84,7 +83,8 @@ def plan_web_output_review(run: RunState, turn: TurnState) -> None:
 def plan_web_writes(run: RunState, turn: TurnState) -> None:
     _plan_service_reports(run, turn)
     _plan_mail_review(run, turn)
-    sources = ReconciliationSources.from_observations(run.web)
+    web = run.web
+    sources = ReconciliationSources.from_observations(web.reconciliation, web.record_batches)
     turn.reconciliation_repair = run.task.web_task.reconcile_xml and any(
         issue["status"] in RECONCILIATION_REPAIR_STATUSES for issue in run.outputs.output_issues
     )
@@ -145,16 +145,15 @@ def _plan_mail_review(run: RunState, turn: TurnState) -> None:
 
 
 def _reconciliation_rules_due(run: RunState, turn: TurnState, sources: ReconciliationSources) -> bool:
-    web = run.web
     shape = run.outputs.single_json_shape if run.outputs.has_single_json_report else None
     return bool(
         requires_reconciliation_report(run)
         and not turn.verified_outputs
-        and web.reconciliation_rules_attempts < MAX_RECONCILIATION_RULE_ATTEMPTS
+        and run.web.reconciliation.can_attempt_rules
         and shape is not None
         and {"invoice_indexes", "listing_scope"} <= shape.keys()
         and sources.invoice_batches
-        and sources.pdf_index
+        and sources.order_index is not None
         and sources.stock_batches
         and sources.has_complete_stock_listing
         and len(shape.get("entry_integers", ())) == len(shape.get("root_lists", ())) == 1

@@ -124,11 +124,6 @@ def _schedule_initial_reads(run: RunState) -> list[SimpleNamespace]:
             path for path in sources.source_names if not path.casefold().endswith(".pdf")
         )
 
-    web = run.web
-    web.reconciliation_pdf_seen = False
-    web.reconciliation_pdf_index = None
-    web.reconciliation_visual_orders = []
-    web.reconciliation_indexed_orders = []
     return calls
 
 

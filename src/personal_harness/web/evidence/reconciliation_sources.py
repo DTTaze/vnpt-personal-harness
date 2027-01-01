@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from ..runtime_state import WebEvidence
+    from .reconciliation_state import ReconciliationEvidence, ReconciliationOrderIndex
 
 
 def invoice_batch_paths(batches: dict[str, dict]) -> tuple[str, ...]:
@@ -16,17 +16,16 @@ def invoice_batch_paths(batches: dict[str, dict]) -> tuple[str, ...]:
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ReconciliationSources:
     invoice_batches: tuple[str, ...]
-    pdf_index: str | None
-    indexed_order_files: tuple[str, ...]
-    visual_order_files: tuple[str, ...]
+    order_index: ReconciliationOrderIndex | None
     stock_batches: tuple[str, ...]
     stock_listing: str | None
     can_build_report: bool
     has_complete_stock_listing: bool
 
     @classmethod
-    def from_observations(cls, web: WebEvidence) -> ReconciliationSources:
-        batches = web.record_batches
+    def from_observations(cls, evidence: ReconciliationEvidence, batches: dict[str, dict]) -> ReconciliationSources:
+        order_index = evidence.order_index
+        stock_listing = evidence.stock_listing
         stock_batches = tuple(path for path, batch in batches.items() if _contains_stock_movements(batch))
         has_complete_stock_batch = any(
             batches[path].get("full_listing") and batches[path].get("complete") for path in stock_batches
@@ -35,24 +34,22 @@ class ReconciliationSources:
         has_records = any(_contains_records(batch) for batch in batches.values())
         return cls(
             invoice_batches=invoice_batch_paths(batches),
-            pdf_index=web.reconciliation_pdf_index,
-            indexed_order_files=tuple(web.reconciliation_indexed_orders),
-            visual_order_files=tuple(web.reconciliation_visual_orders),
+            order_index=order_index,
             stock_batches=stock_batches,
-            stock_listing=web.reconciliation_stock_listing,
-            can_build_report=bool(web.reconciliation_pdf_index and has_invoice_attachments and has_records),
-            has_complete_stock_listing=bool(web.reconciliation_stock_listing or has_complete_stock_batch),
+            stock_listing=stock_listing,
+            can_build_report=bool(order_index and has_invoice_attachments and has_records),
+            has_complete_stock_listing=bool(stock_listing or has_complete_stock_batch),
         )
 
     def tool_arguments(self) -> dict:
         arguments = {}
         if self.invoice_batches:
             arguments["invoice_batches"] = self.invoice_batches
-        if self.pdf_index:
-            arguments["pdf_index"] = self.pdf_index
-            arguments["indexed_order_files"] = list(self.indexed_order_files)
-            if self.visual_order_files:
-                arguments["visual_order_files"] = list(self.visual_order_files)
+        if orders := self.order_index:
+            arguments["pdf_index"] = orders.path
+            arguments["indexed_order_files"] = list(orders.indexed_files)
+            if orders.visual_files:
+                arguments["visual_order_files"] = list(orders.visual_files)
         if self.stock_batches:
             arguments["stock_batches"] = list(self.stock_batches)
         if self.stock_listing:

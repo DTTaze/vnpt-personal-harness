@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
 
 from personal_harness.agent.settings import (
     SERVICE_OUTPUT_RESERVE_SECONDS,
@@ -63,6 +62,7 @@ async def _apply_reviewed_update(run: RunState, script: str) -> bool:
     operation = SimpleNamespace(name="update_web_state", arguments=json.dumps({"script": script}))
     outputs = run.outputs
     web = run.web
+    sources = ReconciliationSources.from_observations(web.reconciliation, web.record_batches)
     submitted, execution = await run.run_tool(
         run.environment,
         operation,
@@ -70,7 +70,7 @@ async def _apply_reviewed_update(run: RunState, script: str) -> bool:
         web_helper=web.helper,
         web_sources=web.sources,
         json_requirements=outputs.json_requirements,
-        reconciliation_sources=ReconciliationSources.from_observations(web).tool_arguments(),
+        reconciliation_sources=sources.tool_arguments(),
     )
     record_service_write_responses(run, execution)
     verified = _remember_verified_records(run, execution)
@@ -108,7 +108,7 @@ def _reviewed_update_script(web: WebEvidence, report: dict, reply: tuple[list[st
         url = listing.get("url")
         if not isinstance(url, str) or not url:
             return None
-        routes = sorted(web.reconciliation_routes.get(urlsplit(url)[:2], ()))
+        routes = sorted(web.reconciliation.routes_for(url))
         return (
             "from task_web import apply_reviewed_json_approvals\n"
             f"verified_records = apply_reviewed_json_approvals({entries}, {url!r}, {routes!r})"

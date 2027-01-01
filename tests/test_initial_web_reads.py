@@ -2,11 +2,46 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from personal_harness.web.initial_reads import read_initial_reconciliation_details
+from personal_harness.agent.source_reads import InitialObservation
+from personal_harness.web.evidence.reconciliation_sources import ReconciliationSources
+from personal_harness.web.initial_reads import (
+    observe_initial_reconciliation,
+    read_initial_reconciliation_details,
+)
 from personal_harness.web.runtime_state import WebEvidence
 
 
 class InitialWebReadsTests(unittest.IsolatedAsyncioTestCase):
+    def test_reconciliation_keeps_a_complete_order_index_after_an_incomplete_observation(self):
+        web = WebEvidence()
+        run = SimpleNamespace(web=web, task=SimpleNamespace(web_task=SimpleNamespace(reconcile_xml=True)))
+        incomplete = {"index_path": "/tmp/partial.json", "unindexed_files": ["order.pdf"]}
+        observe_initial_reconciliation(run, InitialObservation("index_pdfs", {}, incomplete))
+        self.assertTrue(web.reconciliation.has_observed_order_index)
+        self.assertIsNone(web.reconciliation.order_index)
+
+        complete = {
+            "index_path": "/tmp/orders.json",
+            "documents": [{"file": "order.pdf", "unread": [2]}],
+            "duplicates": {"order.pdf": ["copy.pdf"]},
+            "checkpoints": [{"panels": [{"file": "order.pdf", "page": 2}]}],
+        }
+        observe_initial_reconciliation(run, InitialObservation("index_pdfs", {}, complete))
+        expected = {
+            "pdf_index": "/tmp/orders.json",
+            "indexed_order_files": ["order.pdf", "copy.pdf"],
+            "visual_order_files": ["order.pdf"],
+        }
+        sources = ReconciliationSources.from_observations(web.reconciliation, web.record_batches)
+        self.assertEqual(sources.tool_arguments(), expected)
+
+        no_preview = {**complete, "index_path": "/tmp/no-preview.json", "checkpoints": []}
+        observe_initial_reconciliation(run, InitialObservation("index_pdfs", {}, no_preview))
+        later_sources = ReconciliationSources.from_observations(web.reconciliation, web.record_batches)
+        self.assertEqual(later_sources.tool_arguments(), expected)
+        complete["duplicates"]["order.pdf"].append("later.pdf")
+        self.assertEqual(sources.tool_arguments(), expected)
+
     async def test_prefetch_keeps_only_successful_batches_and_marks_complete_listings(self):
         index_path = "/tmp/receipts.json"
         other_path = "/tmp/inbox.json"
@@ -38,7 +73,7 @@ class InitialWebReadsTests(unittest.IsolatedAsyncioTestCase):
             },
         ]
         web = WebEvidence()
-        web.reconciliation_pdf_seen = True
+        web.reconciliation.observe_order_index({"index_path": "/tmp/orders.json"})
         run = SimpleNamespace(
             web=web,
             outputs=SimpleNamespace(single_json_shape={}),

@@ -120,7 +120,7 @@ def _select_evidence_tool(run: RunState, turn: TurnState, prompt: ModelPrompt) -
     if turn.mail_plan_due or turn.repair_mail_plan:
         return "record_web_plan"
     if turn.reconciliation_rules_due:
-        prompt.tools = [reconciliation_rules_tool(run.web.reconciliation_visual_orders)]
+        prompt.tools = [reconciliation_rules_tool(run.web.reconciliation.visual_order_files)]
         return "build_reconciliation_report"
     return select_desktop_followup_tool(run, turn, prompt)
 

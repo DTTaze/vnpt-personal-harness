@@ -24,7 +24,8 @@ def context_for_tool(run: RunState, turn: TurnState, tool: ToolState) -> ToolCon
     web_task = run.task.web_task
     web = run.web
     reconciliation_sources = (
-        ReconciliationSources.from_observations(web).tool_arguments() if web_task.reconcile_xml else {}
+        ReconciliationSources.from_observations(web.reconciliation, web.record_batches).tool_arguments()
+        if web_task.reconcile_xml else {}
     )
     output_context = output_review_context(run.outputs)
     visual_context = VisualToolContext(

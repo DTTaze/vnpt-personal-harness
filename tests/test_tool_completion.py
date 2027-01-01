@@ -536,10 +536,15 @@ class VerifiedArtifactTests(IsolatedAsyncioTestCase):
             run = _run(directory)
             turn = _turn(run)
             run.outputs.single_json_shape["listing_scope"]["format"] = "json_items"
-            run.web.reconciliation_routes = {
-                ("http", "fixture.test"): {"/route-z", "/route-a"},
-                ("http", "other.test"): {"/foreign"},
-            }
+            run.web.reconciliation.observe_routes([
+                {"url": origin, "script_files": [{"url": f"{origin}/app.js", "routes": [
+                    {"route": route} for route in routes
+                ]}]}
+                for origin, routes in (
+                    ("http://fixture.test", ("/route-z", "/route-a")),
+                    ("http://other.test", ("/foreign",)),
+                )
+            ])
             run.run_tool.return_value = (
                 {},
                 {"ok": False, "http_write_responses": {"total": 1}, "stdout": "x" * 700 + "END"},

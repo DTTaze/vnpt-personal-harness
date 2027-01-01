@@ -85,7 +85,7 @@ def _remember_json_report(run: RunState, tool: ToolState) -> None:
     if name not in JSON_REPORT_BUILDERS:
         return
     if name == "build_reconciliation_report":
-        run.web.reconciliation_rules_attempts += 1
+        run.web.reconciliation.record_rule_attempt()
     run.context.metadata["json_builder_used"] = True
     if run.task.web_task.reconcile_xml and tool.result.get("ok"):
         run.web.state_update_attempted = False

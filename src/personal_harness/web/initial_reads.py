@@ -21,7 +21,6 @@ from .evidence.reconciliation import (
     observed_price_sources,
     reconciliation_listing_reads,
     remember_pending_report_scope,
-    remember_script_routes,
 )
 from .evidence.sources import named_web_links, remember_web_batch, saved_web_sources
 from .transport.row_reads import read_observed_rows
@@ -69,7 +68,7 @@ def observe_initial_reconciliation(run: RunState, observation: InitialObservatio
     if observation.tool == "read_table":
         _record_ledger_rule(run, observation.result)
     elif observation.tool == "index_pdfs":
-        _record_reconciliation_index(run, observation.result)
+        run.web.reconciliation.observe_order_index(observation.result)
 
 
 def remember_initial_web_page(run: RunState, observation: InitialObservation) -> None:
@@ -83,7 +82,7 @@ def remember_initial_web_page(run: RunState, observation: InitialObservation) ->
     if task.price_update and web.price_sources is None:
         web.price_sources = observed_price_sources(pages)
     if task.reconcile_xml:
-        remember_script_routes(web.reconciliation_routes, pages)
+        web.reconciliation.observe_routes(pages)
         changed = remember_pending_report_scope(run.instruction, outputs.single_json_shape, pages)
         if changed and outputs.output_check_current:
             outputs.note_output_change()
@@ -95,7 +94,7 @@ def remember_initial_web_page(run: RunState, observation: InitialObservation) ->
 async def read_initial_reconciliation_details(run: RunState, pages: list[dict]) -> None:
     web = run.web
     shape = run.outputs.single_json_shape
-    if not web.reconciliation_pdf_seen or shape is None:
+    if not web.reconciliation.has_observed_order_index or shape is None:
         return
     context = ToolContext(web=WebToolContext(sources=web.sources, inherit_listing_fields=True))
     for selection, filters in reconciliation_listing_reads(pages, shape.get("listing_scope")):
@@ -153,23 +152,3 @@ def _record_ledger_rule(run: RunState, table: dict) -> None:
             "Tạo danh sách mã cùng vòng lọc và tính tổng, tránh chép mã thủ công."
         )
         history.messages[0] = {"role": "system", "content": history.system_prompt}
-
-
-def _record_reconciliation_index(run: RunState, result: dict) -> None:
-    index_path = result.get("index_path")
-    if not index_path:
-        return
-    web = run.web
-    web.reconciliation_pdf_seen = True
-    if result.get("unindexed_files"):
-        return
-    documents = result.get("documents", ())
-    unread = [document["file"] for document in documents if document.get("unread")]
-    observed = {panel["file"] for frame in result.get("checkpoints", ()) for panel in frame.get("panels", ())}
-    if set(unread) <= observed:
-        web.reconciliation_pdf_index = index_path
-        web.reconciliation_visual_orders = unread
-        web.reconciliation_indexed_orders = [document["file"] for document in documents]
-        web.reconciliation_indexed_orders.extend(
-            name for duplicates in (result.get("duplicates") or {}).values() for name in duplicates
-        )

@@ -11,9 +11,7 @@ from .compaction import WEB_READ_TOOLS
 from .mail import inbox_day_rows, prefetch_inbox_day
 from .reconciliation import (
     bind_report_invoice_indexes,
-    json_stock_listing,
     remember_pending_report_scope,
-    remember_script_routes,
 )
 from .reconciliation_sources import invoice_batch_paths
 from .sources import remember_web_batch, saved_web_sources
@@ -92,14 +90,14 @@ def remember_attachment_batch(run: RunState, result: dict) -> None:
 
 
 def _remember_reconciliation_sources(run: RunState, pages: list[dict]) -> None:
-    web = run.web
-    remember_script_routes(web.reconciliation_routes, pages)
+    reconciliation = run.web.reconciliation
+    reconciliation.observe_routes(pages)
     shape = run.outputs.single_json_shape if run.outputs.has_single_json_report else None
     if shape is None:
         return
     if remember_pending_report_scope(run.instruction, shape, pages):
         run.outputs.note_output_change()
-    web.reconciliation_stock_listing = json_stock_listing(pages) or web.reconciliation_stock_listing
+    reconciliation.observe_stock_listing(pages)
 
 
 async def _record_attachment_index(run: RunState, tool: ToolState) -> None:

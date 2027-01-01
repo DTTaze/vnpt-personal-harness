@@ -23,9 +23,6 @@ def planning_run(seconds, **web_options):
     outputs.json_requirements = {}
     outputs.output_check_current = True
     web = WebEvidence()
-    web.reconciliation_pdf_index = None
-    web.reconciliation_indexed_orders = []
-    web.reconciliation_visual_orders = []
     web_task = SimpleNamespace(
         **{
             "enabled": False,
@@ -73,7 +70,7 @@ class TurnPlanningTests(unittest.IsolatedAsyncioTestCase):
         run = planning_run(200, enabled=True, service_write=True, reconcile_xml=True)
         run.outputs.json_requirements[REPORT] = {"dated_references": {}, "listing_scope": {}}
         run.context.metadata["output_checks"] = [{"path": REPORT, "status": "missing_file"}]
-        run.web.reconciliation_pdf_index = ORDER_INDEX
+        run.web.reconciliation.observe_order_index({"index_path": ORDER_INDEX})
         run.web.record_batches = {INVOICE_BATCH: {"invoices": True, "xml_attachments": True}}
         turn = TurnState(1)
 
@@ -165,7 +162,7 @@ class TurnPlanningTests(unittest.IsolatedAsyncioTestCase):
                     "root_lists": ("records",),
                 }
                 run.context.metadata["output_checks"] = [{"path": REPORT, "status": "missing_file"}]
-                run.web.reconciliation_pdf_index = ORDER_INDEX
+                run.web.reconciliation.observe_order_index({"index_path": ORDER_INDEX})
                 run.web.record_batches = {
                     INVOICE_BATCH: {
                         "invoices": True,
@@ -184,7 +181,7 @@ class TurnPlanningTests(unittest.IsolatedAsyncioTestCase):
 
                 await plan_turn(run, turn)
 
-                sources = ReconciliationSources.from_observations(run.web)
+                sources = ReconciliationSources.from_observations(run.web.reconciliation, run.web.record_batches)
                 self.assertEqual(sources.stock_batches, (STOCK_BATCH,))
                 self.assertEqual(sources.has_complete_stock_listing, due)
                 self.assertEqual(turn.reconciliation_rules_due, due)

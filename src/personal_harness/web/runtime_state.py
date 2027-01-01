@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from .evidence.reconciliation_state import ReconciliationEvidence
+
 if TYPE_CHECKING:
     from .task_profile import ShopTransaction
 
@@ -25,13 +27,7 @@ class WebEvidence:
     price_sources: Any = None
     readback_retry_used: bool = False
     recent_web_json: Any = None
-    reconciliation_indexed_orders: list[str] = field(default_factory=list)
-    reconciliation_pdf_index: str | None = None
-    reconciliation_pdf_seen: bool = field(init=False)
-    reconciliation_routes: dict = field(default_factory=dict)
-    reconciliation_rules_attempts: int = 0
-    reconciliation_stock_listing: str | None = None
-    reconciliation_visual_orders: list[str] = field(default_factory=list)
+    reconciliation: ReconciliationEvidence = field(default_factory=ReconciliationEvidence)
     record_batches: dict[str, dict] = field(default_factory=dict)
     record_build_attempted: bool = False
     sources: dict = field(default_factory=dict)

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
 
 from personal_harness.agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
 from personal_harness.agent.task_sources import COOKIE_PATH
@@ -14,7 +13,6 @@ from personal_harness.web.transport.reads import prefetch_reconciliation_json
 
 from .compaction import compact_web_observation
 from .reconciliation import (
-    json_stock_listing,
     reconciliation_api_reads,
     remember_pending_report_scope,
 )
@@ -61,10 +59,10 @@ async def collect_price_and_invoice_sources(run: RunState) -> None:
                 web.price_sources["records"][name] = records
             pointers = compact_web_observation(batch)
             sources.prepared.append({"tool": "read_web", "arguments": arguments, "result": pointers})
-    if web.reconciliation_pdf_seen and web.helper and (shape := outputs.single_json_shape) is not None:
+    reconciliation = web.reconciliation
+    if reconciliation.has_observed_order_index and web.helper and (shape := outputs.single_json_shape) is not None:
         for url, source in list(web.sources.items()):
-            routes = web.reconciliation_routes.get(urlsplit(url)[:2], ())
-            requests = reconciliation_api_reads(url, routes)
+            requests = reconciliation_api_reads(url, reconciliation.routes_for(url))
             if "listing_scope" in shape or not requests:
                 continue
             cookie = source.get("cookie_file")
@@ -87,9 +85,7 @@ async def collect_price_and_invoice_sources(run: RunState) -> None:
                 pages = batch["pages"]
                 if remember_pending_report_scope(run.instruction, shape, pages) and outputs.output_check_current:
                     outputs.note_output_change()
-                web.reconciliation_stock_listing = (
-                    json_stock_listing(pages) or web.reconciliation_stock_listing
-                )
+                reconciliation.observe_stock_listing(pages)
                 web.sources.update(saved_web_sources(pages, cookie, web.sources))
                 remember_web_batch(web.record_batches, batch)
                 pointers = compact_web_observation(batch)

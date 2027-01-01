@@ -86,10 +86,10 @@ def add_web_guidance(run: RunState, turn: TurnState) -> None:
             "Ghi lại kế hoạch bằng record_web_plan ngay trước khi thực thi."
         )
     if turn.web_record_build_due:
-        sources = ReconciliationSources.from_observations(web)
-        if sources.can_build_report:
+        sources = ReconciliationSources.from_observations(web.reconciliation, web.record_batches)
+        if sources.can_build_report and (orders := sources.order_index) is not None:
             turn.reminders.append(
-                f"Đọc source_data['purchase_orders'] đã nạp từ chỉ mục PDF {sources.pdf_index}. "
+                f"Đọc source_data['purchase_orders'] đã nạp từ chỉ mục PDF {orders.path}. "
                 "Lấy mã số thuế từ sellers và số lượng, đơn giá, thành tiền từ items. "
                 "Nếu ô OCR còn thiếu, in tên tệp và trường cần kiểm."
             )
@@ -112,10 +112,10 @@ def add_web_guidance(run: RunState, turn: TurnState) -> None:
             "quantity_mismatch là thực nhập ròng khác đơn hoặc hóa đơn. "
             "amount_mismatch là lệch đơn giá, tổng tiền hoặc tiền phiếu so với số dư."
         )
-        if web.reconciliation_visual_orders:
+        if visual_files := web.reconciliation.visual_order_files:
             turn.reminders.append(
                 "Chép dữ liệu đã chọn trên ảnh PDF vào visual_order_rows theo từng tên tệp: "
-                + ", ".join(web.reconciliation_visual_orders)
+                + ", ".join(visual_files)
                 + ". "
                 "Mỗi tệp là một mảng dòng có dấu ✓. Dòng người bán ghi MST rồi mã số thuế. "
                 "Dòng hàng ghi mã hàng, số lượng, đơn giá, thành tiền cách nhau bằng khoảng trắng. "

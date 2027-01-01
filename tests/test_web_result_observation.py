@@ -373,8 +373,8 @@ class ObservedSourceTests(IsolatedAsyncioTestCase):
         self.assertFalse(run.outputs.output_check_current)
         self.assertTrue(run.outputs.outputs_changed)
         self.assertEqual(run.outputs.single_json_shape["listing_scope"]["scope_value"], "kho")
-        self.assertEqual(run.web.reconciliation_stock_listing, "/tmp/stock.json")
-        self.assertEqual(run.web.reconciliation_routes, {("http", "fixture.test"): {"/records/update"}})
+        self.assertEqual(run.web.reconciliation.stock_listing, "/tmp/stock.json")
+        self.assertEqual(run.web.reconciliation.routes_for("http://fixture.test"), {"/records/update"})
         self.assertEqual(run.web.record_batches["/tmp/batch.json"]["count"], 2)
         self.assertIs(run.web.page_batches["/tmp/batch.json"]["result"], result)
 

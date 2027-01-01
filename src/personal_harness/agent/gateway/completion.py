@@ -42,7 +42,7 @@ async def request_completion(run: RunState, turn: TurnState) -> LoopAction | Non
         if action is None:
             raise
         return action
-    request.reservation.record_usage(response.usage)
+    run.gateway.budget.record_usage(request.reservation, response.usage)
     _record_completion(run, turn, response, request)
     return None
 

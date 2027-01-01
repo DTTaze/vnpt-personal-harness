@@ -34,7 +34,7 @@ def _run(directory, *, deadline=150):
     }
     gateway = GatewayState()
     gateway.api_key = "test-key"
-    gateway.budget = SimpleNamespace(acquire=AsyncMock(), defer=Mock())
+    gateway.budget = SimpleNamespace(acquire=AsyncMock(), defer=Mock(), record_usage=Mock())
     gateway.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock())))
     return SimpleNamespace(
         gateway=gateway,
@@ -145,7 +145,10 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
             self.assertFalse(request["parallel_tool_calls"])
             self.assertEqual(request["extra_body"], {"chat_template_kwargs": {"enable_thinking": True}})
             self.assertNotIn("reasoning_effort", request)
-            self.assertEqual(reservation.tokens, 200)
+            run.gateway.budget.record_usage.assert_called_once()
+            recorded_reservation, usage = run.gateway.budget.record_usage.call_args.args
+            self.assertIs(recorded_reservation, reservation)
+            self.assertEqual((usage.prompt_tokens, usage.completion_tokens), (150, 50))
             self.assertEqual(turn.step["extra"]["preferred_model"], PRO)
             self.assertEqual(turn.step["extra"]["model_route"], "shared_model_quota_fallback")
             self.assertEqual(turn.step["extra"]["desktop_checkpoint_chars"], len("Dữ liệu"))

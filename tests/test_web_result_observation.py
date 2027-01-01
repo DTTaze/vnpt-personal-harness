@@ -14,6 +14,7 @@ from personal_harness.desktop.workflows.approval_reports import (
     APPROVAL_REPORT_RESTORED_MARKER,
 )
 from personal_harness.web.evidence.delivery import DeliveryEvidence
+from personal_harness.web.evidence.write_observation import remember_web_tool_attempt
 from personal_harness.web.initial_reads import (
     prefetch_initial_inbox,
     remember_initial_web_page,
@@ -257,11 +258,11 @@ class WebWriteObservationTests(IsolatedAsyncioTestCase):
 
     async def test_write_gate_notice_and_desktop_bookkeeping_keep_their_evidence(self):
         run = _run()
-        run.web.record_build_requested = True
+        run.web.record_build_attempted = True
         await observe_tool_result(run, _tool("submit_web_json", {"ok": False, "error": "web_plan_required"}))
         await observe_tool_result(run, _tool("build_json", {"ok": False, "error": "web_report_required"}))
         self.assertTrue(run.web.write_blocked_by_plan)
-        self.assertFalse(run.web.record_build_requested)
+        self.assertFalse(run.web.record_build_attempted)
 
         result = {
             "ok": True,
@@ -383,13 +384,20 @@ class ObservedSourceTests(IsolatedAsyncioTestCase):
         run = _run()
         turn = _turn()
         run.task.web_task.mail_plan_day = DAY.isoformat()
+        run.context.metadata["mail_plan_repair_requested"] = True
         await observe_source_reads(
             run, turn, _tool("record_web_plan", {"ok": False, "error": "outdated_mail_reply"})
         )
         self.assertTrue(run.web.mail_plan_needs_repair)
         self.assertIsNone(run.web.plan_path)
-        run.web.mail_plan_needs_repair = False
-        run.context.metadata["mail_plan_repair_requested"] = True
+        turn.required_tool = "record_web_plan"
+        turn.mail_plan_due = False
+        turn.repair_mail_plan = True
+        remember_web_tool_attempt(run, turn, "read_web")
+        self.assertTrue(run.web.mail_plan_needs_repair)
+        self.assertFalse(run.web.mail_plan_repair_attempted)
+        remember_web_tool_attempt(run, turn, "record_web_plan")
+        self.assertTrue(run.web.mail_plan_repair_attempted)
         await observe_source_reads(
             run, turn, _tool("record_web_plan", {"ok": False, "error": "outdated_mail_reply"})
         )
@@ -399,6 +407,22 @@ class ObservedSourceTests(IsolatedAsyncioTestCase):
         )
         self.assertEqual(run.web.plan_path, "/tmp/mail-plan.json")
         self.assertTrue(run.context.metadata["web_plan_recorded"])
+
+    async def test_report_gate_can_reopen_a_build_after_the_matching_tool_call(self):
+        run = _run()
+        turn = _turn()
+        turn.required_tool = "build_json"
+        turn.web_record_build_due = True
+        turn.planned_web_build = False
+
+        remember_web_tool_attempt(run, turn, "read_web_rows")
+        self.assertFalse(run.web.record_build_attempted)
+        remember_web_tool_attempt(run, turn, "build_json")
+        self.assertTrue(run.web.record_build_attempted)
+        self.assertFalse(run.web.planned_web_build_attempted)
+
+        await observe_tool_result(run, _tool("build_json", {"ok": False, "error": "web_report_required"}))
+        self.assertFalse(run.web.record_build_attempted)
 
     async def test_approval_report_scope_restores_only_when_all_attempted_records_were_verified(self):
         run = _run()

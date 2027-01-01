@@ -107,7 +107,7 @@ def _select_evidence_tool(run: RunState, turn: TurnState) -> str | None:
         turn.unread_handwritten
         and turn.phase == "work"
         and turn.remaining >= 3
-        and run.documents.transcription_requested
+        and run.documents.transcription_saved_for_batch
     ):
         return "view_image"
     if turn.plan_now:
@@ -146,7 +146,7 @@ def _select_output_tool(run: RunState, turn: TurnState) -> ToolRequirement:
         return "build_json"
 
     task = run.task
-    web_update_due = turn.web_state_update and not run.web.state_update_requested
+    web_update_due = turn.web_state_update and not run.web.state_update_attempted
     if web_update_due and task.web_task.stock_count:
         return "update_web_state"
     if turn.service_report_due and task.web_task.enabled:

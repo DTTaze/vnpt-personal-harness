@@ -78,15 +78,16 @@ def _retry_configuration_review(run: RunState) -> bool:
 
 
 def _has_pending_visual_review(run: RunState, turn: TurnState) -> bool:
+    if turn.required_tool == "view_image":
+        return bool(turn.crop_candidates or turn.refine_payers or turn.refine_reasons)
+    if turn.required_tool != "record_image_text":
+        return False
     documents = run.documents
     return bool(
-        turn.crop_candidates
-        or turn.refine_payers
-        or turn.refine_reasons
-        or (turn.resolve_payers and documents.disputed_payers.keys() - documents.receipt_review_attempted)
-        or (
-            turn.read_reasons and documents.receipt_source_numbers.keys() - documents.receipt_reason_attempted
-        )
+        turn.transcribe_now
+        or turn.document_visual_review
+        or (turn.resolve_payers and not documents.receipt_review_attempted.issuperset(turn.pending_payers))
+        or (turn.read_reasons and not documents.receipt_reason_attempted.issuperset(turn.pending_reasons))
     )
 
 
@@ -209,7 +210,7 @@ def _resume_web_readback(run: RunState, turn: TurnState) -> bool:
     if web.readback_retry_used or not has_readback_time:
         return False
     web.readback_retry_used = True
-    web.state_update_requested = False
+    web.state_update_attempted = False
     _remember_assistant_reply(run, turn)
     run.gateway.pending_reminder = (
         "Báo cáo đã lưu. Dùng update_web_state để đọc lại từng quyết định và thư đã gửi. "

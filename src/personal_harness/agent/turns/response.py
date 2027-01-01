@@ -17,25 +17,32 @@ INCOMPLETE_FINISH_REASONS = frozenset({"length", "content_filter"})
 
 
 async def handle_completion(run: RunState, turn: TurnState) -> LoopAction | None:
+    reply_complete = turn.choice is not None and turn.finish_reason not in INCOMPLETE_FINISH_REASONS
     turn.calls = (
         [call for call in (turn.choice.message.tool_calls or ()) if call.type == "function"]
-        if turn.choice
+        if reply_complete
         else []
     )
-    review = run.outputs.expansion_review
-    incomplete = turn.finish_reason in INCOMPLETE_FINISH_REASONS
-    if review:
-        turn.reviewed_expansion_arguments = None if incomplete else review.revision_arguments(turn.calls)
-        if turn.reviewed_expansion_arguments is None:
-            finish_unconfirmed_expansion_review(run, "incomplete")
-            return LoopAction.BREAK
-    if turn.choice is None or incomplete:
+    if not _accept_workbook_revision(run, turn):
+        return LoopAction.BREAK
+    if not reply_complete:
         return _recover_incomplete_reply(run, turn)
 
     _accept_reply(run, turn)
     if turn.calls:
         return None
     return await handle_no_tool_response(run, turn)
+
+
+def _accept_workbook_revision(run: RunState, turn: TurnState) -> bool:
+    review = run.outputs.expansion_review
+    if review is None:
+        return True
+    turn.reviewed_expansion_arguments = review.revision_arguments(turn.calls)
+    if turn.reviewed_expansion_arguments is None:
+        finish_unconfirmed_expansion_review(run, "incomplete")
+        return False
+    return True
 
 
 def _recover_incomplete_reply(run: RunState, turn: TurnState) -> LoopAction:
@@ -75,38 +82,10 @@ def _retry_truncated_reply(run: RunState, turn: TurnState) -> bool:
 
 
 def _accept_reply(run: RunState, turn: TurnState) -> None:
-    _remember_requested_web_step(run, turn)
     gateway = run.gateway
     gateway.recovering_length = False
     gateway.recovering_timeout = False
     gateway.timed_out_models.clear()
-    _remember_document_review_attempts(run, turn)
     if turn.credit_request_for and any(call.function.name == "check_credit_ledger" for call in turn.calls):
         run.credit.calculation_for = None
         run.credit.calculation_attempts = 0
-
-
-def _remember_requested_web_step(run: RunState, turn: TurnState) -> None:
-    web = run.web
-    if turn.required_tool == "record_web_plan":
-        web.mail_plan_requested |= bool(turn.mail_plan_due)
-        web.mail_plan_needs_repair &= not turn.repair_mail_plan
-    elif turn.required_tool == "build_json":
-        web.record_build_requested |= bool(turn.web_record_build_due)
-        web.planned_web_build_requested |= bool(turn.planned_web_build)
-    elif turn.required_tool == "update_web_state":
-        web.state_update_requested = True
-
-
-def _remember_document_review_attempts(run: RunState, turn: TurnState) -> None:
-    documents = run.documents
-    if turn.transcribe_now:
-        documents.transcription_requested = True
-    if turn.resolve_payers:
-        documents.receipt_review_attempted.update(turn.pending_payers)
-    if turn.refine_payers:
-        documents.receipt_refinement_attempted.update(turn.refine_payers)
-    if turn.refine_reasons:
-        documents.receipt_reason_crop_attempted.update(turn.refine_reasons)
-    if turn.read_reasons:
-        documents.receipt_reason_attempted.update(turn.pending_reasons)

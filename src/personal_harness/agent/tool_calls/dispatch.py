@@ -12,6 +12,7 @@ from personal_harness.desktop.workflows.correspondence.execution import (
 from personal_harness.desktop.workflows.credit.execution import execute_credit_ledger
 from personal_harness.desktop.workflows.progress import update_desktop_progress
 from personal_harness.operations.tree.execution import execute_tree_plan
+from personal_harness.web.evidence.write_observation import remember_web_tool_attempt
 from personal_harness.web.transport.writes import is_web_write_attempt
 
 from ..settings import REMOTE_NO_CHANGE
@@ -98,6 +99,7 @@ async def _invoke_runtime_tool(run: RunState, turn: TurnState, tool: ToolState) 
     tool.arguments, tool.result = await run.run_tool(
         run.environment, function, tool_context=context_for_tool(run, turn, tool)
     )
+    remember_web_tool_attempt(run, turn, function.name)
     if tool.quotation_inputs is not None:
         tool.arguments = tool.quotation_inputs
     run.history.last_shell_arguments = (

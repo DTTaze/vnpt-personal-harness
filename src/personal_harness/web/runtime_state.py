@@ -15,11 +15,12 @@ class WebEvidence:
     image_paths: set = field(default_factory=set)
     inbox_day: Any = field(init=False)
     mail_plan_needs_repair: bool = False
-    mail_plan_requested: bool = False
+    mail_plan_repair_attempted: bool = False
+    mail_plan_attempted: bool = False
     page_batches: dict = field(default_factory=dict)
     pdf_batches: dict = field(default_factory=dict)
     plan_path: Any = None
-    planned_web_build_requested: bool = False
+    planned_web_build_attempted: bool = False
     prefetched_inbox: Any = None
     price_sources: Any = None
     readback_retry_used: bool = False
@@ -32,9 +33,9 @@ class WebEvidence:
     reconciliation_stock_listing: Any = None
     reconciliation_visual_orders: list = field(init=False)
     record_batches: dict = field(default_factory=dict)
-    record_build_requested: bool = False
+    record_build_attempted: bool = False
     sources: dict = field(default_factory=dict)
-    state_update_requested: bool = False
+    state_update_attempted: bool = False
     stock_forms_path: Any = None
     tables: set = field(default_factory=set)
     write_blocked_by_plan: bool = False

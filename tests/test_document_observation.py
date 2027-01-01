@@ -77,6 +77,7 @@ def _turn():
     turn.refine_reasons = ()
     turn.pending_reasons = ()
     turn.crop_candidates = []
+    turn.transcribe_now = False
     turn.verified_outputs = False
     return turn
 
@@ -101,6 +102,34 @@ def _transcription(text, path=IMAGE):
 
 
 class ImageObservationTests(IsolatedAsyncioTestCase):
+    async def test_crop_observation_retires_only_the_receipt_that_returned_a_frame(self):
+        run = _run()
+        turn = _turn()
+        turn.refine_payers = (IMAGE, OTHER_IMAGE)
+
+        observe_images(run, turn, _tool("view_image", {"ok": False}, {"path": OTHER_IMAGE}))
+        observe_images(run, turn, _tool("view_image", _frame(region=[10, 20, 45, 14])))
+
+        self.assertEqual(run.documents.receipt_refinement_attempted, {IMAGE})
+        self.assertEqual(set(run.documents.receipt_refined_crops), {IMAGE})
+
+    async def test_transcription_marks_only_sources_confirmed_in_the_saved_result(self):
+        run = _run()
+        turn = _turn()
+        turn.transcribe_now = True
+        turn.resolve_payers = True
+        turn.pending_payers = (IMAGE, OTHER_IMAGE)
+        copied = _transcription("Họ và tên người nộp tiền: Lê Minh")
+
+        await observe_transcription(run, turn, _tool("record_image_text", {"ok": False}, copied.arguments))
+        self.assertFalse(run.documents.transcription_saved_for_batch)
+        self.assertFalse(run.documents.receipt_review_attempted)
+
+        await observe_transcription(run, turn, copied)
+
+        self.assertTrue(run.documents.transcription_saved_for_batch)
+        self.assertEqual(run.documents.receipt_review_attempted, {IMAGE})
+
     async def test_invalid_checkpoint_is_discarded_while_valid_frame_becomes_evidence(self):
         run = _run()
         turn = _turn()
@@ -173,14 +202,14 @@ class ImageObservationTests(IsolatedAsyncioTestCase):
         run.task.document_task.handwritten = True
         run.task.document_task.handwritten_names = True
         run.task.web_task.enabled = True
-        run.documents.transcription_requested = True
+        run.documents.transcription_saved_for_batch = True
         run.tree.plan_writer = "summarize_logs"
         run.tree.contact_sheets[IMAGE] = [("/tmp/part-a.png", 1), ("/tmp/part-b.png", 2)]
         full = _frame(page=2, size=[720, 1080], panels=[{"path": "/tmp/part-a.png"}])
         observe_images(run, turn, _tool("view_image", full))
         self.assertEqual(run.tree.observed_tree_sources, {IMAGE, "/tmp/part-a.png", "/tmp/part-b.png"})
         self.assertIn(IMAGE, run.documents.opened_handwritten_images)
-        self.assertFalse(run.documents.transcription_requested)
+        self.assertFalse(run.documents.transcription_saved_for_batch)
         self.assertEqual(run.web.image_paths, set())
 
         region = [10, 20, 30, 40]
@@ -301,14 +330,14 @@ class TranscriptionObservationTests(IsolatedAsyncioTestCase):
         }
         run.outputs.expected_outputs = ["/app/output/retail.xlsx"]
         run.documents.retail_images = {IMAGE, OTHER_IMAGE}
-        run.documents.transcription_requested = True
+        run.documents.transcription_saved_for_batch = True
         observe_images(run, turn, _tool("view_image", _frame()))
         first = _transcription("Cửa hàng: Tiệm A\nTổng tiền: 5000")
         second = _transcription("Cửa hàng: Tiệm A\nTổng tiền: 10000", OTHER_IMAGE)
 
         await observe_transcription(run, turn, first)
         await observe_transcription(run, turn, second)
-        self.assertFalse(run.documents.transcription_requested)
+        self.assertFalse(run.documents.transcription_saved_for_batch)
         self.assertNotIn(OTHER_IMAGE, run.documents.retail_transcriptions)
         run.run_tool.assert_not_awaited()
 

@@ -59,6 +59,7 @@ def visual_turn(seconds, *, verified=True):
     turn.write_due = False
     turn.plan_now = False
     turn.build_now = False
+    turn.web_record_build_due = turn.planned_web_build = turn.web_state_update = False
     turn.review_now = False
     turn.app_state_pending = False
     turn.reminders = []
@@ -77,6 +78,19 @@ def prepare_visual_request(run, turn):
 
 
 class VisualReviewPlanningTests(unittest.TestCase):
+    def test_web_output_ready_to_write_takes_priority_over_optional_transcription(self):
+        for uses_receipts in (False, True):
+            with self.subTest(uses_receipts=uses_receipts):
+                run = visual_run(enabled=False, handwritten=False)
+                run.task.web_task.delivery_receipts = uses_receipts
+                run.documents.image_observed = True
+                turn = visual_turn(200, verified=False)
+                turn.web_record_build_due = True
+
+                plan_visual_review(run, turn)
+
+                self.assertEqual(turn.transcribe_now, uses_receipts)
+
     def test_crop_selection_uses_unreviewed_pages_and_final_review_uses_named_crop(self):
         run = visual_run()
         documents = run.documents

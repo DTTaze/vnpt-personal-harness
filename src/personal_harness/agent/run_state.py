@@ -227,7 +227,7 @@ class TurnState:
     request_model: str = field(init=False)
     request_timeout: int = field(init=False)
     request_tools: list[dict] = field(init=False)
-    required_tool: str | None = field(init=False)
+    required_tool: str | None = None
     resolve_payers: bool = field(init=False)
     review_image_paths: tuple = field(init=False)
     review_now: Any = field(init=False)

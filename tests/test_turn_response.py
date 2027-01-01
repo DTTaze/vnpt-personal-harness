@@ -82,6 +82,7 @@ def _turn(*calls, finish_reason="stop", remaining=2):
     turn.web_record_build_due = False
     turn.planned_web_build = False
     turn.transcribe_now = False
+    turn.document_visual_review = False
     turn.resolve_payers = False
     turn.pending_payers = ()
     turn.refine_payers = ()
@@ -106,7 +107,8 @@ class ModelResponseTests(IsolatedAsyncioTestCase):
         self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
         self.assertTrue(run.gateway.local_execution_without_reasoning)
         self.assertTrue(run.gateway.web_execution_without_reasoning)
-        self.assertFalse(run.documents.transcription_requested)
+        self.assertFalse(run.documents.transcription_saved_for_batch)
+        self.assertEqual(turn.calls, [])
         self.assertEqual(run.history.messages, [])
         self.assertIs(await handle_completion(run, turn), LoopAction.BREAK)
         self.assertEqual(run.context.metadata["stop_reason"], "incomplete_response")
@@ -157,7 +159,7 @@ class ModelResponseTests(IsolatedAsyncioTestCase):
             "numeric_expansion": {**plan, "keep_notes": ["note"], "exclude_notes": []},
         })
 
-    async def test_accepted_response_updates_review_attempts_and_clears_gateway_recovery(self):
+    async def test_unrelated_tool_reply_preserves_pending_reviews_and_clears_gateway_recovery(self):
         run = _run()
         run.gateway.recovering_length = run.gateway.recovering_timeout = True
         run.gateway.timed_out_models.add("v-flash")
@@ -178,15 +180,15 @@ class ModelResponseTests(IsolatedAsyncioTestCase):
         self.assertFalse(
             run.gateway.recovering_length or run.gateway.recovering_timeout or run.gateway.timed_out_models
         )
-        self.assertTrue(run.web.mail_plan_requested)
-        self.assertFalse(run.web.mail_plan_needs_repair)
+        self.assertFalse(run.web.mail_plan_attempted)
+        self.assertTrue(run.web.mail_plan_needs_repair)
         self.assertIsNone(run.credit.calculation_for)
         self.assertEqual(run.credit.calculation_attempts, 0)
-        self.assertTrue(run.documents.transcription_requested)
-        self.assertEqual(run.documents.receipt_review_attempted, {IMAGE})
-        self.assertEqual(run.documents.receipt_refinement_attempted, {IMAGE})
-        self.assertEqual(run.documents.receipt_reason_crop_attempted, {IMAGE})
-        self.assertEqual(run.documents.receipt_reason_attempted, {IMAGE})
+        self.assertFalse(run.documents.transcription_saved_for_batch)
+        self.assertFalse(run.documents.receipt_review_attempted)
+        self.assertFalse(run.documents.receipt_refinement_attempted)
+        self.assertFalse(run.documents.receipt_reason_crop_attempted)
+        self.assertFalse(run.documents.receipt_reason_attempted)
 
 
 class NoToolResponseTests(IsolatedAsyncioTestCase):
@@ -198,12 +200,36 @@ class NoToolResponseTests(IsolatedAsyncioTestCase):
         turn = _turn()
         turn.resolve_payers = True
         turn.pending_payers = (IMAGE,)
+        turn.required_tool = "record_image_text"
         with patch("personal_harness.agent.turns.no_tool_response.inspect_run_outputs") as inspect:
             self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
             self.assertTrue(run.tree.config_review_retried)
             self.assertIn("settings.env", run.gateway.pending_reminder)
             self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
         inspect.assert_not_awaited()
+
+    async def test_text_reply_keeps_a_requested_transcription_pending(self):
+        run = _run()
+        turn = _turn()
+        turn.required_tool = "record_image_text"
+        turn.transcribe_now = True
+
+        self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
+
+        self.assertFalse(run.documents.transcription_saved_for_batch)
+        self.assertEqual(turn.calls, [])
+
+    async def test_unavailable_crop_tool_does_not_prevent_reviewing_existing_outputs(self):
+        run = _run()
+        run.outputs.expected_outputs = [REPORT]
+        run.outputs.output_check_current = run.outputs.output_review_used = True
+        run.context.metadata["output_checks"] = [GOOD_CHECK]
+        turn = _turn()
+        turn.crop_candidates = [(IMAGE, 1, ())]
+
+        self.assertIs(await handle_completion(run, turn), LoopAction.BREAK)
+
+        self.assertEqual(run.context.metadata["stop_reason"], "model_finished")
 
     async def test_output_inspection_precedes_repair_and_correspondence_readback(self):
         run = _run()
@@ -295,13 +321,13 @@ class NoToolResponseTests(IsolatedAsyncioTestCase):
         run.context.metadata["output_checks"] = [GOOD_CHECK]
         run.web.helper = "/tmp/web-fixture"
         run.web.record_batches["/tmp/batch.json"] = {}
-        run.web.state_update_requested = True
+        run.web.state_update_attempted = True
         turn = _turn()
         turn.verify_web_report = True
 
         self.assertIs(await handle_completion(run, turn), LoopAction.CONTINUE)
         self.assertTrue(run.web.readback_retry_used)
-        self.assertFalse(run.web.state_update_requested)
+        self.assertFalse(run.web.state_update_attempted)
         self.assertIn("verified_records", run.gateway.pending_reminder)
         self.assertIs(await handle_completion(run, turn), LoopAction.BREAK)
         self.assertEqual(len(run.history.messages), 1)

@@ -80,9 +80,6 @@ def select_visual_review_tool(run: RunState, turn: TurnState) -> str | None:
         return "view_image"
     if turn.document_visual_review or turn.resolve_payers or turn.read_reasons:
         turn.request_tools = [IMAGE_TEXT_TOOL]
-        documents.document_review_used = True
-        if not run.task.document_task.review_receipt_names:
-            documents.document_review_frames.clear()
         return "record_image_text"
     return None
 

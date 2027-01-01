@@ -83,7 +83,7 @@ def plan_web_output_review(run: RunState, turn: TurnState) -> None:
         and (
             not run.context.metadata.get("service_write_responses")
             or task.reconcile_xml
-            and not web.state_update_requested
+            and not web.state_update_attempted
         )
     )
     turn.web_state_update = (
@@ -141,7 +141,7 @@ def _plan_mail_review(run: RunState, turn: TurnState) -> None:
         and task.mail_plan_day
         and web.prefetched_inbox
         and not web.plan_path
-        and not web.mail_plan_requested
+        and not web.mail_plan_attempted
         and turn.remaining >= 4
         and turn.seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS
         and (web.write_blocked_by_plan or turn.seconds_left <= MAIL_PLAN_RESERVE_SECONDS)
@@ -229,7 +229,7 @@ def _plan_record_writes(run: RunState, turn: TurnState) -> None:
         and not task.verify_plan
         and single_report
         and not turn.verified_outputs
-        and not web.record_build_requested
+        and not web.record_build_attempted
         and SERVICE_OUTPUT_RESERVE_SECONDS < turn.seconds_left
         and (
             turn.reconciliation_ready
@@ -238,5 +238,5 @@ def _plan_record_writes(run: RunState, turn: TurnState) -> None:
         )
     )
     turn.planned_web_build = (
-        web.plan_path and single_report and not turn.verified_outputs and not web.planned_web_build_requested
+        web.plan_path and single_report and not turn.verified_outputs and not web.planned_web_build_attempted
     )

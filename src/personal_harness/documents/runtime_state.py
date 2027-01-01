@@ -29,4 +29,4 @@ class DocumentEvidence:
     receipt_source_numbers: dict = field(default_factory=dict)
     retail_images: set = field(default_factory=set)
     retail_transcriptions: dict = field(default_factory=dict)
-    transcription_requested: bool = False
+    transcription_saved_for_batch: bool = False

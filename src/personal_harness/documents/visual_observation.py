@@ -52,7 +52,7 @@ def observe_images(run: RunState, turn: TurnState, tool: ToolState) -> None:
         ):
             run.correspondence.previews[image.path] = parts[1]
         turn.images.extend(parts)
-        if tool.call.function.name == "view_image":
+        if tool.call.function.name == "view_image" and tool.result.get("ok"):
             _remember_document_review(run, turn, image, parts)
 
 
@@ -85,14 +85,14 @@ def _remember_viewed_source(run: RunState, tool_name: str, image: ObservedImage)
         and path not in documents.opened_handwritten_images
     ):
         documents.opened_handwritten_images.add(path)
-        documents.transcription_requested = False
+        documents.transcription_saved_for_batch = False
     if (
         task.document_task.retail_receipts
         and path in documents.retail_images
         and path not in documents.read_retail_images
     ):
         documents.read_retail_images.add(path)
-        documents.transcription_requested = False
+        documents.transcription_saved_for_batch = False
 
 
 def _image_caption(run: RunState, tool: ToolState, image: ObservedImage) -> str:
@@ -144,8 +144,10 @@ def _remember_document_review(
     path, region = image.path, image.region
     if turn.refine_payers and path in turn.refine_payers and region:
         documents.receipt_refined_crops[path] = parts
+        documents.receipt_refinement_attempted.add(path)
     if turn.refine_reasons and path in turn.refine_reasons and region:
         documents.receipt_reason_crops[path] = parts
+        documents.receipt_reason_crop_attempted.add(path)
     task = run.task.document_task
     if (
         task.handwritten

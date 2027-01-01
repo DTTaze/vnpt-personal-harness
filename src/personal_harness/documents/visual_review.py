@@ -126,11 +126,20 @@ def _transcription_due(run: RunState, turn: TurnState) -> bool:
         task.image_transcription
         and not run.sources.single_pdf
         and documents.image_observed
-        and not documents.transcription_requested
+        and not documents.transcription_saved_for_batch
         and not turn.write_due
         and not turn.document_visual_review
+        and not _web_output_takes_priority(run, turn)
         and (not turn.verified_outputs or task.document_task.handwritten)
         and turn.remaining >= 3
         and turn.seconds_left > SERVICE_OUTPUT_RESERVE_SECONDS
         and run.gateway.consecutive_gateway_errors < 2
+    )
+
+
+def _web_output_takes_priority(run: RunState, turn: TurnState) -> bool:
+    task = run.task
+    return bool(
+        (turn.web_record_build_due or turn.planned_web_build or turn.web_state_update)
+        and not (task.document_task.enabled or task.web_task.delivery_receipts)
     )

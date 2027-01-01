@@ -9,9 +9,10 @@ from openai import APIConnectionError, InternalServerError, RateLimitError
 
 from ..run_state import LoopAction
 from ..settings import REQUEST_COMPLETION_RESERVE_SECONDS, THINKING_MODELS
-from ..trajectory import add_step, persist_trajectory, record_usage
+from ..trajectory import add_step, persist_trajectory
 from .budget import estimate_tokens
 from .retry import recover_gateway_failure
+from .usage import record_usage
 
 if TYPE_CHECKING:
     from openai.types.chat import ChatCompletion

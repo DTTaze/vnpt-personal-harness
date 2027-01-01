@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from personal_harness.agent.task_sources import COOKIE_PATH
-from personal_harness.agent.trajectory import add_step, write_trajectory
+from personal_harness.agent.trajectory import record_system_step
 
 from .workflows.approval import filing_deadlines, reimbursement_checks, run_approval
 from .workflows.orders import prepare_orders
@@ -18,8 +18,6 @@ if TYPE_CHECKING:
 
 
 async def prepare_sales_and_approvals(run: RunState, general_sources: list) -> list | dict:
-    gateway = run.gateway
-    history_state = run.history
     sources = run.sources
     task = run.task
     web = run.web
@@ -27,8 +25,7 @@ async def prepare_sales_and_approvals(run: RunState, general_sources: list) -> l
     if task.web_task.sales and web.helper:
 
         def trace_order_preparation(message, result):
-            add_step(history_state.trajectory, "system", message, extra={"order_preparation": result})
-            write_trajectory(history_state.path, history_state.trajectory, run.context, gateway.api_key)
+            record_system_step(run, message, {"order_preparation": result})
 
         batches.order_batch, attachment_images = await prepare_orders(
             run.environment,
@@ -70,22 +67,18 @@ async def prepare_sales_and_approvals(run: RunState, general_sources: list) -> l
                     policies, batch["records"], batch["filing_deadlines"]
                 )
                 general_sources = {"policies": policies, "scoped_review": batch}
-            add_step(
-                history_state.trajectory,
-                "system",
+            record_system_step(
+                run,
                 "Đọc danh sách, hồ sơ và PDF trong phạm vi duyệt.",
-                extra={
+                {
                     "approval_scope": task.web_task.approval,
                     "result": batch,
                 },
             )
-            write_trajectory(history_state.path, history_state.trajectory, run.context, gateway.api_key)
     return general_sources
 
 
 async def prepare_shop_batch(run: RunState) -> None:
-    gateway = run.gateway
-    history_state = run.history
     sources = run.sources
     task = run.task
     web = run.web
@@ -97,8 +90,7 @@ async def prepare_shop_batch(run: RunState) -> None:
         batches.shop_cookie = COOKIE_PATH.search(run.instruction)[1]
 
         def trace_tender_preparation(message, result):
-            add_step(history_state.trajectory, "system", message, extra={"tender_preparation": result})
-            write_trajectory(history_state.path, history_state.trajectory, run.context, gateway.api_key)
+            record_system_step(run, message, {"tender_preparation": result})
 
         batches.shop_batch, batches.shop_images = await prepare_tender(
             run.environment,
@@ -175,11 +167,10 @@ async def prepare_shop_batch(run: RunState) -> None:
                             )
                             arguments, image = await run.run_tool(run.environment, call)
                             encoded = image.pop("image_base64", None)
-                            add_step(
-                                history_state.trajectory,
-                                "system",
+                            record_system_step(
+                                run,
                                 "Chuẩn bị ảnh xác minh bảo hành.",
-                                extra={
+                                {
                                     "initial_read": {
                                         "tool": call.name,
                                         "arguments": arguments,
@@ -187,9 +178,6 @@ async def prepare_shop_batch(run: RunState) -> None:
                                     },
                                     "label": candidate["label"],
                                 },
-                            )
-                            write_trajectory(
-                                history_state.path, history_state.trajectory, run.context, gateway.api_key
                             )
                             if not encoded:
                                 batches.shop_batch = None
@@ -222,10 +210,8 @@ async def prepare_shop_batch(run: RunState) -> None:
                         },
                         ensure_ascii=False,
                     )
-            add_step(
-                history_state.trajectory,
-                "system",
+            record_system_step(
+                run,
                 "Đọc phiếu, đơn và dữ liệu nghiệp vụ trong phạm vi yêu cầu.",
-                extra={f"{batches.shop_kind}_preparation": batch},
+                {f"{batches.shop_kind}_preparation": batch},
             )
-            write_trajectory(history_state.path, history_state.trajectory, run.context, gateway.api_key)

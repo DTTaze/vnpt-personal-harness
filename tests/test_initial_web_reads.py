@@ -61,7 +61,7 @@ class InitialWebReadsTests(unittest.IsolatedAsyncioTestCase):
                 "personal_harness.web.initial_reads.read_observed_rows",
                 AsyncMock(side_effect=[saved, failed]),
             ) as read_rows,
-            patch("personal_harness.web.initial_reads.record_source_step") as trace,
+            patch("personal_harness.web.initial_reads.record_system_step") as trace,
         ):
             await read_initial_reconciliation_details(run, pages)
 

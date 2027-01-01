@@ -86,7 +86,7 @@ class TreePreparationTests(unittest.IsolatedAsyncioTestCase):
             patch(
                 "personal_harness.operations.tree.preparation.prepare_tree", AsyncMock(return_value=inventory)
             ),
-            patch("personal_harness.operations.tree.preparation.record_source_step") as trace,
+            patch("personal_harness.operations.tree.preparation.record_system_step") as trace,
         ):
             await prepare_tree_sources(run)
 
@@ -128,7 +128,7 @@ class TreePreparationTests(unittest.IsolatedAsyncioTestCase):
                         "personal_harness.operations.tree.preparation.prepare_tree",
                         AsyncMock(return_value=result),
                     ),
-                    patch("personal_harness.operations.tree.preparation.record_source_step"),
+                    patch("personal_harness.operations.tree.preparation.record_system_step"),
                 ):
                     await prepare_tree_sources(run)
 
@@ -155,7 +155,7 @@ class TreePreparationTests(unittest.IsolatedAsyncioTestCase):
                     "personal_harness.operations.tree.preparation.prepare_tree",
                     AsyncMock(return_value={**inventory, "errors": errors}),
                 ) as prepare,
-                patch("personal_harness.operations.tree.preparation.record_source_step") as trace,
+                patch("personal_harness.operations.tree.preparation.record_system_step") as trace,
             ):
                 await prepare_tree_sources(run)
 
@@ -177,7 +177,7 @@ class TreePreparationTests(unittest.IsolatedAsyncioTestCase):
                 "personal_harness.operations.tree.preparation.prepare_tree",
                 AsyncMock(return_value={"error": "index_unavailable"}),
             ),
-            patch("personal_harness.operations.tree.preparation.record_source_step") as trace,
+            patch("personal_harness.operations.tree.preparation.record_system_step") as trace,
         ):
             await prepare_tree_sources(run)
 

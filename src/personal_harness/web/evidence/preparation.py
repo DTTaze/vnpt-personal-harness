@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from personal_harness.agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
 from personal_harness.agent.task_sources import COOKIE_PATH
-from personal_harness.agent.trajectory import add_step, write_trajectory
+from personal_harness.agent.trajectory import record_system_step
 from personal_harness.agent.turns.history import web_read_pointer
 from personal_harness.web.transport.reads import prefetch_reconciliation_json
 
@@ -25,8 +25,6 @@ if TYPE_CHECKING:
 
 
 async def collect_price_and_invoice_sources(run: RunState) -> None:
-    gateway = run.gateway
-    history_state = run.history
     sources = run.sources
     timing = run.time
     web = run.web
@@ -48,16 +46,14 @@ async def collect_price_and_invoice_sources(run: RunState) -> None:
             }
             batch_read = SimpleNamespace(name="read_web", arguments=json.dumps(read_args))
             arguments, batch = await run.run_tool(run.environment, batch_read)
-            add_step(
-                history_state.trajectory,
-                "system",
+            record_system_step(
+                run,
                 "Đọc danh sách phục vụ cập nhật giá từ giao diện.",
-                extra={
+                {
                     "initial_read": {"tool": batch_read.name, "arguments": arguments, "result": batch},
                     "resource": name,
                 },
             )
-            write_trajectory(history_state.path, history_state.trajectory, run.context, gateway.api_key)
             if not batch.get("ok"):
                 continue
             web.sources.update(saved_web_sources(batch["pages"], arguments.get("cookie_file"), web.sources))
@@ -80,15 +76,13 @@ async def collect_price_and_invoice_sources(run: RunState) -> None:
                 cookie,
             )
             for batch in prefetched:
-                add_step(
-                    history_state.trajectory,
-                    "system",
+                record_system_step(
+                    run,
                     "Nạp nguồn từ endpoint trong script giao diện.",
-                    extra={
+                    {
                         "initial_read": {"tool": "read_web", "result": batch},
                     },
                 )
-                write_trajectory(history_state.path, history_state.trajectory, run.context, gateway.api_key)
                 if not batch.get("ok"):
                     continue
                 pages = batch["pages"]

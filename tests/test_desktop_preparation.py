@@ -92,7 +92,7 @@ class DesktopPreparationTests(unittest.IsolatedAsyncioTestCase):
                 jump = {"actions": [{"type": "click", "x": 150, "y": 140}]}
                 run.run_tool.side_effect = [({}, first), (jump, queue)]
 
-                with patch("personal_harness.desktop.preparation.record_source_step") as trace:
+                with patch("personal_harness.desktop.preparation.record_system_step") as trace:
                     await prepare_desktop_sources(run)
 
                 self.assertEqual(run.task.remote_desktop["start_url"], expected)
@@ -119,7 +119,7 @@ class DesktopPreparationTests(unittest.IsolatedAsyncioTestCase):
             ({}, {"lines": ["Mã thư ML-10", "khách@example.test"]}),
         ]
 
-        with patch("personal_harness.desktop.workflows.quotation_sources.record_source_step") as trace:
+        with patch("personal_harness.desktop.workflows.quotation_sources.record_system_step") as trace:
             self.assertIs(await reader.screen([], "Chụp hộp thư."), screen)
             image = await reader.enlarge(QUEUE_PATH, [10, 20, 80, 24], "Phóng to báo giá.")
             draft = await reader.draft_text({"size": [480, 320], "path": QUEUE_PATH}, 120)

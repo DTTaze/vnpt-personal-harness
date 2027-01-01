@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -154,6 +155,37 @@ class GatewayRequestTests(IsolatedAsyncioTestCase):
             self.assertEqual(turn.step["extra"]["desktop_checkpoint_chars"], len("Dữ liệu"))
             self.assertEqual(run.context.metadata["requests_by_model"], {FLASH: 1})
             self.assertTrue(run.history.path.exists())
+
+    async def test_trajectory_tokens_use_the_same_validity_rules_as_quota(self):
+        for prompt, completion, cached, expected in (
+            (-1, 12, 0, None),
+            (True, 12, 0, None),
+            (0, 0, 0, {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}),
+            (4, 2, 5, {"prompt_tokens": 4, "completion_tokens": 2, "cached_tokens": 0}),
+            (4, 2, 3, {"prompt_tokens": 4, "completion_tokens": 2, "cached_tokens": 3}),
+        ):
+            with self.subTest(prompt=prompt, completion=completion, cached=cached), TemporaryDirectory() as directory:
+                run = _run(directory)
+                run.gateway.budget.acquire.return_value = Reservation(10, "v-pro", 9000, 9000, 9000)
+                response = _response()
+                response.usage = SimpleNamespace(
+                    prompt_tokens=prompt,
+                    completion_tokens=completion,
+                    prompt_tokens_details=SimpleNamespace(cached_tokens=cached),
+                )
+                run.gateway.client.chat.completions.create.return_value = response
+
+                await request_completion(run, _turn())
+
+                saved = json.loads(run.history.path.read_text(encoding="utf-8"))
+                self.assertEqual(saved["steps"][0]["metrics"], expected)
+                self.assertEqual(saved["steps"][0]["extra"]["response_id"], response.id)
+                self.assertEqual(saved["extra"]["run_metadata"]["responses_missing_usage"], int(expected is None))
+                counts = expected or dict.fromkeys(("prompt_tokens", "completion_tokens", "cached_tokens"))
+                self.assertEqual(
+                    saved["final_metrics"],
+                    {"total_steps": 1, **{f"total_{name}": count for name, count in counts.items()}},
+                )
 
     async def test_v_pro_switches_to_low_reasoning_at_exact_time_reserve(self):
         for deadline, effort in ((110, "low"), (111, "medium")):

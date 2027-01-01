@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
-from personal_harness.agent.trajectory import record_source_step
+from personal_harness.agent.trajectory import record_system_step
 
 from ..frames import DesktopSample, preserve_desktop_frame
 from .quotations import (
@@ -39,7 +39,7 @@ class QuotationCapture:
         if sample.image_data:
             run.quotations.current_image[:] = sample.image_parts(f"{note} Ảnh hiện tại {result['path']}.")
             self._preserve(sample)
-        record_source_step(run, note, {"quotation_screen": sample.evidence()})
+        record_system_step(run, note, {"quotation_screen": sample.evidence()})
         return result
 
     async def enlarge(self, path: str, region: list[int], note: str) -> list[dict] | None:
@@ -48,7 +48,7 @@ class QuotationCapture:
         arguments, result = await run.run_tool(run.environment, call)
         sample = DesktopSample.detach_image(arguments, result)
         self._preserve(sample)
-        record_source_step(run, note, {"quotation_image": sample.evidence()})
+        record_system_step(run, note, {"quotation_image": sample.evidence()})
         return sample.image_parts(note) if sample.image_data else None
 
     async def draft_text(self, frame: dict, top: int) -> str:
@@ -67,7 +67,7 @@ class QuotationCapture:
             ),
         )
         arguments, result = await run.run_tool(run.environment, call)
-        record_source_step(
+        record_system_step(
             run,
             "Đọc lại người nhận và mã thư trong vùng soạn.",
             {"quotation_draft": {"arguments": arguments, "result": result}},

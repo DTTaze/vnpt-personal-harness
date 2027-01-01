@@ -33,7 +33,7 @@ from personal_harness.web.initial_reads import (
 
 from .run_state import LoopAction
 from .task_sources import initial_reads
-from .trajectory import record_source_step
+from .trajectory import record_system_step
 
 if TYPE_CHECKING:
     from .run_state import RunState
@@ -66,7 +66,7 @@ async def read_initial_sources(run: RunState) -> LoopAction | None:
         record_initial_frames(run, observation)
         if observation.tool == "read_web":
             await prefetch_initial_inbox(run, observation)
-        record_source_step(run, "Đọc nguồn được chỉ định trong đề.", {"initial_read": observation.record()})
+        record_system_step(run, "Đọc nguồn được chỉ định trong đề.", {"initial_read": observation.record()})
         if not result.get("ok"):
             continue
         if observation.tool == "read_document" and await save_initial_purchase_table(run, observation):

@@ -1,8 +1,12 @@
 import json
 import shlex
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
+
+from harbor.models.agent.context import AgentContext
 
 from personal_harness.agent.final_outputs import finalize_outputs
 from personal_harness.agent.run_state import OutputProgress
@@ -15,7 +19,7 @@ RECEIPTS = "/app/output/receipts.csv"
 STOCK_BASIS = "/tmp/deltas.json"
 
 
-def finalization_run(seconds):
+def finalization_run(seconds, directory):
     outputs = OutputProgress()
     outputs.expected_outputs = [RECEIPTS, REPORT]
     outputs.json_outputs = (REPORT,)
@@ -27,11 +31,12 @@ def finalization_run(seconds):
         delivery=SimpleNamespace(
             report_script=Mock(return_value="result = {}"), saved_delivery_receipts={"receipt": 1}
         ),
-        history=SimpleNamespace(trajectory={"steps": []}),
+        history=SimpleNamespace(trajectory={"steps": []}, path=Path(directory) / "trajectory.json"),
+        gateway=SimpleNamespace(api_key="fixture-log-key"),
         outputs=outputs,
         time=SimpleNamespace(deadline=seconds, clock=lambda: 0),
         stock=SimpleNamespace(basis_path=STOCK_BASIS),
-        context=SimpleNamespace(metadata={}),
+        context=AgentContext(metadata={}),
         task=SimpleNamespace(web_task=SimpleNamespace(delivery_receipts=True), verified_credit_report=True),
         web=SimpleNamespace(helper="/tmp/web"),
         credit=SimpleNamespace(
@@ -47,8 +52,24 @@ def finalization_run(seconds):
 
 
 class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = directory.name
+
+    async def test_completed_write_is_persisted_before_a_later_writer_fails(self):
+        run = finalization_run(30, self.directory)
+        run.run_tool.side_effect = [({}, {"ok": True}), OSError("fixture unavailable")]
+
+        with self.assertRaisesRegex(OSError, "fixture unavailable"):
+            await finalize_outputs(run)
+
+        saved = json.loads(run.history.path.read_text(encoding="utf-8"))
+        self.assertEqual(len(saved["steps"]), 1)
+        self.assertEqual(saved["steps"][0]["extra"], {"stock_report_basis": STOCK_BASIS, "ok": True})
+
     async def test_verified_receipt_correction_satisfies_the_final_readback(self):
-        run = finalization_run(16)
+        run = finalization_run(16, self.directory)
         run.stock.basis_path = None
         run.task.verified_credit_report = False
         run.task.web_task.delivery_receipts = False
@@ -65,7 +86,7 @@ class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(run.history.trajectory["steps"][-1]["extra"]["receipt_reason_readback"]["ok"])
 
     async def test_final_readback_checks_a_package_without_a_report(self):
-        run = finalization_run(10)
+        run = finalization_run(10, self.directory)
         package = "/app/output/package"
         run.stock.basis_path = None
         run.task.web_task.delivery_receipts = False
@@ -87,9 +108,12 @@ class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(run.context.metadata["output_checks"], missing)
         self.assertEqual(run.outputs.output_issues, missing)
         self.assertTrue(run.outputs.output_check_current)
+        saved = json.loads(run.history.path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["steps"][-1]["extra"]["output_checks"], missing)
+        self.assertEqual(saved["extra"]["run_metadata"]["output_checks"], missing)
 
     async def test_final_checks_follow_all_writes_and_use_the_declared_output_contract(self):
-        run = finalization_run(30)
+        run = finalization_run(30, self.directory)
         run.documents.receipt_source_numbers.update(second="2", second_copy="2", third="3")
         run.documents.receipt_reasons.update(second={"Bản trùng"}, third={"Lý do 1", "Lý do 2"})
         run.run_tool.side_effect = [
@@ -137,7 +161,7 @@ class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
             (16, 4, 1),
         ):
             with self.subTest(seconds=seconds):
-                run = finalization_run(seconds)
+                run = finalization_run(seconds, self.directory)
                 with patch(
                     "personal_harness.agent.final_outputs.inspect_run_outputs", new_callable=AsyncMock
                 ) as check:
@@ -147,7 +171,7 @@ class FinalOutputTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(check.await_count, checks)
 
     async def test_a_verified_stock_count_and_incomplete_credit_scope_are_not_rewritten(self):
-        run = finalization_run(90)
+        run = finalization_run(90, self.directory)
         run.context.metadata["stop_reason"] = "stock_count_verified"
         run.task.web_task.delivery_receipts = False
         run.credit.saved_decisions.clear()

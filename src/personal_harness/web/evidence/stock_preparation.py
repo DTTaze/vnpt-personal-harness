@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from personal_harness.agent.settings import SERVICE_OUTPUT_RESERVE_SECONDS
 from personal_harness.agent.task_sources import COOKIE_PATH
-from personal_harness.agent.trajectory import record_source_step
+from personal_harness.agent.trajectory import record_system_step
 from personal_harness.web.transport.reads import collect_web_pages
 
 from .sources import saved_web_sources
@@ -97,7 +97,7 @@ def _read_arguments(name: str, specification: dict, observed: _ObservedStock) ->
 
 async def _read_stock_source(run: RunState, name: str, arguments: dict) -> dict:
     result = await collect_web_pages(run.environment, arguments)
-    record_source_step(
+    record_system_step(
         run,
         _STOCK_READ_DESCRIPTIONS[name],
         {"initial_read": {"tool": f"read_stock_{name}", "arguments": arguments, "result": result}},
@@ -137,7 +137,7 @@ async def _collect_snapshot(run: RunState, observed: _ObservedStock, history: di
     cutoff = stock_cutoff_sources(run.sources.prepared, history, result, specification, observed.window)
     if cutoff:
         balances = await collect_web_pages(run.environment, {"stock_cutoff": cutoff})
-        record_source_step(
+        record_system_step(
             run, "Quy ngược tồn của kho từ các chứng từ đã đối chiếu.", {"stock_cutoff": balances}
         )
         if balances.get("ok"):

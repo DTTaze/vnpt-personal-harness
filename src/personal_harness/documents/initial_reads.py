@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from personal_harness.agent.automatic_outputs import write_checked_outputs
-from personal_harness.agent.trajectory import record_source_step
+from personal_harness.agent.trajectory import record_system_step
 
 from .csv_output import purchase_table_command
 from .purchase_tables import filtered_purchase_table
@@ -134,7 +134,7 @@ async def save_initial_purchase_table(run: RunState, observation: InitialObserva
     written = await write_checked_outputs(run, purchase_table_command(output, rows))
     if written.get("ok"):
         run.context.metadata["stop_reason"] = "purchase_table_verified"
-    record_source_step(
+    record_system_step(
         run,
         "Lọc toàn bộ bảng PDF và đọc lại CSV đã lưu.",
         {"purchase_rows": len(rows), "output_checks": written.get("output_checks", []), "ok": written.get("ok")},

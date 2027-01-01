@@ -15,7 +15,7 @@ from personal_harness.web.turn_planning import (
 
 from ..output_review import has_verified_outputs, inspect_run_outputs
 from ..settings import OUTPUT_AUDIT_TURN, SERVICE_OUTPUT_RESERVE_SECONDS
-from ..trajectory import write_trajectory
+from ..trajectory import persist_trajectory
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState, TurnState
@@ -86,11 +86,10 @@ def _output_check_due(run: RunState, turn: TurnState, write_reserve_started: boo
 
 async def _verify_outputs(run: RunState) -> None:
     outputs = run.outputs
-    history = run.history
     outputs.output_issues = await inspect_run_outputs(run)
     outputs.output_check_current = True
     outputs.outputs_changed = False
-    write_trajectory(history.path, history.trajectory, run.context, run.gateway.api_key)
+    persist_trajectory(run)
 
 
 def _has_repeated_output_root(run: RunState) -> bool:

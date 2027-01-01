@@ -14,6 +14,8 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 from weakref import WeakKeyDictionary
 
+from .usage import reported_token_counts
+
 if TYPE_CHECKING:
     from openai.types import CompletionUsage
 
@@ -117,11 +119,10 @@ class GatewayBudget:
         return None, math.inf
 
     def record_usage(self, reservation: Reservation, usage: CompletionUsage | None) -> None:
-        if usage is None or usage.prompt_tokens is None or usage.completion_tokens is None:
+        counts = reported_token_counts(usage)
+        if counts is None:
             return
-        if usage.prompt_tokens < 0 or usage.completion_tokens < 0:
-            return
-        tokens = usage.prompt_tokens + usage.completion_tokens
+        tokens = sum(counts)
         for index, entry in enumerate(self._window):
             if entry is reservation:
                 self._window[index] = replace(entry, tokens=tokens)

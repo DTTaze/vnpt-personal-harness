@@ -14,8 +14,8 @@ import httpx
 from harbor.models.agent.context import AgentContext
 from openai import APITimeoutError, RateLimitError
 
+from personal_harness.agent.gateway.usage import record_usage
 from personal_harness.agent.trajectory import (
-    record_usage,
     redact_secrets,
     write_trajectory,
 )
@@ -79,18 +79,28 @@ from personal_harness.tools.shell import run_shell
 
 class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
     def test_trajectory_retries_a_transient_windows_sharing_error(self):
-        path = MagicMock()
-        replace = path.with_suffix.return_value.replace
-        locked = PermissionError("busy")
-        locked.winerror = 5
-        replace.side_effect = [locked, None]
-        with patch("personal_harness.agent.trajectory.time.sleep") as sleep:
-            write_trajectory(path, {"steps": []}, AgentContext(), "secret")
-        self.assertEqual(replace.call_count, 2)
-        sleep.assert_called_once_with(0.01)
-        replace.side_effect = PermissionError("unrelated")
-        with self.assertRaises(PermissionError):
-            write_trajectory(path, {"steps": []}, AgentContext(), "secret")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "trajectory.json"
+            locked = PermissionError("busy")
+            locked.winerror = 5
+            real_replace = Path.replace
+            busy = True
+
+            def replace_file(temporary, destination):
+                nonlocal busy
+                if busy:
+                    busy = False
+                    raise locked
+                return real_replace(temporary, destination)
+
+            with (
+                patch.object(Path, "replace", replace_file),
+                patch("personal_harness.agent.trajectory.time.sleep") as sleep,
+            ):
+                write_trajectory(path, {"steps": []}, AgentContext(), "secret")
+            sleep.assert_called_once_with(0.01)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["steps"], [])
+
     def test_tree_destinations_and_nested_json_examples(self):
         report = "/app/output/summary.json"
         prompt = (

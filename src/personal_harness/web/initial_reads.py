@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
-from personal_harness.agent.trajectory import record_source_step
+from personal_harness.agent.trajectory import record_system_step
 from personal_harness.agent.turns.history import web_read_pointer
 from personal_harness.tools.context import ToolContext, ToolRequest, WebToolContext
 
@@ -108,7 +108,7 @@ async def read_initial_reconciliation_details(run: RunState, pages: list[dict]) 
     for selection, filters in reconciliation_listing_reads(pages, outputs.shape.get("listing_scope")):
         request = ToolRequest(run.environment, "read_web_rows", selection, context)
         details = await read_observed_rows(request, cell_filters=filters)
-        record_source_step(
+        record_system_step(
             run,
             "Nạp chi tiết từ bảng nguồn đã đọc.",
             {

@@ -15,7 +15,7 @@ from personal_harness.documents.receipt_tables import unambiguous_receipt_reason
 
 from .automatic_outputs import write_checked_outputs
 from .output_review import inspect_run_outputs
-from .trajectory import add_step
+from .trajectory import persist_trajectory, record_system_step
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState
@@ -105,11 +105,10 @@ async def _apply_receipt_reason_corrections(run: RunState) -> None:
     outputs = run.outputs
     command = receipt_field_update_command(outputs.expected_outputs[0], "ly_do", corrections)
     written = await write_checked_outputs(run, command, timeout_seconds=RECEIPT_CORRECTION_TIMEOUT_SECONDS)
-    add_step(
-        run.history.trajectory,
-        "system",
+    record_system_step(
+        run,
         "Đối chiếu lý do nộp trên ảnh và đọc lại CSV.",
-        extra={"receipt_reason_readback": {"numbers": sorted(corrections), "ok": written.get("ok")}},
+        {"receipt_reason_readback": {"numbers": sorted(corrections), "ok": written.get("ok")}},
     )
 
 
@@ -122,6 +121,7 @@ async def _verify_final_artifacts(run: RunState) -> None:
     ):
         outputs.output_issues = await inspect_run_outputs(run)
         outputs.output_check_current = True
+        persist_trajectory(run)
 
 
 def _has_time_left(run: RunState, reserve_seconds: int) -> bool:
@@ -144,5 +144,5 @@ async def _build_final_report(run: RunState, arguments: dict, *, web_helper: str
 
 
 def _record_final_write(run: RunState, message: str, evidence: dict) -> None:
-    add_step(run.history.trajectory, "system", message, extra=evidence)
     run.outputs.output_check_current = False
+    record_system_step(run, message, evidence)

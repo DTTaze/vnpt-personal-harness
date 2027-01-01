@@ -144,8 +144,10 @@ class GatewayBudgetTests(unittest.IsolatedAsyncioTestCase):
         first, _ = budget.reserve(0, "v-pro", 50_000)
         for usage in (
             None,
+            SimpleNamespace(completion_tokens=0),
             SimpleNamespace(prompt_tokens=None, completion_tokens=0),
             SimpleNamespace(prompt_tokens=-1, completion_tokens=0),
+            SimpleNamespace(prompt_tokens=True, completion_tokens=0),
         ):
             budget.record_usage(first, usage)
             self.assertEqual(budget.reserve(10, "v-pro", 4000), (None, 50))

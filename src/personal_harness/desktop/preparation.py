@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from personal_harness.agent.trajectory import record_source_step
+from personal_harness.agent.trajectory import record_system_step
 
 from .frames import DesktopSample, preserve_desktop_frame
 from .interaction.navigation import (
@@ -60,7 +60,7 @@ async def _capture_initial_screen(run: RunState) -> dict:
     _observe_initial_screen(run, sample)
     if sample.image_data:
         _publish_initial_screen(run, sample)
-    record_source_step(
+    record_system_step(
         run,
         "Chụp màn hình được chỉ định trong đề.",
         {"initial_read": {"tool": call.name, **sample.evidence()}},
@@ -160,7 +160,7 @@ async def _open_initial_queue(run: RunState, first: dict) -> None:
     sample = await _read_desktop(run, call, {**task.remote_desktop, "locate_page": task.credit_review})
     if sample.image_data and sample.result.get("frame_sha256"):
         _publish_queue_screen(run, sample)
-    record_source_step(
+    record_system_step(
         run,
         "Mở hàng đợi theo trạng thái trong đề.",
         {"initial_read": {"tool": call.name, **sample.evidence()}},

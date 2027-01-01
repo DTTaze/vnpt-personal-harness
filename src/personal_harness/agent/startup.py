@@ -63,7 +63,7 @@ from .task_sources import (
     X11_UI_ONLY,
     requires_web_write,
 )
-from .trajectory import add_step, write_trajectory
+from .trajectory import add_step, persist_trajectory
 
 if TYPE_CHECKING:
     from personal_harness.agent.run_state import RunState
@@ -308,4 +308,4 @@ def start_trajectory(run: RunState) -> None:
         "steps": [],
     }
     add_step(history.trajectory, "user", run.instruction)
-    write_trajectory(history.path, history.trajectory, run.context, run.gateway.api_key)
+    persist_trajectory(run)

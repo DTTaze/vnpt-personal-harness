@@ -85,13 +85,13 @@ class TurnPlanningTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch("personal_harness.agent.turns.planning.inspect_run_outputs", side_effect=inspect) as check,
-            patch("personal_harness.agent.turns.planning.write_trajectory") as trace,
+            patch("personal_harness.agent.turns.planning.persist_trajectory") as trace,
         ):
             action = await plan_turn(run, turn)
 
         self.assertIsNone(action)
         check.assert_awaited_once()
-        trace.assert_called_once()
+        trace.assert_called_once_with(run)
         self.assertEqual(run.outputs.output_issues, issues)
         self.assertFalse(turn.verified_outputs)
         self.assertTrue(turn.verify_web_report)

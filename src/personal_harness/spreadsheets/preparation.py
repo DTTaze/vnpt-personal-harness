@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from personal_harness.agent.automatic_outputs import write_checked_outputs
 from personal_harness.agent.run_state import LoopAction
-from personal_harness.agent.trajectory import record_source_step
+from personal_harness.agent.trajectory import record_system_step
 
 from .payroll import payroll_workbook_command
 
@@ -70,7 +70,7 @@ async def _write_payroll(run: RunState, command: str) -> LoopAction | None:
     verified = written.get("ok") is True
     if verified:
         run.context.metadata["stop_reason"] = "payroll_workbook_verified"
-    record_source_step(
+    record_system_step(
         run,
         "Nối bảng công và làm thêm theo mã nhân viên, tính và đọc lại bảng lương.",
         {"payroll_workbook": written},

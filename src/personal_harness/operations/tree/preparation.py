@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from personal_harness.agent.trajectory import record_source_step
+from personal_harness.agent.trajectory import record_system_step
 
 from ..log_events import log_tool
 from ..log_policy import LogPolicyEvidence
@@ -55,7 +55,7 @@ async def _read_tree_index(run: RunState, hint: str | None) -> TreeIndexEvidence
     )
     classification = raw.get("evidence", {})
     observed = {key: value for key, value in raw.items() if key != "evidence"}
-    record_source_step(
+    record_system_step(
         run,
         "Lập chỉ mục cây nguồn trong container.",
         {"source_roots": tree.roots, "inventory": observed},
